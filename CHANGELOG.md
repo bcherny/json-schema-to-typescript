@@ -6,6 +6,7 @@
 
 - Feat: Add a `formatTypes` option mapping a string schema's `format` to a TypeScript type, eg. `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`). Off by default; no output change unless set (#183)
 - Feat: `declarationStyle: 'type'` option (`--declarationStyle type`) emits object types as `export type A = {…}` instead of `export interface A {…}`; `extends` becomes an intersection (`export type B = A & {…}`). The default, `'interface'`, leaves output unchanged (#307, #653)
+- Feat: `--bannerCommentFile <path>` reads the CLI banner comment from a file, for banners too long to pass inline; it can't be combined with `--bannerComment`, and `--bannerComment` is now listed in `--help` (#255)
 
 ## 16.0.0
 

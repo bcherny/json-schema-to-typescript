@@ -92,6 +92,8 @@ const OUTPUTS = [
   './test/resources/MultiSchema2/out',
   './test/resources/MultiSchema/extraArgs.d.ts',
   './test/resources/Imports/out',
+  './test/resources/BannerComment/out',
+  './test/resources/BannerComment/out2',
 ]
 
 suite('CLI', () => {
@@ -483,6 +485,92 @@ suite('CLI', () => {
     '--imports with --cwd is an error',
     'node dist/src/cli.js -i "./test/resources/Imports/memo/*.json" -o ./test/resources/Imports/out --imports --cwd test/resources/Imports/memo',
     '--cwd cannot be combined with --imports',
+  )
+
+  // https://github.com/bcherny/json-schema-to-typescript/issues/255: a banner comment read from a file
+  const BANNER = readFileSync('./test/resources/BannerComment/banner.txt', 'utf-8').trimEnd()
+
+  cliTest(
+    '--bannerComment replaces the default banner comment',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerComment "// inline banner"',
+    ({stdout}) => {
+      expect(stdout).toStartWith('// inline banner\n\nexport ')
+      expect(stdout).not.toContain('automatically generated')
+    },
+  )
+
+  cliTest(
+    '--bannerCommentFile puts the file at the top, followed by one blank line',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerCommentFile ./test/resources/BannerComment/banner.txt',
+    ({stdout}) => {
+      expect(stdout).toStartWith(BANNER + '\n\nexport ')
+      expect(stdout).not.toContain('automatically generated')
+    },
+  )
+
+  cliTest(
+    '--bannerCommentFile drops a byte order mark and Windows line endings at the end of the file',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerCommentFile=./test/resources/BannerComment/bom-crlf.txt',
+    ({stdout}) => expect(stdout).toStartWith('// Banner saved on Windows\n\nexport '),
+  )
+
+  cliTest(
+    '--bannerCommentFile applies to every schema of a glob',
+    'node dist/src/cli.js -i "./test/resources/MultiSchema/*" --bannerCommentFile ./test/resources/BannerComment/banner.txt',
+    ({stdout}) => expect(stdout.split(BANNER)).toHaveLength(3),
+  )
+
+  cliTest(
+    '--bannerCommentFile with --imports heads every module with the banner',
+    'node dist/src/cli.js -i ./test/resources/Imports/memo -o ./test/resources/BannerComment/out --imports --bannerCommentFile ./test/resources/BannerComment/banner.txt',
+    () => {
+      const files = getPaths('./test/resources/BannerComment/out')
+      expect(files).toHaveLength(3)
+      files.forEach(file => expect(readFileSync(file, 'utf-8')).toStartWith(BANNER + '\n'))
+      rimraf.sync('./test/resources/BannerComment/out')
+    },
+  )
+
+  cliFailTest(
+    '--bannerCommentFile with a missing file is a usage error, and nothing is written',
+    'node dist/src/cli.js -i ./test/resources/Enum.json -o ./test/resources/BannerComment/out2/Enum.d.ts --bannerCommentFile ./test/resources/BannerComment/nope.txt',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr.trimEnd()).toBe(
+        'error: --bannerCommentFile: there is no file at ./test/resources/BannerComment/nope.txt',
+      )
+      expect(existsSync('./test/resources/BannerComment/out2')).toBe(false)
+    },
+  )
+
+  cliErrorTest(
+    '--bannerCommentFile with a directory is a usage error',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerCommentFile ./test/resources/BannerComment',
+    'error: --bannerCommentFile: ./test/resources/BannerComment is not a file',
+  )
+
+  cliErrorTest(
+    '--bannerCommentFile without a path is a usage error',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerCommentFile',
+    '--bannerCommentFile needs the path of a file',
+  )
+
+  cliErrorTest(
+    '--bannerCommentFile given twice is a usage error',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerCommentFile ./test/resources/BannerComment/banner.txt --bannerCommentFile ./test/resources/BannerComment/bom-crlf.txt',
+    '--bannerCommentFile takes one path',
+  )
+
+  cliErrorTest(
+    '--bannerCommentFile with --bannerComment is a usage error',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --bannerComment "// x" --bannerCommentFile ./test/resources/BannerComment/banner.txt',
+    '--bannerCommentFile cannot be combined with --bannerComment',
+  )
+
+  cliErrorTest(
+    '--bannerCommentFile with --no-bannerComment is a usage error',
+    'node dist/src/cli.js -i ./test/resources/Enum.json --no-bannerComment --bannerCommentFile ./test/resources/BannerComment/banner.txt',
+    '--bannerCommentFile cannot be combined with --no-bannerComment',
   )
 })
 
