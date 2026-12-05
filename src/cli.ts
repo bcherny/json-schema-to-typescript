@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync} from 'fs'
+import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync, statSync} from 'fs'
 import {omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname} from 'path'
@@ -11,8 +11,10 @@ import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension} f
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
-// flags are applied afterwards, so they still take precedence.
-const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
+// flags are applied afterwards, so they still take precedence. bannerComment is
+// left out too, so that main() can tell whether it was passed (to refuse it next
+// to --bannerCommentFile); compile() falls back to the default banner by itself.
+const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style', 'bannerComment'])
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends Error {}
@@ -41,7 +43,7 @@ main(
       'unreachableDefinitions',
     ],
     default: defaultOptions,
-    string: ['bannerComment', 'cwd', 'declarationStyle'],
+    string: ['bannerComment', 'bannerCommentFile', 'cwd', 'declarationStyle'],
   }),
 )
 
@@ -104,6 +106,9 @@ async function main(argv: minimist.ParsedArgs) {
         )
       }
     }
+    // Read once, before anything is compiled, so a bad path writes no output at all
+    readBannerCommentFile(argv)
+
     // Process input as either glob, directory, or single file
     if (ISGLOB) {
       await processGlob(argIn, argOut, argv as Partial<Options>)
@@ -116,6 +121,41 @@ async function main(argv: minimist.ParsedArgs) {
     error(e instanceof UsageError ? e.message : e)
     process.exit(1)
   }
+}
+
+/**
+ * `--bannerCommentFile PATH` reads the banner comment from a file (#255), for a banner too long
+ * to pass inline (a license header, say). It is a flag of its own, rather than a path accepted by
+ * --bannerComment, so a banner is never taken for a path, nor a mistyped path for a banner.
+ * The path is relative to the working directory, like --input.
+ */
+function readBannerCommentFile(argv: minimist.ParsedArgs): void {
+  const path: unknown = argv.bannerCommentFile
+  if (path === undefined) {
+    return
+  }
+  delete argv.bannerCommentFile // not a compile() option
+  if (typeof path !== 'string') {
+    throw new UsageError('--bannerCommentFile takes one path; it was given more than once.')
+  }
+  if (argv.bannerComment !== undefined) {
+    throw new UsageError(
+      `--bannerCommentFile cannot be combined with --${argv.bannerComment === false ? 'no-' : ''}bannerComment: pass the banner comment inline or as a file, not both.`,
+    )
+  }
+  if (path === '') {
+    throw new UsageError('--bannerCommentFile needs the path of a file that contains the banner comment.')
+  }
+  const file = resolve(process.cwd(), path)
+  if (!existsSync(file)) {
+    throw new UsageError(`--bannerCommentFile: there is no file at ${path}`)
+  }
+  if (!statSync(file).isFile()) {
+    throw new UsageError(`--bannerCommentFile: ${path} is not a file`)
+  }
+  argv.bannerComment = readFileSync(file, 'utf-8')
+    .replace(/^﻿/, '') // a byte order mark some editors write
+    .replace(/(\r?\n)+$/, '') // the file's final newline(s): the generator puts its own blank line after the banner
 }
 
 // check if path is an existing directory
@@ -253,6 +293,12 @@ Boolean values can be set to false using the 'no-' prefix.
 
   --additionalProperties
       Default value for additionalProperties, when it is not explicitly set
+  --bannerComment=XXX
+      Comment to put at the top of each generated file, in place of the default
+      one (--no-bannerComment for none)
+  --bannerCommentFile=PATH
+      Read the banner comment from a file (relative to the working directory);
+      cannot be combined with --bannerComment
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type

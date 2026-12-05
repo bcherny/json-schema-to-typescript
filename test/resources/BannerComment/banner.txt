@@ -1,0 +1,4 @@
+/**
+ * Copyright (c) Example Corp.
+ * Generated from our API schemas -- do not edit.
+ */
