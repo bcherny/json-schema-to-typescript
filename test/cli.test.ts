@@ -92,6 +92,7 @@ const OUTPUTS = [
   './test/resources/MultiSchema2/out',
   './test/resources/MultiSchema/extraArgs.d.ts',
   './test/resources/Imports/out',
+  './test/resources/MultiSchema2/preserve-out',
 ]
 
 suite('CLI', () => {
@@ -485,6 +486,26 @@ suite('CLI', () => {
     '--cwd cannot be combined with --imports',
   )
 })
+
+cliTest(
+  'glob input with --preserve-directory-structure mirrors nested paths under the output directory (#360)',
+    'node dist/src/cli.js -i "./test/resources/MultiSchema2/**/*.json" -o ./test/resources/MultiSchema2/preserve-out --preserve-directory-structure',
+    () => {
+    expect(getPaths('./test/resources/MultiSchema2/preserve-out')).toEqual([
+      'test/resources/MultiSchema2/preserve-out/bar/SameDirName/MultiSchema2/e.d.ts',
+      'test/resources/MultiSchema2/preserve-out/bar/b.d.ts',
+      'test/resources/MultiSchema2/preserve-out/foo/a.d.ts',
+      'test/resources/MultiSchema2/preserve-out/foobar/c.d.ts',
+      'test/resources/MultiSchema2/preserve-out/foobar/fuzz/d.d.ts',
+    ])
+  },
+)
+
+cliErrorTest(
+    '--preserve-directory-structure without an output directory is an error',
+    'node dist/src/cli.js -i "./test/resources/MultiSchema2/**/*.json" --preserve-directory-structure',
+    '--preserve-directory-structure needs an output directory',
+)
 
 function getPaths(path: string, paths: string[] = []) {
   if (existsSync(path) && lstatSync(path).isDirectory()) {
