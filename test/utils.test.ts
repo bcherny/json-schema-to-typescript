@@ -1,6 +1,14 @@
 import {describe, expect, test} from 'bun:test'
 import {link} from '../src/linker'
-import {cloneDeepPlain, pathTransform, generateName, isSchemaLike, parseFileAsJSONSchema} from '../src/utils'
+import {
+  cloneDeepPlain,
+  pathTransform,
+  generateName,
+  isSchemaLike,
+  parseFileAsJSONSchema,
+  justName,
+  stripExtension,
+} from '../src/utils'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -10,6 +18,11 @@ suite('utils', () => {
     expect(pathTransform('types', 'schemas', 'schemas/foo/a.json')).toBe('types/foo')
     expect(pathTransform('./schemas/types', './schemas', 'schemas/foo/bar/a.json')).toBe('schemas/types/foo/bar')
     expect(pathTransform('types', './src/../types/../schemas', 'schemas/foo/a.json')).toBe('types/foo')
+  })
+  test('justName and stripExtension only strip the trailing extension', () => {
+    expect(justName('schemas/user.jsonapi.json')).toBe('user.jsonapi')
+    expect(stripExtension('a.json.d/user.json')).toBe('a.json.d/user')
+    expect(stripExtension('schemas/user')).toBe('schemas/user')
   })
   test('generateName', () => {
     const usedNames = new Set<string>()

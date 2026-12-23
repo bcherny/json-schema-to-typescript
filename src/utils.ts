@@ -187,7 +187,7 @@ export function nameOf(
  * Avoid appending "js" to top-level unnamed schemas
  */
 export function stripExtension(filename: string): string {
-  return filename.replace(extname(filename), '')
+  return filename.slice(0, filename.length - extname(filename).length)
 }
 
 /**
