@@ -51323,6 +51323,16 @@ exports[`deprecated.ts 1`] = `
 
 /**
  * @deprecated
+ */
+export type Nickname = string;
+/**
+ * @deprecated
+ * comment on a type alias
+ */
+export type Honorific = string;
+
+/**
+ * @deprecated
  * comment
  */
 export interface ExampleSchema {
@@ -51340,6 +51350,8 @@ export interface ExampleSchema {
    */
   lastName?: string;
   description?: string;
+  nickname?: Nickname;
+  title?: Honorific;
 }
 "
 `;
