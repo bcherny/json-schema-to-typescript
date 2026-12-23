@@ -24,6 +24,23 @@ export const input = {
     description: {
       type: 'string',
     },
+    nickname: {
+      $ref: '#/definitions/nickname',
+    },
+    title: {
+      $ref: '#/definitions/honorific',
+    },
+  },
+  definitions: {
+    nickname: {
+      type: 'string',
+      deprecated: true,
+    },
+    honorific: {
+      type: 'string',
+      deprecated: true,
+      description: 'comment on a type alias',
+    },
   },
   additionalProperties: false,
   required: ['firstName'],
