@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## Unreleased
 
-- Bugfix: `ignoreMinAndMaxItems` no longer makes every item of a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) required. `items: [A, B]` now emits `[] | [A] | [A, B, ...unknown[]]`, as it does without the option, because the specification allows `[]` and `[a]`. It was `[A, B, ...unknown[]]`. If your code reads the items without checking the length, add `minItems` to the schema: a tuple with `minItems: 2` still emits `[A, B, ...unknown[]]` (#921)
+- Bugfix: `ignoreMinAndMaxItems` no longer makes every item of a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) required. `items: [A, B]` now emits `[] | [A] | [A, B, ...unknown[]]`, as it does without the option, because the specification allows `[]` and `[a]`. It was `[A, B, ...unknown[]]`. If your code reads the items without checking the length, add `minItems` next to its `items`: `{items: [A, B], minItems: 2}` still emits `[A, B, ...unknown[]]` (#921)
 
 ## 17.0.0
 
