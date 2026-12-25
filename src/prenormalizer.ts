@@ -130,7 +130,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
   const assertions: JSONSchema = {}
-  const hadMembers = Array.isArray(schema.allOf)
+  const ownMembers = Array.isArray(schema.allOf) ? schema.allOf.length : undefined
   for (const key of siblings) {
     if (key === 'allOf' && Array.isArray(schema.allOf)) {
       members.push(...schema.allOf)
@@ -145,7 +145,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   delete schema.$ref
   schema.allOf = members
-  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, hadMembers})
+  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
 })
 
 /**
@@ -176,7 +176,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
-    markMoved(schema, {keys: [], to: 0, hadMembers: false})
+    markMoved(schema, {keys: [], to: 0})
   }
 })
 
@@ -261,10 +261,7 @@ function resolveRootRef(schema: JSONSchema): void {
     const target = inDocumentPointerValue(documentRoot, pointer)
 
     if (typeof target === 'boolean') {
-      // A boolean schema, which the root cannot become in place: keep it as the root's one more
-      // `allOf` member instead, as a `$ref` below the root would be kept (`never` or `unknown`)
-      delete schema.$ref
-      setOwn(schema, 'allOf', [...(Array.isArray(schema.allOf) ? schema.allOf : []), target])
+      joinBooleanTarget(schema, target)
       break
     }
     if (!isPlainObject(target)) {
@@ -283,6 +280,15 @@ function resolveRootRef(schema: JSONSchema): void {
   }
 }
 
+/**
+ * A root cannot become the boolean schema its `$ref` leads to: keeps that as one more member of the
+ * root's `allOf` instead, as a `$ref` below the root would be kept (`never` or `unknown`)
+ */
+export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
+  delete root.$ref
+  setOwn(root, 'allOf', [...(Array.isArray(root.allOf) ? root.allOf : []), target])
+}
+
 // Schema keys are attacker/document-controlled and may include names like
 // `__proto__`: plain `obj[key] = value` assignment goes through the prototype
 // chain's setters, so a `__proto__` key would reassign obj's actual prototype
@@ -296,7 +302,9 @@ function setOwn(obj: object, key: string, value: unknown): void {
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
 export function prenormalizeDocument<T>(document: T): T {
-  if (isPlainObject(document)) {
+  // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
+  // values, which have nothing to rewrite
+  if (isPlainObject(document) || Array.isArray(document)) {
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
@@ -304,7 +312,9 @@ export function prenormalizeDocument<T>(document: T): T {
     // or a property that happens to be named like one, hence both walks. The rules are
     // idempotent, and see the subschemas they create.
     const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
-    traverse(document as LinkedJSONSchema, apply)
+    for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
+      traverse(schema as LinkedJSONSchema, apply)
+    }
     eachSchemaNode(document, apply)
     followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)

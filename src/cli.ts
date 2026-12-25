@@ -18,6 +18,13 @@ const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
 
+// What is wrong with the `$ref`s of one of several schemas, a line for each
+class RefErrors extends Error {
+  constructor(readonly lines: string[]) {
+    super(lines.join('\n'))
+  }
+}
+
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
     alias: {
@@ -160,7 +167,9 @@ async function main(argv: minimist.ParsedArgs) {
     //   unparsable file, a pointer to nothing), one line each
     if (e instanceof UserError) {
       error(e.message)
-    } else if (e instanceof JSONParserError || e instanceof JSONParserErrorGroup) {
+    } else if (e instanceof RefErrors) {
+      e.lines.forEach(line => error(line))
+    } else if (isRefError(e)) {
       refErrorLines(e).forEach(line => error(line))
     } else if (!(e instanceof ValidationError)) {
       error(e)
@@ -173,13 +182,19 @@ async function main(argv: minimist.ParsedArgs) {
  * The message of each `$ref` error, naming the file it was found in when the message
  * itself does not (a missing pointer says which pointer, not which file it is in). For
  * the schema being compiled itself, `source` is its directory (a trailing slash), which
- * says nothing: the user knows which schema they passed.
+ * says nothing: the user knows which schema they passed, or, if they passed several,
+ * it is `file`.
  */
-function refErrorLines(e: JSONParserError | JSONParserErrorGroup): string[] {
+function refErrorLines(e: JSONParserError | JSONParserErrorGroup, file?: string): string[] {
   const errors = e instanceof JSONParserErrorGroup ? e.errors : [e]
-  return errors.map(_ =>
-    _.source && !_.source.endsWith('/') && !_.message.includes(_.source) ? `${_.message} (in ${_.source})` : _.message,
-  )
+  return errors.map(_ => {
+    const source = _.source && !_.source.endsWith('/') ? _.source : file
+    return source && !_.message.includes(source) ? `${_.message} (in ${source})` : _.message
+  })
+}
+
+function isRefError(e: unknown): e is JSONParserError | JSONParserErrorGroup {
+  return e instanceof JSONParserError || e instanceof JSONParserErrorGroup
 }
 
 // check if path is an existing directory
@@ -214,6 +229,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
+  files = files.filter(([file]) => isSchemaFile(file))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // main() has checked there is an output directory
@@ -224,10 +240,33 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
     results = files.map(([, out], i) => [compiled[i], out] as const)
   } else {
     // we can do this concurrently for perf
-    results = await Promise.all(files.map(async ([file, out]) => [await processFile(file, out, argv), out] as const))
+    results = await Promise.all(
+      files.map(
+        async ([file, out]) =>
+          [
+            await processFile(file, out, argv).catch(e => {
+              throw isRefError(e) ? new RefErrors(refErrorLines(e, file)) : e
+            }),
+            out,
+          ] as const,
+      ),
+    )
   }
   // careful to do this serially
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
+}
+
+/**
+ * A directory of schemas may also have lists in it, for the schemas to refer to (`enum: {$ref:
+ * "colors.json"}`). There is no type to declare for one, so it is passed over, and said to be.
+ */
+function isSchemaFile(file: string): boolean {
+  const schema: unknown = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
+  if (!Array.isArray(schema)) {
+    return true
+  }
+  console.error(`warning: skipped "${file}", which is a list and not a JSON Schema`)
+  return false
 }
 
 function outputResult(result: string, outputPath: string | undefined): void {

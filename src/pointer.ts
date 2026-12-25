@@ -1,4 +1,5 @@
 import {isPlainObject} from 'lodash'
+import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {JSONSchema} from './types/JSONSchema'
 
 /**
@@ -42,8 +43,8 @@ interface Move {
   /** The keywords that moved into the `allOf` member at index `to`. The `$ref` is the member at 0 */
   keys: string[]
   to: number
-  /** Whether the schema had an `allOf` already, whose members now come one later */
-  hadMembers: boolean
+  /** The length of the `allOf` the schema had, if it had one: its members now come one later */
+  ownMembers?: number
 }
 
 const moves = new WeakMap<object, Move>()
@@ -65,39 +66,59 @@ export interface LoadedDocument {
 export function followMoves(documents: LoadedDocument[]): void {
   const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
   const seen = new Set<unknown>()
-  const refs: Array<{node: JSONSchema; path: string | undefined}> = []
+  const refs: Array<{node: JSONSchema; path: string | undefined; keys: string[]; holder?: Record<string, unknown>}> = []
   let moved = false
-  function collect(node: unknown, path: string | undefined): void {
+  /** @param keys the keys that lead from the root of the document to `node` */
+  function collect(node: unknown, path: string | undefined, keys: string[], holder?: Record<string, unknown>): void {
     if (!node || typeof node !== 'object' || seen.has(node)) {
       return
     }
     seen.add(node)
     moved ||= moves.has(node)
     if (!Array.isArray(node) && typeof (node as JSONSchema).$ref === 'string') {
-      refs.push({node: node as JSONSchema, path})
+      refs.push({node: node as JSONSchema, path, keys: [...keys], holder})
     }
-    Object.values(node).forEach(_ => collect(_, path))
+    for (const key of Object.keys(node)) {
+      keys.push(key)
+      collect((node as Record<string, unknown>)[key], path, keys, node as Record<string, unknown>)
+      keys.pop()
+    }
   }
-  documents.forEach(({root, path}) => collect(root, path))
+  documents.forEach(({root, path}) => collect(root, path, []))
   if (!moved) {
     return
   }
-  for (const {node, path} of refs) {
+  for (const {node, path, keys, holder} of refs) {
     const [file, pointer] = splitRef(node.$ref!)
     if (!pointer.startsWith('/') || (file === '') !== (path === undefined)) {
       continue // (a document's pointers into itself are followed once, before there are others)
     }
     const root = roots.get(path === undefined ? file : locationOf(file, path))
     if (root) {
-      const followed = followPointer(root, pointer)
-      if (followed !== pointer) {
+      const {followed, members} = followPointer(root, pointer)
+      if (members !== undefined && holder && mayHoldList(keys)) {
+        // The `allOf` as a whole, which now has more in it: the members it was written with
+        const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + 1}`}))
+        holder[keys[keys.length - 1]] = $refs
+      } else if (followed !== pointer) {
         node.$ref = `${file}#${followed}`
       }
     }
   }
 }
 
-function followPointer(root: unknown, pointer: string): string {
+/** Whether a list may be written at the place in a document that `keys` lead to, rather than a schema */
+function mayHoldList(keys: string[]): boolean {
+  const [holder, key] = [keys[keys.length - 2], keys[keys.length - 1]]
+  return isDefinitions(holder) || (LISTS.has(key) && !MAPS.has(holder))
+}
+
+const isDefinitions = (key: string | undefined) => key === 'definitions' || key === '$defs'
+const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/.test(_)).map(([_]) => _))
+const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
+
+/** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
+function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
   const path: string[] = []
   let node: any = root
   const step = (segment: string) => {
@@ -107,19 +128,25 @@ function followPointer(root: unknown, pointer: string): string {
   const segments = pointer.split('/').slice(1)
   for (let i = 0; i < segments.length; i++) {
     const move = isPlainObject(node) ? moves.get(node) : undefined
-    if (move && segments[i] === 'allOf' && move.hadMembers && /^\d+$/.test(segments[i + 1] ?? '')) {
+    if (move && segments[i] === 'allOf' && move.ownMembers !== undefined) {
       step('allOf')
+      if (i === segments.length - 1) {
+        return {followed: `/${path.join('/')}`, members: move.ownMembers}
+      }
+      if (!/^\d+$/.test(segments[i + 1])) {
+        continue
+      }
       step(String(Number(segments[++i]) + 1))
       continue
     }
-    if (move && inDocumentPointerValue(node, `#/${segments[i]}`) === undefined) {
+    if (move && (segments[i] === 'allOf' || inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)) {
       // Not here any more; or it never was, and the pointer meant to go through the `$ref`
       step('allOf')
       step(String(move.keys.includes(segments[i]) ? move.to : 0))
     }
     step(segments[i])
   }
-  return `/${path.join('/')}`
+  return {followed: `/${path.join('/')}`}
 }
 
 /** `file.json#/a/b` as `file.json` and `/a/b` */

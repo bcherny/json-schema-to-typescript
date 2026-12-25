@@ -569,6 +569,30 @@ suite('CLI', () => {
     '{"properties": {"x": {"$ref": "./test/resources/ReferencedType.json#/definitions/nope"}}}',
   )
 
+  // ...as it is when it is one schema of several, which is then not known otherwise
+  cliFailTest(
+    'a $ref to a missing pointer in one schema of a directory names the schema',
+    'node dist/src/cli.js -i ./test/resources/BrokenRefs',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr.replace(/\\/g, '/')).toBe(
+        'error: Missing $ref pointer "#/definitions/nope". Token "definitions" does not exist. (in test/resources/BrokenRefs/Broken.json)\n',
+      )
+    },
+  )
+
+  // A list for the schemas of a directory to refer to is not one of them, and no reason to give up on them
+  cliTest(
+    'a list among the schemas of a directory is skipped, and said to be',
+    'node dist/src/cli.js -i ./test/resources/MixedDirectory',
+    ({stdout, stderr}) => {
+      expect(stdout).toContain('color?: "red" | "blue";')
+      expect(stderr.replace(/\\/g, '/')).toBe(
+        'warning: skipped "test/resources/MixedDirectory/colors.json", which is a list and not a JSON Schema\n',
+      )
+    },
+  )
+
   // ...while anything else that goes wrong still says where: the unreadable path here
   cliFailTest(
     'an unreadable input file reports the path it could not open',

@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit} from 'lodash'
+import {includes, isPlainObject, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -25,6 +25,8 @@ import {
   nameOf,
   narrowType,
   rootNameFromFile,
+  toSafeString,
+  traverse,
 } from './utils'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
@@ -50,7 +52,47 @@ export function parseRoot(
       standaloneName: generateName(rootNameFromFile(fileName), usedNames),
     }
   }
+  declaredNames.set(
+    usedNames,
+    once(() => {
+      const names = new Set<string>()
+      traverse(schema, _ => {
+        const name = nameOf(_, _[DefinitionKey], options)
+        if (name) {
+          names.add(toSafeString(name))
+        }
+      })
+      return names
+    }),
+  )
   return parse(schema, options, undefined, processed, usedNames)
+}
+
+/**
+ * The names that the schemas of the document ask for themselves, by a `title`, an `$id`, the key of a
+ * definition or the `customName` option: for the document whose names in use are the key here
+ */
+const declaredNames = new WeakMap<UsedNames, () => Set<string>>()
+
+/**
+ * The key that the items of an array take from its name or key, for an `enum` among them to be declared
+ * under: `RolesItems` for `roles`. Nobody wrote that name, so it makes way for a schema that somebody
+ * did call `RolesItems`, wherever in the document it is, by a number on this one.
+ */
+function itemsKey(key: string | undefined, usedNames: UsedNames): string | undefined {
+  if (key === undefined) {
+    return undefined
+  }
+  const name = `${key}Items`
+  const declared = declaredNames.get(usedNames)?.()
+  if (!declared?.has(toSafeString(name))) {
+    return name
+  }
+  let counter = 1
+  while (declared.has(toSafeString(`${name}${counter}`))) {
+    counter++
+  }
+  return `${name}${counter}`
 }
 
 export function parse(
@@ -531,22 +573,14 @@ function parseNonLiteral(
         return arrayType
       } else {
         const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
-        // The items inherit a key from the array they sit in, `RolesItems` for `roles`, which
-        // names a titleless `enum` among them (see the ENUM case)
-        const itemsKey = name ?? keyName
         return {
           comment: schema.description,
           deprecated: schema.deprecated,
           isReadOnly: isReadOnly(schema),
           keyName,
           standaloneName: name,
-          params: parse(
-            schema.items!,
-            options,
-            itemsKey === undefined ? undefined : `${itemsKey}Items`,
-            processed,
-            usedNames,
-          ),
+          // (the key names a titleless `enum` among the items: see the ENUM case)
+          params: parse(schema.items!, options, itemsKey(name ?? keyName, usedNames), processed, usedNames),
           type: 'ARRAY',
         }
       }
@@ -678,11 +712,11 @@ function parseMember(
  * {oneOf: [{type: 'array', items: {enum: …}}, …]}`), a name the property itself never takes.
  */
 function arrayKey(schema: NormalizedJSONSchema | JSONSchema4Type, key: string | undefined): string | undefined {
-  if (isPrimitive(schema)) {
+  if (isPrimitive(schema) || 'enum' in schema) {
     return undefined
   }
   const isArray = hasType(schema, 'array') || (schema.type === undefined && 'items' in schema)
-  const holdsMembers = ('anyOf' in schema || 'oneOf' in schema || 'allOf' in schema) && !('enum' in schema)
+  const holdsMembers = 'anyOf' in schema || 'oneOf' in schema || 'allOf' in schema
   return isArray || holdsMembers ? key : undefined
 }
 

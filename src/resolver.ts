@@ -11,7 +11,7 @@ import {
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike, isPlainObject} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
-import {prenormalizeDocument} from './prenormalizer'
+import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -139,6 +139,9 @@ export async function dereference(
       const rootTarget = typeof schema.$ref === 'string' ? rootRefTarget(parser, schema.$ref, options) : undefined
       if (Array.isArray(rootTarget)) {
         rejectNonSchemaTargets(schema, rootTarget, [], () => parser.$refs.values() as object)
+      } else if (typeof rootTarget === 'boolean') {
+        // The ref-parser would put the boolean in place of the root, and its title and definitions with it
+        joinBooleanTarget(schema, rootTarget)
       }
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
@@ -311,6 +314,8 @@ function rejectNonSchemaTargets(
 
 type Misplaced = {where: string; $ref: string; value: unknown}
 
+const MAPS_THAT_MAY_HOLD_LISTS = new Set(['$defs', 'definitions', 'dependencies'])
+
 /** The suspects that sit in a subschema position, found by walking those positions from the root */
 function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced[] {
   const misplaced: Misplaced[] = []
@@ -346,8 +351,9 @@ function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced
           // an `items` or `extends` may hold, otherwise as misplaced as at an entry. An array in
           // place of an `allOf`, `anyOf`, `oneOf` or `prefixItems` list is left to
           // `rejectNonSchemaLists`, which judges those keywords whatever stands there. An array at
-          // an entry of `dependencies` is that name's list of the properties it requires, not a
-          // schema.
+          // an entry of `dependencies` is that name's list of the properties it requires, and one
+          // at an entry of `definitions` or `$defs` is a list kept there for an `enum` or an `allOf`
+          // to refer to: neither is a schema, unless a `$ref` in place of one leads on to it.
           if (holds !== 'schemaArray') {
             whole.forEach(
               _ =>
@@ -358,7 +364,7 @@ function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced
             .get(held as object)
             ?.forEach(
               _ =>
-                (keyword !== 'dependencies' || !Array.isArray(_.value)) &&
+                (!MAPS_THAT_MAY_HOLD_LISTS.has(keyword) || !Array.isArray(_.value)) &&
                 misplaced.push({where: `${keyword}/${_.key}`, ..._}),
             )
           Object.values(held as object).forEach(visit)
