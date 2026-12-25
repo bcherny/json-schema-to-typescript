@@ -61,13 +61,11 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.1",
-    "@types/cli-color": "^2.0.6",
     "@types/minimist": "^1.2.5",
     "@types/node": "^26.5.0",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
     "@typescript-eslint/parser": "^8.69.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "cli-color": "^2.0.4",
     "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.6",

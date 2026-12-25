@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync} from 'fs'
-import {omit} from 'lodash'
+import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
+import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname} from 'path'
 import {resolveConfig} from 'prettier'
@@ -84,14 +84,8 @@ async function main(argv: minimist.ParsedArgs) {
     process.exit(0)
   }
 
-  // `--style.X=false` and `--style.X false` reach us as the string 'false' (#199).
-  // Style flags are not registered as minimist booleans, because a registered
-  // boolean defaults to false and would override the project's Prettier config.
-  for (const key in argv.style) {
-    if (argv.style[key] === 'true' || argv.style[key] === 'false') {
-      argv.style[key] = argv.style[key] === 'true'
-    }
-  }
+  parseBooleans(argv.style)
+  parseBooleans(argv.$refOptions)
 
   const argIn: string = argv._[0] || argv.input
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
@@ -179,6 +173,22 @@ async function main(argv: minimist.ParsedArgs) {
 }
 
 /**
+ * `--style.X=false` and `--style.X false` reach us as the string 'false' (#199), which is truthy.
+ * Dotted flags are not registered as minimist booleans, because a registered boolean defaults
+ * to false and would override the project's Prettier config.
+ */
+function parseBooleans(options: Record<string, unknown>): void {
+  for (const key in options) {
+    const value = options[key]
+    if (value === 'true' || value === 'false') {
+      options[key] = value === 'true'
+    } else if (isPlainObject(value)) {
+      parseBooleans(value as Record<string, unknown>)
+    }
+  }
+}
+
+/**
  * The message of each `$ref` error, naming the file it was found in when the message
  * itself does not (a missing pointer says which pointer, not which file it is in). For
  * the schema being compiled itself, `source` is its directory (a trailing slash), which
@@ -229,7 +239,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = files.filter(([file]) => isSchemaFile(file))
+  files = withDistinctOutputs(files.filter(([file]) => isSchemaFile(file)))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // main() has checked there is an output directory
@@ -254,6 +264,33 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   }
   // careful to do this serially
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
+}
+
+/**
+ * Two schemas with one output path are an error: only the types of the one written last would be
+ * left. One schema matched twice, through a symlink, is compiled once.
+ */
+function withDistinctOutputs(files: [string, string | undefined][]): [string, string | undefined][] {
+  const inputs = new Map<string, string>()
+  return files.filter(([file, outputPath]) => {
+    if (!outputPath) {
+      return true
+    }
+    const other = inputs.get(outputPath)
+    if (other === undefined) {
+      inputs.set(outputPath, file)
+      return true
+    }
+    if (realpathSync(other) === realpathSync(file)) {
+      return false
+    }
+    // Only a glob brings files of different directories together: a directory input keeps its folders
+    const hint =
+      dirname(other) === dirname(file)
+        ? 'Rename one of them.'
+        : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
+    throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
+  })
 }
 
 /**

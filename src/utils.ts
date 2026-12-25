@@ -2,9 +2,9 @@ import {cloneDeep, deburr, isPlainObject as isPlainObjectOfAnyRealm, trim, upper
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {memoize} from './memoize'
+import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
-import type {Format} from 'cli-color'
 import type {Options} from './'
 import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
 
@@ -298,10 +298,29 @@ export function error(...messages: any[]): void {
   if (!process.env.VERBOSE) {
     return console.error('error:', ...messages)
   }
-  console.error(getStyledTextForLogging('red')?.('error'), ...messages)
+  console.error(stylize('red', 'error', process.stderr), ...messages)
 }
 
-type LogStyle = 'blue' | 'cyan' | 'green' | 'magenta' | 'red' | 'white' | 'yellow'
+const LOG_STYLES = {
+  blue: ['whiteBright', 'bgBlue'],
+  cyan: ['whiteBright', 'bgCyan'],
+  green: ['whiteBright', 'bgGreen'],
+  magenta: ['whiteBright', 'bgMagenta'],
+  red: ['whiteBright', 'bgRedBright'],
+  white: ['black', 'bgWhite'],
+  yellow: ['whiteBright', 'bgYellow'],
+} as const
+
+type LogStyle = keyof typeof LOG_STYLES
+
+/** Colored if `stream`, where the text is going, is a terminal (`NO_COLOR` and `FORCE_COLOR` are respected) */
+function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream): string {
+  try {
+    return styleText(LOG_STYLES[style], text, {stream})
+  } catch {
+    return text // not a stream that `styleText` knows: a stand-in for stdout, or Cloudflare Workers' own
+  }
+}
 
 /**
  * Whether `log()` prints: the VERBOSE environment variable, re-read at the start of every
@@ -322,31 +341,9 @@ export function log(style: LogStyle, title: string, ...messages: unknown[]): voi
   if (messages.length > 1 && typeof messages[messages.length - 1] !== 'string') {
     lastMessage = messages.splice(messages.length - 1, 1)
   }
-  console.info(color()?.whiteBright.bgCyan('debug'), getStyledTextForLogging(style)?.(title), ...messages)
+  console.info(stylize('cyan', 'debug', process.stdout), stylize(style, title, process.stdout), ...messages)
   if (lastMessage) {
     console.dir(lastMessage, {depth: 6, maxArrayLength: 6})
-  }
-}
-
-function getStyledTextForLogging(style: LogStyle): ((text: string) => string) | undefined {
-  if (!process.env.VERBOSE) {
-    return
-  }
-  switch (style) {
-    case 'blue':
-      return color()?.whiteBright.bgBlue
-    case 'cyan':
-      return color()?.whiteBright.bgCyan
-    case 'green':
-      return color()?.whiteBright.bgGreen
-    case 'magenta':
-      return color()?.whiteBright.bgMagenta
-    case 'red':
-      return color()?.whiteBright.bgRedBright
-    case 'white':
-      return color()?.black.bgWhite
-    case 'yellow':
-      return color()?.whiteBright.bgYellow
   }
 }
 
@@ -485,14 +482,6 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
-}
-
-function color(): Format {
-  let cliColor
-  try {
-    cliColor = require('cli-color')
-  } catch {}
-  return cliColor
 }
 
 /** The TypeScript type the `formatTypes` option maps this schema's `format` to, if any */

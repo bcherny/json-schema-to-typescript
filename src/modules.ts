@@ -117,5 +117,5 @@ const TS_EXTENSION = /(?:\.d)?\.([cm]?)tsx?$/
 export function moduleSpecifier(from: string, to: string, {relative, dirname, sep}: PathModule = path): string {
   const relativePath = relative(dirname(from), to).split(sep).join('/')
   const specifier = TS_EXTENSION.test(relativePath) ? relativePath.replace(TS_EXTENSION, '.$1js') : `${relativePath}.js`
-  return specifier.startsWith('.') ? specifier : `./${specifier}`
+  return specifier.startsWith('../') ? specifier : `./${specifier}`
 }

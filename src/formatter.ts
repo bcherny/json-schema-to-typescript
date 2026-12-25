@@ -1,4 +1,4 @@
-import {format as prettifyWithPrettier, Options as PrettierOptions} from 'prettier'
+import type {Options as PrettierOptions} from 'prettier'
 import {Options} from './'
 
 /**
@@ -14,13 +14,16 @@ const BATCH_SIZE = 250_000
  * one and takes a fraction of the time to, which for large output is a quarter of the formatting.
  * What it cannot read goes to `typescript` all the same.
  */
-async function prettifyWithFasterParser(source: string, style: PrettierOptions): Promise<string> {
-  try {
-    return await prettifyWithPrettier(source, {...style, parser: 'babel-ts'})
-  } catch {
-    return prettifyWithPrettier(source, style)
+function withFasterParser(prettify: Prettify): Prettify {
+  return async (source, style) => {
+    try {
+      return await prettify(source, {...style, parser: 'babel-ts'})
+    } catch {
+      return prettify(source, style)
+    }
   }
 }
+type Prettify = (source: string, style: PrettierOptions) => Promise<string>
 
 /**
  * Whether the text is all the generator's own, so that `babel-ts` will do. It lets through things that
@@ -52,9 +55,12 @@ export async function format(
   if (!options.format) {
     return parts.join('')
   }
+  // Loaded only here, so that `format: false` works where prettier can't load (it imports `node:v8`, which not every runtime has)
+  // (`require`, because `import()` in a browser bundle gets the build of prettier that has no parsers)
+  const prettier: typeof import('prettier') = require('prettier')
   // A `.d.ts` filepath lets prettier skip JSX detection, a regex scan that is quadratic on large quote-free output
   const style: PrettierOptions = {parser: 'typescript', filepath: 'schema.d.ts', ...options.style}
-  const prettify = canUseFasterParser(options, hasCustomTypes) ? prettifyWithFasterParser : prettifyWithPrettier
+  const prettify = canUseFasterParser(options, hasCustomTypes) ? withFasterParser(prettier.format) : prettier.format
   if (!canFormatInBatches(style)) {
     return prettify(parts.join(''), style)
   }

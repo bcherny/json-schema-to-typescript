@@ -1,4 +1,5 @@
 import {describe, expect, test} from 'bun:test'
+import {execFileSync} from 'child_process'
 import {compile, DEFAULT_OPTIONS, Options} from '../src'
 import {format} from '../src/formatter'
 import {format as prettify} from 'prettier'
@@ -43,6 +44,26 @@ suite('formatter', () => {
     expect(await format(PIECES, {...DEFAULT_OPTIONS, format: false})).toBe(PIECES.join(''))
   })
 
+  test('format: false does not load prettier', () => {
+    // In a process of its own, since this one has prettier loaded. Prettier is looked for in both
+    // ways it can load: as CommonJS (`require.cache`) and as ESM, which that doesn't list but
+    // which loads `node:v8`.
+    const script = `
+      const prettierLoaded = () =>
+        Object.keys(require.cache).some(_ => /[\\\\/]prettier[\\\\/]/.test(_)) ||
+        process.moduleLoadList.includes('NativeModule v8')
+      const {compile} = require('./dist/src/index.js')
+      const loaded = []
+      compile({type: 'string'}, 'A', {format: false})
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => compile({type: 'string'}, 'A'))
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => console.log(JSON.stringify(loaded)))
+    `
+    // (the second one shows that the check can tell)
+    expect(JSON.parse(execFileSync('node', ['-e', script], {encoding: 'utf-8'}))).toEqual([false, true])
+  })
+
   test('formatting a large file in batches of declarations gives the same text as formatting it whole', async () => {
     const expected = await inOnePiece(PIECES, DEFAULT_OPTIONS)
     for (const batchSize of [1, 40, 120, 100_000]) {
@@ -71,6 +92,17 @@ suite('formatter', () => {
       await expect(compile({...schema, properties: {a: {tsType: text}}}, 'A')).rejects.toThrow()
       const banner = `/* a */ type B = ${text} /* b */`
       await expect(compile(schema, 'A', {bannerComment: banner})).rejects.toThrow()
+    }
+  })
+
+  test('nothing in a schema can end a comment early', async () => {
+    const key = 'a*/b*/ y: 01; /* '
+    for (const schema of [
+      {type: 'object', patternProperties: {[key]: {type: 'string'}}},
+      {type: 'object', properties: {a: {type: 'array', minItems: '*/ y: 01; /*', items: {type: 'string'}}}},
+    ]) {
+      const output = await compile(schema as any, 'A')
+      expect(output.replace(/\/\*[^]*?\*\//g, '')).not.toContain('01')
     }
   })
 

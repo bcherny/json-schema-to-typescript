@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync} from 'fs'
+import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
 import {availableParallelism} from 'os'
 import {resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
@@ -96,13 +96,26 @@ const OUTPUTS = [
   './test/resources/123',
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
+  './test/resources/SameName/out',
+  './test/resources/SameName/linked',
 ]
 
 suite('CLI', () => {
   // bun skips these hooks when no CLI test is selected (`-t`, `only`), so such a
   // run spawns nothing; and afterAll waits for every child, so none outlives the
   // run to write into the working tree after bun has exited.
-  beforeAll(() => spawners.forEach(spawn => spawn()))
+  beforeAll(() => {
+    // Made here and not checked in: git on Windows writes a symlink as a text file by default
+    rimraf.sync('./test/resources/SameName/linked')
+    mkdirSync('./test/resources/SameName/linked')
+    symlinkSync(resolve('test/resources/SameName/folders/nested'), './test/resources/SameName/linked/v2', 'junction')
+    symlinkSync(
+      resolve('test/resources/SameName/folders/nested'),
+      './test/resources/SameName/linked/latest',
+      'junction',
+    )
+    spawners.forEach(spawn => spawn())
+  })
   afterAll(async () => {
     await Promise.all(results.values())
     OUTPUTS.forEach(path => rimraf.sync(path))
@@ -201,6 +214,13 @@ suite('CLI', () => {
   // flags like `style`; quoted, because of the `$`. These fixtures spell their `$ref`s relative
   // to the repository root, which only resolves with `externalReferenceResolution: 'root'`.
   const quote = process.platform === 'win32' ? '"' : "'"
+  // 'false' used to stay a string, which is truthy: external files were read all the same
+  cliErrorTest(
+    '$refOptions: a flag set to false is off',
+    `node dist/src/cli.js -i ./test/resources/cycle.3.json ${quote}--$refOptions.resolve.external=false${quote}`,
+    'Failed to resolve $ref "./cycle.4.json"',
+  )
+
   cliTest(
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
@@ -735,6 +755,60 @@ suite('CLI', () => {
       expect(stderr.trimEnd().split('\n')).toHaveLength(1)
       expect(existsSync('./test/resources/dup.1.d.ts')).toBe(false)
       expect(existsSync('./test/resources/dup.2.d.ts')).toBe(false)
+    },
+  )
+
+  // Both used to be written to a.d.ts, one over the other, with exit code 0
+  for (const flags of ['', ' --imports']) {
+    cliFailTest(
+      `a glob${flags} that matches two files of one name is a one-line usage error and writes nothing`,
+      `node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json" -o ./test/resources/SameName/out/glob${flags}`,
+      ({code, stderr}) => {
+        expect(code).toBe(1)
+        expect(stderr).toContain('test/resources/SameName/folders/a.json"')
+        expect(stderr).toContain('test/resources/SameName/folders/nested/a.json"')
+        expect(stderr).toContain('would both be written to "./test/resources/SameName/out/glob/a.d.ts"')
+        expect(stderr).toContain('pass their directory to --input')
+        expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+        expect(existsSync('./test/resources/SameName/out/glob')).toBe(false)
+      },
+    )
+  }
+
+  cliFailTest(
+    'files of a directory that differ only in extension are the same usage error',
+    'node dist/src/cli.js -i ./test/resources/SameName/extensions -o ./test/resources/SameName/out/extensions',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
+      expect(stderr).not.toContain('glob')
+      expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
+    },
+  )
+
+  cliTest(
+    'a schema that a glob matches twice, through a symlink, is compiled once',
+    'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
+    () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),
+  )
+
+  cliTest(
+    'files of one name in different folders of a directory are each written to their own folder',
+    'node dist/src/cli.js -i ./test/resources/SameName/folders -o ./test/resources/SameName/out/directory',
+    () => {
+      expect(readFileSync('./test/resources/SameName/out/directory/a.d.ts', 'utf-8')).toContain('type Outer = string')
+      expect(readFileSync('./test/resources/SameName/out/directory/nested/a.d.ts', 'utf-8')).toContain(
+        'type Inner = number',
+      )
+    },
+  )
+
+  cliTest(
+    'files of one name can still be written to standard output together',
+    'node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json"',
+    ({stdout}) => {
+      expect(stdout).toContain('type Outer = string')
+      expect(stdout).toContain('type Inner = number')
     },
   )
 
