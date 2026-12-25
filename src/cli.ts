@@ -17,6 +17,19 @@ const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends Error {}
 
+const CLI_FLAGS = new Set([
+  ...Object.keys(DEFAULT_OPTIONS),
+  'help',
+  'input',
+  'output',
+  'imports',
+  'h',
+  'i',
+  'o',
+  '_',
+  '--',
+])
+
 main(
   minimist(process.argv.slice(2), {
     alias: {
@@ -67,6 +80,10 @@ async function main(argv: minimist.ParsedArgs) {
   const ISDIR = !!argIn && isDir(argIn)
 
   try {
+    const unknown = Object.keys(argv).filter(key => !CLI_FLAGS.has(key))
+    if (unknown.length) {
+      throw new UsageError(`Unknown option: --${unknown[0]}`)
+    }
     // Defend against unquoted glob expansion (or other shell mistakes) silently supplying extra
     // positional arguments. A positional that competes with an explicitly-passed --input/--output
     // flag for the same slot, or overflows past the two positional slots (input, output) this CLI
