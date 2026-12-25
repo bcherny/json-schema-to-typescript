@@ -230,6 +230,7 @@ function isSchema(value: unknown): boolean {
   return typeof value === 'boolean' || (typeof value === 'object' && value !== null && !Array.isArray(value))
 }
 
+/** An array whose every item is a schema */
 function isSchemaList(value: unknown): boolean {
   return Array.isArray(value) && value.every(isSchema)
 }
@@ -305,13 +306,17 @@ function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced
         if (isObjectLike(held)) {
           // A map or list of schemas, judged entry by entry. A `$ref` that stood in for the whole
           // of it led to an array (the one object that is no schema): fine as the list of schemas
-          // an `items` or `extends` may hold, otherwise as misplaced as at an entry (a `$ref` in
-          // place of an `allOf` list never gets this far: the prenormalizer's walk trips on it).
-          // An array at an entry of `dependencies` is that name's list of the properties it
-          // requires, not a schema.
-          whole.forEach(
-            _ => (holds !== 'schemaOrSchemaArray' || !isSchemaList(_.value)) && misplaced.push({where: keyword, ..._}),
-          )
+          // an `items` or `extends` may hold, otherwise as misplaced as at an entry. An array in
+          // place of an `allOf`, `anyOf`, `oneOf` or `prefixItems` list is left to
+          // `rejectNonSchemaLists`, which judges those keywords whatever stands there. An array at
+          // an entry of `dependencies` is that name's list of the properties it requires, not a
+          // schema.
+          if (holds !== 'schemaArray') {
+            whole.forEach(
+              _ =>
+                (holds !== 'schemaOrSchemaArray' || !isSchemaList(_.value)) && misplaced.push({where: keyword, ..._}),
+            )
+          }
           byHolder
             .get(held as object)
             ?.forEach(
@@ -406,7 +411,7 @@ function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedP
       if (holds === 'schemaArray') {
         // A list written in place is judged member by member downstream: only its shape is checked here
         const $ref = isObjectLike(held) ? dereferencedPaths.get(held as JSONSchema) : undefined
-        if (!Array.isArray(held) || ($ref !== undefined && !isListOfSchemas(held))) {
+        if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
           const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
           const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, dereferencedPaths) : undefined
           throw new ReferenceError(
@@ -449,16 +454,6 @@ function hasListsToJudge(document: unknown): boolean {
   )
 }
 
-/** An object or a boolean: what a member of a list of schemas is */
-function isSchemaItem(value: unknown): boolean {
-  return typeof value === 'boolean' || (isObjectLike(value) && !Array.isArray(value))
-}
-
-/** An array whose every item is a schema */
-function isListOfSchemas(value: unknown): boolean {
-  return Array.isArray(value) && value.every(isSchemaItem)
-}
-
 /**
  * The `$ref` that stood in for a list, and what stood beside it, when a keyword next to it made
  * an object of the stand-in: the prenormalizer moves such a `$ref` into a one-member `allOf`
@@ -481,7 +476,7 @@ function standInWithSiblings(
 /** `a list whose item 1 is the number 2`, `an object (one schema, not a list of them)`, `true` */
 function describeNonSchemaList(value: unknown): string {
   if (Array.isArray(value)) {
-    const i = value.findIndex(_ => !isSchemaItem(_))
+    const i = value.findIndex(_ => !isSchema(_))
     return `a list whose item ${i} is ${describeValue(value[i])}`
   }
   return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
