@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync} from 'fs'
+import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
 import {availableParallelism} from 'os'
 import {resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
@@ -97,13 +97,25 @@ const OUTPUTS = [
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
   './test/resources/SameName/out',
+  './test/resources/SameName/linked',
 ]
 
 suite('CLI', () => {
   // bun skips these hooks when no CLI test is selected (`-t`, `only`), so such a
   // run spawns nothing; and afterAll waits for every child, so none outlives the
   // run to write into the working tree after bun has exited.
-  beforeAll(() => spawners.forEach(spawn => spawn()))
+  beforeAll(() => {
+    // Made here and not checked in: git on Windows writes a symlink as a text file by default
+    rimraf.sync('./test/resources/SameName/linked')
+    mkdirSync('./test/resources/SameName/linked')
+    symlinkSync(resolve('test/resources/SameName/folders/nested'), './test/resources/SameName/linked/v2', 'junction')
+    symlinkSync(
+      resolve('test/resources/SameName/folders/nested'),
+      './test/resources/SameName/linked/latest',
+      'junction',
+    )
+    spawners.forEach(spawn => spawn())
+  })
   afterAll(async () => {
     await Promise.all(results.values())
     OUTPUTS.forEach(path => rimraf.sync(path))
@@ -202,6 +214,13 @@ suite('CLI', () => {
   // flags like `style`; quoted, because of the `$`. These fixtures spell their `$ref`s relative
   // to the repository root, which only resolves with `externalReferenceResolution: 'root'`.
   const quote = process.platform === 'win32' ? '"' : "'"
+  // 'false' used to stay a string, which is truthy: external files were read all the same
+  cliErrorTest(
+    '$refOptions: a flag set to false is off',
+    `node dist/src/cli.js -i ./test/resources/cycle.3.json ${quote}--$refOptions.resolve.external=false${quote}`,
+    'Failed to resolve $ref "./cycle.4.json"',
+  )
+
   cliTest(
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
@@ -461,12 +480,12 @@ suite('CLI', () => {
   // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
   cliFailTest(
     'unknown flags are a one-line usage error naming each as it was typed, without its value',
-    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-fromat --unknownAny.x=1 -x --token secret',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-fromat --no-format=true --unknownAny.x=1 -x --token secret',
     ({code, stdout, stderr}) => {
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toBe(
-        'error: Unknown option: --unknown-any, --no-fromat, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+        'error: Unknown option: --unknown-any, --no-fromat, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
       )
     },
   )
@@ -766,6 +785,7 @@ suite('CLI', () => {
     ['folders', 'folders/**/*.json'],
     ['folders-in-braces', 'folders/{a,nested/a}.json'],
     ['folders-escaped', 'fold\\ers/**/*.json'],
+    ['folders-dotdot-late', 'extensions/*/../../folders/**/*.json'],
     ['folders-dotdot', 'extensions/../folders/**/*.json'],
   ]) {
     cliTest(
@@ -786,6 +806,18 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
       expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
+    },
+  )
+
+  cliTest(
+    'a glob follows linked folders, and keeps them',
+    'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
+    () => {
+      for (const folder of ['v2', 'latest']) {
+        expect(readFileSync(`./test/resources/SameName/out/linked/${folder}/a.d.ts`, 'utf-8')).toContain(
+          'type Inner = number',
+        )
+      }
     },
   )
 
