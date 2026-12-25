@@ -934,8 +934,10 @@ function generateComment(comment?: string, deprecated?: boolean): string {
     commentLines.push(' * @deprecated')
   }
   if (typeof comment !== 'undefined') {
+    // Whatever the text came from (a description, a bound, a type's name), it must not end the comment
+    const text = comment.replace(/\*\//g, '* /')
     // a line break is a line break however the schema's author's editor wrote it
-    commentLines.push(...comment.split(/\r\n|\r|\n/).map(_ => (_ === '' ? ' *' : ' * ' + _)))
+    commentLines.push(...text.split(/\r\n|\r|\n/).map(_ => (_ === '' ? ' *' : ' * ' + _)))
   }
   commentLines.push(' */')
   return commentLines.join('\n')
