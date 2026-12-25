@@ -239,9 +239,16 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = withDistinctOutputs(files.filter(([file]) => isSchemaFile(file)))
+  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file)))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
+    // Modules need one path each, even when two would come out the same
+    files.forEach(([file, out], i) => {
+      const other = files.slice(0, i).find(([, otherOut]) => otherOut === out)
+      if (other) {
+        throw sameOutputError(other[0], file, out!)
+      }
+    })
     // main() has checked there is an output directory
     const compiled = await compileFiles(
       files.map(([file, out]) => ({filename: file, outputPath: out!})),
@@ -262,35 +269,43 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
       ),
     )
   }
+  // Two schemas with one output path are an error if they differ: only the types of the one
+  // written last would be left. Copies of one schema lose nothing.
+  const written = new Map<string, number>()
+  results.forEach(([result, out], i) => {
+    if (!out) {
+      return
+    }
+    const other = written.get(out)
+    if (other === undefined) {
+      written.set(out, i)
+    } else if (results[other][0] !== result) {
+      throw sameOutputError(files[other][0], files[i][0], out)
+    }
+  })
   // careful to do this serially
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
 }
 
-/**
- * Two schemas with one output path are an error: only the types of the one written last would be
- * left. One schema matched twice, through a symlink, is compiled once.
- */
-function withDistinctOutputs(files: [string, string | undefined][]): [string, string | undefined][] {
-  const inputs = new Map<string, string>()
+/** One schema matched twice, through a symlink, is compiled once. */
+function withoutLinkedDuplicates(files: [string, string | undefined][]): [string, string | undefined][] {
+  const seen = new Set<string>()
   return files.filter(([file, outputPath]) => {
     if (!outputPath) {
       return true
     }
-    const other = inputs.get(outputPath)
-    if (other === undefined) {
-      inputs.set(outputPath, file)
-      return true
-    }
-    if (realpathSync(other) === realpathSync(file)) {
-      return false
-    }
-    // Only a glob brings files of different directories together: a directory input keeps its folders
-    const hint =
-      dirname(other) === dirname(file)
-        ? 'Rename one of them.'
-        : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
-    throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
+    const key = JSON.stringify([outputPath, realpathSync(file)])
+    return !seen.has(key) && seen.add(key)
   })
+}
+
+function sameOutputError(file: string, otherFile: string, outputPath: string): UsageError {
+  // Only a glob brings files of different directories together: a directory input keeps its folders
+  const hint =
+    dirname(file) === dirname(otherFile)
+      ? 'Rename one of them.'
+      : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
+  return new UsageError(`"${file}" and "${otherFile}" would both be written to "${outputPath}". ${hint}`)
 }
 
 /**
