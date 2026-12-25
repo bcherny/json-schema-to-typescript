@@ -1,22 +1,9 @@
 {
   "compilerOptions": {
-    "declaration": false,
-    "lib": [
-      "es2015"
-    ],
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "noFallthroughCasesInSwitch": true,
-    "noImplicitAny": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "outDir": ".",
-    "preserveConstEnums": true,
-    "sourceMap": true,
-    "strictNullChecks": true,
-    "target": "es2016"
+    "module": "node16",
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "es2022"
   },
-  "files": [
-    "./index.ts"
-  ]
+  "files": ["./index.ts"]
 }

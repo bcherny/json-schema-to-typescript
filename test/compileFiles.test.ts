@@ -17,7 +17,7 @@ const suite = hasOnly() ? describe.skip : describe
  * Input file (relative to test/resources) -> output path
  */
 const SETS: {[name: string]: {[inputFile: string]: string}} = {
-  // The README's example: a.json and b.json both use common.json#/definitions/thing; a and b
+  // a.json and b.json both use common.json#/definitions/thing; a and b
   // refer to each other; b's $ref has a description of its own (so b keeps a commented copy)
   memo: {
     'Imports/memo/a.json': 'out/a.d.ts',
