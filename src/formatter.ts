@@ -18,7 +18,8 @@ export async function format(parts: string[], options: Options, batchSize = BATC
     return parts.join('')
   }
   // Loaded only here, so that `format: false` works where prettier can't load (it imports `node:v8`, which not every runtime has)
-  const {format: prettify} = await import('prettier')
+  // (`require`, because `import()` in a browser bundle gets the build of prettier that has no parsers)
+  const {format: prettify}: typeof import('prettier') = require('prettier')
   // A `.d.ts` filepath lets prettier skip JSX detection, a regex scan that is quadratic on large quote-free output
   const style: PrettierOptions = {parser: 'typescript', filepath: 'schema.d.ts', ...options.style}
   if (!canFormatInBatches(style)) {

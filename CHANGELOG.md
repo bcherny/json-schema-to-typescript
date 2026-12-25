@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- Bugfix: Importing the package under `module: node16` without `skipLibCheck` no longer fails with TS1541. The package's types now need TypeScript 5.3 or later (#918, fixes #551)
+- Bugfix: Importing the package under `module: node16` without `skipLibCheck` no longer fails with TS1541 (#918, fixes #551)
 - Bugfix: `format: false` no longer loads Prettier, so `compile()` can run where Prettier can't load, such as Cloudflare Workers (#918, credit @Zelys-DFKH #697; fixes #679)
 - Bugfix: Debug output (`VERBOSE=1`) starts each line with its label (`debug parser`) instead of `undefined undefined`, and is colored only in a terminal (#918, credit @Neal006 #736; fixes #444)
 

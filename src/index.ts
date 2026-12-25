@@ -1,7 +1,10 @@
 import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
-// An ES module, so the published .d.ts (which is CommonJS) has to say how to resolve it (TS1541)
-import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser' with {'resolution-mode': 'import'}
+// The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
+// ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
+// instead is a syntax error before 5.3, with `skipLibCheck` or without.
+/** @ts-ignore */
+import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'

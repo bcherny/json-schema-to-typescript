@@ -1,5 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import {execFileSync} from 'child_process'
+import {omit} from 'lodash'
 import {cloneDeepPlain, pathTransform, generateName, isSchemaLike, parseFileAsJSONSchema} from '../src/utils'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
@@ -10,13 +11,19 @@ suite('utils', () => {
   test('VERBOSE logs carry their labels, colored only where colors belong', () => {
     // The built package under node: what VERBOSE and the color variables do is decided per process
     const script = `require('./dist/src/index.js').compile({type: 'string'}, 'A', {format: false})`
-    const {FORCE_COLOR: _, NO_COLOR: __, ...env} = process.env
-    const run = (extra: NodeJS.ProcessEnv) =>
-      execFileSync('node', ['-e', script], {encoding: 'utf-8', env: {...env, VERBOSE: '1', ...extra}})
+    const env = omit(process.env, 'FORCE_COLOR', 'NO_COLOR')
+    const run = (extra: NodeJS.ProcessEnv, setup = '') =>
+      execFileSync('node', ['-e', setup + script], {encoding: 'utf-8', env: {...env, VERBOSE: '1', ...extra}})
 
     const piped = run({})
     expect(piped).toMatch(/^debug parser /m)
     expect(piped).not.toContain('\x1b[')
+    // a stand-in for stdout that `util.styleText` refuses
+    const standIn = `
+      const write = process.stdout.write.bind(process.stdout)
+      Object.defineProperty(process, 'stdout', {value: {write, once() {}, removeListener() {}, listenerCount: () => 0}})
+    `
+    expect(run({}, standIn)).toMatch(/^debug parser /m)
     expect(run({FORCE_COLOR: '1'})).toContain('\x1b[97m\x1b[44mparser\x1b[')
   })
   test('pathTransform', () => {

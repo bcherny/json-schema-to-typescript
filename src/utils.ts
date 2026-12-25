@@ -295,7 +295,11 @@ type LogStyle = keyof typeof LOG_STYLES
 
 /** Colored if `stream`, where the text is going, is a terminal (`NO_COLOR` and `FORCE_COLOR` are respected) */
 function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream): string {
-  return styleText(LOG_STYLES[style], text, {stream})
+  try {
+    return styleText(LOG_STYLES[style], text, {stream})
+  } catch {
+    return text // not a stream that `styleText` knows: a stand-in for stdout, or Cloudflare Workers' own
+  }
 }
 
 /**
