@@ -25,6 +25,19 @@ class RefErrors extends Error {
   }
 }
 
+const CLI_FLAGS = new Set([
+  ...Object.keys(DEFAULT_OPTIONS),
+  'help',
+  'input',
+  'output',
+  'imports',
+  'h',
+  'i',
+  'o',
+  '_',
+  '--',
+])
+
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
     alias: {
@@ -114,6 +127,10 @@ async function main(argv: minimist.ParsedArgs) {
     const ISGLOB = argIn && isDynamicPattern(argIn)
     const ISDIR = !!argIn && isDir(argIn)
 
+    const unknown = Object.keys(argv).filter(key => !CLI_FLAGS.has(key))
+    if (unknown.length) {
+      throw new UsageError(`Unknown option: --${unknown[0]}`)
+    }
     // Defend against unquoted glob expansion (or other shell mistakes) silently supplying extra
     // positional arguments. A positional that competes with an explicitly-passed --input/--output
     // flag for the same slot, or overflows past the two positional slots (input, output) this CLI

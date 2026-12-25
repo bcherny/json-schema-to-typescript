@@ -470,6 +470,12 @@ suite('CLI', () => {
     },
   )
 
+  cliErrorTest(
+    'an unknown flag is an error, not a silent no-op',
+    'node dist/src/cli.js --definitelyNotAFlag=1 ./test/resources/ReferencedType.json',
+    'Unknown option: --definitelyNotAFlag',
+  )
+
   // A usage error is one `error: ...` line on stderr: the message, no stack trace around it
   cliFailTest(
     'a glob that matches no file is a one-line usage error',
