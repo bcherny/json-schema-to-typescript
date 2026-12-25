@@ -320,7 +320,7 @@ async function compileToAST(
   nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
-  const optimizerMemo = new Map<AST, AST>()
+  const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, _options, optimizerMemo)
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)

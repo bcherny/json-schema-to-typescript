@@ -21,8 +21,9 @@ export function memoize<A extends object, B extends unknown[], C>(
 ): (a: A, ...rest: B) => C {
   const cache = new WeakMap<A, C>()
   return (a, ...rest) => {
-    if (cache.has(a)) {
-      return cache.get(a) as C
+    const cached = cache.get(a)
+    if (cached !== undefined || cache.has(a)) {
+      return cached as C
     }
     const result = fn(a, ...rest)
     cache.set(a, result)

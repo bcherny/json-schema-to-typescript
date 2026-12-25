@@ -9,7 +9,7 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike, isPlainObject} from 'lodash'
+import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -22,7 +22,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, log} from './utils'
+import {eachSchemaNode, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -183,7 +183,10 @@ export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
     }
     holders.set(node, holder)
     for (const key in node) {
-      visit((node as Record<string, object>)[key], node)
+      const held = (node as Record<string, unknown>)[key]
+      if (held && typeof held === 'object') {
+        visit(held, node)
+      }
     }
   }
   visit(schema, null)

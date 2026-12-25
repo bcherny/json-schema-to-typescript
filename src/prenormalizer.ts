@@ -1,7 +1,7 @@
-import {isEmpty, isPlainObject} from 'lodash'
+import {isEmpty} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {eachSchemaNode, hasType, traverse} from './utils'
+import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
@@ -114,7 +114,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * This and the two rules after it have to run before dereferencing, while a `$ref` can still be
  * told from its siblings.
  */
-rules.set('Compose a `$ref` with the siblings that extend its target', schema => {
+rules.set('Compose a `$ref` with the siblings that extend its target', (schema, document) => {
   if (typeof schema.$ref !== 'string' || 'tsType' in schema || 'tsEnumNames' in schema) {
     return
   }
@@ -145,7 +145,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   delete schema.$ref
   schema.allOf = members
-  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
+  markMoved(schema, document, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
 })
 
 /**
@@ -176,7 +176,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
-    markMoved(schema, {keys: [], to: 0})
+    markMoved(schema, document, {keys: [], to: 0})
   }
 })
 

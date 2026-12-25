@@ -1,6 +1,6 @@
-import {isPlainObject} from 'lodash'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {JSONSchema} from './types/JSONSchema'
+import {isPlainObject} from './utils'
 
 /**
  * The value a `#/...` pointer leads to in `document`: what `resolveRootRef` merges into the root
@@ -48,9 +48,12 @@ interface Move {
 }
 
 const moves = new WeakMap<object, Move>()
+/** The documents with such a schema in them: few have any, and the others need no walk to find out */
+const documentsWithMoves = new WeakSet<object>()
 
-export function markMoved(schema: JSONSchema, move: Move): void {
+export function markMoved(schema: JSONSchema, document: object, move: Move): void {
   moves.set(schema, move)
+  documentsWithMoves.add(document)
 }
 
 /** A document, and the path or URL the ref-parser knows it by when there may be others */
@@ -64,35 +67,43 @@ export interface LoadedDocument {
  * into the same document when given that document alone, those into another when given all of them
  */
 export function followMoves(documents: LoadedDocument[]): void {
+  if (!documents.some(({root}) => documentsWithMoves.has(root as object))) {
+    return
+  }
   const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
   const seen = new Set<unknown>()
-  const refs: Array<{node: JSONSchema; path: string | undefined; keys: string[]; holder?: Record<string, unknown>}> = []
-  let moved = false
+  const refs: Array<{
+    node: JSONSchema
+    file: string
+    pointer: string
+    path: string | undefined
+    keys: string[]
+    holder?: Record<string, unknown>
+  }> = []
   /** @param keys the keys that lead from the root of the document to `node` */
   function collect(node: unknown, path: string | undefined, keys: string[], holder?: Record<string, unknown>): void {
     if (!node || typeof node !== 'object' || seen.has(node)) {
       return
     }
     seen.add(node)
-    moved ||= moves.has(node)
     if (!Array.isArray(node) && typeof (node as JSONSchema).$ref === 'string') {
-      refs.push({node: node as JSONSchema, path, keys: [...keys], holder})
+      const [file, pointer] = splitRef((node as JSONSchema).$ref!)
+      // (a document's pointers into itself are followed once, before there are others)
+      if (pointer.startsWith('/') && (file === '') === (path === undefined)) {
+        refs.push({node: node as JSONSchema, file, pointer, path, keys: [...keys], holder})
+      }
     }
     for (const key of Object.keys(node)) {
-      keys.push(key)
-      collect((node as Record<string, unknown>)[key], path, keys, node as Record<string, unknown>)
-      keys.pop()
+      const child = (node as Record<string, unknown>)[key]
+      if (child && typeof child === 'object') {
+        keys.push(key)
+        collect(child, path, keys, node as Record<string, unknown>)
+        keys.pop()
+      }
     }
   }
   documents.forEach(({root, path}) => collect(root, path, []))
-  if (!moved) {
-    return
-  }
-  for (const {node, path, keys, holder} of refs) {
-    const [file, pointer] = splitRef(node.$ref!)
-    if (!pointer.startsWith('/') || (file === '') !== (path === undefined)) {
-      continue // (a document's pointers into itself are followed once, before there are others)
-    }
+  for (const {node, file, pointer, path, keys, holder} of refs) {
     const root = roots.get(path === undefined ? file : locationOf(file, path))
     if (root) {
       const {followed, members} = followPointer(root, pointer)

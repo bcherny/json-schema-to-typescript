@@ -1,4 +1,4 @@
-import {format as prettify, Options as PrettierOptions} from 'prettier'
+import {format as prettifyWithPrettier, Options as PrettierOptions} from 'prettier'
 import {Options} from './'
 
 /**
@@ -10,6 +10,19 @@ import {Options} from './'
 const BATCH_SIZE = 250_000
 
 /**
+ * Prettier's `babel-ts` parser reads the same declarations into the same layout as its `typescript`
+ * one and takes a fraction of the time to, which for large output is a quarter of the formatting.
+ * What it cannot read (a `tsType` can say anything) goes to `typescript`, to format or to report.
+ */
+async function prettifyWithFasterParser(source: string, style: PrettierOptions): Promise<string> {
+  try {
+    return await prettifyWithPrettier(source, {...style, parser: 'babel-ts'})
+  } catch {
+    return prettifyWithPrettier(source, style)
+  }
+}
+
+/**
  * @param parts the generated file, split before each top-level declaration (see `generate`:
  * `parts.join('')` is the whole file)
  */
@@ -19,6 +32,10 @@ export async function format(parts: string[], options: Options, batchSize = BATC
   }
   // A `.d.ts` filepath lets prettier skip JSX detection, a regex scan that is quadratic on large quote-free output
   const style: PrettierOptions = {parser: 'typescript', filepath: 'schema.d.ts', ...options.style}
+  // A caller's own choice of parser stands, and so does what they mean by a `filepath` (`.tsx`, which the
+  // two parsers read differently); a plugin may be there for the `typescript` parser alone
+  const {filepath, parser, plugins} = options.style
+  const prettify = filepath || parser || plugins?.length ? prettifyWithPrettier : prettifyWithFasterParser
   if (!canFormatInBatches(style)) {
     return prettify(parts.join(''), style)
   }

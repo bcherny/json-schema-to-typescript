@@ -50,6 +50,27 @@ suite('formatter', () => {
     }
   })
 
+  test('the faster parser gives the same text as the `typescript` one, which formats what it cannot read', async () => {
+    const pieces = [
+      ...PIECES,
+      '\nexport type J =\n  /** c1 */\n  | (keyof typeof x)[]\n  /** c2 */\n  | {\n      a: (new () => A)[];\n    }',
+      '\nexport type K = {readonly [P in keyof T as `x${P}`]-?: T[P]} // mapped',
+      '\nexport type L = [a: string, b?: 0XAB, ...rest: (readonly "it\'s"[])[]]',
+    ]
+    const onlyForTypeScript = '\nexport type M = string?' // no type, but the `typescript` parser lets it through
+    for (const code of [pieces, [...pieces, onlyForTypeScript]]) {
+      expect(await format(code, DEFAULT_OPTIONS)).toBe(
+        await prettify(code.join(''), {parser: 'typescript', filepath: 'schema.d.ts', ...DEFAULT_OPTIONS.style}),
+      )
+    }
+  })
+
+  test('text that is not TypeScript is reported as the `typescript` parser reports it', async () => {
+    const code = 'export type A = {'
+    const expected = await prettify(code, {parser: 'typescript', filepath: 'schema.d.ts'}).catch(_ => _.message)
+    await expect(format([code], DEFAULT_OPTIONS)).rejects.toThrow(expected)
+  })
+
   test('batches are joined with the configured line ending', async () => {
     for (const endOfLine of ['crlf', 'cr'] as const) {
       const options = {...DEFAULT_OPTIONS, style: {...DEFAULT_OPTIONS.style, endOfLine}}
