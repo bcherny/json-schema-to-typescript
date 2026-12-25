@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test'
-import {DEFAULT_OPTIONS, Options} from '../src'
+import {compile, DEFAULT_OPTIONS, Options} from '../src'
 import {format} from '../src/formatter'
 import {format as prettify} from 'prettier'
 import {hasOnly} from './e2eCases'
@@ -26,7 +26,7 @@ const PIECES = [
 ]
 
 function inOnePiece(pieces: string[], options: Options) {
-  return format(pieces, options, Infinity)
+  return format(pieces, options, {batchSize: Infinity})
 }
 
 suite('formatter', () => {
@@ -46,35 +46,38 @@ suite('formatter', () => {
   test('formatting a large file in batches of declarations gives the same text as formatting it whole', async () => {
     const expected = await inOnePiece(PIECES, DEFAULT_OPTIONS)
     for (const batchSize of [1, 40, 120, 100_000]) {
-      expect(await format(PIECES, DEFAULT_OPTIONS, batchSize)).toBe(expected)
+      expect(await format(PIECES, DEFAULT_OPTIONS, {batchSize})).toBe(expected)
     }
   })
 
-  test('the faster parser gives the same text as the `typescript` one, which formats what it cannot read', async () => {
+  test('generated text formats the same through the faster parser as through the `typescript` one', async () => {
     const pieces = [
       ...PIECES,
-      '\nexport type J =\n  /** c1 */\n  | (keyof typeof x)[]\n  /** c2 */\n  | {\n      a: (new () => A)[];\n    }',
-      '\nexport type K = {readonly [P in keyof T as `x${P}`]-?: T[P]} // mapped',
-      '\nexport type L = [a: string, b?: 0XAB, ...rest: (readonly "it\'s"[])[]]',
+      '\nexport type J =\n  /** c1 */\n  | "a"[]\n  /** c2 */\n  | {\n      a: (A | B)[];\n    }',
+      '\nexport type K = [] | [readonly string[], ...("it\'s" | 1.5e+21)[]] & {[k: string]: never}',
+      '\nexport type L = string?', // no type, but the `typescript` parser lets it through: `babel-ts` does not
     ]
-    const onlyForTypeScript = '\nexport type M = string?' // no type, but the `typescript` parser lets it through
-    for (const code of [pieces, [...pieces, onlyForTypeScript]]) {
-      expect(await format(code, DEFAULT_OPTIONS)).toBe(
+    for (const code of [pieces.slice(0, -1), pieces]) {
+      expect(await format(code, DEFAULT_OPTIONS, {hasCustomTypes: false})).toBe(
         await prettify(code.join(''), {parser: 'typescript', filepath: 'schema.d.ts', ...DEFAULT_OPTIONS.style}),
       )
     }
   })
 
-  test('text that is not TypeScript is reported as the `typescript` parser reports it', async () => {
-    const code = 'export type A = {'
-    const expected = await prettify(code, {parser: 'typescript', filepath: 'schema.d.ts'}).catch(_ => _.message)
-    await expect(format([code], DEFAULT_OPTIONS)).rejects.toThrow(expected)
+  test('user-supplied text that is not TypeScript is an error, also where the faster parser would let it through', async () => {
+    const schema = {type: 'object', properties: {a: {type: 'string', format: 'x'}}} as const
+    for (const text of ['{', '01', 'null.a', '"\\07"']) {
+      await expect(compile(schema, 'A', {formatTypes: {x: text}})).rejects.toThrow()
+      await expect(compile({...schema, properties: {a: {tsType: text}}}, 'A')).rejects.toThrow()
+      const banner = `/* a */ type B = ${text} /* b */`
+      await expect(compile(schema, 'A', {bannerComment: banner})).rejects.toThrow()
+    }
   })
 
   test('batches are joined with the configured line ending', async () => {
     for (const endOfLine of ['crlf', 'cr'] as const) {
       const options = {...DEFAULT_OPTIONS, style: {...DEFAULT_OPTIONS.style, endOfLine}}
-      expect(await format(PIECES, options, 1)).toBe(await inOnePiece(PIECES, options))
+      expect(await format(PIECES, options, {batchSize: 1})).toBe(await inOnePiece(PIECES, options))
     }
   })
 
@@ -84,7 +87,7 @@ suite('formatter', () => {
       // what prettier itself makes of the whole file (not `inOnePiece`, which takes the same code
       // path as the batched call and so could share its mistake)
       const whole = await prettify(PIECES.join(''), {parser: 'typescript', filepath: 'schema.d.ts', ...options.style})
-      expect(await format(PIECES, options, 1)).toBe(whole)
+      expect(await format(PIECES, options, {batchSize: 1})).toBe(whole)
     }
   })
 })

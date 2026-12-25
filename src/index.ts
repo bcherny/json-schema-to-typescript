@@ -204,9 +204,10 @@ export async function compileFiles(
       const {
         ast,
         unreachableDefinitions,
+        hasCustomTypes,
         options: full,
       } = await compileToAST(schema, name, {...options, cwd: dirname(file), unreachableDefinitions: true}, set)
-      return {file, outputPath, ast, unreachableDefinitions, options: full}
+      return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
     }),
   )
   return generateModules(modules)
@@ -243,7 +244,13 @@ export async function compile(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   const _schema = cloneDeepPlain(schema) as JSONSchema4
-  const {ast, unreachableDefinitions, options: _options, time} = await compileToAST(_schema, name, options)
+  const {
+    ast,
+    unreachableDefinitions,
+    hasCustomTypes,
+    options: _options,
+    time,
+  } = await compileToAST(_schema, name, options)
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -251,7 +258,7 @@ export async function compile(
     log('magenta', 'generator', time(), '✅ Result:', generated.join(''))
   }
 
-  const formatted = await format(generated, _options)
+  const formatted = await format(generated, _options, {hasCustomTypes})
   log('white', 'formatter', time(), '✅ Result:', formatted)
 
   return formatted
@@ -266,7 +273,13 @@ async function compileToAST(
   name: string,
   options: Partial<Options>,
   set?: SchemaSet,
-): Promise<{ast: AST; unreachableDefinitions: AST[]; options: Options; time(): string}> {
+): Promise<{
+  ast: AST
+  unreachableDefinitions: AST[]
+  hasCustomTypes: boolean
+  options: Options
+  time(): string
+}> {
   validateOptions(options)
   if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
     throw new UserError(
@@ -325,7 +338,13 @@ async function compileToAST(
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
-  return {ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions, options: _options, time}
+  return {
+    ast: optimized,
+    unreachableDefinitions: optimizedUnreachableDefinitions,
+    hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
+    options: _options,
+    time,
+  }
 }
 
 export class ValidationError extends Error {}

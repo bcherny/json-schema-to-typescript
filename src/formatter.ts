@@ -12,7 +12,7 @@ const BATCH_SIZE = 250_000
 /**
  * Prettier's `babel-ts` parser reads the same declarations into the same layout as its `typescript`
  * one and takes a fraction of the time to, which for large output is a quarter of the formatting.
- * What it cannot read (a `tsType` can say anything) goes to `typescript`, to format or to report.
+ * What it cannot read goes to `typescript` all the same.
  */
 async function prettifyWithFasterParser(source: string, style: PrettierOptions): Promise<string> {
   try {
@@ -23,19 +23,38 @@ async function prettifyWithFasterParser(source: string, style: PrettierOptions):
 }
 
 /**
+ * Whether the text is all the generator's own, so that `babel-ts` will do. It lets through things that
+ * are not TypeScript (`01`, `null.a`), which text of the user's may be, and `typescript` reports them.
+ * And a caller's own choice of parser stands, as does what they mean by a `filepath` (`.tsx`, which the
+ * two read differently), while a plugin may be there for the `typescript` parser alone.
+ */
+function canUseFasterParser({bannerComment, style}: Options, hasCustomTypes: boolean): boolean {
+  return (
+    !hasCustomTypes &&
+    ONLY_COMMENTS.test(bannerComment ?? '') &&
+    !style?.filepath &&
+    !style?.parser &&
+    !style?.plugins?.length
+  )
+}
+const ONLY_COMMENTS = /^(?:\s|\/\*(?:(?!\*\/)[^])*\*\/|\/\/.*(?!.))*$/
+
+/**
  * @param parts the generated file, split before each top-level declaration (see `generate`:
  * `parts.join('')` is the whole file)
+ * @param hasCustomTypes whether text from a `tsType` or `formatTypes` may be in there
  */
-export async function format(parts: string[], options: Options, batchSize = BATCH_SIZE): Promise<string> {
+export async function format(
+  parts: string[],
+  options: Options,
+  {batchSize = BATCH_SIZE, hasCustomTypes = true} = {},
+): Promise<string> {
   if (!options.format) {
     return parts.join('')
   }
   // A `.d.ts` filepath lets prettier skip JSX detection, a regex scan that is quadratic on large quote-free output
   const style: PrettierOptions = {parser: 'typescript', filepath: 'schema.d.ts', ...options.style}
-  // A caller's own choice of parser stands, and so does what they mean by a `filepath` (`.tsx`, which the
-  // two parsers read differently); a plugin may be there for the `typescript` parser alone
-  const {filepath, parser, plugins} = options.style
-  const prettify = filepath || parser || plugins?.length ? prettifyWithPrettier : prettifyWithFasterParser
+  const prettify = canUseFasterParser(options, hasCustomTypes) ? prettifyWithFasterParser : prettifyWithPrettier
   if (!canFormatInBatches(style)) {
     return prettify(parts.join(''), style)
   }

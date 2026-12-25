@@ -14,6 +14,8 @@ export interface Module {
   outputPath: string
   ast: AST
   unreachableDefinitions: AST[]
+  /** Whether it has text from a `tsType` or `formatTypes` in it (see `format`) */
+  hasCustomTypes: boolean
   options: Options
 }
 
@@ -75,7 +77,9 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
       const body = generate(module.ast, {...module.options, bannerComment: ''}, module.unreachableDefinitions, linker)
       const header = [module.options.bannerComment, renderImports(module, imports)].filter(Boolean).join('\n')
       // `generate`'s parts, the header ahead of them as one more (see `format`)
-      return format(header ? [header, `\n\n${body[0]}`, ...body.slice(1)] : body, module.options)
+      return format(header ? [header, `\n\n${body[0]}`, ...body.slice(1)] : body, module.options, {
+        hasCustomTypes: module.hasCustomTypes,
+      })
     }),
   )
 }
