@@ -17,7 +17,7 @@ const suite = hasOnly() ? describe.skip : describe
  * Input file (relative to test/resources) -> output path
  */
 const SETS: {[name: string]: {[inputFile: string]: string}} = {
-  // The README's example: a.json and b.json both use common.json#/definitions/thing; a and b
+  // a.json and b.json both use common.json#/definitions/thing; a and b
   // refer to each other; b's $ref has a description of its own (so b keeps a commented copy)
   memo: {
     'Imports/memo/a.json': 'out/a.d.ts',
@@ -206,6 +206,7 @@ describe('moduleSpecifier', () => {
     expect(moduleSpecifier(resolve('out/a.d.ts'), resolve('out/b.d.ts'))).toBe('./b.js')
     expect(moduleSpecifier(resolve('out/models/deep/b.d.ts'), resolve('out/common/x.d.ts'))).toBe('../../common/x.js')
     expect(moduleSpecifier(resolve('out/a.ts'), resolve('out/sub/my defs.d.ts'))).toBe('./sub/my defs.js')
+    expect(moduleSpecifier(resolve('out/a.ts'), resolve('out/.internal/b.d.ts'))).toBe('./.internal/b.js')
   })
 
   test('uses forward slashes for Windows paths', () => {
