@@ -1,0 +1,16 @@
+{
+  "title": "N",
+  "type": "object",
+  "properties": {
+    "user": {
+      "$ref": "m.json#/definitions/User"
+    },
+    "current": {
+      "$ref": "m.json#/$defs/User"
+    },
+    "role": {
+      "$ref": "m.json#/definitions/User/properties/role"
+    }
+  },
+  "additionalProperties": false
+}

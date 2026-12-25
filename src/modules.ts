@@ -43,23 +43,30 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
   const exports = new Map<Module, Map<string, string | null>>()
   for (const module of modules) {
     const own = new Map<string, string | null>()
+    const aliases = new Map<string, string>()
     exports.set(module, own)
     generate(module.ast, {...module.options, bannerComment: ''}, module.unreachableDefinitions, {
       imports: ast => ownerOf(ast, module) !== undefined,
       declared(ast) {
-        if (ast.source?.file === keys.get(module)) {
+        if (ast.source && ast.source.file === keys.get(module)) {
           const key = exportKey(ast)
+          ast.source.aliases?.forEach(_ => aliases.set(exportKey(ast, _), key))
           own.set(key, own.has(key) ? null : ast.standaloneName)
         }
       },
     })
+    for (const [alias, key] of aliases) {
+      if (!own.has(alias)) {
+        own.set(alias, own.get(key)!)
+      }
+    }
   }
 
   // Pass 2: generate each module, importing what the owning module declares under the name
   // this module's own naming pass gave it
   return Promise.all(
     modules.map(module => {
-      const imports = new Map<Module, Map<string, string>>() // owner -> (its name -> our name)
+      const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
       const linker: ModuleLinker = {
         imports(ast) {
           const owner = ownerOf(ast, module)
@@ -70,7 +77,7 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
           if (!imports.has(owner)) {
             imports.set(owner, new Map())
           }
-          imports.get(owner)!.set(theirs, ast.standaloneName)
+          imports.get(owner)!.set(ast.standaloneName, theirs)
           return true
         },
       }
@@ -87,8 +94,8 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
 /** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
 type PathModule = Pick<typeof path, 'relative' | 'dirname' | 'sep'>
 
-function exportKey(ast: ASTWithStandaloneName): string {
-  return `${ast.source!.pointer}|${ast.type}`
+function exportKey(ast: ASTWithStandaloneName, pointer = ast.source!.pointer): string {
+  return `${pointer}|${ast.type}`
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {
@@ -98,8 +105,8 @@ function renderImports(module: Module, imports: Map<Module, Map<string, string>>
   )
     .map(
       ([specifier, names]) =>
-        `import type {${sortBy([...names], 0)
-          .map(([theirs, ours]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
+        `import type {${sortBy([...names], 1, 0)
+          .map(([ours, theirs]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
           .join(', ')}} from ${JSON.stringify(specifier)};`,
     )
     .join('\n')

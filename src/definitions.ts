@@ -1,10 +1,13 @@
 import {isDeepStrictEqual} from 'util'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import type {DereferencedPaths} from './resolver'
-import {JSONSchema} from './types/JSONSchema'
+import {unescapeSegment} from './pointer'
+import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
 import {hasOwn, isPlainObject, justName, setOwn} from './utils'
 
 type Definitions = Record<string, unknown>
+/** The definitions that lost a name to another one, by that name */
+type Renames = Map<string, Array<{definition: object; name: string}>>
 
 /**
  * Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
@@ -25,17 +28,22 @@ export function mergeDefinitions(root: JSONSchema, dereferencedPaths: Dereferenc
     $defs: schema.$defs as Definitions,
   }))
   // All compared before any is changed: a definition can have both maps itself
-  const isSame = compare(
+  const {isSame, samePairs} = compare(
     schemas.flatMap(({definitions, $defs}) =>
       Object.keys(definitions).flatMap(key => (hasOwn($defs, key) ? [[definitions[key], $defs[key]] as Pair] : [])),
     ),
   )
   const replacements = new Map<object, object>()
+  const renames: Renames = new Map()
   for (const {schema, definitions, $defs} of schemas) {
     // (`$defs` first: a definition held under several names is named after the first)
     const merged: Definitions = {}
+    const nameIn$defs = new Map<unknown, string>() // the first name of each
     for (const [key, definition] of Object.entries($defs)) {
       setOwn(merged, key, definition)
+      if (!nameIn$defs.has(definition)) {
+        nameIn$defs.set(definition, key)
+      }
     }
     for (const [key, definition] of Object.entries(definitions)) {
       if (!hasOwn($defs, key)) {
@@ -54,18 +62,18 @@ export function mergeDefinitions(root: JSONSchema, dereferencedPaths: Dereferenc
         n++
       }
       setOwn(merged, key + n, definition)
-      // An object or array is named after the path it was referenced by, not after its key
-      const path = isObject(definition) ? dereferencedPaths.get(definition as JSONSchema) : undefined
-      if (path !== undefined && justName(path) === key) {
-        const alias = Object.keys($defs).find(_ => $defs[_] === definition)
-        dereferencedPaths.set(definition as JSONSchema, alias === undefined ? path + n : `#/$defs/${alias}`)
+      if (isObject(definition)) {
+        renames.set(key, [...(renames.get(key) ?? []), {definition, name: nameIn$defs.get(definition) ?? key + n}])
       }
     }
     schema.$defs = merged as JSONSchema['$defs']
     delete schema.definitions
   }
-  if (replacements.size) {
-    replaceAll(root, replacements, dereferencedPaths)
+  for (const [definition, current] of samePairs()) {
+    addAlias(definition as LinkedJSONSchema, current as LinkedJSONSchema)
+  }
+  if (replacements.size || renames.size) {
+    updateReferences(root, replacements, renames, dereferencedPaths)
   }
 }
 
@@ -81,13 +89,18 @@ function schemasWithBoth(root: JSONSchema): JSONSchema[] {
     }
     seen.add(node)
     const schema = node as JSONSchema
-    if (isPlainObject(schema.definitions) && isPlainObject(schema.$defs)) {
-      found.push(schema)
+    if (isPlainObject(schema.definitions) && schema.$defs !== undefined) {
+      if (isPlainObject(schema.$defs)) {
+        found.push(schema)
+      } else {
+        delete schema.$defs // `[]`, say, which is how PHP writes an empty object: it defines nothing
+      }
     }
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
       const held: unknown = schema[keyword]
       if (Array.isArray(held) || (holds === 'schemaMap' && isPlainObject(held))) {
-        pending.push(...Object.values(held as object))
+        // (no spread: a schema can hold more than a call can have arguments)
+        Object.values(held as object).forEach(_ => pending.push(_))
       } else {
         pending.push(held)
       }
@@ -108,7 +121,7 @@ interface Comparison {
  * number of paths. So each pair of nodes is compared once, whichever way it is reached; two nodes differ if
  * something they lead to does, and are the same otherwise.
  */
-function compare(pairs: Pair[]): (a: unknown, b: unknown) => boolean {
+function compare(pairs: Pair[]): {isSame(a: unknown, b: unknown): boolean; samePairs(): Pair[]} {
   const comparisons = new Map<unknown, Map<unknown, Comparison>>()
   const pending: Array<{pair: Pair; neededBy?: Comparison}> = pairs.map(pair => ({pair}))
   const different: Comparison[] = []
@@ -148,14 +161,36 @@ function compare(pairs: Pair[]): (a: unknown, b: unknown) => boolean {
     const comparison = different.pop()!
     if (!comparison.differs) {
       comparison.differs = true
-      different.push(...comparison.neededBy)
+      comparison.neededBy.forEach(_ => different.push(_))
     }
   }
-  return (a, b) => Object.is(a, b) || comparisons.get(a)?.get(b)?.differs === false
+  return {
+    isSame: (a, b) => Object.is(a, b) || comparisons.get(a)?.get(b)?.differs === false,
+    samePairs: () =>
+      [...comparisons].flatMap(([a, ofA]) => [...ofA].filter(([, _]) => !_.differs).map(([b]): Pair => [a, b])),
+  }
 }
 
-/** Puts `replacements` in the place of the objects they are for, wherever those are held */
-function replaceAll(root: object, replacements: Map<object, object>, dereferencedPaths: DereferencedPaths): void {
+/** For `compileFiles`: another file may import `current` by the place of `definition`, which is the same */
+function addAlias(definition: LinkedJSONSchema, current: LinkedJSONSchema): void {
+  const from = definition?.[Source]
+  const to = current?.[Source]
+  if (from && to && from.file === to.file) {
+    to.aliases ??= []
+    to.aliases.push(from.pointer)
+  }
+}
+
+/**
+ * Puts `replacements` in the place of the objects they are for, wherever those are held, and applies
+ * `renames` to the paths that objects and arrays are named after.
+ */
+function updateReferences(
+  root: object,
+  replacements: Map<object, object>,
+  renames: Renames,
+  dereferencedPaths: DereferencedPaths,
+): void {
   const final = (node: object) => {
     const passed = new Set<object>()
     while (replacements.has(node) && !passed.has(node)) {
@@ -179,6 +214,7 @@ function replaceAll(root: object, replacements: Map<object, object>, dereference
       continue
     }
     seen.add(node)
+    rename(node as JSONSchema, renames, dereferencedPaths)
     for (const [key, held] of Object.entries(node)) {
       if (!isObject(held)) {
         continue
@@ -189,6 +225,23 @@ function replaceAll(root: object, replacements: Map<object, object>, dereference
       }
       pending.push(kept)
     }
+  }
+}
+
+function rename(node: JSONSchema, renames: Renames, dereferencedPaths: DereferencedPaths): void {
+  const path = dereferencedPaths.get(node)
+  if (path === undefined) {
+    return
+  }
+  const lost = renames.get(unescapeSegment(justName(path)))
+  const renamed =
+    lost?.find(_ => _.definition === node) ??
+    // A `$ref` with keywords beside it leads to a copy of the definition, with those keywords added
+    (/\/\$defs\/[^/]*$/.test(path)
+      ? undefined
+      : lost?.find(_ => isPlainObject(_.definition) && Object.keys(_.definition).every(key => hasOwn(node, key))))
+  if (renamed) {
+    dereferencedPaths.set(node, `#/$defs/${renamed.name.replace(/~/g, '~0').replace(/\//g, '~1')}`)
   }
 }
 

@@ -2747,3 +2747,27 @@ export interface NetworkWatcherAgentLinux {
 }
 "
 `;
+
+exports[`compileFiles bothmaps: test/resources/Imports/bothmaps/m.json 1`] = `
+"export type Role = "a" | "b";
+
+export interface M {
+  user?: User;
+}
+export interface User {
+  name?: string;
+  role?: Role;
+}
+"
+`;
+
+exports[`compileFiles bothmaps: test/resources/Imports/bothmaps/n.json 1`] = `
+"import type {Role, User, User as User1} from "./m.js";
+
+export interface N {
+  user?: User;
+  current?: User1;
+  role?: Role;
+}
+"
+`;

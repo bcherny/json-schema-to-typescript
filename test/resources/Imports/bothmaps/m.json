@@ -1,0 +1,46 @@
+{
+  "title": "M",
+  "type": "object",
+  "properties": {
+    "user": {
+      "$ref": "#/$defs/User"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "User": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "enum": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "User": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "enum": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import {expect, test} from 'bun:test'
+import {describe, expect, test} from 'bun:test'
 import {compile} from '../src'
 import {mergeDefinitions} from '../src/definitions'
 import {JSONSchema} from '../src/types/JSONSchema'
@@ -85,3 +85,56 @@ test('merges the two when they meet in one schema only through a `$ref`', async 
   expect(output).toContain('export type Kind = "k"')
   expect(output).toContain('export type Bar = string')
 })
+
+test('handles thousands of definitions that all differ', () => {
+  const map = (type: string) => {
+    const base = {type}
+    return Object.fromEntries(Array.from({length: 130_000}, (_, i) => [`D${i}`, i ? {items: base} : base]))
+  }
+  const schema = {definitions: map('string'), $defs: map('number')} as unknown as JSONSchema
+  mergeDefinitions(schema, new WeakMap())
+  expect(Object.keys(schema.$defs!).length).toBe(260_000)
+}, 5_000)
+
+test('uses `definitions` when `$defs` is not an object', async () => {
+  const output = await compileBoth({a: {$ref: '#/definitions/Id'}}, {Id: {enum: ['a', 'b']}}, [])
+  expect(output).toContain('export type Id = "a" | "b"')
+})
+
+describe('`$defs` keeps a name that both define', () => {
+  const old = {type: 'object', properties: {a: {type: 'string'}}, additionalProperties: false}
+  const current = {type: 'object', properties: {b: {type: 'number'}}, additionalProperties: false}
+
+  test('when the old one is reached first, by a `$ref` with keywords beside it', async () => {
+    const properties = {
+      copy: {$ref: '#/definitions/Shared', additionalProperties: true},
+      old: {$ref: '#/definitions/Shared'},
+      new: {$ref: '#/$defs/Shared'},
+    }
+    const output = await compileBoth(properties, {Shared: old}, {Shared: current})
+    expect(output).toContain('new?: Shared;')
+  })
+
+  test.each([
+    ['foo bar', 'foo%20bar'],
+    ['foo/bar', 'foo~1bar'],
+  ])('when it is %s, which a `$ref` has to escape', async (name, escaped) => {
+    const properties = {old: {$ref: `#/definitions/${escaped}`}, new: {$ref: `#/$defs/${escaped}`}}
+    const output = await compileBoth(properties, {[name]: old}, {[name]: current})
+    const type = output.match(/new\?: (\w+)/)![1]
+    expect(output).toMatch(new RegExp(`interface ${type} \\{\\s*b\\?`))
+    expect(output).toMatch(/old\?: \w+1;/)
+    expect(type).not.toMatch(/1$/)
+  })
+
+  test('when the old one is a file of that name', async () => {
+    const properties = {old: {$ref: '#/definitions/ReferencedType'}, new: {$ref: '#/$defs/ReferencedType'}}
+    const definitions = {ReferencedType: {$ref: 'test/resources/ReferencedType.json'}}
+    const output = await compileBoth(properties, definitions, {ReferencedType: current})
+    expect(output).toContain('new?: ReferencedType;')
+  })
+})
+
+function compileBoth(properties: object, definitions: object, $defs: object): Promise<string> {
+  return compile({type: 'object', properties, definitions, $defs} as any, 'Root', {format: false})
+}
