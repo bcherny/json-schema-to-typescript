@@ -4,8 +4,20 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## Unreleased
+## 17.0.1
 
+Bug fixes. The types generated for schemas that already compiled stay the same.
+
+- **Two schemas can't overwrite each other's output.** A glob writes every file straight into the output folder, so `schemas/a.json` and `schemas/v2/a.json` both went to `out/a.d.ts`, and one was lost without a word. The command line now stops with an error that names both files. If you see it, a type was already missing from your output. Pass the folder instead, which keeps its subfolders ([#917](https://github.com/bcherny/json-schema-to-typescript/issues/917)):
+
+  ```sh
+  json2ts -i 'schemas/**/*.json' -o out   # before: a glob
+  json2ts -i schemas -o out               # after: the folder
+  ```
+
+- **Large schemas compile faster.** The largest one we test takes about 19% less time ([#916](https://github.com/bcherny/json-schema-to-typescript/issues/916)).
+- **`false` works in `--$refOptions` flags.** `'--$refOptions.resolve.external=false'` had no effect ([#923](https://github.com/bcherny/json-schema-to-typescript/issues/923)).
+- **`--imports` works with folders that start with a dot.** A type in `.internal/b.ts` was imported from `".internal/b.js"`, which TypeScript can't find, instead of `"./.internal/b.js"` ([#923](https://github.com/bcherny/json-schema-to-typescript/issues/923)).
 - **Types load without errors in more projects.** Importing the package with `module: node16` and without `skipLibCheck` failed with TypeScript error TS1541, inside the package's own types ([#551](https://github.com/bcherny/json-schema-to-typescript/issues/551), [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
 - **`format: false` no longer loads Prettier.** `compile()` now runs where Prettier can't load, such as Cloudflare Workers ([#679](https://github.com/bcherny/json-schema-to-typescript/issues/679), [#697](https://github.com/bcherny/json-schema-to-typescript/issues/697) by @Zelys-DFKH, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
 - **Debug output is labeled.** With `VERBOSE=1`, lines start with the step they come from, as in `debug parser`, instead of `undefined undefined`. They are colored only in a terminal ([#444](https://github.com/bcherny/json-schema-to-typescript/issues/444), [#736](https://github.com/bcherny/json-schema-to-typescript/issues/736) by @Neal006, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
