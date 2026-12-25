@@ -1,0 +1,12 @@
+{
+  "title": "Tree",
+  "$dynamicAnchor": "node",
+  "type": "object",
+  "properties": {
+    "parent": {
+      "description": "One up",
+      "$dynamicRef": "#node"
+    }
+  },
+  "additionalProperties": false
+}

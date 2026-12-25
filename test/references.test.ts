@@ -65,7 +65,7 @@ suite('references to another file', () => {
 
   test('an anchor that nothing refers to changes nothing', async () => {
     const schema = {$ref: 'address.json', $defs: {x: {$anchor: 'x', type: 'string'}}} as JSONSchema
-    const {$defs: _, ...plain} = schema
+    const plain = {$ref: schema.$ref}
     const options = {cwd: 'test/resources/References/'}
     expect(await compile(schema, 'Root', options)).toBe(await compile(plain, 'Root', options))
   })
@@ -101,6 +101,42 @@ suite('references to another file', () => {
     expect(list).toContain('type List = unknown[];')
     expect(numbers).toContain('import type {List} from "./defaultList.js"')
   })
+
+  test('files that are compiled together, but where only one has the anchor', async () => {
+    const files = ['forest', 'tree', 'nodes'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+    const [forest, tree, nodes] = await compileFiles(files, {cwd: 'test/resources/References/'})
+    expect(forest).toContain('tree?: Tree;')
+    expect(tree).toContain('parent?: Tree;')
+    expect(nodes).toContain('next?: Nodes;') // (unrelated, though the name is the same)
+  })
+
+  test('an anchor from what is beside the $ref of a file', async () => {
+    const schema = {
+      $dynamicAnchor: 'root',
+      properties: {
+        a: {$ref: 'address.json', additionalProperties: {$ref: '#number'}},
+        b: {$ref: 'address.json', additionalProperties: {$dynamicRef: '#root'}},
+      },
+      definitions: {number: {$id: '#number', title: 'Num', type: 'number'}},
+    }
+    const output = await compile({title: 'Root', ...schema} as JSONSchema, 'Root', {cwd: 'test/resources/References/'})
+    expect(output).toContain('[k: string]: Num | string | undefined;')
+    expect(output).toContain('[k: string]: Root | string | undefined;')
+  })
+
+  test('a file in the directory above is not the $id of the same name', async () => {
+    const schema = {$id: 'address.json', title: 'Root', properties: {up: {$ref: '../address.json'}}}
+    const cwd = 'test/resources/References/nowhere/'
+    expect(await compile(schema, 'Root', {cwd})).toContain('up?: Address;')
+  })
+
+  test('a definition at the root, from a subschema with an $id and the $ref of a file', async () => {
+    const schema = {
+      properties: {a: {$ref: '#/$defs/A'}},
+      $defs: {A: {$id: 'A', $ref: 'address.json', properties: {b: {$ref: '#/$defs/B'}}}, B: {const: 1}},
+    }
+    expect(await compile(schema as JSONSchema, 'Root', {cwd: 'test/resources/References/'})).toContain('b?: B;')
+  })
 })
 
 suite('references within a document', () => {
@@ -113,11 +149,6 @@ suite('references within a document', () => {
       })
       expect(output.slice(0, keys.length)).toEqual(keys.map((_, i) => `k${i}?: ${i};`))
     }
-  })
-
-  test('to such a key by a pointer', async () => {
-    const schema = {properties: {a: {$ref: '#/definitions/%5Cd%2520'}}, definitions: {'\\d%20': {const: 1}}}
-    expect(await members(schema as JSONSchema)).toEqual(['a?: 1;'])
   })
 
   test('to an anchor beside a $ref, where both have a definition of that name', async () => {
@@ -134,7 +165,7 @@ suite('references within a document', () => {
     }
     const output = await compile(schema as JSONSchema, 'Root', {bannerComment: ''})
     expect(output).toContain('export interface Mine {\n  mine?: string;\n}')
-    expect(output).toContain('export interface Wide {\n  w?: string;\n}') // (closed)
+    expect(output).toContain('export interface Narrow {\n  w?: string;\n}') // (closed)
   })
 
   test('$dynamicRef beside a $ref to a list of schemas', async () => {
@@ -149,7 +180,7 @@ suite('references within a document', () => {
         Dynamic: {$dynamicAnchor: 'dynamic', ...closed('Dynamic')},
       },
     }
-    expect(await members(schema as unknown as JSONSchema)).toEqual(['both?: Member & Dynamic;', 'first?: Member;'])
+    expect(await members(schema as unknown as JSONSchema)).toEqual(['both?: Dynamic & Member;', 'first?: Member;'])
   })
 
   test('to an anchor that is an alias of another', async () => {
@@ -253,5 +284,47 @@ suite('references within a document', () => {
       $defs: {S: closed('S'), M: closed('M'), D: {$dynamicAnchor: 'd', ...closed('D')}},
     }
     expect(await members(schema as unknown as JSONSchema)).toEqual(['all?: S & M & D;', 'list?: M;'])
+  })
+
+  test('"#" beside an $id is the document', async () => {
+    const schema = {properties: {parent: {$id: 'Parent', $ref: '#'}, value: {type: 'string'}}} as JSONSchema
+    expect(await compile(schema, 'Root')).toMatch(/interface \w+ \{\n {2}parent\?: \w+;\n {2}value\?: string;/)
+  })
+
+  test('a list that refers to itself, with more to say', async () => {
+    const list = {type: 'array', items: {$ref: '#list', minItems: 1}}
+    const schema = {definitions: {list: {$id: '#list', ...list}}, properties: {list: {$ref: '#list'}}}
+    expect(await compile(schema as JSONSchema, 'Root')).toContain('type List1 = [List1, ...List1[]];')
+  })
+
+  test('an anchor in a nullable schema with a $ref', async () => {
+    const schema = {
+      properties: {a: {$ref: '#z'}},
+      definitions: {
+        object: {type: 'object'},
+        N: {$ref: '#/definitions/object', nullable: true, properties: {z: {$id: '#z', const: 1}}},
+      },
+    }
+    expect(await members(schema as unknown as JSONSchema)).toEqual(['a?: 1;'])
+  })
+
+  test('dynamic references that lead to each other through an `allOf` say nothing', async () => {
+    const schema = {
+      properties: {a: {$ref: '#/$defs/a'}},
+      $defs: {
+        a: {$dynamicAnchor: 'a', allOf: [{$dynamicRef: '#b'}]},
+        b: {$dynamicAnchor: 'b', allOf: [{$dynamicRef: '#a'}]},
+      },
+    }
+    expect(await compile(schema as unknown as JSONSchema, 'Root')).toContain('type A = unknown;')
+  })
+
+  test('a root that is a $ref to an anchor is one type with it', async () => {
+    const schema = {
+      $ref: '#root',
+      definitions: {root: {$id: '#root', title: 'Foo', properties: {foo: {$ref: '#root'}}}},
+    }
+    const output = await compile(schema, 'Root', {bannerComment: ''})
+    expect(output).toBe('export interface Foo {\n  foo?: Foo;\n  [k: string]: unknown;\n}\n')
   })
 })

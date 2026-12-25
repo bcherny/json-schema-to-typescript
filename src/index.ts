@@ -288,7 +288,7 @@ async function compileToAST(
   }
 
   // Rewrites that have to see the raw document, before dereferencing (see ./prenormalizer)
-  prenormalize(schema, set !== undefined)
+  prenormalize(schema)
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
   const {dereferencedPaths, dereferencedSchema} = await dereference(schema, _options, set)

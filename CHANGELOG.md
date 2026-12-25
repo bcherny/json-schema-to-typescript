@@ -16,10 +16,7 @@
 }
 ```
 
-Two changes can break code that uses the generated types:
-
-- [`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) used to become `unknown`. Now they become the type they lead to. If that can be more than one type, they are still `unknown`.
-- A `$ref` to a draft 6 or 7 `"$id": "#name"` now names types the way a path does. If it is the root schema's own `$ref`, or has other keywords beside it, the output may gain a copy of the type (`Foo1`).
+This can break code that uses the generated types: [`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) used to become `unknown`. Now they become the type they lead to. If that can be more than one type, they are still `unknown`.
 
 ## 17.0.0
 

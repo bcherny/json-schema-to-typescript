@@ -10,9 +10,9 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike, isPlainObject} from 'lodash'
-import {encodeTwice, followMoves, inDocumentPointerValue} from './pointer'
+import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {resolveReferencesAcross} from './references'
+import {connectReferences, isTargetsRef, settleReferences} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -55,9 +55,10 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  let encodedTwice = new Map<string, string>()
-  const onDereference = (reference: string, schema: JSONSchema, holder?: object, key?: string) => {
-    const $ref = encodedTwice.get(reference) ?? reference
+  const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
+    if (isTargetsRef($ref)) {
+      return
+    }
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
     // array included. Only objects can be WeakMap keys, and only objects are named after the
@@ -72,7 +73,7 @@ export async function dereference(
       nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
     }
   }
-  let prepare: Prepare = document => prenormalizeDocument(document)
+  let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
   let resolve = $refOptions.resolve
   if (set) {
@@ -104,13 +105,18 @@ export async function dereference(
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
+    const settled = settleReferences([{root: schema}])
     dereferenceInDocument(schema, targets, onDereference)
+    if (settled) {
+      connectReferences(schema, settled, onDereference)
+    }
     if (nonSchemaTargets.length) {
       rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
     }
   } else {
     const parser = new $RefParser()
     const documents = new IdScopeMask()
+    let settled: ReturnType<typeof settleReferences>
     const {path, options} = jsonSchemaParserNormalizeArgs<JSONSchema, $RefOptions>([
       set?.file ?? cwd,
       schema,
@@ -137,8 +143,7 @@ export async function dereference(
       }
       const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
       followMoves(loaded)
-      resolveReferencesAcross(loaded, set)
-      encodedTwice = encodeTwice(loaded)
+      settled = settleReferences(loaded, set)
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -157,6 +162,9 @@ export async function dereference(
       throw tooDeepFromRefParser(error) ?? error
     }
     dereferencedSchema = parser.schema as JSONSchema
+    if (settled && isSchema(dereferencedSchema)) {
+      connectReferences(dereferencedSchema, settled, onDereference)
+    }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)

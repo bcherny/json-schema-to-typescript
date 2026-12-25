@@ -1,0 +1,16 @@
+{
+  "title": "Forest",
+  "type": "object",
+  "properties": {
+    "tree": {
+      "$dynamicRef": "tree.json#node"
+    },
+    "trees": {
+      "type": "array",
+      "items": {
+        "$ref": "tree.json"
+      }
+    }
+  },
+  "additionalProperties": false
+}

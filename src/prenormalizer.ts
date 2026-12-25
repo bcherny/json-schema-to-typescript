@@ -1,11 +1,10 @@
 import {isEmpty, isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {resolveReferences} from './references'
+import {BESIDE, findReferences, hideReferences, isReferenceId, REFERENCE} from './references'
 import {eachSchemaNode, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
-  isRequiredFlag,
   META_KEYWORDS,
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
@@ -79,6 +78,11 @@ rules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => 
   }
 })
 
+/** Draft 3's `required: true` flags the property, like an annotation; draft 4's list shapes the type */
+function isRequiredFlag(schema: JSONSchema, key: string): boolean {
+  return key === 'required' && typeof schema.required === 'boolean'
+}
+
 function asksForOwnType(schema: JSONSchema, key: string): boolean {
   return TYPE_RELEVANT_KEYWORDS.has(key) && !isRequiredFlag(schema, key)
 }
@@ -122,7 +126,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref' && !isRequiredFlag(schema, key))
-  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key))) {
+  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key) || key === REFERENCE)) {
     return
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
@@ -138,11 +142,18 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   if (!isEmpty(assertions)) {
+    if (isReferenceId(schema.$ref)) {
+      assertions[BESIDE] = schema.$ref
+    }
     members.push(assertions)
+  }
+  if (REFERENCE in schema) {
+    members.push({[REFERENCE]: schema[REFERENCE]}) // a `$dynamicRef` beside the `$ref`
+    delete schema[REFERENCE]
   }
   delete schema.$ref
   schema.allOf = members
-  markMoved(schema, {moved: new Map(Object.keys(assertions).map(_ => [_, members.length - 1])), ownMembers})
+  markMoved(schema, {keys: Object.keys(assertions), to: members.indexOf(assertions), ownMembers})
 })
 
 /**
@@ -173,7 +184,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
-    markMoved(schema, {moved: new Map()})
+    markMoved(schema, {keys: [], to: 0})
   }
 })
 
@@ -295,15 +306,14 @@ function setOwn(obj: object, key: string, value: unknown): void {
 }
 
 /**
- * Resolves the references of one document that rely on an `$id` or an anchor, runs the rules over it,
- * then resolves its root `$ref` (anything else a parser may
+ * Runs the rules over one document, then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
-export function prenormalizeDocument<T>(document: T, outermost = false): T {
+export function prenormalizeDocument<T>(document: T): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
-    resolveReferences(document as JSONSchema | unknown[], outermost)
+    findReferences(document as JSONSchema | unknown[])
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
@@ -319,14 +329,12 @@ export function prenormalizeDocument<T>(document: T, outermost = false): T {
     eachSchemaNode(document, apply)
     followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
+    hideReferences(document)
   }
   return document
 }
 
-/**
- * The entry point for the schema being compiled: the same rewrites as a loaded file gets
- * @param inSet whether it is compiled as one of a set of files
- */
-export function prenormalize(schema: JSONSchema, inSet = false): void {
-  prenormalizeDocument(schema, !inSet)
+/** The entry point for the schema being compiled: the same rewrites as a loaded file gets */
+export function prenormalize(schema: JSONSchema): void {
+  prenormalizeDocument(schema)
 }
