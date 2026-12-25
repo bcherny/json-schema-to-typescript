@@ -1,6 +1,7 @@
 import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
-import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
+// An ES module, so the published .d.ts (which is CommonJS) has to say how to resolve it (TS1541)
+import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser' with {'resolution-mode': 'import'}
 import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
