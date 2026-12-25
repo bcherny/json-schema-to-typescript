@@ -13,7 +13,7 @@ import {
 } from './types/AST'
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
@@ -26,7 +26,6 @@ import {
   narrowType,
   rootNameFromFile,
   toSafeString,
-  traverse,
 } from './utils'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
@@ -54,25 +53,50 @@ export function parseRoot(
   }
   declaredNames.set(
     usedNames,
-    once(() => {
-      const names = new Set<string>()
-      traverse(schema, _ => {
-        const name = nameOf(_, _[DefinitionKey], options)
-        if (name) {
-          names.add(toSafeString(name))
-        }
-      })
-      return names
-    }),
+    once(() => namesAskedFor(schema, options)),
   )
   return parse(schema, options, undefined, processed, usedNames)
 }
 
-/**
- * The names that the schemas of the document ask for themselves, by a `title`, an `$id`, the key of a
- * definition or the `customName` option: for the document whose names in use are the key here
- */
+/** `namesAskedFor` in the document whose names in use are the key */
 const declaredNames = new WeakMap<UsedNames, () => Set<string>>()
+
+/**
+ * The names that schemas in the document ask for by a `title`, an `$id` or the key of a definition,
+ * where the output will have a type for them: a definition counts when something refers to it, or with
+ * `unreachableDefinitions`. (`customName` isn't asked: it's to be called once for each type it names.)
+ */
+function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string> {
+  const names = new Set<string>()
+  const seen = new Set<unknown>()
+  function visit(value: unknown): void {
+    if (Array.isArray(value)) {
+      value.forEach(visit)
+      return
+    }
+    if (!isPlainObject(value) || seen.has(value)) {
+      return
+    }
+    seen.add(value)
+    const schema = value as NormalizedJSONSchema
+    const name = schema.title || schema.$id || schema[DefinitionKey]
+    if (name) {
+      names.add(toSafeString(name))
+    }
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      const held: unknown = schema[keyword]
+      const isEmitted =
+        TYPE_RELEVANT_KEYWORDS.has(keyword) ||
+        (options.unreachableDefinitions && (keyword === 'definitions' || keyword === '$defs'))
+      if (held && isEmitted) {
+        visit(holds === 'schemaMap' ? Object.values(held) : held)
+      }
+    }
+    visit(schema[Intersection])
+  }
+  visit(root)
+  return names
+}
 
 /**
  * The key that the items of an array take from its name or key, for an `enum` among them to be declared

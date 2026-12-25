@@ -313,7 +313,9 @@ export function prenormalizeDocument<T>(document: T): T {
     // idempotent, and see the subschemas they create.
     const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
     for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
-      traverse(schema as LinkedJSONSchema, apply)
+      // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
+      // values in a file of their own. In an actual schema it's an error, which later phases raise.)
+      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]))
     }
     eachSchemaNode(document, apply)
     followMoves([{root: document}])
