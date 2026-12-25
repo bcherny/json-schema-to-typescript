@@ -420,7 +420,12 @@ function parseNonLiteral(
   scope: Scope,
   owner?: NormalizedJSONSchema,
 ): AST {
-  const keyNameFromDefinition = schema[DefinitionKey]
+  // `applySchemaTyping` splits a schema that has both its own properties and an `allOf` (or `anyOf`/`oneOf`):
+  // the `allOf` moves to a new intersection, which is the whole type, and the original schema keeps the rest.
+  // If `schema[Intersection]` exists, `schema` is the own-properties piece of a split schema, so it takes no name.
+  // If there is an `owner`, `schema` is that intersection, so it takes the original's `$defs` key.
+  // Otherwise, `schema` wasn't split, and takes its own `$defs` key.
+  const keyNameFromDefinition = schema[Intersection] ? undefined : (owner ?? schema)[DefinitionKey]
 
   switch (type) {
     case 'ALL_OF': {
@@ -495,7 +500,9 @@ function parseNonLiteral(
       if (!values.every(isEnumMemberValue)) {
         return parseNonLiteral(schema, 'UNNAMED_ENUM', options, keyName, processed, usedNames, scope)
       }
-      const enumName = standaloneName(schema, keyNameFromDefinition ?? keyName, usedNames, options)
+      // (An `enum` split off of a definition has to be declared, so it still goes by the definition's key,
+      // numbered after the whole type, rather than by whichever property happened to refer to it)
+      const enumName = standaloneName(schema, schema[DefinitionKey] ?? keyName, usedNames, options)
       // A TypeScript enum declaration requires a name. In positions that supply
       // none (an `anyOf`/`oneOf` branch, say) fall back to a union of literals
       // rather than emitting a nameless `export enum { ... }`, which is invalid.
