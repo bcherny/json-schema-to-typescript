@@ -60,39 +60,10 @@ jobs:
     - name: Run the built CLI under bun
       run: bun dist/src/cli.js test/resources/Schema.yaml
 
-  # package.json claims node >=22.19.0 (the first release that can `require()`
-  # the ES-module-only $ref parser and its HTTP client), but the test suite runs
-  # under bun, and the build matrix above on whatever 22.x is current. Build on a
-  # current node, then exercise the built package on exactly the version the
-  # package claims as its floor.
-  engines:
-    runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22.19.0]
-
-    steps:
-    - uses: actions/checkout@v7
-    - name: Use Node.js 24.x to build
-      uses: actions/setup-node@v7
-      with:
-        node-version: 24.x
-    - name: Use Bun
-      uses: oven-sh/setup-bun@v2
-      with:
-        bun-version-file: .bun-version
-    - name: Install dependencies
-      run: bun install --frozen-lockfile
-    - name: Build
-      run: bun run build:server
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v7
-      with:
-        node-version: ${{ matrix.node-version }}
-    - name: Smoke-test the built package
-      run: node test/smoke.cjs
+  # Pack the npm tarball exactly as a release does, then install and run it on the
+  # oldest Node.js that package.json claims to support.
+  package:
+    uses: ./.github/workflows/package.yml
 
   # Fuzz smoke: push a fixed seed range of generated schemas through the built
   # package (test/fuzz/README.md), so a crash, hang or invalid-output regression
@@ -132,10 +103,11 @@ jobs:
   # What the generated code looks like beyond the fixtures. First, compile a corpus
   # of large real-world schemas under several option sets and run the TypeScript
   # compiler over every result (test/corpus/README.md). Then score the generated
-  # types against the official JSON-Schema-Test-Suite, group by group, and compare
-  # with the checked-in baseline (test/conformance/README.md): the job fails on any
+  # types against the official JSON-Schema-Test-Suite, group by group, with the
+  # default options and under every other one, and compare with the checked-in
+  # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
-  # to record with `node test/conformance/run.js --update`. About 40 s of checks;
+  # to record with `node test/conformance/run.js --update`. About 60 s of checks;
   # Linux only, since neither depends on the platform.
   output:
     runs-on: ubuntu-latest
@@ -174,7 +146,7 @@ jobs:
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, bun, engines, fuzz, output]
+    needs: [build, bun, package, fuzz, output]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed

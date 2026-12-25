@@ -358,12 +358,6 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Escape closing JSDoc comment', schema => {
-  if (typeof schema.description === 'string') {
-    schema.description = schema.description.replace(/\*\//g, '* /')
-  }
-})
-
 rules.set('Add JSDoc comments for minItems and maxItems', schema => {
   if (!isArrayType(schema)) {
     return
@@ -537,7 +531,8 @@ rules.set('Add tsEnumNames to enum types', (schema, _, options) => {
     // A TypeScript enum member's value must be a string or a number, so only
     // string values can be turned into enum members. Mixed enums (`["a", null]`)
     // stay unions instead of becoming `null = null`, which does not compile.
-    schema.enum?.every(value => typeof value === 'string') &&
+    Array.isArray(schema.enum) && // (the parser reports an `enum` that is not, if it is used)
+    schema.enum.every(value => typeof value === 'string') &&
     !schemasNormalizedFromConst.has(schema)
   ) {
     // A value listed twice is one member, not two with the same name (TS2300)

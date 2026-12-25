@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit, once} from 'lodash'
+import {includes, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -11,15 +11,16 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
+import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {DereferencedPaths} from './resolver'
+import {DereferencedPaths, malformedKeyword} from './resolver'
 import {
   admitsType,
   formatTypeOf,
   generateName,
   hasType,
+  isPlainObject,
   justName,
   log,
   nameOf,
@@ -410,6 +411,22 @@ function parseLiteral(schema: JSONSchema4Type, keyName: string | undefined): AST
   }
 }
 
+/**
+ * The `enum` keyword's values, which have to be an array:
+ * https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
+ *
+ * Checked where they are used rather than by the validator, so that a schema whose types don't
+ * depend on the malformed `enum` (one in an unused definition, say) still compiles.
+ */
+function enumValues(schema: NormalizedJSONSchema, keyName: string | undefined): JSONSchema4Type[] {
+  const values: unknown = schema.enum
+  if (!Array.isArray(values)) {
+    const name = keyName ?? schema.title ?? schema.$id ?? schema[DefinitionKey]
+    throw malformedKeyword('enum', 'an array', values, name)
+  }
+  return values
+}
+
 function parseNonLiteral(
   schema: NormalizedJSONSchema,
   type: SchemaType,
@@ -488,7 +505,7 @@ function parseNonLiteral(
         type: 'CUSTOM_TYPE',
       }
     case 'NAMED_ENUM': {
-      const values = (schema as EnumJSONSchema).enum!
+      const values = enumValues(schema, keyName)
       // A TypeScript enum member holds a string or a number: an `enum` with a `null`,
       // boolean, object or array value cannot become one (`None = null` does not compile),
       // so it is typed as a union of its values instead, like an `enum` without `tsEnumNames`.
@@ -508,7 +525,11 @@ function parseNonLiteral(
           type: 'UNION',
         }
       }
-      const memberNames = enumMemberNames(schema.tsEnumNames!)
+      // (the validator lets a falsy value through: next to no `enum`, or in a position that names no type, it is ignored)
+      if (!Array.isArray(schema.tsEnumNames)) {
+        throw malformedKeyword('tsEnumNames', 'an array of strings', schema.tsEnumNames, enumName)
+      }
+      const memberNames = enumMemberNames(schema.tsEnumNames)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -675,7 +696,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
-        params: (schema as EnumJSONSchema).enum!.map(_ => parseLiteral(_, undefined)),
+        params: enumValues(schema, keyName).map(_ => parseLiteral(_, undefined)),
         type: 'UNION',
       }
     case 'UNNAMED_SCHEMA':
@@ -1271,7 +1292,7 @@ function parseSchema(
   const patternProperties: TInterfaceParam[] = map(schema.patternProperties, (value, key: string) => {
     const ast = parse(value, options, key, processed, usedNames)
     const comment = `This interface was referenced by \`${parentSchemaName}\`'s JSON-Schema definition
-via the \`patternProperty\` "${key.replace('*/', '*\\/')}".`
+via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
     ast.comment = ast.comment ? `${ast.comment}\n\n${comment}` : comment
     return {
       ast,

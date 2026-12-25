@@ -9,7 +9,7 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike, isPlainObject} from 'lodash'
+import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {connectReferences, isTargetsRef, settleReferences} from './references'
@@ -23,7 +23,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {log} from './utils'
+import {deepMerge, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -108,7 +108,9 @@ export async function dereference(
     const settled = settleReferences([{root: schema}])
     dereferenceInDocument(schema, targets, onDereference)
     if (settled) {
-      connectReferences(schema, settled, onDereference)
+      connectReferences(schema, settled, onDereference, ($ref, target) =>
+        rejectNonSchemaTargets({$ref}, target, [], () => ({})),
+      )
     }
     if (nonSchemaTargets.length) {
       rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
@@ -163,7 +165,9 @@ export async function dereference(
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (settled && isSchema(dereferencedSchema)) {
-      connectReferences(dereferencedSchema, settled, onDereference)
+      connectReferences(dereferencedSchema, settled, onDereference, ($ref, target) =>
+        rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
+      )
     }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
@@ -197,7 +201,10 @@ export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
     }
     holders.set(node, holder)
     for (const key in node) {
-      visit((node as Record<string, object>)[key], node)
+      const held = (node as Record<string, unknown>)[key]
+      if (held && typeof held === 'object') {
+        visit(held, node)
+      }
     }
   }
   visit(schema, null)
@@ -539,7 +546,7 @@ function describeNonSchemaList(value: unknown): string {
   return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
 }
 
-/** A value that is no schema, for an error message */
+/** A value that is not what belongs there, for an error message */
 export function describeValue(value: unknown): string {
   switch (typeof value) {
     case 'string':
@@ -549,8 +556,15 @@ export function describeValue(value: unknown): string {
     case 'undefined':
       return 'nothing'
     default:
-      return Array.isArray(value) ? 'a list' : String(value) // a boolean, or null
+      return Array.isArray(value) ? 'a list' : isPlainObject(value) ? 'an object' : String(value) // a boolean, or null
   }
+}
+
+/** The error for a keyword whose value is not what the spec says it has to be */
+export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
+  return new UserError(
+    `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
+  )
 }
 
 /**
@@ -839,27 +853,6 @@ function extend(ref: Ref, target: {[key: string]: unknown}): object {
     } else if (isObjectLike(target[key]) && isObjectLike(merged[key])) {
       merged[key] = deepMerge(target[key], merged[key] as object)
     }
-  }
-  return merged
-}
-
-/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged */
-function deepMerge(target: unknown, source: object): object {
-  if (!isObjectLike(target)) {
-    return source
-  }
-  if (Array.isArray(source)) {
-    return [...source]
-  }
-  const base = target as Record<string, unknown>
-  const merged = {...base}
-  for (const key of Object.keys(source)) {
-    const value = (source as typeof merged)[key]
-    merged[key] = Array.isArray(value)
-      ? [...value]
-      : isObjectLike(value)
-        ? deepMerge(hasOwn(base, key) ? base[key] : undefined, value as object)
-        : value
   }
   return merged
 }

@@ -259,3 +259,33 @@ for (const [name, link, $schema, keywords] of [
     })
   })
 }
+
+suite(`$schema of an embedded schema: ${DRAFT_2020_12}#section-8.1.1`, () => {
+  const embed = (embedded: JSONSchema): JSONSchema => ({
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    title: 'Root',
+    $defs: {embedded},
+  })
+
+  test('in draft 7, an $id beside a $ref does not count', async () => {
+    const old = {
+      $schema: 'http://json-schema.org/draft-07/schema#',
+      $id: 'https://example.com/old/',
+      definitions: {
+        a: {$id: 'https://example.com/other/', $ref: 't'},
+        right: {$id: 't', const: 'right'},
+        wrong: {$id: 'https://example.com/other/t', const: 'wrong'},
+      },
+    }
+    expect(await typeOf(embed(old), 'https://example.com/old/#/definitions/a')).toBe('"right"')
+  })
+
+  test('in draft 4, `id` is what `$id` is later', async () => {
+    const old = {
+      $schema: 'http://json-schema.org/draft-04/schema#',
+      id: 'https://example.com/old',
+      definitions: {x: {id: '#x', enum: ['x']}},
+    }
+    expect(await typeOf(embed(old), 'https://example.com/old#x')).toBe('"x"')
+  })
+})

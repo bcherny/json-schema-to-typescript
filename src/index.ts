@@ -1,9 +1,13 @@
 import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
+// The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
+// ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
+// instead is a syntax error before 5.3, with `skipLibCheck` or without.
+/** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
-import {Options as PrettierOptions} from 'prettier'
+import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
 import {normalize} from './normalizer'
@@ -204,9 +208,10 @@ export async function compileFiles(
       const {
         ast,
         unreachableDefinitions,
+        hasCustomTypes,
         options: full,
       } = await compileToAST(schema, name, {...options, cwd: dirname(file), unreachableDefinitions: true}, set)
-      return {file, outputPath, ast, unreachableDefinitions, options: full}
+      return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
     }),
   )
   return generateModules(modules)
@@ -243,7 +248,13 @@ export async function compile(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   const _schema = cloneDeepPlain(schema) as JSONSchema4
-  const {ast, unreachableDefinitions, options: _options, time} = await compileToAST(_schema, name, options)
+  const {
+    ast,
+    unreachableDefinitions,
+    hasCustomTypes,
+    options: _options,
+    time,
+  } = await compileToAST(_schema, name, options)
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -251,7 +262,7 @@ export async function compile(
     log('magenta', 'generator', time(), '✅ Result:', generated.join(''))
   }
 
-  const formatted = await format(generated, _options)
+  const formatted = await format(generated, _options, {hasCustomTypes})
   log('white', 'formatter', time(), '✅ Result:', formatted)
 
   return formatted
@@ -266,7 +277,13 @@ async function compileToAST(
   name: string,
   options: Partial<Options>,
   set?: SchemaSet,
-): Promise<{ast: AST; unreachableDefinitions: AST[]; options: Options; time(): string}> {
+): Promise<{
+  ast: AST
+  unreachableDefinitions: AST[]
+  hasCustomTypes: boolean
+  options: Options
+  time(): string
+}> {
   validateOptions(options)
   if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
     throw new UserError(
@@ -320,12 +337,18 @@ async function compileToAST(
   nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
-  const optimizerMemo = new Map<AST, AST>()
+  const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, _options, optimizerMemo)
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
-  return {ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions, options: _options, time}
+  return {
+    ast: optimized,
+    unreachableDefinitions: optimizedUnreachableDefinitions,
+    hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
+    options: _options,
+    time,
+  }
 }
 
 export class ValidationError extends Error {}

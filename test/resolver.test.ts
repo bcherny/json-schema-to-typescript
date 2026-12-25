@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test'
 import {$RefParser} from '@apidevtools/json-schema-ref-parser'
 import {cloneDeep} from 'lodash'
-import {REFERENCE} from '../src/references'
+import {BESIDE, REFERENCE} from '../src/references'
 import {prenormalize} from '../src/prenormalizer'
 import {IdScopeMask, dereferenceInDocument, inDocumentTargets, markSharedNodes} from '../src/resolver'
 import {JSONSchema, Shared} from '../src/types/JSONSchema'
@@ -106,7 +106,7 @@ function firstDifference(
     return `${path}: keys ${keys} vs ${Object.keys(b)}`
   }
   for (const key of keys) {
-    if (key === REFERENCE) {
+    if (key === REFERENCE || key === BESIDE) {
       continue // an id, which is a new one each time
     }
     const difference = firstDifference(a[key], b[key], aPaths, bPaths, counterpart, `${path}/${key}`)
