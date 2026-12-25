@@ -132,9 +132,21 @@ function followPointer(root: unknown, pointer: string): {followed: string; membe
   }
   const segments = pointer.split('/').slice(1)
   for (let i = 0; i < segments.length; i++) {
-    const move = isPlainObject(node) ? moves.get(node) : undefined
+    let move = isPlainObject(node) ? moves.get(node) : undefined
+    // Not here any more; or it never was, and the pointer meant to go through the `$ref`. What it
+    // moved into may have been taken apart in turn
+    while (
+      move &&
+      (segments[i] === 'allOf'
+        ? move.ownMembers === undefined
+        : inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)
+    ) {
+      step('allOf')
+      step(String(move.keys.includes(segments[i]) ? move.to : (move.ref ?? 0)))
+      move = isPlainObject(node) ? moves.get(node) : undefined
+    }
     if (move && segments[i] === 'allOf' && move.ownMembers !== undefined) {
-      const first = move.ref ? 0 : 1
+      const first = move.ref === undefined ? 1 : 0
       step('allOf')
       if (i === segments.length - 1) {
         return {followed: `/${path.join('/')}`, members: move.ownMembers, first}
@@ -145,14 +157,44 @@ function followPointer(root: unknown, pointer: string): {followed: string; membe
       step(String(Number(segments[++i]) + first))
       continue
     }
-    if (move && (segments[i] === 'allOf' || inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)) {
-      // Not here any more; or it never was, and the pointer meant to go through the `$ref`
-      step('allOf')
-      step(String(move.keys.includes(segments[i]) ? move.to : (move.ref ?? 0)))
-    }
     step(segments[i])
   }
   return {followed: `/${path.join('/')}`}
+}
+
+/**
+ * The ref-parser decodes a pointer twice, which changes a key that has something like `%20` in it once
+ * decoded, or a character that URLs drop (`patternProperties/^%5Cd+$`, for `^\\d+$`). Encodes any such
+ * pointer once more, if it leads somewhere as it is.
+ * @returns the pointers as they were, by what they became
+ */
+export function encodeTwice(documents: Array<{root: unknown; path: string}>): Map<string, string> {
+  const roots = new Map(documents.map(({root, path}) => [locationOf(path), root]))
+  const encoded = new Map<string, string>()
+  const seen = new Set<unknown>()
+  function visit(node: unknown, path: string): void {
+    if (!node || typeof node !== 'object' || seen.has(node)) {
+      return
+    }
+    seen.add(node)
+    const {$ref} = node as JSONSchema
+    if (typeof $ref === 'string' && $ref.includes('%')) {
+      const [file, pointer] = splitRef($ref)
+      if (
+        pointer.startsWith('/') &&
+        /[\\\t\n\r]|%[\da-f]{2}/i.test(safeDecodeURIComponent(pointer)) &&
+        inDocumentPointerValue(roots.get(locationOf(file || path, file ? path : undefined)), `#${pointer}`) !==
+          undefined
+      ) {
+        const twice = `${file}#${pointer.replace(/%/g, '%25')}`
+        encoded.set(twice, $ref)
+        ;(node as JSONSchema).$ref = twice
+      }
+    }
+    Object.values(node).forEach(_ => visit(_, path))
+  }
+  documents.forEach(({root, path}) => visit(root, path))
+  return encoded
 }
 
 /** `file.json#/a/b` as `file.json` and `/a/b` */

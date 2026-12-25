@@ -10,7 +10,7 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike, isPlainObject} from 'lodash'
-import {followMoves, inDocumentPointerValue} from './pointer'
+import {encodeTwice, followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {resolveReferencesAcross} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -55,7 +55,9 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
+  let encodedTwice = new Map<string, string>()
+  const onDereference = (reference: string, schema: JSONSchema, holder?: object, key?: string) => {
+    const $ref = encodedTwice.get(reference) ?? reference
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
     // array included. Only objects can be WeakMap keys, and only objects are named after the
@@ -70,7 +72,7 @@ export async function dereference(
       nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
     }
   }
-  let prepare: Prepare = prenormalizeDocument
+  let prepare: Prepare = document => prenormalizeDocument(document)
   let judgeLists = hasListsToJudge(schema)
   let resolve = $refOptions.resolve
   if (set) {
@@ -134,8 +136,9 @@ export async function dereference(
         documents.restore()
       }
       const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
-      resolveReferencesAcross(loaded)
       followMoves(loaded)
+      resolveReferencesAcross(loaded)
+      encodedTwice = encodeTwice(loaded)
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first

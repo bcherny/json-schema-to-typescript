@@ -1,0 +1,4 @@
+[
+  {"title": "Named", "type": "object", "properties": {"a": {"$ref": "#zed"}}, "additionalProperties": false},
+  {"$anchor": "zed", "title": "Zed", "type": "number"}
+]

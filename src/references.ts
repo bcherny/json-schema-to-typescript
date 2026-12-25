@@ -1,5 +1,5 @@
-import {isPlainObject} from 'lodash'
-import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {isEmpty, isPlainObject} from 'lodash'
+import {EXTENDING_KEYWORDS, JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {inDocumentPointerValue, locationOf, markMoved, splitRef} from './pointer'
 import {JSONSchema} from './types/JSONSchema'
 
@@ -12,6 +12,18 @@ import {JSONSchema} from './types/JSONSchema'
  * - `$anchor` (`$id: "#name"` up to draft 7) names a place in a resource, for `{$ref: "#name"}`;
  * - `$dynamicRef` and `$recursiveRef` lead to wherever the schemas being evaluated say.
  *
+ * What each is to do, in the specification:
+ *
+ * - `$id`: https://json-schema.org/draft/2020-12/json-schema-core#id-keyword
+ *   (draft 4 `id`: https://json-schema.org/draft-04/json-schema-core#rfc.section.7.2)
+ * - `$anchor`: https://json-schema.org/draft/2020-12/json-schema-core#anchor
+ *   (draft 7 `$id: "#name"`: https://json-schema.org/draft-07/json-schema-core#rfc.section.8.2.3)
+ * - `$ref`: https://json-schema.org/draft/2020-12/json-schema-core#ref
+ * - `$dynamicRef`: https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref
+ * - `$recursiveRef`: https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref
+ * - a pointer that starts in one resource and ends in another:
+ *   https://json-schema.org/draft/2020-12/json-schema-core#embedded
+ *
  * This module rewrites each of those to the JSON Pointer the ref-parser understands. It leaves alone
  * every reference that is one already, and any it finds no schema for: a relative `$ref` that names no
  * `$id` in its document is a file, looked up from the file it is written in (not from the `$id` around
@@ -23,7 +35,7 @@ import {JSONSchema} from './types/JSONSchema'
 /** A document, or a schema in it that has an `$id`: what a `#` in a reference is relative to */
 interface Resource {
   document: Document
-  node: JSONSchema
+  node: JSONSchema | unknown[]
   /** Where `node` is in its document (`''` for the root) */
   pointer: string
   uri: string
@@ -38,7 +50,8 @@ interface Reference {
 }
 
 interface Document {
-  root: JSONSchema
+  /** A schema; or a list of them, in a file of its own */
+  root: JSONSchema | unknown[]
   /** The path or URL the ref-parser knows it by; undefined while there is only the one document */
   path: string | undefined
   resources: Map<string, Resource>
@@ -64,57 +77,76 @@ const HOLDS = new Map<string, string>([
 /**
  * Up to draft 7 nothing beside a `$ref` counts, an `$id` included. A document that doesn't say which
  * draft it is written for is taken for one of those if it uses `definitions` and no `$defs`
+ * (https://json-schema.org/draft-07/json-schema-core#rfc.section.8.3)
  */
 const REF_OVERRIDES_SIBLINGS = /^https?:\/\/json-schema\.org\/draft-0[3-7]\//
 
-/** Rewrites the references of a document, just parsed, that lead to a place in that same document */
-export function resolveReferences(root: JSONSchema): void {
+/** The drafts that spell `$id` without the `$`. In later ones an `id` is no keyword */
+const LEGACY_ID = /^https?:\/\/json-schema\.org\/draft-0[34]\//
+
+/**
+ * Rewrites the references of a document, just parsed, that lead to a place in that same document
+ * @param compiled whether it is the document being compiled, rather than one loaded for it
+ */
+export function resolveReferences(root: JSONSchema | unknown[], compiled: boolean): void {
   if (!needsResolving(root)) {
     return
   }
   const document = readDocument(root)
-  const rewrites: Array<{reference: Reference; pointer: string}> = []
+  const rewrites: Array<[JSONSchema, string]> = []
   for (const reference of document.refs) {
     const pointer = targetInDocument(reference)
     if (pointer !== undefined) {
-      rewrites.push({reference, pointer})
+      rewrites.push([reference.node, pointer])
     }
   }
-  for (const {reference, pointer} of rewrites) {
-    reference.node.$ref = `#${pointer}`
+  for (const [node, pointer] of rewrites) {
+    node.$ref = `#${pointer}`
   }
-  // With no other document in play, all the schemas a dynamic reference can lead to are known
-  if (document.dynamicRefs.length && document.refs.every(_ => _.node.$ref!.startsWith('#'))) {
-    rewrites.push(...resolveDynamicReferences([document]))
-  }
-  rewrites.forEach(_ => clearPath(root, _.pointer))
+  const alone = compiled && document.refs.every(_ => _.node.$ref!.startsWith('#'))
+  const pointers = new Set([
+    ...rewrites.map(([, pointer]) => pointer),
+    // With no other document in play, all the schemas a dynamic reference can lead to are known;
+    // else any anchor may turn out to be what one leads to, or a `$ref` in another document
+    ...(alone ? resolveDynamicReferences([document]) : document.anchors.values()),
+  ])
+  pointers.forEach(_ => clearPath(root, _))
 }
 
 /** The same for references between documents, and the dynamic ones, once every document has been read */
-export function resolveReferencesAcross(documents: Array<{path: string; root: unknown}>): void {
-  const schemas = documents.filter((_): _ is {path: string; root: JSONSchema} => isPlainObject(_.root))
+export function resolveReferencesAcross(loaded: Array<{path: string; root: unknown}>): void {
+  const schemas = loaded.filter(
+    (_): _ is {path: string; root: JSONSchema | unknown[]} => isPlainObject(_.root) || Array.isArray(_.root),
+  )
   if (!schemas.some(_ => needsResolving(_.root))) {
     return
   }
-  const read = schemas.map(_ => readDocument(_.root, _.path))
-  const byLocation = new Map(read.map(_ => [locationOf(_.path!), _]))
-  for (const {node, resource} of read.flatMap(_ => _.refs)) {
+  const documents = schemas.map(_ => readDocument(_.root, _.path))
+  const byLocation = new Map(documents.map(_ => [locationOf(_.path!), _]))
+  for (const {node, resource} of documents.flatMap(_ => _.refs)) {
     const [file, fragment] = splitRef(node.$ref!)
-    if (!file || !fragment || fragment.startsWith('/')) {
+    if (!fragment || fragment.startsWith('/')) {
       continue
     }
-    const target = byLocation.get(locationOf(file, resource.document.path))
-    const pointer = target?.resources.values().next().value?.anchors.get(fragment) ?? target?.anchors.get(fragment)
-    if (pointer !== undefined) {
-      node.$ref = `${file}#${pointer}`
-      clearPath(target!.root, pointer)
+    if (file) {
+      const target = byLocation.get(locationOf(file, resource.document.path))
+      const pointer = target && (rootOf(target).anchors.get(fragment) ?? target.anchors.get(fragment))
+      if (pointer !== undefined) {
+        node.$ref = `${file}#${pointer}`
+      }
+    } else {
+      // Not in its own document, or it would have been rewritten: in one that is a part of it, perhaps
+      const targets = documents.filter(_ => _.anchors.has(fragment))
+      if (targets.length === 1) {
+        node.$ref = `${targets[0].path}#${targets[0].anchors.get(fragment)}`
+      }
     }
   }
-  resolveDynamicReferences(read).forEach(_ => clearPath(_.root, _.pointer))
+  resolveDynamicReferences(documents)
 }
 
 /** Whether a document has any of the keywords this module is about: most have none, and are done here */
-function needsResolving(root: JSONSchema): boolean {
+function needsResolving(root: unknown): boolean {
   const seen = new Set<unknown>()
   function look(node: unknown): boolean {
     if (!node || typeof node !== 'object' || seen.has(node)) {
@@ -148,7 +180,7 @@ function needsResolving(root: JSONSchema): boolean {
 }
 
 /** Finds the resources, anchors and references of a document */
-function readDocument(root: JSONSchema, path?: string): Document {
+function readDocument(root: JSONSchema | unknown[], path?: string): Document {
   const document: Document = {
     root,
     path,
@@ -158,12 +190,14 @@ function readDocument(root: JSONSchema, path?: string): Document {
     dynamicRefs: [],
   }
   const seen = new Set<unknown>()
+  const {$schema, definitions, $defs}: JSONSchema = Array.isArray(root) ? {} : root
   const legacy =
-    typeof root.$schema === 'string'
-      ? REF_OVERRIDES_SIBLINGS.test(root.$schema)
-      : root.definitions !== undefined && root.$defs === undefined
+    typeof $schema === 'string'
+      ? REF_OVERRIDES_SIBLINGS.test($schema)
+      : definitions !== undefined && $defs === undefined
+  const hasLegacyId = typeof $schema !== 'string' || LEGACY_ID.test($schema)
 
-  function addResource(node: JSONSchema, pointer: string, uri: string): Resource {
+  function addResource(node: JSONSchema | unknown[], pointer: string, uri: string): Resource {
     const resource: Resource = {document, node, pointer, uri, anchors: new Map(), dynamicAnchors: new Map()}
     if (!document.resources.has(uri)) {
       document.resources.set(uri, resource)
@@ -194,14 +228,15 @@ function readDocument(root: JSONSchema, path?: string): Document {
     seen.add(node)
     const schema = node as JSONSchema
     let resource = outer
-    const id = idOf(schema)
-    if (id !== undefined && !(legacy && typeof schema.$ref === 'string')) {
+    const id = schema.$id ?? (hasLegacyId ? schema.id : undefined)
+    if (typeof id === 'string') {
       const [file, fragment] = splitRef(id)
-      if (known && file) {
+      if (known && file && !(legacy && typeof schema.$ref === 'string')) {
         const uri = resolveUri(file, outer?.uri ?? NO_BASE)
         resource = uri === undefined ? outer : addResource(schema, pointer, uri)
       }
       if (fragment && !fragment.startsWith('/')) {
+        // (one beside a `$ref` doesn't count either, by the letter, but can't mean anything else)
         addAnchor(known ? resource : undefined, fragment, pointer)
       }
     }
@@ -256,7 +291,7 @@ function readDocument(root: JSONSchema, path?: string): Document {
     }
   }
 
-  visitSchema(root, '', undefined, true)
+  visitSchema(root, '', Array.isArray(root) ? addResource(root, '', NO_BASE) : undefined, true)
   return document
 }
 
@@ -268,9 +303,17 @@ function targetInDocument({node, resource}: Reference): string | undefined {
   if (!target || (!file && !target.pointer && (!fragment || fragment.startsWith('/')))) {
     return undefined // another file's; or a plain pointer from the root, which needs no rewriting
   }
+  if (file && !fragment && target.node === node) {
+    return undefined // `{$id: 'address.json', $ref: 'address.json'}`: the file of that name, not itself
+  }
   const found = placeIn(target, fragment)
   // An anchor of some other resource is better than none
   return found ?? (file || !isAnchorFragment(node.$ref!) ? undefined : document.anchors.get(fragment))
+}
+
+/** The document as a resource, which is always its first */
+function rootOf(document: Document): Resource {
+  return document.resources.values().next().value!
 }
 
 /** The resource a reference's URI names, if it is one of its own document's */
@@ -296,13 +339,12 @@ function placeIn({node, pointer, anchors}: Resource, fragment: string): string |
  * The document being compiled is always the outermost schema, so where that one has the anchor, or only
  * one schema does, there is a single answer. Where there may be several the reference is left as it is,
  * and typed `unknown`, which is right for all of them.
+ * @returns the pointers they lead to
  */
-function resolveDynamicReferences(
-  documents: Document[],
-): Array<{root: JSONSchema; pointer: string; reference: Reference}> {
+function resolveDynamicReferences(documents: Document[]): string[] {
   const resources = documents.flatMap(_ => [..._.resources.values()])
   const [outermost] = resources
-  const resolved: Array<{root: JSONSchema; pointer: string; reference: Reference}> = []
+  const resolved: string[] = []
 
   function choose(has: (resource: Resource) => string | undefined): [Resource, string] | undefined {
     const candidates = has(outermost) === undefined ? resources.filter(_ => has(_) !== undefined) : [outermost]
@@ -311,13 +353,11 @@ function resolveDynamicReferences(
 
   function find({node, resource}: Reference): [Resource, string] | undefined {
     if (typeof node.$dynamicRef !== 'string') {
-      const recursive = (_: Resource) => (_.node.$recursiveAnchor === true ? _.pointer : undefined)
+      const recursive = (_: Resource) => ((_.node as JSONSchema).$recursiveAnchor === true ? _.pointer : undefined)
       return recursive(resource) === undefined ? [resource, resource.pointer] : choose(recursive)
     }
     const [file, fragment] = splitRef(node.$dynamicRef)
-    const target = file
-      ? (resourceNamed(file, resource) ?? documentAt(file, resource.document.path)?.resources.values().next().value)
-      : resource
+    const target = file ? (resourceNamed(file, resource) ?? documentAt(file, resource.document.path)) : resource
     if (!target) {
       return undefined
     }
@@ -328,9 +368,10 @@ function resolveDynamicReferences(
     return pointer === undefined ? undefined : [target, pointer]
   }
 
-  function documentAt(file: string, from: string | undefined): Document | undefined {
+  function documentAt(file: string, from: string | undefined): Resource | undefined {
     const location = locationOf(file, from)
-    return documents.find(_ => _.path !== undefined && locationOf(_.path) === location)
+    const document = documents.find(_ => _.path !== undefined && locationOf(_.path) === location)
+    return document && rootOf(document)
   }
 
   for (const reference of documents.flatMap(_ => _.dynamicRefs)) {
@@ -340,44 +381,86 @@ function resolveDynamicReferences(
     }
     const [{document}, pointer] = found
     const {node, resource} = reference
+    if (inDocumentPointerValue({root: document.root}, `#/root${pointer}`) === node) {
+      continue // to itself, which says nothing
+    }
     const $ref = `${document === resource.document ? '' : document.path}#${pointer}`
     delete node.$dynamicRef
     delete node.$recursiveRef
     // (the prenormalizer, still to come when there is one document, knows what to do with a `$ref`'s siblings)
     if (node.$ref !== undefined || (documents.length > 1 && Object.keys(node).length)) {
-      node.allOf = [...(Array.isArray(node.allOf) ? node.allOf : []), {$ref}]
+      addMember(node, {$ref})
     } else {
       node.$ref = $ref
     }
-    resolved.push({root: document.root, pointer, reference})
+    resolved.push(pointer)
   }
   return resolved
 }
 
 /**
- * The ref-parser follows a `$ref` it passes on the way along a pointer, and so misses what sits beside
- * it (`{$ref: "list", $defs: {item: …}}`). Moves any such `$ref` into an `allOf`, which means the same.
+ * On its way along a pointer the ref-parser merges a `$ref` it passes with what sits beside it, so in
+ * `{$ref: "list", type: "array", $defs: {item: …}}` it finds an `item` that is this one and the list's
+ * own in one; and at the root it doesn't look beside a `$ref` to another file at all. Moves such a
+ * `$ref`, along with the siblings that adjust its target, into an `allOf`, which means the same. The
+ * prenormalizer does that for a `$ref` with any other siblings.
  */
-function clearPath(root: JSONSchema, pointer: string): void {
+function clearPath(root: JSONSchema | unknown[], pointer: string): void {
   const keys = pointer.split('/').slice(1)
-  for (let depth = 0; depth < keys.length; depth++) {
-    const node = depth ? inDocumentPointerValue(root, `#/${keys.slice(0, depth).join('/')}`) : root
-    if (!isPlainObject(node) || typeof (node as JSONSchema).$ref !== 'string') {
-      continue
+  let node: unknown = root
+  for (const [depth, key] of keys.entries()) {
+    if (isPlainObject(node) && hidesKey(root, node as JSONSchema, keys.slice(depth, depth + 2), depth === 0)) {
+      const schema = node as JSONSchema
+      const member: JSONSchema = {}
+      for (const sibling of Object.keys(schema)) {
+        if (sibling === '$ref' || (TYPE_RELEVANT_KEYWORDS.has(sibling) && !/^\$?id$/.test(sibling))) {
+          member[sibling] = schema[sibling]
+          delete schema[sibling]
+        }
+      }
+      addMember(schema, member)
     }
-    const schema = node as JSONSchema
-    if (depth === 0 && schema.$ref!.startsWith('#')) {
-      continue // the prenormalizer merges what this leads to into the root
+    node = inDocumentPointerValue(node, `#/${key}`)
+    if (node === undefined) {
+      return // (it was moved, and so there is nothing left on the way that hides it)
     }
-    const members = Array.isArray(schema.allOf) ? schema.allOf : []
-    markMoved(schema, {keys: [], to: members.length, ref: members.length, ownMembers: members.length || undefined})
-    schema.allOf = [...members, {$ref: schema.$ref}]
-    delete schema.$ref
   }
 }
 
-function idOf(schema: JSONSchema): string | undefined {
-  return typeof schema.$id === 'string' ? schema.$id : typeof schema.id === 'string' ? schema.id : undefined
+/** Whether what `schema` has under `keys` is out of the ref-parser's reach because of the `$ref` beside it */
+function hidesKey(root: JSONSchema | unknown[], schema: JSONSchema, keys: string[], isRoot: boolean): boolean {
+  const {$ref} = schema
+  if (
+    typeof $ref !== 'string' ||
+    Object.keys(schema).some(_ => _ === 'tsType' || (EXTENDING_KEYWORDS.has(_) && !isEmpty(schema[_])))
+  ) {
+    return false
+  }
+  if (isRoot) {
+    return !$ref.startsWith('#') // (the prenormalizer merges what one within the document leads to into the root)
+  }
+  if (!Object.keys(schema).some(_ => TYPE_RELEVANT_KEYWORDS.has(_))) {
+    return false
+  }
+  const target = $ref.startsWith('#/') ? inDocumentPointerValue(root, $ref) : undefined
+  return !isPlainObject(target) || inDocumentPointerValue(target, `#/${keys.join('/')}`) !== undefined
+}
+
+/** Adds to what a schema says, which has no `$ref`, without a change to what pointers through its `allOf` lead to */
+function addMember(schema: JSONSchema, member: JSONSchema): void {
+  const {allOf} = schema
+  if (Array.isArray(allOf)) {
+    const ownMembers = allOf.length
+    markMoved(schema, {keys: [], to: ownMembers, ref: ownMembers, ownMembers})
+    schema.allOf = [...allOf, member]
+  } else if (allOf !== undefined) {
+    // A `$ref` to a list of schemas
+    markMoved(schema, {keys: ['allOf'], to: 0, ref: 1})
+    schema.allOf = [{allOf}, member]
+  } else {
+    markMoved(schema, {keys: [], to: 0})
+    schema.allOf = [member]
+  }
 }
 
 /** `#name`, as opposed to `#` or `#/a/pointer` */

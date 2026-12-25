@@ -2,6 +2,18 @@
 
 *Note: This is a partial changelog, covering significant & breaking changes. For a full list of changes, please consult the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+Breaking — changes to emitted types or exported names for existing schemas:
+
+- Bugfix: `$dynamicRef` ([2020-12, 8.2.3.2](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref)) and `$recursiveRef` ([2019-09, 8.2.4.2](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref)) emit the type they lead to instead of `unknown`. One that can lead to several types, depending on how it is reached, is still `unknown` (#913)
+
+Schemas that failed to compile, and now do:
+
+- A `$ref` can name a subschema by its `$id`, and a `#/…` pointer below that `$id` starts there ([2020-12, 8.2.1](https://json-schema.org/draft/2020-12/json-schema-core#id-keyword)). A relative `$ref` that names no `$id` in its document is a file, as before (#913)
+- A `$ref` can lead to an `$anchor`, or to an `$id: "#name"` in drafts 6 and 7, in the same document or in another ([2020-12, 8.2.2](https://json-schema.org/draft/2020-12/json-schema-core#anchor)) (#913)
+- A `$ref` can point through a key that has a backslash, a tab or a percent-encoded character in it: `#/patternProperties/%5E%5Cd+$` for `^\d+$` (#913)
+
 ## 17.0.0
 
 This is a major release: it requires Node.js 22.19 or later, and the types emitted for schemas that already compiled change by default. Some exported names change too. A `$ref` that carries a `description` no longer declares a numbered copy of its target (#803), so `Foo1`/`Foo2` duplicates disappear and any that remain are renumbered. None of the output changes below has an option that restores the 16.0.0 output; pin `^16` until you have re-checked imports of generated names. The rest is additive: six new options, `--imports`/`compileFiles()`, wider input types, a CLI that honours your Prettier configuration, fixes for crashes and the CLI, and a faster compiler.

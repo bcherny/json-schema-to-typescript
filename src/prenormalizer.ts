@@ -303,13 +303,11 @@ function setOwn(obj: object, key: string, value: unknown): void {
  * then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
-export function prenormalizeDocument<T>(document: T): T {
+export function prenormalizeDocument<T>(document: T, compiled = false): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
-    if (isPlainObject(document)) {
-      resolveReferences(document as JSONSchema)
-    }
+    resolveReferences(document as JSONSchema | unknown[], compiled)
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
@@ -331,5 +329,5 @@ export function prenormalizeDocument<T>(document: T): T {
 
 /** The entry point for the schema being compiled: the same rewrites as a loaded file gets */
 export function prenormalize(schema: JSONSchema): void {
-  prenormalizeDocument(schema)
+  prenormalizeDocument(schema, true)
 }
