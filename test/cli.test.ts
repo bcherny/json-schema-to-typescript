@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
+import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync} from 'fs'
 import {availableParallelism} from 'os'
 import {resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
@@ -97,25 +97,13 @@ const OUTPUTS = [
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
   './test/resources/SameName/out',
-  './test/resources/SameName/linked',
 ]
 
 suite('CLI', () => {
   // bun skips these hooks when no CLI test is selected (`-t`, `only`), so such a
   // run spawns nothing; and afterAll waits for every child, so none outlives the
   // run to write into the working tree after bun has exited.
-  beforeAll(() => {
-    // Made here and not checked in: git on Windows writes a symlink as a text file by default
-    rimraf.sync('./test/resources/SameName/linked')
-    mkdirSync('./test/resources/SameName/linked')
-    symlinkSync(resolve('test/resources/SameName/folders/nested'), './test/resources/SameName/linked/v2', 'junction')
-    symlinkSync(
-      resolve('test/resources/SameName/folders/nested'),
-      './test/resources/SameName/linked/latest',
-      'junction',
-    )
-    spawners.forEach(spawn => spawn())
-  })
+  beforeAll(() => spawners.forEach(spawn => spawn()))
   afterAll(async () => {
     await Promise.all(results.values())
     OUTPUTS.forEach(path => rimraf.sync(path))
@@ -470,10 +458,26 @@ suite('CLI', () => {
     },
   )
 
-  cliErrorTest(
-    'an unknown flag is an error, not a silent no-op',
-    'node dist/src/cli.js --definitelyNotAFlag=1 ./test/resources/ReferencedType.json',
-    'Unknown option: --definitelyNotAFlag',
+  // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
+  cliFailTest(
+    'unknown flags are a one-line usage error naming each as it was typed, without its value',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-fromat --unknownAny.x=1 -x --token secret',
+    ({code, stdout, stderr}) => {
+      expect(code).toBe(1)
+      expect(stdout).toBe('')
+      expect(stderr).toBe(
+        'error: Unknown option: --unknown-any, --no-fromat, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
+  // Every option in --help, in each spelling that the CLI takes
+  cliTest(
+    'no known flag is taken for an unknown one',
+    `node ${CLI} -i ReferencedType.json --no-additionalProperties --bannerComment "// hi" --cwd=. --declarationStyle type --declareExternallyReferenced --no-enableConstEnums --inferStringEnumKeysFromValues=false --ignoreMinAndMaxItems --format --formatTypes.date-time=Date --no-imports --maxItems -1 --readonly --readonlyKeyword --removeOptionalIfDefaultExists --strictIndexSignatures --style.singleQuote --no-style.semi ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote} --undefinedOptionalProperties --unknownAny --unreachableDefinitions`,
+    ({stderr}) => expect(stderr).toBe(''),
+    undefined,
+    STDIN_CWD,
   )
 
   // A usage error is one `error: ...` line on stderr: the message, no stack trace around it
@@ -757,19 +761,20 @@ suite('CLI', () => {
     },
   )
 
-  // Both used to be written to a.d.ts, one over the other, with exit code 0
-  for (const flags of ['', ' --imports']) {
-    cliFailTest(
-      `a glob${flags} that matches two files of one name is a one-line usage error and writes nothing`,
-      `node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json" -o ./test/resources/SameName/out/glob${flags}`,
-      ({code, stderr}) => {
-        expect(code).toBe(1)
-        expect(stderr).toContain('test/resources/SameName/folders/a.json"')
-        expect(stderr).toContain('test/resources/SameName/folders/nested/a.json"')
-        expect(stderr).toContain('would both be written to "./test/resources/SameName/out/glob/a.d.ts"')
-        expect(stderr).toContain('pass their directory to --input')
-        expect(stderr.trimEnd().split('\n')).toHaveLength(1)
-        expect(existsSync('./test/resources/SameName/out/glob')).toBe(false)
+  // https://github.com/bcherny/json-schema-to-typescript/issues/360: every output used to go directly in --output
+  for (const [name, glob] of [
+    ['folders', 'folders/**/*.json'],
+    ['folders-in-braces', 'folders/{a,nested/a}.json'],
+    ['folders-escaped', 'fold\\ers/**/*.json'],
+    ['folders-dotdot', 'extensions/../folders/**/*.json'],
+  ]) {
+    cliTest(
+      `a glob (${name}) keeps the folders below its first wildcard`,
+      `node dist/src/cli.js -i "./test/resources/SameName/${glob}" -o ./test/resources/SameName/out/${name}`,
+      () => {
+        const out = `./test/resources/SameName/out/${name}`
+        expect(readFileSync(`${out}/a.d.ts`, 'utf-8')).toContain('type Outer = string')
+        expect(readFileSync(`${out}/nested/a.d.ts`, 'utf-8')).toContain('type Inner = number')
       },
     )
   }
@@ -780,15 +785,8 @@ suite('CLI', () => {
     ({code, stderr}) => {
       expect(code).toBe(1)
       expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
-      expect(stderr).not.toContain('glob')
       expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
     },
-  )
-
-  cliTest(
-    'a schema that a glob matches twice, through a symlink, is compiled once',
-    'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
-    () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),
   )
 
   cliTest(

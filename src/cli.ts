@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
+import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync} from 'fs'
 import {omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname} from 'path'
+import {join, resolve, dirname, relative} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
@@ -25,18 +25,10 @@ class RefErrors extends Error {
   }
 }
 
-const CLI_FLAGS = new Set([
-  ...Object.keys(DEFAULT_OPTIONS),
-  'help',
-  'input',
-  'output',
-  'imports',
-  'h',
-  'i',
-  'o',
-  '_',
-  '--',
-])
+// Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
+const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output'])
+const DOTTED_FLAGS = new Set(['$refOptions', 'formatTypes', 'style'])
+const unknownFlags = new Set<string>()
 
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
@@ -64,8 +56,25 @@ main(
     default: defaultOptions,
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
+    // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
+    unknown(arg) {
+      if (!isUnknownFlag(arg)) {
+        return true
+      }
+      unknownFlags.add(arg.split('=')[0]) // not the value, which may be a secret
+      return false
+    },
   }),
 )
+
+function isUnknownFlag(arg: string): boolean {
+  if (!arg.startsWith('-') || arg === '-') {
+    return false // a path
+  }
+  // `--no-style.semi=x` is `style`. The short flags are all named above, so any other `-x` is unknown.
+  const [, name, key] = /^--(?:no-)?([^.=]*)(\.)?/.exec(arg) ?? []
+  return !(key ? DOTTED_FLAGS : FLAGS).has(name)
+}
 
 // minimist reads any token that starts with `-` as the next flag, so `--maxItems -1` (the spelling
 // --help suggests) parsed as `maxItems: true` followed by a short flag `-1` that took the *next*
@@ -110,6 +119,12 @@ async function main(argv: minimist.ParsedArgs) {
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
 
   try {
+    // Checked first: an unknown flag takes the argument after it as its value, which may be the input path
+    if (unknownFlags.size) {
+      throw new UsageError(
+        `Unknown option: ${[...unknownFlags].join(', ')}. Run json2ts --help for the list of options.`,
+      )
+    }
     for (const flag of ['input', 'output'] as const) {
       const values: unknown[] = ([] as unknown[]).concat(argv[flag]) // the same flag twice parses as an array
       // A path flag with nothing after it (`json2ts schema.json -o`, `--output=`) parses as ''
@@ -127,10 +142,6 @@ async function main(argv: minimist.ParsedArgs) {
     const ISGLOB = argIn && isDynamicPattern(argIn)
     const ISDIR = !!argIn && isDir(argIn)
 
-    const unknown = Object.keys(argv).filter(key => !CLI_FLAGS.has(key))
-    if (unknown.length) {
-      throw new UsageError(`Unknown option: --${unknown[0]}`)
-    }
     // Defend against unquoted glob expansion (or other shell mistakes) silently supplying extra
     // positional arguments. A positional that competes with an explicitly-passed --input/--output
     // flag for the same slot, or overflows past the two positional slots (input, output) this CLI
@@ -228,10 +239,22 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
     )
   }
 
+  const base = globBase(argIn)
   await processFiles(
-    files.map(file => [file, argOut && `${argOut}/${justName(file)}.d.ts`]),
+    files.map(file => [file, argOut && join(argOut, relative(base, dirname(file)), `${justName(file)}.d.ts`)]),
     argv,
   )
+}
+
+/**
+ * The directory that a glob starts from: its leading path segments with nothing to expand in
+ * them (`schemas` for `schemas/**\/*.json`). What it matches keeps its folders below there.
+ */
+function globBase(pattern: string): string {
+  const segments = pattern.split('/').slice(0, -1)
+  const firstDynamic = segments.findIndex(_ => /[*?[{(]|^!/.test(_.replace(/\\./g, '')))
+  const base = (firstDynamic === -1 ? segments : segments.slice(0, firstDynamic)).join('/')
+  return base.replace(/\\(.)/g, '$1') || (pattern.startsWith('/') ? '/' : '.')
 }
 
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
@@ -246,7 +269,8 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = withDistinctOutputs(files.filter(([file]) => isSchemaFile(file)))
+  files = files.filter(([file]) => isSchemaFile(file))
+  assertDistinctOutputs(files)
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // main() has checked there is an output directory
@@ -273,31 +297,19 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
 }
 
-/**
- * Two schemas with one output path are an error: only the types of the one written last would be
- * left. One schema matched twice, through a symlink, is compiled once.
- */
-function withDistinctOutputs(files: [string, string | undefined][]): [string, string | undefined][] {
+/** Two schemas with one output path (a.json and a.yaml) would leave only the types of the one written last */
+function assertDistinctOutputs(files: [string, string | undefined][]): void {
   const inputs = new Map<string, string>()
-  return files.filter(([file, outputPath]) => {
+  for (const [file, outputPath] of files) {
     if (!outputPath) {
-      return true
+      continue
     }
     const other = inputs.get(outputPath)
-    if (other === undefined) {
-      inputs.set(outputPath, file)
-      return true
+    if (other !== undefined) {
+      throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". Rename one of them.`)
     }
-    if (realpathSync(other) === realpathSync(file)) {
-      return false
-    }
-    // Only a glob brings files of different directories together: a directory input keeps its folders
-    const hint =
-      dirname(other) === dirname(file)
-        ? 'Rename one of them.'
-        : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
-    throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
-  })
+    inputs.set(outputPath, file)
+  }
 }
 
 /**
@@ -392,8 +404,9 @@ Usage: json2ts [--input, -i] [IN_FILE] [--output, -o] [OUT_FILE] [OPTIONS]
 With no IN_FILE, read standard input.
 With no OUT_FILE, write to standard output.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
-with --output DIR, one .d.ts file per schema is written under DIR; without
---output, every result is written to standard output, one after another.
+with --output DIR, one .d.ts file per schema is written under DIR, in the same
+folders as the schemas (below the part of the glob before its first wildcard);
+without --output, every result is written to standard output, one after another.
 
 You can use any of the following options by adding them at the end.
 Boolean values can be set to false using the 'no-' prefix.
