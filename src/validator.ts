@@ -1,8 +1,16 @@
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {traverse} from './utils'
+import {isSchemaLike, traverse} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
+
+rules.set('enum must be an array', schema => {
+  // A property named `enum` is a schema object, not this keyword (OpenAPI ServerVariable).
+  if (!isSchemaLike(schema)) {
+    return
+  }
+  return schema.enum === undefined || Array.isArray(schema.enum)
+})
 
 rules.set('Enum members and tsEnumNames must be of the same length', schema => {
   if (schema.enum && schema.tsEnumNames && schema.enum.length !== schema.tsEnumNames.length) {
