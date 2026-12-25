@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.0.0 (not released yet)
+
+Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
