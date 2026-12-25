@@ -1,5 +1,6 @@
 import {isEmpty, isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
@@ -11,8 +12,8 @@ import {
 
 /**
  * Rewrites that have to happen on the raw document, before it goes to the ref-parser --
- * each rule below says why it cannot wait for the normalizer. Rules work on plain JSON
- * (there is no `Parent` link yet) and change the schema in place.
+ * each rule below says why it cannot wait for the normalizer. Rules work on the plain JSON,
+ * before dereferencing, and change the schema in place.
  */
 type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
@@ -129,6 +130,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
   const assertions: JSONSchema = {}
+  const ownMembers = Array.isArray(schema.allOf) ? schema.allOf.length : undefined
   for (const key of siblings) {
     if (key === 'allOf' && Array.isArray(schema.allOf)) {
       members.push(...schema.allOf)
@@ -143,6 +145,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   delete schema.$ref
   schema.allOf = members
+  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
 })
 
 /**
@@ -173,6 +176,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
+    markMoved(schema, {keys: [], to: 0})
   }
 })
 
@@ -257,10 +261,7 @@ function resolveRootRef(schema: JSONSchema): void {
     const target = inDocumentPointerValue(documentRoot, pointer)
 
     if (typeof target === 'boolean') {
-      // A boolean schema, which the root cannot become in place: keep it as the root's one more
-      // `allOf` member instead, as a `$ref` below the root would be kept (`never` or `unknown`)
-      delete schema.$ref
-      setOwn(schema, 'allOf', [...(Array.isArray(schema.allOf) ? schema.allOf : []), target])
+      joinBooleanTarget(schema, target)
       break
     }
     if (!isPlainObject(target)) {
@@ -280,33 +281,12 @@ function resolveRootRef(schema: JSONSchema): void {
 }
 
 /**
- * The value a `#/...` pointer leads to in `document`: what `resolveRootRef` merges into the root
- * when it is a schema, and what `dereference` judges when it is not. Walks plain objects and
- * arrays by their own keys only -- otherwise a segment like `__proto__` would resolve via the
- * prototype chain instead of failing. Undefined where the pointer leads nowhere.
+ * A root cannot become the boolean schema its `$ref` leads to: keeps that as one more member of the
+ * root's `allOf` instead, as a `$ref` below the root would be kept (`never` or `unknown`)
  */
-export function inDocumentPointerValue(document: unknown, pointer: string): unknown {
-  return pointer
-    .slice(2)
-    .split('/')
-    .reduce<unknown>((node, segment) => {
-      if (!isPlainObject(node) && !Array.isArray(node)) {
-        return undefined
-      }
-      const key = safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
-      return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
-    }, document)
-}
-
-// A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
-// contain a literal, unescaped `%`), so fall back to the raw segment rather than
-// letting decodeURIComponent throw.
-function safeDecodeURIComponent(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
+export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
+  delete root.$ref
+  setOwn(root, 'allOf', [...(Array.isArray(root.allOf) ? root.allOf : []), target])
 }
 
 // Schema keys are attacker/document-controlled and may include names like
@@ -322,16 +302,23 @@ function setOwn(obj: object, key: string, value: unknown): void {
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
 export function prenormalizeDocument<T>(document: T): T {
-  if (isPlainObject(document)) {
+  // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
+  // values, which have nothing to rewrite
+  if (isPlainObject(document) || Array.isArray(document)) {
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
-    // subschemas live (and reads no `Parent` links, so a raw document is fine despite its parameter
-    // type) but not positions this tool has no keyword for, such as OpenAPI's
-    // `components/schemas/Pet/properties/owner`; `eachSchemaNode` reaches those, and skips only
-    // what sits under an instance-data keyword -- or a property that happens to be named like
-    // one, hence both walks. The rules are idempotent, and see the subschemas they create.
+    // subschemas live (a raw document is fine despite its parameter type) but not positions this
+    // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
+    // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --
+    // or a property that happens to be named like one, hence both walks. The rules are
+    // idempotent, and see the subschemas they create.
     const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
-    traverse(document as LinkedJSONSchema, apply)
+    for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
+      // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
+      // values in a file of their own. In an actual schema it's an error, which later phases raise.)
+      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]))
+    }
     eachSchemaNode(document, apply)
+    followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
   }
   return document

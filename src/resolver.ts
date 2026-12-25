@@ -10,9 +10,18 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike, isPlainObject} from 'lodash'
-import {inDocumentPointerValue, prenormalizeDocument} from './prenormalizer'
+import {followMoves, inDocumentPointerValue} from './pointer'
+import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
-import {DefinitionKey, JSONSchema, ListsToJudge, SchemaSource, Source} from './types/JSONSchema'
+import {
+  DefinitionKey,
+  JSONSchema,
+  LinkedJSONSchema,
+  ListsToJudge,
+  SchemaSource,
+  Source,
+  markShared,
+} from './types/JSONSchema'
 import {eachSchemaNode, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
@@ -40,7 +49,7 @@ export async function dereference(
    * from (its `Source`) before any `$ref` is inlined.
    */
   set?: SchemaSet,
-): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: JSONSchema}> {
+): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: LinkedJSONSchema}> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
@@ -123,12 +132,16 @@ export async function dereference(
       } finally {
         documents.restore()
       }
+      followMoves(Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})))
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
       const rootTarget = typeof schema.$ref === 'string' ? rootRefTarget(parser, schema.$ref, options) : undefined
       if (Array.isArray(rootTarget)) {
         rejectNonSchemaTargets(schema, rootTarget, [], () => parser.$refs.values() as object)
+      } else if (typeof rootTarget === 'boolean') {
+        // The ref-parser would put the boolean in place of the root, and its title and definitions with it
+        joinBooleanTarget(schema, rootTarget)
       }
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
@@ -147,7 +160,34 @@ export async function dereference(
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
   }
-  return {dereferencedPaths, dereferencedSchema: resolveNamedAnchors(dereferencedSchema)}
+  return {dereferencedPaths, dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema))}
+}
+
+/**
+ * With every `$ref` replaced by its target, some nodes are held in more than one place (also: a
+ * YAML alias, or one object a caller passed twice). Mark them `[Shared]`, so that a rewrite meant
+ * for one of those places is made on a copy. An object met again under the object or array it was
+ * first found in (`{a: x, b: x}`) does not count.
+ */
+export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
+  const holders = new Map<object, object | null>()
+  const visit = (node: object, holder: object | null) => {
+    if (!isPlainObject(node) && !Array.isArray(node)) {
+      return
+    }
+    if (holders.has(node)) {
+      if (holders.get(node) !== holder) {
+        markShared(node)
+      }
+      return
+    }
+    holders.set(node, holder)
+    for (const key in node) {
+      visit((node as Record<string, object>)[key], node)
+    }
+  }
+  visit(schema, null)
+  return schema as LinkedJSONSchema
 }
 
 /*
@@ -230,6 +270,7 @@ function isSchema(value: unknown): boolean {
   return typeof value === 'boolean' || (typeof value === 'object' && value !== null && !Array.isArray(value))
 }
 
+/** An array whose every item is a schema */
 function isSchemaList(value: unknown): boolean {
   return Array.isArray(value) && value.every(isSchema)
 }
@@ -273,6 +314,8 @@ function rejectNonSchemaTargets(
 
 type Misplaced = {where: string; $ref: string; value: unknown}
 
+const MAPS_THAT_MAY_HOLD_LISTS = new Set(['$defs', 'definitions', 'dependencies'])
+
 /** The suspects that sit in a subschema position, found by walking those positions from the root */
 function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced[] {
   const misplaced: Misplaced[] = []
@@ -305,18 +348,23 @@ function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced
         if (isObjectLike(held)) {
           // A map or list of schemas, judged entry by entry. A `$ref` that stood in for the whole
           // of it led to an array (the one object that is no schema): fine as the list of schemas
-          // an `items` or `extends` may hold, otherwise as misplaced as at an entry (a `$ref` in
-          // place of an `allOf` list never gets this far: the prenormalizer's walk trips on it).
-          // An array at an entry of `dependencies` is that name's list of the properties it
-          // requires, not a schema.
-          whole.forEach(
-            _ => (holds !== 'schemaOrSchemaArray' || !isSchemaList(_.value)) && misplaced.push({where: keyword, ..._}),
-          )
+          // an `items` or `extends` may hold, otherwise as misplaced as at an entry. An array in
+          // place of an `allOf`, `anyOf`, `oneOf` or `prefixItems` list is left to
+          // `rejectNonSchemaLists`, which judges those keywords whatever stands there. An array at
+          // an entry of `dependencies` is that name's list of the properties it requires, and one
+          // at an entry of `definitions` or `$defs` is a list kept there for an `enum` or an `allOf`
+          // to refer to: neither is a schema, unless a `$ref` in place of one leads on to it.
+          if (holds !== 'schemaArray') {
+            whole.forEach(
+              _ =>
+                (holds !== 'schemaOrSchemaArray' || !isSchemaList(_.value)) && misplaced.push({where: keyword, ..._}),
+            )
+          }
           byHolder
             .get(held as object)
             ?.forEach(
               _ =>
-                (keyword !== 'dependencies' || !Array.isArray(_.value)) &&
+                (!MAPS_THAT_MAY_HOLD_LISTS.has(keyword) || !Array.isArray(_.value)) &&
                 misplaced.push({where: `${keyword}/${_.key}`, ..._}),
             )
           Object.values(held as object).forEach(visit)
@@ -406,7 +454,7 @@ function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedP
       if (holds === 'schemaArray') {
         // A list written in place is judged member by member downstream: only its shape is checked here
         const $ref = isObjectLike(held) ? dereferencedPaths.get(held as JSONSchema) : undefined
-        if (!Array.isArray(held) || ($ref !== undefined && !isListOfSchemas(held))) {
+        if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
           const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
           const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, dereferencedPaths) : undefined
           throw new ReferenceError(
@@ -449,16 +497,6 @@ function hasListsToJudge(document: unknown): boolean {
   )
 }
 
-/** An object or a boolean: what a member of a list of schemas is */
-function isSchemaItem(value: unknown): boolean {
-  return typeof value === 'boolean' || (isObjectLike(value) && !Array.isArray(value))
-}
-
-/** An array whose every item is a schema */
-function isListOfSchemas(value: unknown): boolean {
-  return Array.isArray(value) && value.every(isSchemaItem)
-}
-
 /**
  * The `$ref` that stood in for a list, and what stood beside it, when a keyword next to it made
  * an object of the stand-in: the prenormalizer moves such a `$ref` into a one-member `allOf`
@@ -481,13 +519,14 @@ function standInWithSiblings(
 /** `a list whose item 1 is the number 2`, `an object (one schema, not a list of them)`, `true` */
 function describeNonSchemaList(value: unknown): string {
   if (Array.isArray(value)) {
-    const i = value.findIndex(_ => !isSchemaItem(_))
+    const i = value.findIndex(_ => !isSchema(_))
     return `a list whose item ${i} is ${describeValue(value[i])}`
   }
   return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
 }
 
-function describeValue(value: unknown): string {
+/** A value that is no schema, for an error message */
+export function describeValue(value: unknown): string {
   switch (typeof value) {
     case 'string':
       return `the string ${JSON.stringify(value.length > 40 ? `${value.slice(0, 39)}…` : value)}`

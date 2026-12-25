@@ -42,6 +42,15 @@ suite('compileFromFile', () => {
     )
   })
 
+  test('an input that is no schema at all is an error that says so', async () => {
+    await expect(compileFromFile('./test/resources/NotASchema/array.json')).rejects.toThrow(
+      '"./test/resources/NotASchema/array" is not a JSON Schema: a schema is an object or a boolean, and this is a list.',
+    )
+    await expect(compile(null as any, '')).rejects.toThrow(
+      'The input is not a JSON Schema: a schema is an object or a boolean, and this is null.',
+    )
+  })
+
   test('compileFromFile should resolve refs from cwd option as yml', async () =>
     expect(
       await compileFromFile('./test/resources/other/ReferencingType.yml', {cwd: './test/resources'}),

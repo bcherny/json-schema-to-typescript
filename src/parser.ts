@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit} from 'lodash'
+import {includes, isPlainObject, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -12,8 +12,8 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
-import {DefinitionKey, Intersection, Parent, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS} from './keywords'
+import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
+import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
@@ -25,6 +25,7 @@ import {
   nameOf,
   narrowType,
   rootNameFromFile,
+  toSafeString,
 } from './utils'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
@@ -50,7 +51,97 @@ export function parseRoot(
       standaloneName: generateName(rootNameFromFile(fileName), usedNames),
     }
   }
+  declaredNames.set(
+    usedNames,
+    once(() => namesAskedFor(schema, options)),
+  )
   return parse(schema, options, undefined, processed, usedNames)
+}
+
+/** `namesAskedFor` in the document whose names in use are the key */
+const declaredNames = new WeakMap<UsedNames, () => Set<string>>()
+
+/**
+ * The names that schemas in the document ask for (by `customName`, a `title`, an `$id` or the key of a
+ * definition), where the output will have a type for them: a definition counts when something refers to
+ * it, or with `unreachableDefinitions`.
+ */
+function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string> {
+  const names = new Set<string>()
+  const seen = new Set<unknown>()
+  function visit(value: unknown): void {
+    if (Array.isArray(value)) {
+      value.forEach(visit)
+      return
+    }
+    if (!isPlainObject(value) || seen.has(value)) {
+      return
+    }
+    seen.add(value)
+    const schema = value as NormalizedJSONSchema
+    const name = nameOf(schema, schema[DefinitionKey], options)
+    if (name) {
+      names.add(toSafeString(name))
+    }
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      const held: unknown = schema[keyword]
+      const isEmitted =
+        TYPE_RELEVANT_KEYWORDS.has(keyword) ||
+        (options.unreachableDefinitions && (keyword === 'definitions' || keyword === '$defs'))
+      if (held && isEmitted) {
+        visit(holds === 'schemaMap' ? Object.values(held) : held)
+      }
+    }
+    visit(schema[Intersection])
+  }
+  visit(root)
+  return names
+}
+
+/** Whether a schema is an `enum` to declare, or passes the key it is given on to one (see `arrayKey`) */
+function holdsEnum(value: unknown, seen = new Set<unknown>()): boolean {
+  if (Array.isArray(value)) {
+    return value.some(_ => holdsEnum(_, seen))
+  }
+  if (!isPlainObject(value) || seen.has(value)) {
+    return false
+  }
+  seen.add(value)
+  const schema = value as NormalizedJSONSchema
+  return (
+    'tsEnumNames' in schema ||
+    [schema.items, schema.additionalItems, schema.anyOf, schema.oneOf, schema.allOf, schema[Intersection]].some(_ =>
+      holdsEnum(_, seen),
+    )
+  )
+}
+
+/**
+ * The key that the items of an array take from its name or key, for an `enum` among them to be declared
+ * under: `RolesItems` for `roles`. Nobody wrote that name, so it makes way for a schema that somebody
+ * did call `RolesItems`, wherever in the document it is, by a number on this one.
+ */
+function itemsKey(
+  key: string | undefined,
+  items: NormalizedJSONSchema | undefined,
+  usedNames: UsedNames,
+): string | undefined {
+  if (key === undefined) {
+    return undefined
+  }
+  const name = `${key}Items`
+  if (!holdsEnum(items)) {
+    return name
+  }
+  const declared = declaredNames.get(usedNames)?.()
+  if (!declared?.has(toSafeString(name))) {
+    return name
+  }
+  let counter = 1
+  while (declared.has(toSafeString(`${name}${counter}`))) {
+    counter++
+  }
+  return `${name}${counter}`
 }
 
 export function parse(
@@ -87,7 +178,7 @@ export function parse(
     if (seen) {
       return seen
     }
-    const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside)
+    const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside, schema)
     const {params} = ast as TIntersection
     types.forEach(type => {
       params.push(parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope))
@@ -266,6 +357,8 @@ function parseAsTypeWithCache(
   processed: Processed,
   usedNames: UsedNames,
   scope: Scope,
+  /** The schema `applySchemaTyping` split `schema` off of, when `schema` is such an intersection */
+  owner?: NormalizedJSONSchema,
 ): AST {
   // If we've seen this node before, return it.
   let cachedTypeMap = processed.get(schema)
@@ -286,7 +379,7 @@ function parseAsTypeWithCache(
 
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
-  Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope))
+  Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
   // Where the schema was read from (`imports` mode only), so the generator can tell a
   // type another file declares from one this file has to declare itself
   if (schema[Source]) {
@@ -325,6 +418,7 @@ function parseNonLiteral(
   processed: Processed,
   usedNames: UsedNames,
   scope: Scope,
+  owner?: NormalizedJSONSchema,
 ): AST {
   const keyNameFromDefinition = schema[DefinitionKey]
 
@@ -342,10 +436,11 @@ function parseNonLiteral(
           .concat(
             parseRequired(
               schema,
+              owner ?? schema,
               // what else renders as an object type in this intersection: a member, or -- when
               // this is the intersection `applySchemaTyping` split off of a schema -- that
               // schema's other types, which `parse` appends next
-              intersectionOwner(schema) !== undefined || members.some(memberSchema => isObjectSchema(memberSchema)),
+              owner !== undefined || members.some(memberSchema => isObjectSchema(memberSchema)),
               name,
               scope,
               options,
@@ -527,19 +622,17 @@ function parseNonLiteral(
         return arrayType
       } else {
         const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
-        // The items inherit a key from the array they sit in, `RolesItems` for `roles`, which
-        // names a titleless `enum` among them (see the ENUM case)
-        const itemsKey = name ?? keyName
         return {
           comment: schema.description,
           deprecated: schema.deprecated,
           isReadOnly: isReadOnly(schema),
           keyName,
           standaloneName: name,
+          // (the key names a titleless `enum` among the items: see the ENUM case)
           params: parse(
             schema.items!,
             options,
-            itemsKey === undefined ? undefined : `${itemsKey}Items`,
+            itemsKey(name ?? keyName, schema.items, usedNames),
             processed,
             usedNames,
           ),
@@ -674,11 +767,11 @@ function parseMember(
  * {oneOf: [{type: 'array', items: {enum: …}}, …]}`), a name the property itself never takes.
  */
 function arrayKey(schema: NormalizedJSONSchema | JSONSchema4Type, key: string | undefined): string | undefined {
-  if (isPrimitive(schema)) {
+  if (isPrimitive(schema) || 'enum' in schema) {
     return undefined
   }
   const isArray = hasType(schema, 'array') || (schema.type === undefined && 'items' in schema)
-  const holdsMembers = ('anyOf' in schema || 'oneOf' in schema || 'allOf' in schema) && !('enum' in schema)
+  const holdsMembers = 'anyOf' in schema || 'oneOf' in schema || 'allOf' in schema
   return isArray || holdsMembers ? key : undefined
 }
 
@@ -737,6 +830,8 @@ function parseBranches(
  */
 function parseRequired(
   schema: NormalizedJSONSchema,
+  /** `schema`, or the schema `applySchemaTyping` split it off of: it kept the `required` when `schema` took its `allOf` */
+  owner: NormalizedJSONSchema,
   besideObjects: boolean,
   standaloneName: string | undefined,
   scope: Scope,
@@ -744,8 +839,6 @@ function parseRequired(
   processed: Processed,
   usedNames: UsedNames,
 ): AST[] {
-  // the intersection `applySchemaTyping` split off of a schema took its `allOf` along, but not its `required`
-  const owner = intersectionOwner(schema) ?? schema
   const keys = undeclaredRequired(owner)
   const declarations = new Map(keys.map(key => [key, findDeclaration(schema, key, scope)]))
   // the keys declared nowhere too, unless the owner has an interface of its own to list them or
@@ -1009,12 +1102,6 @@ function isObjectOnly(schema: NormalizedJSONSchema): boolean {
 
 function hasProperty(schema: NormalizedJSONSchema, key: string): boolean {
   return schema.properties !== undefined && Object.prototype.hasOwnProperty.call(schema.properties, key)
-}
-
-/** The schema `applySchemaTyping` split `schema` off of, if `schema` is such an intersection */
-function intersectionOwner(schema: NormalizedJSONSchema): NormalizedJSONSchema | undefined {
-  const parent = schema[Parent]
-  return parent && parent[Intersection] === schema ? parent : undefined
 }
 
 /** True for a schema `standaloneName` will name (by a title or id since hoisted onto its intersection, maybe) */
