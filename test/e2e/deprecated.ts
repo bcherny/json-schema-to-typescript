@@ -1,11 +1,11 @@
-const contact = {
+const pet = {
   type: 'object',
   deprecated: true,
   properties: {
-    note: {type: 'string'},
+    name: {type: 'string'},
   },
-  anyOf: [{required: ['email']}, {required: ['phone']}],
   additionalProperties: false,
+  allOf: [{$ref: '#/definitions/animal'}],
 }
 
 export const input = {
@@ -44,8 +44,8 @@ export const input = {
       $ref: '#/definitions/contact',
     },
     // The same type twice: only its name is printed
-    contacts: {
-      oneOf: [{$ref: '#/definitions/contact'}, {...contact}],
+    pets: {
+      oneOf: [{$ref: '#/definitions/pet'}, {...pet}],
     },
     size: {
       oneOf: [{$ref: '#/definitions/size'}, {type: 'number'}],
@@ -83,7 +83,17 @@ export const input = {
       description: 'comment on a type alias',
     },
     // An object next to an `anyOf` is an intersection, and the whole of it is deprecated
-    contact,
+    contact: {
+      type: 'object',
+      deprecated: true,
+      properties: {
+        note: {type: 'string'},
+      },
+      anyOf: [{required: ['email']}, {required: ['phone']}],
+      additionalProperties: false,
+    },
+    animal: {type: 'object', properties: {legs: {type: 'number'}}, additionalProperties: false},
+    pet,
   },
   additionalProperties: false,
   required: ['firstName'],

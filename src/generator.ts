@@ -930,9 +930,6 @@ function commentOf(ast: ASTWithComment): string | undefined {
 
 function generateComment(comment?: string, deprecated?: boolean): string {
   const commentLines = ['/**']
-  if (deprecated) {
-    commentLines.push(' * @deprecated')
-  }
   if (typeof comment !== 'undefined') {
     // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
     // comment (the parts a description is put together from are not all escaped by the time they get here)
@@ -942,6 +939,10 @@ function generateComment(comment?: string, deprecated?: boolean): string {
         .split(/\r\n|\r|\n/)
         .map(_ => (_ === '' ? ' *' : ' * ' + _)),
     )
+  }
+  if (deprecated) {
+    // (last: whatever follows a tag is read as the text of that tag, not as the description)
+    commentLines.push(' * @deprecated')
   }
   commentLines.push(' */')
   return commentLines.join('\n')

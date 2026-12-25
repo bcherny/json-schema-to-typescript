@@ -49936,8 +49936,8 @@ export interface RuleOptions {
   deprecatedMember?:
     | "current"
     /**
-     * @deprecated
      * Use "current" instead.
+     * @deprecated
      */
     | "legacy";
   /**
@@ -51348,8 +51348,8 @@ exports[`deprecated.ts 1`] = `
  */
 export type Nickname = string;
 /**
- * @deprecated
  * comment on a type alias
+ * @deprecated
  */
 export type Honorific = string;
 /**
@@ -51374,10 +51374,20 @@ export type Contact1 =
       phone: unknown;
       [k: string]: unknown;
     };
-
 /**
  * @deprecated
+ */
+export type Pet = Animal &
+  /**
+   * @deprecated
+   */
+  {
+    name?: string;
+  };
+
+/**
  * comment
+ * @deprecated
  */
 export interface ExampleSchema {
   /**
@@ -51385,8 +51395,8 @@ export interface ExampleSchema {
    */
   firstName: string;
   /**
-   * @deprecated
    * Hi, my name's Doechii, this will be in a  comment
+   * @deprecated
    */
   middleName?: string;
   /**
@@ -51397,24 +51407,7 @@ export interface ExampleSchema {
   nickname?: Nickname;
   title?: Honorific;
   contact?: Contact;
-  contacts?:
-    | Contact
-    | ((
-        | {
-            email: unknown;
-            [k: string]: unknown;
-          }
-        | {
-            phone: unknown;
-            [k: string]: unknown;
-          }
-      ) &
-        /**
-         * @deprecated
-         */
-        {
-          note?: string;
-        });
+  pets?: Pet;
   size?: (string & Size) | number;
   branch?:
     | ({
@@ -51426,6 +51419,9 @@ export interface ExampleSchema {
         a?: string;
       })
     | string;
+}
+export interface Animal {
+  legs?: number;
 }
 
 /**
@@ -388739,8 +388735,8 @@ export interface RefWithSiblingKeywords {
    */
   total: Money;
   /**
-   * @deprecated
    * Tax component
+   * @deprecated
    */
   tax?: Money;
   net?: Money;
@@ -392985,8 +392981,8 @@ export interface HerokuPlatformAPIKey {
    */
   created_at?: string;
   /**
-   * @deprecated
    * deprecated. Please refer to 'comment' instead
+   * @deprecated
    */
   email?: string;
   /**
@@ -394932,14 +394928,14 @@ export type Person = {
     name: string;
   };
   /**
-   * @deprecated
    * Use \`firstName\` instead.
+   * @deprecated
    */
   nickname?: string;
 };
 /**
- * @deprecated
  * A named nested object: its own type alias.
+ * @deprecated
  */
 export type Address = {
   street?: string;
