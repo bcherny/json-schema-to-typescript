@@ -8,6 +8,7 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {formatTypeOf, hasType, isSchemaLike, justName, log, nameOf, narrowType, toSafeString, traverse} from './utils'
+import {isPlainObject} from 'lodash'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {link} from './linker'
@@ -251,6 +252,50 @@ rules.set('Default additionalProperties', (schema, _, options) => {
     schema.additionalProperties = options.additionalProperties
   }
 })
+
+// `propertyNames: {enum: [...]}` (or `const`) lists the only keys the object may have.
+// Those names are ordinary optional properties, typed by `additionalProperties`. A
+// closed object (`additionalProperties: false`) is left alone: a key that is not
+// already in `properties` cannot appear. Pattern `propertyNames` stay ignored.
+rules.set('Expand `propertyNames` enum and const into properties', schema => {
+  if (
+    !isPlainObject(schema) ||
+    schema[Parent] === undefined ||
+    !isPlainObject(schema.propertyNames) ||
+    schema.additionalProperties === false
+  ) {
+    return
+  }
+  const names = propertyNameLiterals(schema.propertyNames)
+  if (!names) {
+    return
+  }
+  if (!isPlainObject(schema.properties)) {
+    schema.properties = {}
+  }
+  // `link(root)` returns immediately once the root is already linked, so new nodes
+  // have to be linked from the object that now holds them.
+  link(schema.properties!, schema)
+  const valueSchema = isPlainObject(schema.additionalProperties) ? schema.additionalProperties : {}
+  for (const name of names) {
+    if (!(name in schema.properties!)) {
+      // Each property needs its own node: sharing `additionalProperties` gives one
+      // schema two parents, and `isSchemaLike` then reads `undefined`.
+      schema.properties![name] = link({...valueSchema}, schema.properties)
+    }
+  }
+  // The enum is the whole key set, so keys outside it cannot appear.
+  schema.additionalProperties = false
+})
+
+function propertyNameLiterals(schema: LinkedJSONSchema): string[] | undefined {
+  if (typeof schema.const === 'string') {
+    return [schema.const]
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0 && schema.enum.every(value => typeof value === 'string')) {
+    return schema.enum
+  }
+}
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
 // array form of `items`) allows further items of any type. Next to a single `items` schema the
