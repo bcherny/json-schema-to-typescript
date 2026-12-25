@@ -11,6 +11,7 @@ export const input = {
       instanceOf: 'Function',
       tsType: '(a: number, b: number) => number',
     },
+    schema: {tsType: 'import("json-schema").JSONSchema7'},
     foobar: {$ref: '#/definitions/foobar'},
   },
   definitions: {
