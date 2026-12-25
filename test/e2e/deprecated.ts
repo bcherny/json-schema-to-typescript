@@ -45,7 +45,7 @@ export const input = {
     },
     // The same type twice: only its name is printed
     contacts: {
-      oneOf: [{$ref: '#/definitions/contact'}, contact],
+      oneOf: [{$ref: '#/definitions/contact'}, {...contact}],
     },
     size: {
       oneOf: [{$ref: '#/definitions/size'}, {type: 'number'}],

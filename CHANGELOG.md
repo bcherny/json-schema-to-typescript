@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
@@ -23,7 +27,6 @@ Bug fixes. The types generated for schemas that already compiled stay the same.
 - **Debug output is labeled.** With `VERBOSE=1`, lines start with the step they come from, as in `debug parser`, instead of `undefined undefined`. They are colored only in a terminal ([#444](https://github.com/bcherny/json-schema-to-typescript/issues/444), [#736](https://github.com/bcherny/json-schema-to-typescript/issues/736) by @Neal006, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
 - **Malformed schemas get a clear error.** A `description` that isn't a string, or an `enum` or `tsEnumNames` that isn't an array, crashed with an error like `comment.split is not a function`. The error now says what is wrong: `description must be a string, but it is the number 12 (at key "age")` ([#902](https://github.com/bcherny/json-schema-to-typescript/issues/902) and [#903](https://github.com/bcherny/json-schema-to-typescript/issues/903) by @chessing234, [#920](https://github.com/bcherny/json-schema-to-typescript/issues/920)).
 - **`*/` in a schema no longer breaks the output.** A `patternProperties` pattern such as `^a*/b*/c$` ended the comment it was quoted in, so compiling failed or gave invalid TypeScript ([#924](https://github.com/bcherny/json-schema-to-typescript/issues/924)).
-- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
 
 ## 17.0.0
 

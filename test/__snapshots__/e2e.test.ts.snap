@@ -51355,9 +51355,13 @@ export type Honorific = string;
 /**
  * @deprecated
  */
-export type Contact = Contact1 & {
-  note?: string;
-};
+export type Contact = Contact1 &
+  /**
+   * @deprecated
+   */
+  {
+    note?: string;
+  };
 /**
  * @deprecated
  */
@@ -51393,6 +51397,24 @@ export interface ExampleSchema {
   nickname?: Nickname;
   title?: Honorific;
   contact?: Contact;
+  contacts?:
+    | Contact
+    | ((
+        | {
+            email: unknown;
+            [k: string]: unknown;
+          }
+        | {
+            phone: unknown;
+            [k: string]: unknown;
+          }
+      ) &
+        /**
+         * @deprecated
+         */
+        {
+          note?: string;
+        });
   size?: (string & Size) | number;
   branch?:
     | ({
