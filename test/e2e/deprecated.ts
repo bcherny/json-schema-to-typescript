@@ -33,8 +33,32 @@ export const input = {
     contact: {
       $ref: '#/definitions/contact',
     },
+    size: {
+      oneOf: [{$ref: '#/definitions/size'}, {type: 'number'}],
+    },
+    // The whole of the first branch has no declaration for the tag to go on, so its own object keeps it
+    branch: {
+      oneOf: [
+        {
+          type: 'object',
+          deprecated: true,
+          properties: {a: {type: 'string'}},
+          additionalProperties: false,
+          allOf: [{type: 'object', properties: {b: {type: 'string'}}, additionalProperties: false}],
+        },
+        {type: 'string'},
+      ],
+    },
   },
   definitions: {
+    // The enum is what gets declared
+    size: {
+      type: 'string',
+      deprecated: true,
+      enum: ['s'],
+      tsEnumNames: ['Small'],
+      allOf: [{type: 'string'}],
+    },
     nickname: {
       type: 'string',
       deprecated: true,

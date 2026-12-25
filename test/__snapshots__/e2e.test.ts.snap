@@ -51391,6 +51391,24 @@ export interface ExampleSchema {
   nickname?: Nickname;
   title?: Honorific;
   contact?: Contact;
+  size?: (string & Size) | number;
+  branch?:
+    | ({
+        b?: string;
+      } & /**
+       * @deprecated
+       */
+      {
+        a?: string;
+      })
+    | string;
+}
+
+/**
+ * @deprecated
+ */
+export const enum Size {
+  Small = "s"
 }
 "
 `;
