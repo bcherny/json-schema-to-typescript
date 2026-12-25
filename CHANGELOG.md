@@ -7,6 +7,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 ## Unreleased (next major version)
 
 - **Breaking: schemas with an invalid `type` or `properties` are rejected.** `type: "strng"` became a type that accepts any object, and `properties: "a"` became a property named `0`. Both are now errors that name the key and the value. A malformed `description`, `enum` or `tsEnumNames` is now always an error, not only where it used to crash. Definitions that nothing uses are not checked, unless you set `unreachableDefinitions`. All of these throw `ValidationError`, and its `message` now says what is wrong. To upgrade, fix the value: `type` takes `array`, `boolean`, `integer`, `null`, `number`, `object`, `string` or a list of these ([#471](https://github.com/bcherny/json-schema-to-typescript/issues/471), [#893](https://github.com/bcherny/json-schema-to-typescript/issues/893) by @rishilifts, [#904](https://github.com/bcherny/json-schema-to-typescript/issues/904) by @chessing234).
+- **`deprecated` can be a text**, such as `"Use port instead"`. It is printed after `@deprecated` in the comment. Before, any schema with one was rejected, including those that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
 ## Unreleased
 

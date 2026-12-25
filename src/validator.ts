@@ -45,9 +45,10 @@ rules.set('When minItems exists, minItems >= 0', schema => {
   }
 })
 
-rules.set('deprecated must be a boolean', schema => {
-  const typeOfDeprecated = typeof schema.deprecated
-  return typeOfDeprecated === 'boolean' || typeOfDeprecated === 'undefined'
+// The spec asks for a boolean (https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3).
+// Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead.
+rules.set('deprecated must be a boolean, or a text that says what to use instead', schema => {
+  return ['boolean', 'string', 'undefined'].includes(typeof schema.deprecated)
 })
 
 /**

@@ -911,23 +911,28 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
-function generateComment(comment?: string, deprecated?: boolean): string {
+function generateComment(comment?: string, deprecated?: boolean | string): string {
   const commentLines = ['/**']
   if (deprecated) {
-    commentLines.push(' * @deprecated')
+    commentLines.push(...commentText(typeof deprecated === 'string' ? `@deprecated ${deprecated}` : '@deprecated'))
   }
   if (comment != null) {
-    // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
-    // comment (the parts a description is put together from are not all escaped by the time they get here)
-    commentLines.push(
-      ...comment
-        .replace(/\*\//g, '* /')
-        .split(/\r\n|\r|\n/)
-        .map(_ => (_ === '' ? ' *' : ' * ' + _)),
-    )
+    commentLines.push(...commentText(comment))
   }
   commentLines.push(' */')
   return commentLines.join('\n')
+}
+
+/**
+ * The lines of a comment that hold `text`. A line break is a line break however the schema's
+ * author's editor wrote it; and nothing in the text ends the comment (the parts a description is
+ * put together from are not all escaped by the time they get here)
+ */
+function commentText(text: string): string[] {
+  return text
+    .replace(/\*\//g, '* /')
+    .split(/\r\n|\r|\n/)
+    .map(_ => (_ === '' ? ' *' : ' * ' + _))
 }
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {

@@ -38,8 +38,9 @@ export interface JSONSchema extends JSONSchema4 {
   tsType?: string
   /**
    * property exists at least in https://json-schema.org/draft/2019-09/json-schema-validation.html#rfc.section.9.3
+   * (the spec asks for a boolean; a text says what to use instead)
    */
-  deprecated?: boolean
+  deprecated?: boolean | string
   /**
    * draft 7+ annotation (also OpenAPI): the value is managed by the owning authority
    * @see https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3

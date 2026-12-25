@@ -105,6 +105,20 @@ suite('invalid schemas', () => {
     })
   })
 
+  // "The value of this keyword MUST be a boolean."
+  // https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3
+  // Published schemas also hold a text: what to use instead
+  test('deprecated: a boolean or a text', async () => {
+    for (const deprecated of [12, null, ['a']]) {
+      expect(await errorsOf(property({type: 'string', deprecated}))).toContain('deprecated must be a boolean')
+    }
+    const compiled = (deprecated: unknown) => compileInvalid(property({type: 'string', deprecated}))
+    expect(await compiled('Use `b`.\n*/ Not `a`.')).toContain(
+      ['  /**', '   * @deprecated Use `b`.', '   * * / Not `a`.', '   */', '  a?: string;'].join('\n'),
+    )
+    expect(await compiled('')).toBe(await compiled(false))
+  })
+
   // What YAML makes of a key with nothing after it, and what earlier drafts allowed
   test('lenient on purpose', async () => {
     const compiled = (schema: object) => compileInvalid(property(schema))
