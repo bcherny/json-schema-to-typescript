@@ -1,3 +1,13 @@
+const contact = {
+  type: 'object',
+  deprecated: true,
+  properties: {
+    note: {type: 'string'},
+  },
+  anyOf: [{required: ['email']}, {required: ['phone']}],
+  additionalProperties: false,
+}
+
 export const input = {
   $schema: 'http://json-schema.org/draft/2019-09/schema#',
   title: 'Example Schema',
@@ -32,6 +42,10 @@ export const input = {
     },
     contact: {
       $ref: '#/definitions/contact',
+    },
+    // The same type twice: only its name is printed
+    contacts: {
+      oneOf: [{$ref: '#/definitions/contact'}, contact],
     },
     size: {
       oneOf: [{$ref: '#/definitions/size'}, {type: 'number'}],
@@ -69,15 +83,7 @@ export const input = {
       description: 'comment on a type alias',
     },
     // An object next to an `anyOf` is an intersection, and the whole of it is deprecated
-    contact: {
-      type: 'object',
-      deprecated: true,
-      properties: {
-        note: {type: 'string'},
-      },
-      anyOf: [{required: ['email']}, {required: ['phone']}],
-      additionalProperties: false,
-    },
+    contact,
   },
   additionalProperties: false,
   required: ['firstName'],
