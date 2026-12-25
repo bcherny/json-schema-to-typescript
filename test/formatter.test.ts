@@ -1,4 +1,5 @@
 import {describe, expect, test} from 'bun:test'
+import {execFileSync} from 'child_process'
 import {DEFAULT_OPTIONS, Options} from '../src'
 import {format} from '../src/formatter'
 import {format as prettify} from 'prettier'
@@ -41,6 +42,26 @@ suite('formatter', () => {
 
   test('format: false returns the generated text as is', async () => {
     expect(await format(PIECES, {...DEFAULT_OPTIONS, format: false})).toBe(PIECES.join(''))
+  })
+
+  test('format: false does not load prettier', () => {
+    // In a process of its own, since this one has prettier loaded. Prettier is looked for in both
+    // ways it can load: as CommonJS (`require.cache`) and as ESM, which that doesn't list but
+    // which loads `node:v8`.
+    const script = `
+      const prettierLoaded = () =>
+        Object.keys(require.cache).some(_ => /[\\\\/]prettier[\\\\/]/.test(_)) ||
+        process.moduleLoadList.includes('NativeModule v8')
+      const {compile} = require('./dist/src/index.js')
+      const loaded = []
+      compile({type: 'string'}, 'A', {format: false})
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => compile({type: 'string'}, 'A'))
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => console.log(JSON.stringify(loaded)))
+    `
+    // (the second one shows that the check can tell)
+    expect(JSON.parse(execFileSync('node', ['-e', script], {encoding: 'utf-8'}))).toEqual([false, true])
   })
 
   test('formatting a large file in batches of declarations gives the same text as formatting it whole', async () => {
