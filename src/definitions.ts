@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'util'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import type {DereferencedPaths} from './resolver'
 import {JSONSchema} from './types/JSONSchema'
@@ -8,7 +9,7 @@ type Definitions = Record<string, unknown>
 /**
  * Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
  * moving from one to the other does (https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4).
- * Merges the two into `definitions`, in every schema that has both:
+ * Merges the two into `$defs`, in every schema that has both:
  *
  * - A name they define alike is one definition, also for whatever refers to the other.
  * - Of a name they define differently, `$defs` keeps it, as the current keyword, and the one in
@@ -18,41 +19,50 @@ type Definitions = Record<string, unknown>
  * be seen to mean the same as `{$ref: "#/definitions/a"}`.
  */
 export function mergeDefinitions(root: JSONSchema, dereferencedPaths: DereferencedPaths): void {
-  const isSame = sameness()
+  const schemas = schemasWithBoth(root).map(schema => ({
+    schema,
+    definitions: schema.definitions as Definitions,
+    $defs: schema.$defs as Definitions,
+  }))
+  // All compared before any is changed: a definition can have both maps itself
+  const isSame = compare(
+    schemas.flatMap(({definitions, $defs}) =>
+      Object.keys(definitions).flatMap(key => (hasOwn($defs, key) ? [[definitions[key], $defs[key]] as Pair] : [])),
+    ),
+  )
   const replacements = new Map<object, object>()
-  for (const schema of schemasWithBoth(root)) {
-    const definitions = schema.definitions as Definitions
-    const $defs = schema.$defs as Definitions
+  for (const {schema, definitions, $defs} of schemas) {
+    // (`$defs` first: a definition held under several names is named after the first)
     const merged: Definitions = {}
-    const clashing = new Set<string>()
+    for (const [key, definition] of Object.entries($defs)) {
+      setOwn(merged, key, definition)
+    }
     for (const [key, definition] of Object.entries(definitions)) {
-      if (!hasOwn($defs, key) || isSame(definition, $defs[key])) {
+      if (!hasOwn($defs, key)) {
         setOwn(merged, key, definition)
-        const duplicate = $defs[key]
-        if (hasOwn($defs, key) && isObject(duplicate) && duplicate !== definition && duplicate !== root) {
-          replacements.set(duplicate, definition as object)
+        continue
+      }
+      const current = $defs[key]
+      if (isSame(definition, current)) {
+        if (isObject(definition) && definition !== current && definition !== root) {
+          replacements.set(definition, current as object)
         }
         continue
       }
-      clashing.add(key)
       let n = 1
-      while ([definitions, $defs, merged].some(_ => hasOwn(_, key + n))) {
+      while ([definitions, merged].some(_ => hasOwn(_, key + n))) {
         n++
       }
       setOwn(merged, key + n, definition)
       // An object or array is named after the path it was referenced by, not after its key
-      const path = isPlainObject(definition) ? dereferencedPaths.get(definition as JSONSchema) : undefined
+      const path = isObject(definition) ? dereferencedPaths.get(definition as JSONSchema) : undefined
       if (path !== undefined && justName(path) === key) {
-        dereferencedPaths.set(definition as JSONSchema, path + n)
+        const alias = Object.keys($defs).find(_ => $defs[_] === definition)
+        dereferencedPaths.set(definition as JSONSchema, alias === undefined ? path + n : `#/$defs/${alias}`)
       }
     }
-    for (const [key, definition] of Object.entries($defs)) {
-      if (clashing.has(key) || !hasOwn(definitions, key)) {
-        setOwn(merged, key, definition)
-      }
-    }
-    schema.definitions = merged as JSONSchema['definitions']
-    delete schema.$defs
+    schema.$defs = merged as JSONSchema['$defs']
+    delete schema.definitions
   }
   if (replacements.size) {
     replaceAll(root, replacements, dereferencedPaths)
@@ -86,39 +96,62 @@ function schemasWithBoth(root: JSONSchema): JSONSchema[] {
   return found
 }
 
+type Pair = [unknown, unknown]
+interface Comparison {
+  differs: boolean
+  /** The comparisons that come out different if this one does */
+  neededBy: Comparison[]
+}
+
 /**
- * Compares dereferenced schemas, which can lead back to themselves and to each other along any number of
- * paths: no two nodes are compared twice on the way to one answer, nor again once they are known to be alike.
+ * Compares pairs of dereferenced schemas, which can lead back to themselves and to each other along any
+ * number of paths. So each pair of nodes is compared once, whichever way it is reached; two nodes differ if
+ * something they lead to does, and are the same otherwise.
  */
-function sameness(): (a: unknown, b: unknown) => boolean {
-  const alike = new Map<object, Set<object>>()
-  return (first, second) => {
-    const assumed: Array<[object, object]> = []
-    const pending: Array<[unknown, unknown]> = [[first, second]]
-    while (pending.length) {
-      const [a, b] = pending.pop()!
-      if (Object.is(a, b) || (isObject(a) && isObject(b) && alike.get(a)?.has(b))) {
+function compare(pairs: Pair[]): (a: unknown, b: unknown) => boolean {
+  const comparisons = new Map<unknown, Map<unknown, Comparison>>()
+  const pending: Array<{pair: Pair; neededBy?: Comparison}> = pairs.map(pair => ({pair}))
+  const different: Comparison[] = []
+  while (pending.length) {
+    const {
+      pair: [a, b],
+      neededBy,
+    } = pending.pop()!
+    if (Object.is(a, b)) {
+      continue
+    }
+    const ofA = comparisons.get(a) ?? new Map<unknown, Comparison>()
+    comparisons.set(a, ofA)
+    const known = ofA.get(b)
+    const comparison: Comparison = known ?? {differs: false, neededBy: []}
+    if (neededBy) {
+      comparison.neededBy.push(neededBy)
+    }
+    if (known) {
+      continue
+    }
+    ofA.set(b, comparison)
+    if ((isPlainObject(a) && isPlainObject(b)) || (Array.isArray(a) && Array.isArray(b))) {
+      const keys = Object.keys(a as object)
+      if (keys.length === Object.keys(b as object).length && keys.every(key => hasOwn(b, key))) {
+        for (const key of keys) {
+          pending.push({pair: [(a as Definitions)[key], (b as Definitions)[key]], neededBy: comparison})
+        }
         continue
       }
-      const keys = isObject(a) ? Object.keys(a) : []
-      if (
-        !isObject(a) ||
-        !isObject(b) ||
-        Array.isArray(a) !== Array.isArray(b) ||
-        keys.length !== Object.keys(b).length ||
-        !keys.every(key => hasOwn(b, key))
-      ) {
-        assumed.forEach(([x, y]) => alike.get(x)!.delete(y))
-        return false
-      }
-      alike.set(a, (alike.get(a) ?? new Set()).add(b))
-      assumed.push([a, b])
-      for (const key of keys) {
-        pending.push([(a as Definitions)[key], (b as Definitions)[key]])
-      }
+    } else if (isDeepStrictEqual(a, b)) {
+      continue // not JSON: a date in a YAML file, say
     }
-    return true
+    different.push(comparison)
   }
+  while (different.length) {
+    const comparison = different.pop()!
+    if (!comparison.differs) {
+      comparison.differs = true
+      different.push(...comparison.neededBy)
+    }
+  }
+  return (a, b) => Object.is(a, b) || comparisons.get(a)?.get(b)?.differs === false
 }
 
 /** Puts `replacements` in the place of the objects they are for, wherever those are held */

@@ -54,6 +54,8 @@ export interface JSONSchema extends JSONSchema4 {
    * `file.json#/definitions/X` pointer), so this is how such an entry keeps its name (#143).
    */
   [DefinitionKey]?: string
+  /** @see DefinitionKeywords */
+  [DefinitionKeywords]?: Set<'definitions' | '$defs'>
 }
 
 export const Shared = Symbol('Shared')
@@ -69,8 +71,11 @@ export function markShared(node: object): void {
  * dereferencing is done, in a walk that only marked documents pay for.
  */
 export const ListsToJudge = Symbol('ListsToJudge')
-/** Set the same way on a document in which a schema has both `definitions` and `$defs`: see `mergeDefinitions` */
-export const DefinitionsToMerge = Symbol('DefinitionsToMerge')
+/**
+ * Set the same way on every document: which of `definitions` and `$defs` it has, anywhere. Only if the
+ * documents have both between them can a schema end up with both (see `mergeDefinitions`).
+ */
+export const DefinitionKeywords = Symbol('DefinitionKeywords')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
  * JSON Pointer inside that file. Only stamped when compiling a set of files together

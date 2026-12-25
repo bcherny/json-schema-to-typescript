@@ -1,5 +1,5 @@
 import {isEmpty} from 'lodash'
-import {DefinitionsToMerge, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
@@ -216,9 +216,12 @@ rules.set('Mark a document in which a `$ref` or a non-schema stands in for a lis
 })
 const LIST_KEYWORDS = [...SCHEMA_LIST_KEYWORDS]
 
-rules.set('Mark a document in which a schema has both `definitions` and `$defs`', (schema, document) => {
-  if (schema.definitions !== undefined && schema.$defs !== undefined) {
-    Object.defineProperty(document, DefinitionsToMerge, {value: true, configurable: true})
+rules.set('Note which of `definitions` and `$defs` a document has', (schema, document) => {
+  for (const keyword of ['definitions', '$defs'] as const) {
+    if (schema[keyword] !== undefined && !document[DefinitionKeywords]?.has(keyword)) {
+      const value = new Set([...(document[DefinitionKeywords] ?? []), keyword])
+      Object.defineProperty(document, DefinitionKeywords, {value, configurable: true})
+    }
   }
 })
 

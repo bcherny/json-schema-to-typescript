@@ -16,7 +16,7 @@ import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
-  DefinitionsToMerge,
+  DefinitionKeywords,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -73,7 +73,7 @@ export async function dereference(
   }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
-  let mergesDefinitions = isObjectLike(schema) && DefinitionsToMerge in schema
+  const definitionKeywords = new Set(schema[DefinitionKeywords])
   let resolve = $refOptions.resolve
   if (set) {
     stampSource(schema, fileKey(set.file))
@@ -121,7 +121,7 @@ export async function dereference(
         parse: prenormalizingParsers($refOptions.parse, (document, file) => {
           const prepared = prepare(document, file)
           judgeLists = judgeLists || hasListsToJudge(prepared)
-          mergesDefinitions ||= isObjectLike(prepared) && DefinitionsToMerge in (prepared as object)
+          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
           return documents.hide(prepared)
         }),
         dereference: {...$refOptions.dereference, onDereference},
@@ -160,7 +160,7 @@ export async function dereference(
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
   }
-  if (mergesDefinitions) {
+  if (definitionKeywords.size === 2) {
     mergeDefinitions(dereferencedSchema, dereferencedPaths)
   }
   if (!targets) {
