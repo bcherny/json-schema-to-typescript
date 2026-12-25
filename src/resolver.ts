@@ -9,7 +9,7 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike} from 'lodash'
+import {isObjectLike} from './objects'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'

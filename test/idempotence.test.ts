@@ -1,6 +1,5 @@
 import {describe, expect, test} from 'bun:test'
 import {JSONSchema4} from 'json-schema'
-import {cloneDeep} from 'lodash'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
 
@@ -18,7 +17,7 @@ suite('idempotence', () => {
   }
 
   test('compile() should not mutate its input', async () => {
-    const before = cloneDeep(SCHEMA)
+    const before = structuredClone(SCHEMA)
     await compile(SCHEMA, 'A')
     expect(before).toEqual(SCHEMA)
   })

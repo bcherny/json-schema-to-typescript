@@ -1,8 +1,23 @@
 import {describe, expect, test} from 'bun:test'
+import {compile, Options} from '../src'
 import {validateOptions} from '../src/optionValidator'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
+
+suite('default options', () => {
+  test('an option that is undefined counts as not given', async () => {
+    const schema = {type: 'object', properties: {a: {type: 'string', const: 'x'}}} as const
+    const options = {
+      bannerComment: undefined,
+      cwd: undefined,
+      maxItems: undefined,
+      style: {semi: undefined, singleQuote: true},
+    } as unknown as Partial<Options>
+    expect(await compile(schema, 'A', options)).toBe(await compile(schema, 'A', {style: {singleQuote: true}}))
+    expect(await compile(schema, 'A', {style: undefined})).toBe(await compile(schema, 'A'))
+  })
+})
 
 suite('validateOptions', () => {
   test('maxItems accepts -1 and any larger number', () => {

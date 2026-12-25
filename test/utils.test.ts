@@ -1,7 +1,15 @@
 import {describe, expect, test} from 'bun:test'
 import {execFileSync} from 'child_process'
-import {omit} from 'lodash'
-import {cloneDeepPlain, pathTransform, generateName, isSchemaLike, parseFileAsJSONSchema} from '../src/utils'
+import {runInNewContext} from 'vm'
+import {
+  cloneDeepPlain,
+  generateName,
+  isPlainObject,
+  isSchemaLike,
+  parseFileAsJSONSchema,
+  pathTransform,
+  toSafeString,
+} from '../src/utils'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
 
@@ -11,7 +19,7 @@ suite('utils', () => {
   test('VERBOSE logs carry their labels, colored only where colors belong', () => {
     // The built package under node: what VERBOSE and the color variables do is decided per process
     const script = `require('./dist/src/index.js').compile({type: 'string'}, 'A', {format: false})`
-    const env = omit(process.env, 'FORCE_COLOR', 'NO_COLOR')
+    const {FORCE_COLOR, NO_COLOR, ...env} = process.env
     const run = (extra: NodeJS.ProcessEnv, setup = '') =>
       execFileSync('node', ['-e', setup + script], {encoding: 'utf-8', env: {...env, VERBOSE: '1', ...extra}})
 
@@ -138,7 +146,7 @@ suite('utils', () => {
     expect(copy).toEqual(input)
     expect(copy).not.toBe(input)
     expect(copy.properties.list.enum[1][1]).not.toBe(input.properties.list.enum[1][1])
-    // ...other objects copied too (by lodash), and what it cannot copy carried over by reference
+    // ...other objects copied too, and functions carried over by reference
     expect(copy.properties.a.when).not.toBe(shared.when)
     expect(copy.properties.a.when.getTime()).toBe(0)
     expect(copy.properties.a.check).toBe(shared.check)
@@ -154,8 +162,38 @@ suite('utils', () => {
     expect(cloneDeepPlain('x')).toBe('x')
     expect(cloneDeepPlain(null)).toBe(null)
   })
+  test('cloneDeepPlain copies class instances, dates and regular expressions', () => {
+    class Schema {
+      constructor(public properties: object) {}
+      get type() {
+        return 'object'
+      }
+    }
+    const input = {schema: new Schema({a: {default: new Date(0), 'x-pattern': /a/gi}})}
+    const {schema} = cloneDeepPlain(input) as any
+    expect(schema).not.toBe(input.schema)
+    expect(schema).toBeInstanceOf(Schema)
+    expect(schema.type).toBe('object')
+    expect(schema.properties).toEqual(input.schema.properties)
+    expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
+    expect(schema.properties.a['x-pattern']).not.toBe((input.schema.properties as any).a['x-pattern'])
+  })
+  test('isPlainObject', () => {
+    class A {}
+    for (const value of [{}, {constructor: 1}, Object.create(null), runInNewContext('({a: 1})')]) {
+      expect(isPlainObject(value)).toBe(true)
+    }
+    for (const value of [null, undefined, 1, 'a', [], runInNewContext('[]'), () => 1, new A(), new Date(), new Map()]) {
+      expect(isPlainObject(value)).toBe(false)
+    }
+  })
+  test('toSafeString writes accented Latin letters as basic ones', () => {
+    expect(toSafeString('crème brûlée')).toBe('CremeBrulee')
+    expect(toSafeString('cre\u0300me')).toBe('Creme') // a letter and a combining accent
+    expect(toSafeString('ÆØÅ Straße łódź Đorđe œuvre')).toBe('AeOAStrasseLodzDordeOeuvre')
+  })
   test('cloneDeepPlain is linear in the size of the schema', () => {
-    // lodash's cloneDeep takes ~7 s for this under bun (its seen-set degrades to a linear scan); this takes ~30 ms
+    // A quadratic clone (such as lodash's cloneDeep under bun) takes ~7 s for this; this takes ~30 ms
     const definitions: Record<string, object> = {}
     for (let i = 0; i < 20_000; i++) {
       definitions[`D${i}`] = {type: 'object', properties: {v: {type: 'string'}}, additionalProperties: false}

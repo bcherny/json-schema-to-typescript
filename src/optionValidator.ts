@@ -1,5 +1,5 @@
-import {isPlainObject} from 'lodash'
 import {Options} from '.'
+import {isPlainObject} from './objects'
 import {UserError} from './utils'
 
 export function validateOptions({declarationStyle, formatTypes, maxItems}: Partial<Options>): void {

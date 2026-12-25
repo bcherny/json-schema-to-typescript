@@ -1,5 +1,4 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -52,10 +51,8 @@ export function parseRoot(
       standaloneName: generateName(rootNameFromFile(fileName), usedNames),
     }
   }
-  declaredNames.set(
-    usedNames,
-    once(() => namesAskedFor(schema, options)),
-  )
+  let names: Set<string> | undefined
+  declaredNames.set(usedNames, () => (names ??= namesAskedFor(schema, options)))
   return parse(schema, options, undefined, processed, usedNames)
 }
 
@@ -327,7 +324,7 @@ export function parseUnreachableDefinitions(
     return []
   }
 
-  return map(rootSchema.$defs, (value, key: string) =>
+  return Object.entries(rootSchema.$defs ?? {}).map(([key, value]) =>
     parseUnreachableDefinition(value, key, options, processed, usedNames),
   )
 }
@@ -668,7 +665,8 @@ function parseNonLiteral(
         keyName,
         standaloneName: unionName,
         params: (schema.type as JSONSchema4TypeName[]).flatMap(type => {
-          const member: LinkedJSONSchema = {...omit(schema, '$id', 'description', 'title'), type}
+          const {$id, description, title, ...rest} = schema
+          const member: LinkedJSONSchema = {...rest, type}
           // The schema's `anyOf`/`oneOf` hold within each of its types (`typesOfSchema` leaves
           // them to this case): keep the members a value of this type can match, narrowed to
           // it, and leave out a type that no member admits
@@ -1255,7 +1253,9 @@ function newInterface(
  * mistaken for the flag.
  */
 function isRequired(parentSchema: SchemaSchema, key: string, propertySchema: NormalizedJSONSchema): boolean {
-  return propertySchema.required === true || (parentSchema.required !== true && includes(parentSchema.required, key))
+  return (
+    propertySchema.required === true || (Array.isArray(parentSchema.required) && parentSchema.required.includes(key))
+  )
 }
 
 /**
@@ -1276,7 +1276,7 @@ function parseSchema(
   usedNames: UsedNames,
   parentSchemaName: string,
 ): TInterfaceParam[] {
-  const asts: TInterfaceParam[] = map(schema.properties, (value, key: string) => ({
+  const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
     ast: parse(value, options, key, processed, usedNames),
     isIndexSignature: false,
     isPatternProperty: false,
@@ -1289,7 +1289,7 @@ function parseSchema(
   }))
 
   // rendered through the index signature (below), not as params of their own
-  const patternProperties: TInterfaceParam[] = map(schema.patternProperties, (value, key: string) => {
+  const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => {
     const ast = parse(value, options, key, processed, usedNames)
     const comment = `This interface was referenced by \`${parentSchemaName}\`'s JSON-Schema definition
 via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
@@ -1307,7 +1307,7 @@ via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
-    : map(schema.$defs, (value, key: string) => ({
+    : Object.entries(schema.$defs ?? {}).map(([key, value]) => ({
         ast: parseUnreachableDefinition(value, key, options, processed, usedNames),
         isIndexSignature: false,
         isPatternProperty: false,

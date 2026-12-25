@@ -5,7 +5,6 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
-import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
@@ -268,6 +267,19 @@ export async function compile(
   return formatted
 }
 
+/** An option that is `undefined` counts as not given, one of `style`'s included */
+function withDefaults(options: Partial<Options>): Options {
+  return {
+    ...DEFAULT_OPTIONS,
+    ...withoutUndefined(options),
+    style: {...DEFAULT_OPTIONS.style, ...withoutUndefined(options.style ?? {})},
+  }
+}
+
+function withoutUndefined<T extends object>(options: T): T {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as T
+}
+
 /**
  * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
  * is passed only when compiling a set of files together: see `compileFiles`.
@@ -291,7 +303,7 @@ async function compileToAST(
     )
   }
 
-  const _options = merge({}, DEFAULT_OPTIONS, options)
+  const _options = withDefaults(options)
 
   readVerbose()
   const start = Date.now()
@@ -300,7 +312,7 @@ async function compileToAST(
   }
 
   // normalize options
-  if (!endsWith(_options.cwd, '/')) {
+  if (!_options.cwd.endsWith('/')) {
     _options.cwd += '/'
   }
 
