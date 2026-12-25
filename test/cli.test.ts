@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync} from 'fs'
+import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
 import {availableParallelism} from 'os'
 import {resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
@@ -97,13 +97,25 @@ const OUTPUTS = [
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
   './test/resources/SameName/out',
+  './test/resources/SameName/linked',
 ]
 
 suite('CLI', () => {
   // bun skips these hooks when no CLI test is selected (`-t`, `only`), so such a
   // run spawns nothing; and afterAll waits for every child, so none outlives the
   // run to write into the working tree after bun has exited.
-  beforeAll(() => spawners.forEach(spawn => spawn()))
+  beforeAll(() => {
+    // Made here and not checked in: git on Windows writes a symlink as a text file by default
+    rimraf.sync('./test/resources/SameName/linked')
+    mkdirSync('./test/resources/SameName/linked')
+    symlinkSync(resolve('test/resources/SameName/folders/nested'), './test/resources/SameName/linked/v2', 'junction')
+    symlinkSync(
+      resolve('test/resources/SameName/folders/nested'),
+      './test/resources/SameName/linked/latest',
+      'junction',
+    )
+    spawners.forEach(spawn => spawn())
+  })
   afterAll(async () => {
     await Promise.all(results.values())
     OUTPUTS.forEach(path => rimraf.sync(path))
@@ -765,6 +777,12 @@ suite('CLI', () => {
       expect(stderr).not.toContain('glob')
       expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
     },
+  )
+
+  cliTest(
+    'a schema that a glob matches twice, through a symlink, is compiled once',
+    'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
+    () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),
   )
 
   cliTest(

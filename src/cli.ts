@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync} from 'fs'
+import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname} from 'path'
@@ -229,8 +229,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = files.filter(([file]) => isSchemaFile(file))
-  assertDistinctOutputs(files)
+  files = withDistinctOutputs(files.filter(([file]) => isSchemaFile(file)))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // main() has checked there is an output directory
@@ -257,24 +256,31 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
 }
 
-/** Two schemas with one output path would leave only the types of the one written last */
-function assertDistinctOutputs(files: [string, string | undefined][]): void {
+/**
+ * Two schemas with one output path are an error: only the types of the one written last would be
+ * left. One schema matched twice, through a symlink, is compiled once.
+ */
+function withDistinctOutputs(files: [string, string | undefined][]): [string, string | undefined][] {
   const inputs = new Map<string, string>()
-  for (const [file, outputPath] of files) {
+  return files.filter(([file, outputPath]) => {
     if (!outputPath) {
-      continue
+      return true
     }
     const other = inputs.get(outputPath)
-    if (other !== undefined) {
-      // Only a glob brings files of different directories together: a directory input keeps its folders
-      const hint =
-        dirname(other) === dirname(file)
-          ? 'Rename one of them.'
-          : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
-      throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
+    if (other === undefined) {
+      inputs.set(outputPath, file)
+      return true
     }
-    inputs.set(outputPath, file)
-  }
+    if (realpathSync(other) === realpathSync(file)) {
+      return false
+    }
+    // Only a glob brings files of different directories together: a directory input keeps its folders
+    const hint =
+      dirname(other) === dirname(file)
+        ? 'Rename one of them.'
+        : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
+    throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
+  })
 }
 
 /**
