@@ -8,7 +8,7 @@ import {join, resolve, dirname} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
-import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension} from './utils'
+import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -16,7 +16,7 @@ import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension} f
 const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
-class UsageError extends Error {}
+class UsageError extends UserError {}
 
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
@@ -42,7 +42,8 @@ main(
       'unreachableDefinitions',
     ],
     default: defaultOptions,
-    string: ['bannerComment', 'cwd', 'declarationStyle'],
+    // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
+    string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
   }),
 )
 
@@ -89,11 +90,17 @@ async function main(argv: minimist.ParsedArgs) {
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
 
   try {
-    // A path flag with nothing after it (`json2ts schema.json -o`) parses as boolean `true`; `--output=` as ''
     for (const flag of ['input', 'output'] as const) {
-      if (argv[flag] === true || argv[flag] === '') {
+      const values: unknown[] = ([] as unknown[]).concat(argv[flag]) // the same flag twice parses as an array
+      // A path flag with nothing after it (`json2ts schema.json -o`, `--output=`) parses as ''
+      if (values.includes('')) {
         throw new UsageError(
           `--${flag} (-${flag[0]}) needs a path after it, e.g. -${flag[0]} ${flag === 'input' ? 'schema.json' : 'schema.d.ts'}`,
+        )
+      }
+      if (values.length > 1) {
+        throw new UsageError(
+          `--${flag} (-${flag[0]}) was given more than once (${values.join(', ')}); it takes one path (a directory${flag === 'input' ? ' or quoted glob' : ''} for several schemas)`,
         )
       }
     }
@@ -151,7 +158,7 @@ async function main(argv: minimist.ParsedArgs) {
     // - ValidationError: compile() already printed one line per rule the schema breaks
     // - json-schema-ref-parser's errors: a $ref it could not resolve (a missing or
     //   unparsable file, a pointer to nothing), one line each
-    if (e instanceof UsageError) {
+    if (e instanceof UserError) {
       error(e.message)
     } else if (e instanceof JSONParserError || e instanceof JSONParserErrorGroup) {
       refErrorLines(e).forEach(line => error(line))
