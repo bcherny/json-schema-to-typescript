@@ -8,9 +8,8 @@ name: Publish
 # repository. npm trusts any job in this file that has `id-token: write`, so only
 # the `publish` job has it, and that job must never check out the repository,
 # install dependencies, restore a cache or run code from the package. It gets one
-# tarball from the `package` job and refuses it unless it is the exact file that
-# job packed and its package.json is the committed one. When in doubt nothing is
-# published.
+# tarball from the `package` job, unpacks and checks it, and publishes the files it
+# checked. When in doubt nothing is published.
 #
 # Actions are pinned by commit here and in package.yml, because a tag can be moved.
 
@@ -118,33 +117,35 @@ jobs:
         name: npm-package
         # Not the working directory: npm would read an .npmrc planted next to the tarball.
         path: ${{ runner.temp }}/artifact
-    - name: Check the tarball
+    - name: Unpack and check the tarball
       env:
         TARBALL: ${{ runner.temp }}/artifact/package.tgz
         TARBALL_SHA256: ${{ needs.package.outputs.sha256 }}
         MANIFEST_SHA256: ${{ needs.check.outputs.manifest-sha256 }}
+        UNPACKED: ${{ runner.temp }}/unpacked
       run: |
         # Any job in this run can replace an artifact, but not another job's outputs.
         echo "$TARBALL_SHA256  $TARBALL" | sha256sum --check --strict ||
           { echo "::error::This is not the tarball the package job made. Nothing was published."; exit 1; }
+        # Check the unpacked files and publish those, not the tarball: tar and npm can
+        # read a crafted tarball differently.
+        mkdir "$UNPACKED"
+        tar -xzf "$TARBALL" -C "$UNPACKED" --strip-components=1
         # Only regular files that package.json's `files` allows. npm acts on some others by
         # itself: binding.gyp runs at install, npm-shrinkwrap.json replaces dependencies.
-        tar -tvzf "$TARBALL" > "$RUNNER_TEMP/entries"
-        tar -tzf "$TARBALL" > "$RUNNER_TEMP/names"
-        if grep -v '^-' "$RUNNER_TEMP/entries" ||
-          grep -vE '^package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/([A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+)$' "$RUNNER_TEMP/names"; then
-          echo "::error::The tarball has the unexpected entries above. If \`files\` in package.json changed, update this list. Nothing was published."
+        find "$UNPACKED" ! -type d -printf '%y %P\n' > "$RUNNER_TEMP/files"
+        if grep -vE '^f (package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/.+)$' "$RUNNER_TEMP/files"; then
+          echo "::error::The tarball has the unexpected files above. If \`files\` in package.json changed, update this list. Nothing was published."
           exit 1
         fi
         # The build must not change the version, dependencies, install scripts or publishConfig.
-        actual=$(tar -xzOf "$TARBALL" package/package.json | sha256sum | cut -d' ' -f1)
-        [ "$actual" = "$MANIFEST_SHA256" ] ||
+        echo "$MANIFEST_SHA256  $UNPACKED/package.json" | sha256sum --check --strict ||
           { echo "::error::The tarball's package.json differs from the committed one. Nothing was published."; exit 1; }
     - name: Publish ${{ needs.check.outputs.version }}
       env:
-        TARBALL: ${{ runner.temp }}/artifact/package.tgz
+        UNPACKED: ${{ runner.temp }}/unpacked
       run: |
-        npm publish "$TARBALL" --provenance --access public --ignore-scripts || {
+        npm publish "$UNPACKED" --provenance --access public --ignore-scripts || {
           echo "::error::npm publish failed. E404 means npm has no trusted publisher for bcherny/json-schema-to-typescript + publish.yml (CONTRIBUTING.md → Releasing): register it on npmjs.com and re-run this job."
           exit 1
         }
