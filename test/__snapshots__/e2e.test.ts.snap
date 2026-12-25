@@ -388991,6 +388991,7 @@ export interface CustomType {
    * Comparator function
    */
   bar?: (a: number, b: number) => number;
+  schema?: import("json-schema").JSONSchema7;
   foobar?: Foobar;
 }
 "
