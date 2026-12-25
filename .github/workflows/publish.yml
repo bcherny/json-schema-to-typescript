@@ -97,6 +97,7 @@ jobs:
     name: Publish to npm
     needs: [check, test, package]
     runs-on: ubuntu-latest
+    environment: npm-publish # npm's trusted publisher settings name it too: change both together
     permissions:
       id-token: write # npm trusted publishing (OIDC) and the provenance attestation; this job only
     steps:
