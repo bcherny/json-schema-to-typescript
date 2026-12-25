@@ -354,9 +354,9 @@ Every draft goes through the same pipeline; a `$schema` declaration does not cha
 | `deprecated` | supported | `@deprecated` in the JSDoc comment | |
 | **2020-12** | | | |
 | `prefixItems` | ignored | `unknown[]`; with `items: false` → `never[]`, with `items: {…}` that schema is applied to every element. Tuples are #816 (pending) | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
-| `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
+| `$dynamicRef` / `$dynamicAnchor` | partial | in a document with no nested `$id`, `$dynamicRef` is resolved as the same `$ref`, and `$dynamicAnchor` is a plain-name fragment; nested resources and dynamic scope are left ignored | |
 
-Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `prefixItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
+Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef` dynamic scope, `$dynamicAnchor` dynamic scope, `$vocabulary`, `unevaluatedItems`, `prefixItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
 
 ## FAQ
 

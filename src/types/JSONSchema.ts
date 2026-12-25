@@ -46,6 +46,15 @@ export interface JSONSchema extends JSONSchema4 {
    */
   readOnly?: boolean
   /**
+   * draft 2020-12 dynamic reference; rewritten to `$ref` before dereferencing
+   * @see https://json-schema.org/draft/2020-12/json-schema-core.html#name-dynamic-references
+   */
+  $dynamicRef?: string
+  /**
+   * draft 2020-12 dynamic anchor; registered as a plain-name fragment for `$dynamicRef`
+   */
+  $dynamicAnchor?: string
+  /**
    * The name the parser declares this schema under: the (first) key it is held under in
    * the root schema's `$defs`, set by the normalizer once the definitions are final; or,
    * failing that, the key it had in the `definitions`/`$defs` of the separate file it was

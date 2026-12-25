@@ -13,13 +13,13 @@
   ],
   "totals": {
     "groups": 2404,
-    "crash": 142,
+    "crash": 141,
     "invalid-output": 8,
     "timeout": 0,
     "valid instances rejected": 263,
-    "valid instances": 5262,
-    "invalid instances accepted": 1596,
-    "invalid instances": 3606
+    "valid instances": 5263,
+    "invalid instances accepted": 1594,
+    "invalid instances": 3607
   },
   "groups": {
     "draft2019-09/additionalItems.json#0": [0,1,0,1],
@@ -669,7 +669,7 @@
     "draft2020-12/dependentSchemas.json#1": [0,2,2,2],
     "draft2020-12/dependentSchemas.json#2": [0,1,3,3],
     "draft2020-12/dependentSchemas.json#3": [0,2,2,2],
-    "draft2020-12/dynamicRef.json#0": [0,1,1,1],
+    "draft2020-12/dynamicRef.json#0": [0,1,0,1],
     "draft2020-12/dynamicRef.json#1": [0,1,1,1],
     "draft2020-12/dynamicRef.json#10": "crash",
     "draft2020-12/dynamicRef.json#11": "crash",
@@ -679,9 +679,9 @@
     "draft2020-12/dynamicRef.json#15": "crash",
     "draft2020-12/dynamicRef.json#16": "crash",
     "draft2020-12/dynamicRef.json#17": [0,1,1,1],
-    "draft2020-12/dynamicRef.json#18": [0,1,1,1],
+    "draft2020-12/dynamicRef.json#18": [0,1,0,1],
     "draft2020-12/dynamicRef.json#19": "crash",
-    "draft2020-12/dynamicRef.json#2": "crash",
+    "draft2020-12/dynamicRef.json#2": [0,1,0,1],
     "draft2020-12/dynamicRef.json#20": "crash",
     "draft2020-12/dynamicRef.json#3": "crash",
     "draft2020-12/dynamicRef.json#4": "crash",
