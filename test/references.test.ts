@@ -488,7 +488,7 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
   })
 
   test('a pointer that goes through a $ref to another names the type after its definition', async () => {
-    const definitions = {
+    const definitions: Record<string, JSONSchema> = {
       Product: {type: 'object'},
       Cart: {type: 'object', properties: {item: {$ref: '#/definitions/Product'}}},
       Order: {type: 'object', properties: {cart: {$ref: '#/definitions/Cart'}}},
