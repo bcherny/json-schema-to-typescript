@@ -102,6 +102,14 @@ suite('invalid schemas', () => {
     }
   })
 
+  // Ignored (as it always was) unless there is an `enum` to name the members of
+  test.each([null, false, 0, ''])('tsEnumNames: %j is an error next to an enum', async tsEnumNames => {
+    await expect(compileInvalid(property({enum: ['a'], tsEnumNames}))).rejects.toThrow(
+      'tsEnumNames must be an array of strings, but it is ',
+    )
+    expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
+  })
+
   test('a property named like one of these keywords is a schema, wherever its `properties` map is', async () => {
     const properties = {
       description: {type: 'string'},

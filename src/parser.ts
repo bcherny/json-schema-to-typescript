@@ -524,7 +524,11 @@ function parseNonLiteral(
           type: 'UNION',
         }
       }
-      const memberNames = enumMemberNames(schema.tsEnumNames!)
+      // (the validator lets a falsy value through: next to no `enum`, or in a position that names no type, it is ignored)
+      if (!Array.isArray(schema.tsEnumNames)) {
+        throw malformedKeyword('tsEnumNames', 'an array of strings', schema.tsEnumNames, enumName)
+      }
+      const memberNames = enumMemberNames(schema.tsEnumNames)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,

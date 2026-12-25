@@ -15,7 +15,7 @@ rules.set('Enum members and tsEnumNames must be of the same length', schema => {
 })
 
 rules.set('tsEnumNames must be an array of strings', schema => {
-  // (a falsy value has always been ignored, like a missing one)
+  // (the parser reports a falsy value that is not an array, if it is used)
   if (schema.tsEnumNames) {
     return Array.isArray(schema.tsEnumNames) && schema.tsEnumNames.every(_ => typeof _ === 'string')
   }
