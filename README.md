@@ -327,7 +327,7 @@ $ bun run test
 
 ## JSON Schema draft support
 
-Every draft goes through the same pipeline; a `$schema` declaration does not change the output. The schema model is draft 4 (`JSONSchema4` from `@types/json-schema`): the lists above cover its keywords, the table below covers what later drafts added. "Supported" means the keyword shapes the emitted type as the spec intends; keywords that only constrain values have no TypeScript equivalent and are ignored next to a `type` (a subschema made of nothing else still comes out as `{[k: string]: unknown}` rather than `unknown`, #806 pending). As of master `d86f285`, which is ahead of 16.0.0 (there `unevaluatedProperties` is still ignored and `formatTypes` does not exist); every row was checked by compiling a one-keyword schema with the CLI.
+Every draft goes through the same pipeline; a `$schema` declaration does not change the output. The schema model is draft 4 (`JSONSchema4` from `@types/json-schema`): the lists above cover its keywords, the table below covers what later drafts added. "Supported" means the keyword shapes the emitted type as the spec intends; keywords that only constrain values have no TypeScript equivalent and are ignored next to a `type` (a schema made of nothing else comes out as `unknown`). As of 17.0.0; every row was checked by compiling a small schema that uses the keyword.
 
 | Keyword | Status | Note | Tracking |
 |-|-|-|-|
@@ -340,23 +340,23 @@ Every draft goes through the same pipeline; a `$schema` declaration does not cha
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
 | **draft 7** | | | |
 | `if` / `then` / `else` | ignored | properties and `required` inside the branches contribute nothing | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
-| `readOnly` | ignored | a `readonly` modifier is #796 (pending) | [#131](https://github.com/bcherny/json-schema-to-typescript/issues/131) |
+| `readOnly` | supported | with the `readonlyKeyword` option, as a `readonly` modifier; ignored by default | [#131](https://github.com/bcherny/json-schema-to-typescript/issues/131) |
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
 | `$defs` | supported | same as `definitions` (using both in one schema errors) | |
-| `$anchor` | errors | a `$ref: "#name"` to it fails with "Refs should have been resolved by the resolver"; `$id: "#name"` or a JSON pointer works | |
+| `$anchor` | errors | a `$ref: "#name"` to it fails with "Failed to resolve $ref"; `$id: "#name"` or a JSON pointer works | |
 | `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
 | `$ref` with sibling keywords | supported | siblings that extend the referenced schema (`properties`, `patternProperties`, `required`, `items`, `allOf` / `anyOf` / `oneOf`) are intersected with it, as the equivalent `allOf` (`Foo & {...}`); annotations (`description`, `title`, `default`...) stay on the property and the reference resolves to `Foo` itself. Siblings that restate or adjust the referenced schema (`type` alone, `enum`, `const`, `additionalProperties`, `minItems` / `maxItems`, `format`) and `tsType` are still merged into a copy of it, which may be emitted as a second type (`Foo1`) | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
-| `$recursiveRef` / `$recursiveAnchor` | ignored | the target is typed `{[k: string]: unknown}` (`unknown` with #806, pending), not the recursive type | |
-| `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`; not enforced across `allOf` / `anyOf` / `oneOf`; wrongly closed over properties from a sibling `$ref`, `dependentSchemas` or `if` / `then` (#798 pending) | |
-| `unevaluatedItems`, `dependentSchemas` | ignored | | |
+| `$recursiveRef` / `$recursiveAnchor` | ignored | typed `unknown`, not the recursive type | |
+| `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
+| `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
 | `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
 | `deprecated` | supported | `@deprecated` in the JSDoc comment | |
 | **2020-12** | | | |
-| `prefixItems` | ignored | `unknown[]`; with `items: false` → `never[]`, with `items: {…}` that schema is applied to every element. Tuples are #816 (pending) | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
+| `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
 | `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
 
-Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `prefixItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
+Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
 
 ## FAQ
 
