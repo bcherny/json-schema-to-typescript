@@ -44,6 +44,10 @@ jobs:
       run: |
         npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
         mv "$RUNNER_TEMP"/json-schema-to-typescript-*.tgz package.tgz
+        if tar -tzf package.tgz | grep -vE '^package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/.+)$'; then
+          echo "::error::The package has the unexpected files above. If they should ship, add them here and in publish.yml. If not, see \`files\` in package.json."
+          exit 1
+        fi
         echo "sha256=$(sha256sum < package.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
     - name: Upload the tarball
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
