@@ -10,7 +10,14 @@ export const input = {
     schemas: {
       Workflow: {
         type: 'object',
-        properties: {definitions: {type: 'string', enum: ['a']}, $defs: {type: 'number'}},
+        properties: {
+          definitions: {
+            type: 'object',
+            properties: {definitions: {type: 'string'}, $defs: {type: 'number'}},
+            additionalProperties: false,
+          },
+          $defs: {type: 'number'},
+        },
         additionalProperties: false,
       },
     },

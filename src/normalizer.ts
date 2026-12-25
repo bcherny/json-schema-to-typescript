@@ -500,28 +500,29 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
 
 startNewPass()
 
-/** Definitions that had to be moved to another key, and the key the schema has them under */
-const movedDefinitions = new WeakMap<object, string>()
-
 // Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
-// moving from one to the other does (https://json-schema.org/draft/2019-09/release-notes). Where
-// the two define a name alike, the prenormalizer has made that one object.
-rules.set('Transform definitions to $defs', (schema, _, _o, _k, parent) => {
-  if (!isSchemaLike(schema, parent) || !isPlainObject(schema.definitions)) {
+// moving from one to the other does (https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4).
+// Where the root has both, the two are merged: a name they define alike is one object by now (see the
+// prenormalizer), and one they define differently stays with `$defs`, the current keyword, while the
+// other gets a number. Below the root nothing is named after its key, so both stay where they are.
+rules.set('Transform definitions to $defs', (schema, _, _o, _k, parent, _p, rootSchema) => {
+  const {definitions, $defs} = schema
+  if (!isSchemaLike(schema, parent) || !isPlainObject(definitions) || ($defs && schema !== rootSchema)) {
     return
   }
-  const $defs = {...schema.definitions}
-  for (const [key, definition] of Object.entries(schema.$defs ?? {})) {
-    if (!hasOwn($defs, key)) {
-      setOwn($defs, key, definition)
-    } else if ($defs[key] !== definition) {
-      setOwn($defs, unusedKey(key, $defs, schema.$defs!), definition)
-      if (isPlainObject(definition)) {
-        movedDefinitions.set(definition as object, key)
-      }
+  if ($defs) {
+    const merged = {}
+    for (const [key, definition] of Object.entries(definitions!)) {
+      const clashes = hasOwn($defs, key) && $defs[key] !== definition
+      setOwn(merged, clashes ? unusedKey(key, definitions!, $defs) : key, definition)
     }
+    for (const [key, definition] of Object.entries($defs)) {
+      setOwn(merged, key, definition)
+    }
+    schema.$defs = merged
+  } else {
+    schema.$defs = definitions
   }
-  schema.$defs = $defs
   delete schema.definitions
 })
 
@@ -688,8 +689,7 @@ export function normalize(
   for (const key of Object.keys($defs)) {
     const definition = $defs[key]
     if (!isPrimitive(definition) && !named.has(definition)) {
-      const value = movedDefinitions.get(definition) ?? key
-      Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value})
+      Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value: key})
       named.add(definition)
     }
   }
