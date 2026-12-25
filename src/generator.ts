@@ -1007,7 +1007,7 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): string {
   const commented = withItemsComment(ast)
   return (
-    (hasComment(commented) ? generateComment(commented.comment) + '\n' : '') +
+    (hasComment(commented) ? generateComment(commented.comment, commented.deprecated) + '\n' : '') +
     typed(`export type ${toSafeString(ast.standaloneName)} =`, generateType(omitStandaloneName(ast), options))
   )
 }

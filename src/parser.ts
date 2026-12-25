@@ -28,6 +28,7 @@ import {
   rootNameFromFile,
   toSafeString,
 } from './utils'
+import {checkKeywords, isDefinitionGroup} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
 
@@ -327,9 +328,14 @@ export function parseUnreachableDefinitions(
     return []
   }
 
-  return map(rootSchema.$defs, (value, key: string) =>
+  return map(ungrouped(rootSchema.$defs), (value, key: string) =>
     parseUnreachableDefinition(value, key, options, processed, usedNames),
   )
+}
+
+/** The definitions that are schemas (see `isDefinitionGroup`): a group has no type to declare */
+function ungrouped<T extends Record<string, unknown>>(definitions: T | undefined): T | undefined {
+  return definitions && (Object.fromEntries(Object.entries(definitions).filter(([, _]) => !isDefinitionGroup(_))) as T)
 }
 
 function parseUnreachableDefinition(
@@ -372,6 +378,8 @@ function parseAsTypeWithCache(
     return cachedAST
   }
 
+  checkSchema(schema, keyName)
+
   // Cache processed ASTs before they are actually computed, then update
   // them in place using set(). This is to avoid cycles.
   // TODO: Investigate alternative approaches (lazy-computing nodes, etc.)
@@ -387,6 +395,12 @@ function parseAsTypeWithCache(
     ast.source = schema[Source]
   }
   return ast
+}
+
+/** Has `checkKeywords` look at a schema about to be turned into a type, and name it in the error by where it is */
+function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
+  const {title, $id} = schema[Intersection] ?? schema
+  checkKeywords(schema, keyName ?? title ?? $id ?? schema[DefinitionKey], perTypeCopies.has(schema))
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {
@@ -748,6 +762,7 @@ function parseMember(
     !isNamed(member, options) &&
     required.some(key => findDeclaration(schema, key, scope) !== undefined)
   ) {
+    checkSchema(member, key)
     return {
       comment: member.description,
       deprecated: member.deprecated,
@@ -1102,7 +1117,7 @@ function isObjectOnly(schema: NormalizedJSONSchema): boolean {
 }
 
 function hasProperty(schema: NormalizedJSONSchema, key: string): boolean {
-  return schema.properties !== undefined && Object.prototype.hasOwnProperty.call(schema.properties, key)
+  return isPlainObject(schema.properties) && Object.prototype.hasOwnProperty.call(schema.properties, key)
 }
 
 /** True for a schema `standaloneName` will name (by a title or id since hoisted onto its intersection, maybe) */
@@ -1287,7 +1302,7 @@ via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
-    : map(schema.$defs, (value, key: string) => ({
+    : map(ungrouped(schema.$defs), (value, key: string) => ({
         ast: parseUnreachableDefinition(value, key, options, processed, usedNames),
         isIndexSignature: false,
         isPatternProperty: false,

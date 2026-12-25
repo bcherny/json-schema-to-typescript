@@ -1,5 +1,6 @@
 import {describe, expect, spyOn, test} from 'bun:test'
 import {compile, JSONSchema, Options, ValidationError} from '../src'
+import {UserError} from '../src/utils'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -9,15 +10,14 @@ function compileInvalid(schema: object, options: Partial<Options> = {}): Promise
   return compile(schema as JSONSchema, 'Test', {bannerComment: '', ...options})
 }
 
-/** Compiles a schema that has to be rejected, and returns the lines that say why */
-async function errorsOf(schema: object, options?: Partial<Options>): Promise<string> {
-  const log = spyOn(console, 'error').mockImplementation(() => undefined)
-  try {
-    await expect(compileInvalid(schema, options)).rejects.toBeInstanceOf(ValidationError)
-    return log.mock.calls.flat().join(' ')
-  } finally {
-    log.mockRestore()
-  }
+/** Compiles a schema that has to be rejected, and returns the message that says why */
+async function errorOf(schema: object, options?: Partial<Options>): Promise<string> {
+  const error = await compileInvalid(schema, options).then(
+    () => undefined,
+    _ => _,
+  )
+  expect(error).toBeInstanceOf(UserError)
+  return error.message
 }
 
 const property = (schema: object) => ({title: 'Test', type: 'object', properties: {a: schema}})
@@ -34,8 +34,8 @@ suite('invalid schemas', () => {
     [['a'], 'a list'],
     [{a: 1}, 'an object'],
   ])('description: %j', async (description, found) => {
-    const error = await errorsOf(property({type: 'string', description}))
-    expect(error).toContain(`Error at key "a" in file "Test": description must be a string, but it is ${found}`)
+    const error = await errorOf(property({type: 'string', description}))
+    expect(error).toContain(`description must be a string, but it is ${found} (at key "a")`)
   })
 
   // "The value of this keyword MUST be an array."
@@ -48,7 +48,7 @@ suite('invalid schemas', () => {
     [null, 'null'],
     [{a: 1}, 'an object'],
   ])('enum: %j', async (value, found) => {
-    expect(await errorsOf(property({enum: value}))).toContain(`enum must be an array, but it is ${found}`)
+    expect(await errorOf(property({enum: value}))).toContain(`enum must be an array, but it is ${found}`)
   })
 
   // "The value of "properties" MUST be an object."
@@ -61,7 +61,7 @@ suite('invalid schemas', () => {
     [true, 'true'],
     [['a'], 'a list'],
   ])('properties: %j', async (properties, found) => {
-    const error = await errorsOf(property({type: 'object', properties}))
+    const error = await errorOf(property({type: 'object', properties}))
     expect(error).toContain(`properties must be an object, but it is ${found}`)
   })
 
@@ -80,7 +80,7 @@ suite('invalid schemas', () => {
       [['string', 'asd'], 'a list with the string "asd" in it'],
       [['string', 12], 'a list with the number 12 in it'],
     ])('%j is an error', async (type, found) => {
-      const error = await errorsOf(property({type}))
+      const error = await errorOf(property({type}))
       expect(error).toContain('type must be "array", "boolean", "integer", "null", "number", "object" or "string"')
       expect(error).toContain(`but it is ${found}`)
     })
@@ -95,12 +95,14 @@ suite('invalid schemas', () => {
         bad,
         {$ref: '#/definitions/Bad', definitions: {Bad: bad}},
         {anyOf: [{type: 'string'}, bad]},
+        {type: 'string', anyOf: [{minLength: 1}, bad]},
+        {type: ['string', 'number'], oneOf: [{type: 'number'}, bad]},
         {type: 'array', items: bad},
         {type: 'array', items: [bad]},
         {type: 'object', additionalProperties: bad},
         {type: 'object', properties: {a: {$ref: '#/x-types/Bad'}}, 'x-types': {Bad: bad}},
       ]) {
-        expect(await errorsOf(schema)).toContain('type must be')
+        expect(await errorOf(schema)).toContain('type must be')
       }
     })
   })
@@ -109,14 +111,21 @@ suite('invalid schemas', () => {
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3
   // Published schemas also hold a text: what to use instead
   test('deprecated: a boolean or a text', async () => {
-    for (const deprecated of [12, null, ['a']]) {
-      expect(await errorsOf(property({type: 'string', deprecated}))).toContain('deprecated must be a boolean')
+    const log = spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const deprecated of [12, null, ['a'], 'false', 'True']) {
+      const error = await compileInvalid(property({type: 'string', deprecated})).catch(_ => _)
+      expect(error).toBeInstanceOf(ValidationError)
+      expect(error.message).toContain('deprecated must be a boolean')
     }
+    log.mockRestore()
     const compiled = (deprecated: unknown) => compileInvalid(property({type: 'string', deprecated}))
     expect(await compiled('Use `b`.\n*/ Not `a`.')).toContain(
       ['  /**', '   * @deprecated Use `b`.', '   * * / Not `a`.', '   */', '  a?: string;'].join('\n'),
     )
     expect(await compiled('')).toBe(await compiled(false))
+    expect(await compileInvalid({title: 'Port', type: 'string', deprecated: 'Use `Socket`.'})).toBe(
+      '/**\n * @deprecated Use `Socket`.\n */\nexport type Port = string;\n',
+    )
   })
 
   // What YAML makes of a key with nothing after it, and what earlier drafts allowed
@@ -137,8 +146,7 @@ suite('invalid schemas', () => {
 
   // tsEnumNames is this library's own keyword
   test.each(['A', 12, true, null, '', {a: 'A'}, [12]])('tsEnumNames: %j', async tsEnumNames => {
-    const error = await errorsOf(property({enum: ['a'], tsEnumNames}))
-    expect(error).toContain('tsEnumNames must be an array of strings')
+    expect(await errorOf(property({enum: ['a'], tsEnumNames}))).toContain('tsEnumNames must be an array of strings')
   })
 
   // "Unknown keywords SHOULD be treated as annotations", and `const` "MAY be of any type":
@@ -157,10 +165,14 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(property({type: 'array', items: {type: 'date'}, tsType: 'Date[]'}))).toContain(
       'a?: Date[];',
     )
-    // ...but a schema composed with it may look up its properties
-    for (const a of [{enum: 'x'}, {type: 'asd'}, {type: 'string', description: 12}]) {
-      const allOf = [{tsType: 'Foo', properties: {a}}]
-      expect(await errorsOf({type: 'object', required: ['a'], allOf})).toContain('Error at key "a"')
+    expect(await compileInvalid(property({properties: 'a', enum: 'x', tsType: 'Foo'}))).toContain('a?: Foo;')
+    // ...but a schema composed with it may look up its properties, however deep
+    for (const a of [{enum: 'x'}, {enum: ['a'], tsEnumNames: 'A'}, {type: 'asd'}, {type: 'string', description: 12}]) {
+      const holders = [{properties: {a}}, {allOf: [{properties: {a}}]}, {extends: [{properties: {a}}]}]
+      for (const holder of holders) {
+        const schema = {type: 'object', required: ['a'], allOf: [{tsType: 'Foo', ...holder}]}
+        expect(await errorOf(schema)).toContain('(at key "a")')
+      }
     }
   })
 
@@ -169,8 +181,11 @@ suite('invalid schemas', () => {
     for (const definition of [{type: 'asd'}, {description: 12}, {enum: 'x'}, {enum: {a: 1}}]) {
       const schema = {...valid, definitions: {Unused: definition}}
       expect(await compileInvalid(schema)).toBe(await compileInvalid(valid))
-      expect(await errorsOf(schema, {unreachableDefinitions: true})).toContain('Error at key "Unused"')
+      expect(await errorOf(schema, {unreachableDefinitions: true})).toContain('(at key "Unused")')
     }
+    // not declared even with the option: only an interface's definitions are
+    const nested = property({type: 'string', definitions: {Unused: {type: 'asd'}}})
+    expect(await compileInvalid(nested, {unreachableDefinitions: true})).toBe(await compileInvalid(valid))
   })
 
   test('definitions can be grouped, under names that are keywords too', async () => {
@@ -184,7 +199,7 @@ suite('invalid schemas', () => {
     const compiled = ($ref: string) => compileInvalid({...property({$ref}), definitions})
     expect(await compiled('#/definitions/common/type')).toContain('a?: string;')
     expect(await compiled('#/definitions/common/items/type')).toContain('a?: null;')
-    expect(await errorsOf({...property({$ref: '#/definitions/common/items/enum'}), definitions})).toContain(
+    expect(await errorOf({...property({$ref: '#/definitions/common/items/enum'}), definitions})).toContain(
       'type must be',
     )
   })
@@ -192,15 +207,17 @@ suite('invalid schemas', () => {
   // compileFiles() always has this option on
   test('grouped definitions compile with `unreachableDefinitions` too, and are judged where used', async () => {
     const options = {unreachableDefinitions: true}
-    const grouped = (type: string) => ({
+    const grouped = (type: string, more = {}) => ({
       ...property({$ref: '#/definitions/common/type'}),
-      definitions: {common: {type: {type}, name: {type: 'string'}}},
+      definitions: {common: {type: {type}, name: {type: 'string'}, ...more}},
     })
     expect(await compileInvalid(grouped('string'), options)).toContain('a?: string;')
-    expect(await errorsOf(grouped('asd'), options)).toContain('Error at key "a"')
+    const more = {enum: {type: 'number'}, description: {type: 'string'}, properties: {type: 'object'}}
+    expect(await compileInvalid(grouped('string', more), options)).toContain('a?: string;')
+    expect(await errorOf(grouped('asd'), options)).toContain('(at key "a")')
     // used, so its `type` has to be one, wherever the definitions stand
     const used = {definitions: {Bad: {type: {type: 'string'}}}, ...property({$ref: '#/definitions/Bad'})}
-    expect(await errorsOf(used, options)).toContain('type must be')
+    expect(await errorOf(used, options)).toContain('type must be')
   })
 
   test('a keyword that holds `undefined`, as code can write, is absent', async () => {
@@ -208,10 +225,12 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(property(absent))).toBe(await compileInvalid(property({})))
   })
 
-  test('the error thrown says what is printed', async () => {
-    const error = await compileInvalid(property({type: 'asd'})).catch(_ => _)
+  test('an error that the validator prints is also the message of what is thrown', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => undefined)
+    const error = await compileInvalid(property({type: 'array', minItems: -1})).catch(_ => _)
+    log.mockRestore()
     expect(error).toBeInstanceOf(ValidationError)
-    expect(error.message).toStartWith('Error at key "a" in file "Test": type must be ')
+    expect(error.message).toBe('Error at key "a" in file "Test": When minItems exists, minItems >= 0')
   })
 
   test('a property named like a keyword is a schema', async () => {

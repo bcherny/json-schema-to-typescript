@@ -370,12 +370,27 @@ export function hasType(schema: JSONSchema, type: JSONSchemaTypeName): boolean {
   return schema.type === type || (Array.isArray(schema.type) && schema.type.includes(type))
 }
 
+// `any` was a type in draft 3, which also allowed custom ones; those are not supported, as they read like typos:
+// https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
+export const TYPE_NAMES = new Set<unknown>([
+  'any',
+  'array',
+  'boolean',
+  'integer',
+  'null',
+  'number',
+  'object',
+  'string',
+  null,
+])
+
 type TypeKeyword = JSONSchemaTypeName | JSONSchemaTypeName[]
 
 /**
  * What is left of `schema`'s `type` once a schema of type `bound` must hold too (`integer` being
  * the whole-number part of `number`): `false` if no type is left, the narrower `type` if some of
  * it goes, `undefined` if `bound` takes nothing away (or `schema` declares no `type` to narrow).
+ * What names no type at all stays, for the parser to report.
  */
 export function narrowType(schema: JSONSchema | boolean, bound: TypeKeyword): TypeKeyword | false | undefined {
   if (typeof schema !== 'object' || !schema || schema.type === undefined || schema.type === 'any') {
@@ -387,7 +402,9 @@ export function narrowType(schema: JSONSchema | boolean, bound: TypeKeyword): Ty
   }
   const types: readonly JSONSchemaTypeName[] = Array.isArray(schema.type) ? schema.type : [schema.type]
   const narrowed = types.flatMap((type): JSONSchemaTypeName[] =>
-    bounds.includes(type) || (type === 'integer' && bounds.includes('number'))
+    bounds.includes(type) ||
+    (type === 'integer' && bounds.includes('number')) ||
+    !(TYPE_NAMES.has(type) || isPlainObject(type))
       ? [type]
       : type === 'number' && bounds.includes('integer')
         ? ['integer']

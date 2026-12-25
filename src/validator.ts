@@ -1,8 +1,7 @@
-import type {Options} from './'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {STRUCTURAL_KEYWORDS} from './keywords'
 import {describeValue} from './resolver'
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {isPlainObject, traverse} from './utils'
+import {isPlainObject, traverse, TYPE_NAMES, UserError} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
@@ -46,16 +45,34 @@ rules.set('When minItems exists, minItems >= 0', schema => {
 })
 
 // The spec asks for a boolean (https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3).
-// Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead.
-rules.set('deprecated must be a boolean, or a text that says what to use instead', schema => {
-  return ['boolean', 'string', 'undefined'].includes(typeof schema.deprecated)
+// Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead. A boolean
+// in quotes is not such a text.
+rules.set('deprecated must be a boolean, or a text that says what to use instead', ({deprecated}) => {
+  return (
+    deprecated === undefined ||
+    typeof deprecated === 'boolean' ||
+    (typeof deprecated === 'string' && !/^\s*(true|false)\s*$/i.test(deprecated))
+  )
 })
 
+export function validate(schema: LinkedJSONSchema, filename: string): string[] {
+  // All rules share one walk over the schema; errors are still listed rule by rule
+  const checks = [...rules].map(([ruleName, rule]) => ({ruleName, rule, errors: [] as string[]}))
+  traverse(schema, (schema, key) => {
+    for (const {ruleName, rule, errors} of checks) {
+      if (rule(schema) === false) {
+        errors.push(`Error at key "${key}" in file "${filename}": ${ruleName}`)
+      }
+    }
+  })
+  return checks.flatMap(_ => _.errors)
+}
+
 /**
- * What a keyword's value has to be, for the keywords that this tool would otherwise read as
- * something they are not. Let through on purpose: `null`, which is what a key with nothing after
- * it holds in YAML (for `type` it reads as `"null"`), and an empty list for `properties`, which is
- * how PHP writes an empty map.
+ * What a keyword's value has to be, for the keywords that would otherwise be read as something
+ * they are not. Let through on purpose: `null`, which is what a key with nothing after it holds in
+ * YAML (for `type` it reads as `"null"`), and an empty list for `properties`, which is how PHP
+ * writes an empty map.
  */
 const EXPECTED: ReadonlyArray<{
   keyword: string
@@ -70,7 +87,11 @@ const EXPECTED: ReadonlyArray<{
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
   {keyword: 'enum', expected: 'an array', isValid: () => false, isValidItem: () => true},
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1
-  {keyword: 'properties', expected: 'an object', isValid: _ => _ === undefined || isMap(_)},
+  {
+    keyword: 'properties',
+    expected: 'an object',
+    isValid: _ => _ == null || isPlainObject(_) || (Array.isArray(_) && !_.length),
+  },
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.1
   {
     keyword: 'type',
@@ -88,112 +109,50 @@ const EXPECTED: ReadonlyArray<{
   },
 ]
 
-// `any` was a type in draft 3, which also allowed custom ones; those are not supported, as they read like typos:
-// https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
-const TYPE_NAMES = new Set<unknown>(['any', 'array', 'boolean', 'integer', 'null', 'number', 'object', 'string', null])
-
-/** What is wrong with the schema's own keywords */
-function malformedKeywords(schema: Record<string, unknown>): string[] {
-  return EXPECTED.flatMap(({keyword, expected, isValid, isValidItem}) => {
+/**
+ * Throws if one of the schema's own keywords holds what it can't. The parser asks this of each
+ * schema that it turns into a type, rather than `validate` of everything that looks like a schema:
+ * a custom keyword or an unused definition may hold anything.
+ */
+export function checkKeywords(
+  schema: LinkedJSONSchema,
+  name: string | undefined,
+  /** Whether this is a schema for one of the types in a list, which draft 3 allows to be a schema */
+  isPerTypeCopy = false,
+): void {
+  for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
     // `tsType` says what the type is, whatever the keywords next to it hold
     if (!(keyword in schema) || (schema.tsType && keyword !== 'description')) {
-      return []
+      continue
     }
-    const value = schema[keyword]
-    if (!isValidItem || !Array.isArray(value)) {
-      return isValid(value) ? [] : [`${keyword} must be ${expected}, but it is ${describeValue(value)}`]
+    const value: unknown = schema[keyword]
+    let found: string
+    if (isValidItem && Array.isArray(value)) {
+      const wrong = value.findIndex(_ => !isValidItem(_))
+      if (wrong === -1) {
+        continue
+      }
+      found = `a list with ${describeValue(value[wrong])} in it`
+    } else {
+      if (isValid(value) || (isPerTypeCopy && keyword === 'type' && isPlainObject(value))) {
+        continue
+      }
+      found = describeValue(value)
     }
-    const wrong = value.findIndex(_ => !isValidItem(_))
-    return wrong === -1
-      ? []
-      : [`${keyword} must be ${expected}, but it is a list with ${describeValue(value[wrong])} in it`]
-  })
+    throw new UserError(`${keyword} must be ${expected}, but it is ${found}${name ? ` (at key "${name}")` : ''}`)
+  }
 }
-
-function isMap(value: unknown): boolean {
-  return typeof value === 'object' && !(Array.isArray(value) && value.length)
-}
-
-const HOLDS = new Map<string, string>(SCHEMA_HOLDING_KEYWORDS)
 
 /**
- * Visits each schema that gets a type, once, with the key it is held under (if in a map or list).
- * What `traverse` also visits is not judged:
- * - what is under an unknown keyword or in a `const`, which can be anything
- *   (https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.1)
- * - what is next to a `tsType`, which decides the type on its own. (All but `properties`: a schema
- *   composed with this one may require one of them, and looks up its type.)
- * - definitions that nothing uses. The ones in use are visited in place of the `$ref`s to them,
- *   which are dereferenced by now. `onDefinitions` is told of each map of definitions.
+ * True for a definition that is no schema itself, but a group of them under names that are
+ * keywords too: `{type: {…}, name: {…}}`, for `$ref`s to `#/definitions/common/type`
  */
-function eachTypedSchema(
-  schema: unknown,
-  visit: (schema: Record<string, unknown>, key: string | null) => void,
-  onDefinitions: (definitions: object) => void,
-  key: string | null,
-  seen: Set<unknown>,
-): void {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema) || seen.has(schema)) {
-    return
-  }
-  seen.add(schema)
-  visit(schema as Record<string, unknown>, key)
-  const {tsType} = schema as JSONSchema
-  for (const [keyword, value] of Object.entries(schema)) {
-    const holds = HOLDS.get(keyword)
-    if (holds === undefined || !value || typeof value !== 'object') {
-      continue
-    }
-    if (keyword === 'definitions' || keyword === '$defs') {
-      onDefinitions(value)
-    } else if (tsType && keyword !== 'properties') {
-      continue
-    } else if (holds === 'schemaMap' || Array.isArray(value)) {
-      Object.entries(value).forEach(([key, child]) => eachTypedSchema(child, visit, onDefinitions, key, seen))
-    } else {
-      eachTypedSchema(value, visit, onDefinitions, null, seen)
-    }
-  }
-}
-
-export function validate(
-  schema: LinkedJSONSchema,
-  filename: string,
-  options: Pick<Options, 'unreachableDefinitions'> = {unreachableDefinitions: false},
-): string[] {
-  // All rules share one walk over the schema; errors are still listed rule by rule
-  const checks = [...rules].map(([ruleName, rule]) => ({ruleName, rule, errors: [] as string[]}))
-  traverse(schema, (schema, key) => {
-    for (const {ruleName, rule, errors} of checks) {
-      if (rule(schema) === false) {
-        errors.push(`Error at key "${key}" in file "${filename}": ${ruleName}`)
-      }
-    }
-  })
-  const malformed: string[] = []
-  const seen = new Set<unknown>()
-  const definitions: object[] = []
-  const judge = (schema: unknown, key: string | null, isUnused: boolean) =>
-    eachTypedSchema(
-      schema,
-      (schema, key) => {
-        // Unused definitions may be grouped (`{common: {type: {…}, name: {…}}}`, for
-        // `#/definitions/common/type`): a `type` that holds a schema is a member of a group
-        const {type, ...rest} = schema
-        const at = key === null ? '' : ` at key "${key}"`
-        const errors = malformedKeywords(isUnused && isPlainObject(type) ? rest : schema)
-        malformed.push(...errors.map(_ => `Error${at} in file "${filename}": ${_}`))
-      },
-      _ => definitions.push(_),
-      key,
-      seen,
-    )
-  judge(schema, null, false)
-  if (options.unreachableDefinitions) {
-    // (this adds to the list as it finds definitions in definitions)
-    for (const map of definitions) {
-      Object.entries(map).forEach(([key, definition]) => judge(definition, key, true))
-    }
-  }
-  return [...checks.flatMap(_ => _.errors), ...malformed]
+export function isDefinitionGroup(definition: unknown): boolean {
+  return (
+    isPlainObject(definition) &&
+    ['description', 'enum', 'tsEnumNames', 'type'].some(keyword => {
+      const member = (definition as Record<string, unknown>)[keyword]
+      return isPlainObject(member) && Object.keys(member as object).some(_ => STRUCTURAL_KEYWORDS.has(_))
+    })
+  )
 }

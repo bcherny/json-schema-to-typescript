@@ -362,6 +362,10 @@ rules.set('Add JSDoc comments for minItems and maxItems', schema => {
   if (!isArrayType(schema)) {
     return
   }
+  const {description} = schema as {description?: unknown}
+  if (description && typeof description !== 'string') {
+    return // (the parser reports it, if it is used)
+  }
   const commentsToAppend = [
     'minItems' in schema ? `@minItems ${schema.minItems}` : '',
     'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
@@ -531,7 +535,7 @@ rules.set('Add tsEnumNames to enum types', (schema, _, options) => {
     // A TypeScript enum member's value must be a string or a number, so only
     // string values can be turned into enum members. Mixed enums (`["a", null]`)
     // stay unions instead of becoming `null = null`, which does not compile.
-    Array.isArray(schema.enum) && // (a custom keyword's value, which the validator doesn't judge, may hold anything)
+    Array.isArray(schema.enum) && // (the parser reports an `enum` that is not, if it is used)
     schema.enum.every(value => typeof value === 'string') &&
     !schemasNormalizedFromConst.has(schema)
   ) {
