@@ -153,8 +153,8 @@ const LEGACY = {
    */
   notTraversed: new Set<KeywordName>(['extends']),
   /**
-   * ...and its definitions scan still descends into these. Observable for `const`, `examples`
-   * and `extends`, whose object values get walked (and normalized) as if they were definitions.
+   * ...and its definitions scan still descends into these. Observable for `extends`, whose object
+   * values get walked (and normalized) as if they were definitions.
    */
   scannedForDefinitions: new Set<KeywordName>([
     'extends',
@@ -162,8 +162,6 @@ const LEGACY = {
     'deprecated',
     'readOnly',
     'writeOnly',
-    'examples',
-    'const',
     'tsType',
     'tsEnumNames',
   ]),

@@ -1,3 +1,4 @@
+import {isPlainObject} from 'lodash'
 import {
   DefinitionKey,
   isBoolean,
@@ -9,6 +10,7 @@ import {
 } from './types/JSONSchema'
 import {
   formatTypeOf,
+  hasOwn,
   hasType,
   isSchemaLike,
   justName,
@@ -22,8 +24,7 @@ import {
 import {normalizeNullable, setOwn} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
-import {DereferencedPaths, hasOwn} from './resolver'
-import {isDeepStrictEqual} from 'util'
+import {DereferencedPaths} from './resolver'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -497,21 +498,27 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-// Compares definitions with each other, so no other rule may be part-way through rewriting them
 startNewPass()
 
+/** Definitions that had to be moved to another key, and the key the schema has them under */
+const movedDefinitions = new WeakMap<object, string>()
+
 // Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
-// moving from one to the other does (https://json-schema.org/draft/2019-09/release-notes)
-rules.set('Transform definitions to $defs', schema => {
-  if (!schema.definitions) {
+// moving from one to the other does (https://json-schema.org/draft/2019-09/release-notes). Where
+// the two define a name alike, the prenormalizer has made that one object.
+rules.set('Transform definitions to $defs', (schema, _, _o, _k, parent) => {
+  if (!isSchemaLike(schema, parent) || !isPlainObject(schema.definitions)) {
     return
   }
   const $defs = {...schema.definitions}
   for (const [key, definition] of Object.entries(schema.$defs ?? {})) {
     if (!hasOwn($defs, key)) {
       setOwn($defs, key, definition)
-    } else if (!isDeepStrictEqual($defs[key], definition)) {
+    } else if ($defs[key] !== definition) {
       setOwn($defs, unusedKey(key, $defs, schema.$defs!), definition)
+      if (isPlainObject(definition)) {
+        movedDefinitions.set(definition as object, key)
+      }
     }
   }
   schema.$defs = $defs
@@ -681,7 +688,8 @@ export function normalize(
   for (const key of Object.keys($defs)) {
     const definition = $defs[key]
     if (!isPrimitive(definition) && !named.has(definition)) {
-      Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value: key})
+      const value = movedDefinitions.get(definition) ?? key
+      Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value})
       named.add(definition)
     }
   }

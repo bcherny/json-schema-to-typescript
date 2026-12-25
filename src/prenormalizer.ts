@@ -1,7 +1,8 @@
+import {isDeepStrictEqual} from 'util'
 import {isEmpty, isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {eachSchemaNode, hasType, traverse} from './utils'
+import {eachSchemaNode, hasOwn, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
@@ -62,6 +63,22 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   schema.anyOf = [inner, {type: 'null'}]
   return inner
 }
+
+/**
+ * A name that `definitions` and `$defs` define alike is one definition, for the normalizer to merge the
+ * two under and for references to either to share a type. Dereferenced schemas can no longer be told
+ * apart cheaply: each may lead to all the others, many times over.
+ */
+rules.set('Share the definitions that `definitions` and `$defs` have in common', ({definitions, $defs}) => {
+  if (!isPlainObject(definitions) || !isPlainObject($defs)) {
+    return
+  }
+  for (const [key, definition] of Object.entries($defs!)) {
+    if (isPlainObject(definition) && hasOwn(definitions, key) && isDeepStrictEqual(definitions![key], definition)) {
+      setOwn($defs!, key, definitions![key])
+    }
+  }
+})
 
 /**
  * `nullable` next to a `$ref` has to be rewritten before dereferencing, while it still

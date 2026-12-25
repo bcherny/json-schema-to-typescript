@@ -399,6 +399,10 @@ export function admitsType(schema: JSONSchema | boolean, bound: TypeKeyword, see
   )
 }
 
+export function hasOwn(object: unknown, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key)
+}
+
 /**
  * Whether a node `traverse` visits is a schema: anything at a subschema keyword is, whatever its
  * key; what the definitions scan finds one level under some other key is unless it is one of that

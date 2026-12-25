@@ -22,7 +22,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, log, UserError} from './utils'
+import {eachSchemaNode, hasOwn, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -855,10 +855,6 @@ function deepMerge(target: unknown, source: object): object {
         : value
   }
   return merged
-}
-
-export function hasOwn(object: unknown, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key)
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {

@@ -59,6 +59,8 @@ suite('keywords', () => {
         'title',
         'description',
         'default',
+        'const',
+        'examples',
         'multipleOf',
         'maximum',
         'exclusiveMaximum',
