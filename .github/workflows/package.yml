@@ -1,0 +1,86 @@
+name: Package
+
+# Builds the npm tarball and tests that exact file. ci.yml runs this on every pull
+# request and publish.yml on every release, so a release is packed by steps that CI
+# has already exercised. Nothing here can publish: see publish.yml.
+
+on:
+  workflow_call:
+    outputs:
+      sha256:
+        description: SHA-256 of package.tgz, the one file in the `npm-package` artifact
+        value: ${{ jobs.pack.outputs.sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  # What this job makes is what gets published, so it runs as little as possible:
+  # of the installed dependencies, only the TypeScript compiler. Lint and tests
+  # belong in other jobs, which can't change this one's output.
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24.x
+        package-manager-cache: false
+    - name: Use Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+        no-cache: true # other workflows can write the cache; don't run a binary from it here
+    - name: Install dependencies
+      run: bun install --frozen-lockfile --ignore-scripts
+    - name: Build
+      run: bun run build:server
+    - name: Pack
+      id: pack
+      run: |
+        npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+        mv "$RUNNER_TEMP"/json-schema-to-typescript-*.tgz package.tgz
+        if tar -tzf package.tgz | grep -vE '^package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/.+)$'; then
+          echo "::error::The package has the unexpected files above. If they should ship, add them here and in publish.yml. If not, see \`files\` in package.json."
+          exit 1
+        fi
+        echo "sha256=$(sha256sum < package.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - name: Upload the tarball
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: npm-package
+        path: package.tgz
+        if-no-files-found: error
+        overwrite: true # when all jobs are re-run
+
+  # Install the tarball the way a user does, and run it on exactly the oldest
+  # Node.js that package.json's `engines` claims. The test suite runs under bun, and
+  # ci.yml's build matrix on whatever 22.x is current, so neither covers this.
+  smoke:
+    name: Smoke-test
+    needs: pack
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Use Node.js 22.19.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22.19.0
+        package-manager-cache: false
+    - name: Download the tarball
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: npm-package
+        path: ${{ runner.temp }}
+    - name: Install and run it
+      env:
+        SHA256: ${{ needs.pack.outputs.sha256 }}
+      run: |
+        echo "$SHA256  $RUNNER_TEMP/package.tgz" | sha256sum --check --strict
+        mkdir "$RUNNER_TEMP/app"
+        npm install --prefix "$RUNNER_TEMP/app" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/package.tgz"
+        node test/smoke.cjs "$RUNNER_TEMP/app/node_modules/json-schema-to-typescript"

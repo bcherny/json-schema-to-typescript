@@ -1,7 +1,7 @@
-import {isEmpty, isPlainObject} from 'lodash'
+import {isEmpty} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {eachSchemaNode, hasType, traverse} from './utils'
+import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,

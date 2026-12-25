@@ -9,7 +9,7 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike, isPlainObject} from 'lodash'
+import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -22,7 +22,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, log} from './utils'
+import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -183,7 +183,10 @@ export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
     }
     holders.set(node, holder)
     for (const key in node) {
-      visit((node as Record<string, object>)[key], node)
+      const held = (node as Record<string, unknown>)[key]
+      if (held && typeof held === 'object') {
+        visit(held, node)
+      }
     }
   }
   visit(schema, null)
@@ -525,7 +528,7 @@ function describeNonSchemaList(value: unknown): string {
   return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
 }
 
-/** A value that is no schema, for an error message */
+/** A value that is not what belongs there, for an error message */
 export function describeValue(value: unknown): string {
   switch (typeof value) {
     case 'string':
@@ -535,8 +538,15 @@ export function describeValue(value: unknown): string {
     case 'undefined':
       return 'nothing'
     default:
-      return Array.isArray(value) ? 'a list' : String(value) // a boolean, or null
+      return Array.isArray(value) ? 'a list' : isPlainObject(value) ? 'an object' : String(value) // a boolean, or null
   }
+}
+
+/** The error for a keyword whose value is not what the spec says it has to be */
+export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
+  return new UserError(
+    `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
+  )
 }
 
 /**

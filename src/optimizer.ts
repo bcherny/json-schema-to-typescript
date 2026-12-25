@@ -10,32 +10,36 @@ import {
   T_ANY,
   T_UNKNOWN,
   TAny,
+  TInterfaceParam,
   TIntersection,
   TUnion,
   TUnknown,
 } from './types/AST'
 import {log} from './utils'
 
-// nodes whose optimize() has returned; a recursive type can be rendered from inside itself before that
-const settled = new WeakSet<AST>()
+/**
+ * What each node visited so far optimized to, or undefined while its `optimize` has yet to return:
+ * a recursive type can be reached, and rendered, from inside itself before that
+ */
+type Processed = Map<AST, AST | undefined>
 
 /**
  * `processed` maps each node already visited to what it optimized to, so that a node reached
  * from several places (a definition with more than one referrer) optimizes to one node, not one
  * per referrer -- which matters when the result is a new node rather than the input, mutated
  */
-export function optimize(ast: AST, options: Options, processed = new Map<AST, AST>()): AST {
-  if (processed.has(ast)) {
-    return processed.get(ast)!
+export function optimize(ast: AST, options: Options, processed: Processed = new Map()): AST {
+  const done = processed.get(ast)
+  if (done !== undefined || processed.has(ast)) {
+    return done ?? ast // a node reached again through itself (a cycle) stays as it is
   }
-  processed.set(ast, ast) // a node reached again through itself (a cycle) stays as it is
+  processed.set(ast, undefined)
   const optimized = optimizeNode(ast, options, processed)
   processed.set(ast, optimized)
-  settled.add(ast).add(optimized)
   return optimized
 }
 
-function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST {
+function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
   switch (ast.type) {
     case 'ARRAY':
       return Object.assign(ast, {
@@ -97,10 +101,12 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
       // [A (named), A] -> [A (named)]
       if (optimizedAST.params.some(_ => _.standaloneName !== undefined)) {
         const [first, ...rest] = optimizedAST.params
-        const type = generateStructuralType(first, options)
-        if (rest.every(_ => generateStructuralType(_, options) === type)) {
+        const type = generateStructuralType(first, options, processed)
+        if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
-          optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
+          const named = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
+          optimizedAST.params.forEach(_ => keepDeclarations(_, named[0]))
+          optimizedAST.params = named
         }
       }
 
@@ -108,6 +114,8 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
       const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
+        const kept = new Map(params.map(_ => [generateType(_, options), _]))
+        optimizedAST.params.forEach(_ => keepDeclarations(_, kept.get(generateType(_, options))!))
         optimizedAST.params = params
       }
 
@@ -116,6 +124,17 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
       })
     default:
       return ast
+  }
+}
+
+/**
+ * `dropped` prints the same as `kept`, which stays. It may also hold types that are not in its text, only
+ * there to be declared (nested definitions, `patternProperties`): hand those over.
+ */
+function keepDeclarations(dropped: AST, kept: AST): void {
+  if (dropped !== kept && dropped.type === 'INTERFACE' && kept.type === 'INTERFACE') {
+    const isDeclaredOnly = (_: TInterfaceParam) => _.isUnreachableDefinition || _.isPatternProperty
+    kept.params.push(...dropped.params.filter(_ => isDeclaredOnly(_) && !kept.params.includes(_)))
   }
 }
 
@@ -135,13 +154,13 @@ const structuralTypes = new WeakMap<AST, string>()
  * copy that the memoized `generateType` has never seen, so that is a full render every time, and
  * the same named type sits in many unions: keep the result, once the node is settled.
  */
-function generateStructuralType(ast: AST, options: Options): string {
+function generateStructuralType(ast: AST, options: Options, processed: Processed): string {
   const cached = structuralTypes.get(ast)
   if (cached !== undefined) {
     return cached
   }
   const type = generateType(omitStandaloneName(ast), options)
-  if (settled.has(ast) && !rendersFromOtherNodes(ast)) {
+  if (processed.get(ast) !== undefined && !rendersFromOtherNodes(ast)) {
     structuralTypes.set(ast, type)
   }
   return type

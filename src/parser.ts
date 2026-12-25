@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit, once} from 'lodash'
+import {includes, isUndefined, map, omit, omitBy, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -11,15 +11,16 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
+import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {DereferencedPaths} from './resolver'
+import {DereferencedPaths, malformedKeyword} from './resolver'
 import {
   admitsType,
   formatTypeOf,
   generateName,
   hasType,
+  isPlainObject,
   justName,
   log,
   nameOf,
@@ -191,6 +192,10 @@ export function parse(
         delete member.deprecated
       }
       params.push(member)
+      // Only a declaration can say `extends`; without a name, the types it extends are members too
+      if (member.type === 'INTERFACE' && !hasStandaloneName(member)) {
+        params.push(...member.superTypes)
+      }
     })
 
     log('blue', 'parser', 'Types:', [...types], 'Input:', schema, 'Output:', ast)
@@ -420,20 +425,19 @@ function parseLiteral(schema: JSONSchema4Type, keyName: string | undefined): AST
 }
 
 /**
- * Whether the key of a definition names this type. `applySchemaTyping` splits a schema that has both its
- * own keywords and an `allOf` (or `properties` and an `anyOf`/`oneOf`): the `allOf` moves to a new schema,
- * the intersection, which is the whole type, and its `owner` keeps the rest, one member of the intersection
- * per type. The whole type takes the name (`Dog = Animal & {...}`) and its members have none.
+ * The `enum` keyword's values, which have to be an array:
+ * https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
  *
- * An `enum` with `tsEnumNames` is the exception. It has to be declared under some name, and code refers to
- * its members by that name (`Size.Small`), which it could not if `Size` were an alias of the whole type.
+ * Checked where they are used rather than by the validator, so that a schema whose types don't
+ * depend on the malformed `enum` (one in an unused definition, say) still compiles.
  */
-function takesDefinitionName(schema: NormalizedJSONSchema, type: SchemaType, owner?: NormalizedJSONSchema): boolean {
-  const hasNamedEnum = (owner ?? schema)[Types].has('NAMED_ENUM')
-  if (owner) {
-    return !hasNamedEnum
+function enumValues(schema: NormalizedJSONSchema, keyName: string | undefined): JSONSchema4Type[] {
+  const values: unknown = schema.enum
+  if (!Array.isArray(values)) {
+    const name = keyName ?? schema.title ?? schema.$id ?? schema[DefinitionKey]
+    throw malformedKeyword('enum', 'an array', values, name)
   }
-  return !schema[Intersection] || (hasNamedEnum && (type === 'NAMED_ENUM' || type === 'UNNAMED_ENUM'))
+  return values
 }
 
 function parseNonLiteral(
@@ -446,13 +450,15 @@ function parseNonLiteral(
   scope: Scope,
   owner?: NormalizedJSONSchema,
 ): AST {
-  const keyNameFromDefinition = takesDefinitionName(schema, type, owner) ? (owner ?? schema)[DefinitionKey] : undefined
-  // What is under `schema` can take after the definition all the same
-  const keyForMembers = schema[DefinitionKey] ?? keyName
+  const keyNameFromDefinition = schema[DefinitionKey]
+  // (also when `schema` was split and takes no name itself: what is under it is still named after the definition)
+  const keyForMembers = keyNameFromDefinition ?? keyName
 
   switch (type) {
     case 'ALL_OF': {
-      const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
+      const name = owner
+        ? nameOfWhole(schema, owner, usedNames, options)
+        : standaloneName(schema, keyNameFromDefinition, usedNames, options)
       const members = schema.allOf!
       return {
         comment: schema.description,
@@ -518,7 +524,7 @@ function parseNonLiteral(
         type: 'CUSTOM_TYPE',
       }
     case 'NAMED_ENUM': {
-      const values = (schema as EnumJSONSchema).enum!
+      const values = enumValues(schema, keyName)
       // A TypeScript enum member holds a string or a number: an `enum` with a `null`,
       // boolean, object or array value cannot become one (`None = null` does not compile),
       // so it is typed as a union of its values instead, like an `enum` without `tsEnumNames`.
@@ -538,7 +544,11 @@ function parseNonLiteral(
           type: 'UNION',
         }
       }
-      const memberNames = enumMemberNames(schema.tsEnumNames!)
+      // (the validator lets a falsy value through: next to no `enum`, or in a position that names no type, it is ignored)
+      if (!Array.isArray(schema.tsEnumNames)) {
+        throw malformedKeyword('tsEnumNames', 'an array of strings', schema.tsEnumNames, enumName)
+      }
+      const memberNames = enumMemberNames(schema.tsEnumNames)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -705,7 +715,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
-        params: (schema as EnumJSONSchema).enum!.map(_ => parseLiteral(_, undefined)),
+        params: enumValues(schema, keyName).map(_ => parseLiteral(_, undefined)),
         type: 'UNION',
       }
     case 'UNNAMED_SCHEMA':
@@ -1197,6 +1207,34 @@ function enumMemberNames(names: readonly string[]): string[] {
 }
 
 /**
+ * `applySchemaTyping` splits a schema that has both its own keywords and an `allOf` (or `properties` and an
+ * `anyOf`/`oneOf`). The whole type is the intersection it makes, and that takes the name (see `nameOfWhole`):
+ * `Dog = Animal & {...}`. What is left on the schema are members of the intersection, which have none.
+ *
+ * An `enum` with `tsEnumNames` is the exception. It has to be declared, and code refers to its members by the
+ * name it is declared under (`Size.Small`), so there the key of the definition is for the members.
+ */
+function isUnnamedMember(schema: NormalizedJSONSchema): boolean {
+  return schema[Intersection] !== undefined && !schema[Types].has('NAMED_ENUM')
+}
+
+/** The name for the `whole` that was split off of `owner` */
+function nameOfWhole(
+  whole: NormalizedJSONSchema,
+  owner: NormalizedJSONSchema,
+  usedNames: UsedNames,
+  options: Options,
+): string | undefined {
+  if (!isUnnamedMember(owner)) {
+    return standaloneName(whole, undefined, usedNames, options)
+  }
+  // `customName` is to see the schema as it was written, not the half of it that `whole` has
+  const {$id, allOf, description, title} = whole
+  const moved = omitBy({$id, allOf: allOf!.length ? allOf : undefined, description, title}, isUndefined)
+  return standaloneName({...owner, ...moved}, owner[DefinitionKey], usedNames, options)
+}
+
+/**
  * Compute a schema name using a series of fallbacks
  */
 function standaloneName(
@@ -1205,6 +1243,9 @@ function standaloneName(
   usedNames: UsedNames,
   options: Options,
 ): string | undefined {
+  if (isUnnamedMember(schema)) {
+    return undefined
+  }
   const name = nameOf(schema, keyNameFromDefinition, options)
   if (name) {
     return generateName(name, usedNames)

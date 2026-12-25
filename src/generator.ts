@@ -4,6 +4,7 @@ import {memoize} from './memoize'
 import {DEFAULT_OPTIONS, Options} from './index'
 import {
   AST,
+  ASTWithComment,
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
@@ -20,6 +21,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
+import {malformedKeyword} from './resolver'
 import {log, toSafeString} from './utils'
 
 /**
@@ -582,7 +584,7 @@ function setOperationMember(ast: AST): AST {
  */
 function memberComment(ast: AST): string | undefined {
   return (ast.type === 'INTERFACE' || isLiteralUnion(ast)) && hasComment(ast) && !hasStandaloneName(ast)
-    ? generateComment(ast.comment, ast.deprecated)
+    ? generateComment(commentOf(ast), ast.deprecated)
     : undefined
 }
 
@@ -853,7 +855,7 @@ function generateInterface(ast: TInterface, options: Options): string {
     const commented = withItemsComment(ast)
     const member =
       (hasComment(commented) && !ast.standaloneName
-        ? generateComment(commented.comment, commented.deprecated) + '\n'
+        ? generateComment(commentOf(commented), commented.deprecated) + '\n'
         : '') +
       readonlyModifier(param.isReadOnly, options) +
       (isIndexSignature ? keyName : escapeKeyName(keyName)) +
@@ -911,14 +913,35 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
+/**
+ * The text of the comment to print for `ast`: its schema's `description`, which has to be a string:
+ * https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1
+ *
+ * Checked where it is printed rather than by the validator, so that a schema whose output doesn't
+ * include the malformed `description` (one in an unused definition, say) still compiles.
+ */
+function commentOf(ast: ASTWithComment): string | undefined {
+  const comment: unknown = ast.comment ?? undefined
+  if (comment === undefined || typeof comment === 'string') {
+    return comment
+  }
+  throw malformedKeyword('description', 'a string', comment, ast.keyName ?? ast.standaloneName)
+}
+
 function generateComment(comment?: string, deprecated?: boolean): string {
   const commentLines = ['/**']
   if (deprecated) {
     commentLines.push(' * @deprecated')
   }
   if (typeof comment !== 'undefined') {
-    // a line break is a line break however the schema's author's editor wrote it
-    commentLines.push(...comment.split(/\r\n|\r|\n/).map(_ => (_ === '' ? ' *' : ' * ' + _)))
+    // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
+    // comment (the parts a description is put together from are not all escaped by the time they get here)
+    commentLines.push(
+      ...comment
+        .replace(/\*\//g, '* /')
+        .split(/\r\n|\r|\n/)
+        .map(_ => (_ === '' ? ' *' : ' * ' + _)),
+    )
   }
   commentLines.push(' */')
   return commentLines.join('\n')
@@ -926,7 +949,7 @@ function generateComment(comment?: string, deprecated?: boolean): string {
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {
   return (
-    (hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : '') +
+    (hasComment(ast) ? generateComment(commentOf(ast), ast.deprecated) + '\n' : '') +
     'export ' +
     (options.enableConstEnums ? 'const ' : '') +
     `enum ${toSafeString(ast.standaloneName)} {` +
@@ -951,7 +974,7 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): string {
   const name = toSafeString(ast.standaloneName)
   const body = generateInterface(ast, options)
-  const comment = hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : ''
+  const comment = hasComment(ast) ? generateComment(commentOf(ast), ast.deprecated) + '\n' : ''
   // `extends` means an instance also validates against each base schema: an intersection. It is
   // printed as an `interface … extends` clause when every base is something an interface may
   // extend, and as the intersection itself otherwise (or when type aliases were asked for)
@@ -996,7 +1019,7 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): string {
   const commented = withItemsComment(ast)
   return (
-    (hasComment(commented) ? generateComment(commented.comment, commented.deprecated) + '\n' : '') +
+    (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
     typed(`export type ${toSafeString(ast.standaloneName)} =`, generateType(omitStandaloneName(ast), options))
   )
 }

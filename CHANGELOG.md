@@ -4,6 +4,15 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **Types load without errors in more projects.** Importing the package with `module: node16` and without `skipLibCheck` failed with TypeScript error TS1541, inside the package's own types ([#551](https://github.com/bcherny/json-schema-to-typescript/issues/551), [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
+- **`format: false` no longer loads Prettier.** `compile()` now runs where Prettier can't load, such as Cloudflare Workers ([#679](https://github.com/bcherny/json-schema-to-typescript/issues/679), [#697](https://github.com/bcherny/json-schema-to-typescript/issues/697) by @Zelys-DFKH, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
+- **Debug output is labeled.** With `VERBOSE=1`, lines start with the step they come from, as in `debug parser`, instead of `undefined undefined`. They are colored only in a terminal ([#444](https://github.com/bcherny/json-schema-to-typescript/issues/444), [#736](https://github.com/bcherny/json-schema-to-typescript/issues/736) by @Neal006, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **Only the last extension is removed from file names.** The CLI compiled `user.jsonapi.json` to `userapi.json.d.ts`. It is now `user.jsonapi.d.ts`, with the type `UserJsonapi` instead of `UserapiJson` ([#898](https://github.com/bcherny/json-schema-to-typescript/issues/898) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **Unreferenced definitions are complete.** With `unreachableDefinitions`, a definition with both `properties` and `allOf` lost its `allOf` members. `Dog` is now `Animal & {barks: boolean}` instead of `{barks: boolean}`. Numbered copies such as `HTTPSecurityScheme1` that stood for one part of a definition are gone ([#894](https://github.com/bcherny/json-schema-to-typescript/issues/894) by @ramikg, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+
 ## 17.0.0
 
 Version 17 generates more accurate types, so your output will change. It also needs Node.js 22.19 or later.
