@@ -1,11 +1,11 @@
 # Spec conformance
 
-Measures how closely generated types follow the JSON Schema spec, using the official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). [CI](../../.github/workflows/ci.yml) runs it on every pull request and fails if any result differs from [baseline.json](baseline.json).
+Measures how closely generated types follow the JSON Schema spec, using the official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). [CI](../../.github/workflows/ci.yml) runs it on every pull request, with the default options and then [with every other one](#options), and fails if any result differs from the baselines.
 
 ```sh
 bun run build:server            # it runs the build in dist/
-bun run conformance             # compare with the baseline; about 10 s
-bun run conformance --update    # record a new baseline
+bun run conformance             # compare with the baselines; about 15 s
+bun run conformance --update    # record new baselines
 node test/conformance/run.js --filter draft7/ref.json --report rows.json    # a few groups, in full detail
 ```
 
@@ -23,9 +23,11 @@ draft7/properties.json#0 (object properties validation)
 ```
 
 - **It got worse:** your change broke something. To debug it, pass the group's id to `--filter`, with `--report`.
-- **It got better:** run `bun run conformance --update` and commit baseline.json, so that reviewers can see what improved.
+- **It got better:** run `bun run conformance --update` and commit the baselines, so that reviewers can see what improved.
 - **Both:** fix what got worse. If it's the price of the improvement, say so in the pull request and update the baseline.
 - **"recorded for another suite commit or mutation seed":** `SUITE_COMMIT`, `MUTATION_SEED` or `MUTATION_COUNT` changed in [run.js](run.js). Update the baseline.
+
+A line that starts with `[readonly]` changed under that option set. If a group changed the same way with the default options, only that result is listed.
 
 The result is the same on every run, so a difference is never noise.
 
@@ -33,7 +35,7 @@ The result is the same on every run, so a difference is never noise.
 
 A test group is one schema, with example values marked valid or invalid. For each group, the script compiles the schema, then asks TypeScript whether each value fits the generated type.
 
-Each group has one line in the baseline:
+Each group has one line in [baseline.json](baseline.json):
 
 - `[valid values rejected, valid values, invalid values accepted, invalid values]`. The first and third should be low.
 - `"crash"` if the schema didn't compile, `"invalid-output"` if the result isn't valid TypeScript, or `"timeout"`.
@@ -45,3 +47,28 @@ These are counts, so fixing one value and breaking another in the same group sho
 Groups that rely on `$id`-relative, `$anchor`, URN or metaschema references show as `"crash"`, because the resolver doesn't support them.
 
 The suite tests one keyword at a time, at the top of a schema. To cover nesting, [mutate.js](mutate.js) adds 1,000 combinations, such as a suite schema inside `properties` or `anyOf`. They are the same on every run.
+
+## Options
+
+An option can produce wrong types from a schema that is fine by default. So the run repeats under each option set in [variants.js](variants.js): every option that changes types, and a few combinations.
+
+[baseline-options.json](baseline-options.json) lists, for each set, only the groups whose result differs from baseline.json:
+
+```json
+"ignoreMinAndMaxItems": {
+  "options/array with maxItems": [0,2,1,1]
+},
+"readonly": {}
+```
+
+Some options reject valid values on purpose. For example, `removeOptionalIfDefaultExists` makes properties required. The comments in variants.js say which. `combined: harmless` turns on all the options that have no reason to, so it should never reject more than the defaults do. For now it does, because `ignoreMinAndMaxItems` wrongly requires every item of a tuple.
+
+The test suite has few titles, string enums and definitions, so [options.json](options.json) adds groups for them. Each one links to the part of the spec that it follows.
+
+To debug one option set:
+
+```sh
+node test/conformance/run.js --variant ignoreMinAndMaxItems --report rows.json
+```
+
+If you add an option to the library, add it to variants.js too, or the run fails. After you change variants.js or options.json, record new baselines.
