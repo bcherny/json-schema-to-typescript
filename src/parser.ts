@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit, once} from 'lodash'
+import {includes, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -20,6 +20,7 @@ import {
   formatTypeOf,
   generateName,
   hasType,
+  isPlainObject,
   justName,
   log,
   nameOf,
