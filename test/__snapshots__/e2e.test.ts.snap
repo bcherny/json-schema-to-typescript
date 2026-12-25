@@ -51480,9 +51480,7 @@ export interface ______________ {
   [k: string]: unknown;
 }
 export interface CamelCase {
-  a?: {
-    [k: string]: unknown;
-  };
+  a?: number;
   [k: string]: unknown;
 }
 export interface KebabCase {

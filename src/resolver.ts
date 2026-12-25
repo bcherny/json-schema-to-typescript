@@ -22,7 +22,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
+import {eachSchemaNode, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -540,13 +540,6 @@ export function describeValue(value: unknown): string {
     default:
       return Array.isArray(value) ? 'a list' : isPlainObject(value) ? 'an object' : String(value) // a boolean, or null
   }
-}
-
-/** The error for a keyword whose value is not what the spec says it has to be */
-export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
-  return new UserError(
-    `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
-  )
 }
 
 /**

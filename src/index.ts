@@ -317,10 +317,10 @@ async function compileToAST(
     }
   }
 
-  const errors = validate(dereferencedSchema, name)
+  const errors = validate(dereferencedSchema, name, _options)
   if (errors.length) {
     errors.forEach(_ => error(_))
-    throw new ValidationError()
+    throw new ValidationError(errors.join('\n'))
   }
   log('green', 'validator', time(), '✅ No change')
 

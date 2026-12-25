@@ -535,6 +535,9 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
   copies.set(value, copy)
   for (const key of Object.keys(value)) {
     const member = cloneDeepPlain((value as Record<string, unknown>)[key], copies)
+    if (member === undefined) {
+      continue // JSON has no `undefined`: `{enum: undefined}`, written in code, is `{}`
+    }
     if (key === '__proto__') {
       // An own `__proto__` key (JSON.parse makes those) must stay an own key, not set the prototype
       Object.defineProperty(copy, key, {value: member, writable: true, enumerable: true, configurable: true})
