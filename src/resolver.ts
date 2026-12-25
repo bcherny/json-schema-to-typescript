@@ -10,7 +10,8 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike, isPlainObject} from 'lodash'
-import {inDocumentPointerValue, prenormalizeDocument} from './prenormalizer'
+import {followMoves, inDocumentPointerValue} from './pointer'
+import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -131,6 +132,7 @@ export async function dereference(
       } finally {
         documents.restore()
       }
+      followMoves(Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})))
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -517,7 +519,8 @@ function describeNonSchemaList(value: unknown): string {
   return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
 }
 
-function describeValue(value: unknown): string {
+/** A value that is no schema, for an error message */
+export function describeValue(value: unknown): string {
   switch (typeof value) {
     case 'string':
       return `the string ${JSON.stringify(value.length > 40 ? `${value.slice(0, 39)}…` : value)}`

@@ -1,5 +1,6 @@
 import {isEmpty, isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
@@ -129,6 +130,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
   const assertions: JSONSchema = {}
+  const hadMembers = Array.isArray(schema.allOf)
   for (const key of siblings) {
     if (key === 'allOf' && Array.isArray(schema.allOf)) {
       members.push(...schema.allOf)
@@ -143,6 +145,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   delete schema.$ref
   schema.allOf = members
+  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, hadMembers})
 })
 
 /**
@@ -173,6 +176,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
+    markMoved(schema, {keys: [], to: 0, hadMembers: false})
   }
 })
 
@@ -279,36 +283,6 @@ function resolveRootRef(schema: JSONSchema): void {
   }
 }
 
-/**
- * The value a `#/...` pointer leads to in `document`: what `resolveRootRef` merges into the root
- * when it is a schema, and what `dereference` judges when it is not. Walks plain objects and
- * arrays by their own keys only -- otherwise a segment like `__proto__` would resolve via the
- * prototype chain instead of failing. Undefined where the pointer leads nowhere.
- */
-export function inDocumentPointerValue(document: unknown, pointer: string): unknown {
-  return pointer
-    .slice(2)
-    .split('/')
-    .reduce<unknown>((node, segment) => {
-      if (!isPlainObject(node) && !Array.isArray(node)) {
-        return undefined
-      }
-      const key = safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
-      return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
-    }, document)
-}
-
-// A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
-// contain a literal, unescaped `%`), so fall back to the raw segment rather than
-// letting decodeURIComponent throw.
-function safeDecodeURIComponent(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
-}
-
 // Schema keys are attacker/document-controlled and may include names like
 // `__proto__`: plain `obj[key] = value` assignment goes through the prototype
 // chain's setters, so a `__proto__` key would reassign obj's actual prototype
@@ -332,6 +306,7 @@ export function prenormalizeDocument<T>(document: T): T {
     const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
     traverse(document as LinkedJSONSchema, apply)
     eachSchemaNode(document, apply)
+    followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
   }
   return document

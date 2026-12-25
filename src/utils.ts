@@ -438,7 +438,7 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
 /**
  * A mistake in the input or the options, not a fault in the program: the message says what to fix,
  * so a caller can show it on its own (the CLI prints it without a stack). Thrown by
- * `parseFileAsJSONSchema` and `validateOptions`.
+ * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
  */
 export class UserError extends Error {}
 

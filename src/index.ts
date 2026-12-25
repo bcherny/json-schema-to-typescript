@@ -9,13 +9,13 @@ import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, SchemaSet} from './resolver'
+import {dereference, describeValue, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose} from './utils'
+import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
 import {validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 
@@ -268,6 +268,11 @@ async function compileToAST(
   set?: SchemaSet,
 ): Promise<{ast: AST; unreachableDefinitions: AST[]; options: Options; time(): string}> {
   validateOptions(options)
+  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
+    throw new UserError(
+      `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
+    )
+  }
 
   const _options = merge({}, DEFAULT_OPTIONS, options)
 

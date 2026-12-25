@@ -1,0 +1,9 @@
+{
+  "definitions": {
+    "Animal": {"type": "object", "properties": {"age": {"type": "number"}}},
+    "Dog": {
+      "$ref": "#/definitions/Animal",
+      "properties": {"collar": {"title": "ExternalCollar", "enum": ["green", "black"]}}
+    }
+  }
+}
