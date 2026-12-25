@@ -73,6 +73,9 @@ export async function dereference(
     resolve = {...resolve, set: inMemory}
   }
   const needsDataExclusion = hasLiteralRefData(schema)
+  // The documents the root `$ref`s are only read during `resolve`, so this can turn true then: the
+  // dereference step still needs to skip their literal refs
+  let documentsHaveLiteralRefData = needsDataExclusion
   const excludeDataPath = (path: string) => isDataPath(schema, path)
   // `resolve` and `parse` settings only concern other files; any other option can change what
   // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under
@@ -96,13 +99,16 @@ export async function dereference(
           resolveExcludedPathMatcher: (path: string, value?: unknown) =>
             excludeDataPath(path) || ($refOptions.resolveExcludedPathMatcher?.(path, value) ?? false),
         }),
-        parse: prenormalizingParsers($refOptions.parse, (document, file) => documents.hide(prepare(document, file))),
+        parse: prenormalizingParsers($refOptions.parse, (document, file) => {
+          const prepared = prepare(document, file)
+          documentsHaveLiteralRefData ||= hasLiteralRefData(prepared)
+          return documents.hide(prepared)
+        }),
         dereference: {
           ...$refOptions.dereference,
-          ...(needsDataExclusion && {
-            excludedPathMatcher: (path: string, value?: unknown) =>
-              excludeDataPath(path) || ($refOptions.dereference?.excludedPathMatcher?.(path, value) ?? false),
-          }),
+          excludedPathMatcher: (path: string, value?: unknown) =>
+            (documentsHaveLiteralRefData && excludeDataPath(path)) ||
+            ($refOptions.dereference?.excludedPathMatcher?.(path, value) ?? false),
           onDereference,
         },
       },
@@ -482,7 +488,7 @@ function childSchemaContext(schemaNode: boolean, key: string, value: unknown): b
 }
 
 /** Most schemas have no literal `$ref` data; keep the ref-parser's fast resolve path for them. */
-function hasLiteralRefData(root: JSONSchema): boolean {
+function hasLiteralRefData(root: unknown): boolean {
   const schemas = new WeakSet<object>()
   const data = new WeakSet<object>()
   function containsRef(value: unknown): boolean {

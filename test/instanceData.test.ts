@@ -63,3 +63,16 @@ test('still resolves schemas whose property names are data keywords', async () =
   expect(output).toContain('const?: Literal')
   expect(output).toContain('enum?: Literal')
 })
+
+test('keeps literal refs in a file that the root refers to', async () => {
+  for (const schema of [
+    {title: 'Root', type: 'object', properties: {child: {$ref: './child.json'}}, additionalProperties: false},
+    {title: 'Root', $ref: './child.json'},
+  ] as const) {
+    const output = await compile(schema, 'Root', {cwd: './test/resources/LiteralRefs', format: false})
+
+    expect(output).toContain('constValue?: {$ref: "#/$defs/Literal"}')
+    expect(output).toContain('enumValue?: {$ref: "#/$defs/Literal"}')
+    expect(output).toContain('actual?: Literal')
+  }
+})
