@@ -5,6 +5,11 @@ on:
     branches: [master]
   pull_request:
 
+# These jobs run dependencies and third-party actions and never write to the
+# repository, so they don't get the repository's default (write) token.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
