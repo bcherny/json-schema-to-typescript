@@ -12,6 +12,20 @@ type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
 
 /**
+ * Draft 2019-09 `$recursiveRef` is a `$ref` that can also follow a dynamic scope when a
+ * `$recursiveAnchor` is in play. Without that dynamic re-scoping, and for the common
+ * `"$recursiveRef": "#"` tree, it is the same pointer `$ref` already resolves. Rewrite it
+ * before the `$ref` rules below so siblings compose the same way, and so the ref-parser
+ * actually sees a `$ref`. A schema that already has `$ref` is left alone.
+ */
+rules.set('Treat `$recursiveRef` as `$ref`', schema => {
+  if (typeof schema.$recursiveRef === 'string' && schema.$ref === undefined) {
+    schema.$ref = schema.$recursiveRef
+    delete schema.$recursiveRef
+  }
+})
+
+/**
  * OpenAPI 3.0 `nullable: true` becomes `anyOf: [<schema>, {type: 'null'}]`, which the
  * parser already turns into `X | null` for every shape of schema (typed or untyped,
  * enum, const, allOf, array...). Keywords that describe the property or definition rather

@@ -347,7 +347,7 @@ Every draft goes through the same pipeline; a `$schema` declaration does not cha
 | `$anchor` | errors | a `$ref: "#name"` to it fails with "Refs should have been resolved by the resolver"; `$id: "#name"` or a JSON pointer works | |
 | `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
 | `$ref` with sibling keywords | supported | siblings that extend the referenced schema (`properties`, `patternProperties`, `required`, `items`, `allOf` / `anyOf` / `oneOf`) are intersected with it, as the equivalent `allOf` (`Foo & {...}`); annotations (`description`, `title`, `default`...) stay on the property and the reference resolves to `Foo` itself. Siblings that restate or adjust the referenced schema (`type` alone, `enum`, `const`, `additionalProperties`, `minItems` / `maxItems`, `format`) and `tsType` are still merged into a copy of it, which may be emitted as a second type (`Foo1`) | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
-| `$recursiveRef` / `$recursiveAnchor` | ignored | the target is typed `{[k: string]: unknown}` (`unknown` with #806, pending), not the recursive type | |
+| `$recursiveRef` / `$recursiveAnchor` | partial | `$recursiveRef` is resolved as the same `$ref`; nested `$recursiveAnchor` dynamic scope is not modeled | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`; not enforced across `allOf` / `anyOf` / `oneOf`; wrongly closed over properties from a sibling `$ref`, `dependentSchemas` or `if` / `then` (#798 pending) | |
 | `unevaluatedItems`, `dependentSchemas` | ignored | | |
 | `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
@@ -356,7 +356,7 @@ Every draft goes through the same pipeline; a `$schema` declaration does not cha
 | `prefixItems` | ignored | `unknown[]`; with `items: false` → `never[]`, with `items: {…}` that schema is applied to every element. Tuples are #816 (pending) | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
 | `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
 
-Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `prefixItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
+Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveAnchor` dynamic scope, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `prefixItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
 
 ## FAQ
 
