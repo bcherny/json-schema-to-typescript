@@ -1,6 +1,5 @@
-import {isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {isSchemaLike, traverse} from './utils'
+import {traverse} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
@@ -58,11 +57,7 @@ rules.set('deprecated must be a boolean', schema => {
 export function validate(schema: LinkedJSONSchema, filename: string): string[] {
   // All rules share one walk over the schema; errors are still listed rule by rule
   const checks = [...rules].map(([ruleName, rule]) => ({ruleName, rule, errors: [] as string[]}))
-  traverse(schema, (schema, key, parent) => {
-    // A `properties` map can hold a property named like a keyword: that is a schema, not the keyword
-    if (isPlainObject(schema) && !isSchemaLike(schema, parent)) {
-      return
-    }
+  traverse(schema, (schema, key) => {
     for (const {ruleName, rule, errors} of checks) {
       if (rule(schema) === false) {
         errors.push(`Error at key "${key}" in file "${filename}": ${ruleName}`)

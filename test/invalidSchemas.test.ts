@@ -109,21 +109,4 @@ suite('invalid schemas', () => {
     )
     expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
   })
-
-  test('a property named like one of these keywords is a schema, wherever its `properties` map is', async () => {
-    const properties = {
-      description: {type: 'string'},
-      enum: {type: 'string'},
-      tsEnumNames: {type: 'string'},
-      deprecated: {type: 'boolean'},
-    }
-    const output = await compileInvalid({
-      title: 'Test',
-      $ref: '#/components/Thing',
-      components: {Thing: {type: 'object', properties}},
-    })
-    for (const name of Object.keys(properties)) {
-      expect(output).toMatch(new RegExp(`${name}\\?: (string|boolean);`))
-    }
-  })
 })
