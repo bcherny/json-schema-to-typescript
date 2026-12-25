@@ -237,6 +237,7 @@ export async function compile(
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
+  assertJSONSchema(schema)
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
@@ -266,6 +267,7 @@ async function compileToAST(
   options: Partial<Options>,
   set?: SchemaSet,
 ): Promise<{ast: AST; unreachableDefinitions: AST[]; options: Options; time(): string}> {
+  assertJSONSchema(schema)
   validateOptions(options)
 
   const _options = merge({}, DEFAULT_OPTIONS, options)
@@ -326,3 +328,12 @@ async function compileToAST(
 }
 
 export class ValidationError extends Error {}
+
+/** A schema is an object or a boolean. Anything else used to be treated as a `$ref` path. */
+function assertJSONSchema(schema: unknown): void {
+  if (typeof schema === 'boolean' || (schema !== null && typeof schema === 'object' && !Array.isArray(schema))) {
+    return
+  }
+  const got = schema === null ? 'null' : Array.isArray(schema) ? 'an array' : typeof schema
+  throw new TypeError(`Expected a JSON Schema object or boolean, but was given ${got}`)
+}
