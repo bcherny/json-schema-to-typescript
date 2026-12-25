@@ -62,9 +62,9 @@ export function parseRoot(
 const declaredNames = new WeakMap<UsedNames, () => Set<string>>()
 
 /**
- * The names that schemas in the document ask for by a `title`, an `$id` or the key of a definition,
- * where the output will have a type for them: a definition counts when something refers to it, or with
- * `unreachableDefinitions`. (`customName` isn't asked: it's to be called once for each type it names.)
+ * The names that schemas in the document ask for (by `customName`, a `title`, an `$id` or the key of a
+ * definition), where the output will have a type for them: a definition counts when something refers to
+ * it, or with `unreachableDefinitions`.
  */
 function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string> {
   const names = new Set<string>()
@@ -79,7 +79,7 @@ function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string
     }
     seen.add(value)
     const schema = value as NormalizedJSONSchema
-    const name = schema.title || schema.$id || schema[DefinitionKey]
+    const name = nameOf(schema, schema[DefinitionKey], options)
     if (name) {
       names.add(toSafeString(name))
     }
@@ -98,16 +98,41 @@ function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string
   return names
 }
 
+/** Whether a schema is an `enum` to declare, or passes the key it is given on to one (see `arrayKey`) */
+function holdsEnum(value: unknown, seen = new Set<unknown>()): boolean {
+  if (Array.isArray(value)) {
+    return value.some(_ => holdsEnum(_, seen))
+  }
+  if (!isPlainObject(value) || seen.has(value)) {
+    return false
+  }
+  seen.add(value)
+  const schema = value as NormalizedJSONSchema
+  return (
+    'tsEnumNames' in schema ||
+    [schema.items, schema.additionalItems, schema.anyOf, schema.oneOf, schema.allOf, schema[Intersection]].some(_ =>
+      holdsEnum(_, seen),
+    )
+  )
+}
+
 /**
  * The key that the items of an array take from its name or key, for an `enum` among them to be declared
  * under: `RolesItems` for `roles`. Nobody wrote that name, so it makes way for a schema that somebody
  * did call `RolesItems`, wherever in the document it is, by a number on this one.
  */
-function itemsKey(key: string | undefined, usedNames: UsedNames): string | undefined {
+function itemsKey(
+  key: string | undefined,
+  items: NormalizedJSONSchema | undefined,
+  usedNames: UsedNames,
+): string | undefined {
   if (key === undefined) {
     return undefined
   }
   const name = `${key}Items`
+  if (!holdsEnum(items)) {
+    return name
+  }
   const declared = declaredNames.get(usedNames)?.()
   if (!declared?.has(toSafeString(name))) {
     return name
@@ -604,7 +629,13 @@ function parseNonLiteral(
           keyName,
           standaloneName: name,
           // (the key names a titleless `enum` among the items: see the ENUM case)
-          params: parse(schema.items!, options, itemsKey(name ?? keyName, usedNames), processed, usedNames),
+          params: parse(
+            schema.items!,
+            options,
+            itemsKey(name ?? keyName, schema.items, usedNames),
+            processed,
+            usedNames,
+          ),
           type: 'ARRAY',
         }
       }

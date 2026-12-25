@@ -396702,6 +396702,23 @@ exports[`customName.schemasOnly.ts 1`] = `
 export interface SchemasOnly {
   any?: unknown;
   list?: string[];
+  roles?: RolesItems1[];
+  other?: RolesItems;
+  colors?: ColorsItems[];
+  renamed?: Renamed;
+}
+export interface RolesItems {
+  id?: string;
+}
+export interface Renamed {
+  [k: string]: never;
+}
+
+export const enum RolesItems1 {
+  A = "a"
+}
+export const enum ColorsItems {
+  B = "b"
 }
 "
 `;
