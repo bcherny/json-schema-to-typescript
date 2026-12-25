@@ -1,5 +1,5 @@
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {traverse} from './utils'
+import {isSchemaLike, traverse} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
@@ -47,6 +47,15 @@ rules.set('When minItems exists, minItems >= 0', schema => {
 rules.set('deprecated must be a boolean', schema => {
   const typeOfDeprecated = typeof schema.deprecated
   return typeOfDeprecated === 'boolean' || typeOfDeprecated === 'undefined'
+})
+
+rules.set('description must be a string', schema => {
+  // `traverse` also visits `properties` / `definitions` maps. A property named
+  // `description` is a schema object, not this keyword (Heroku's API schema).
+  if (!isSchemaLike(schema)) {
+    return
+  }
+  return schema.description === undefined || typeof schema.description === 'string'
 })
 
 export function validate(schema: LinkedJSONSchema, filename: string): string[] {
