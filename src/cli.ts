@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, mkdirSync} from 'fs'
+import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname, relative, posix} from 'path'
@@ -281,7 +281,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = files.filter(([file]) => isSchemaFile(file))
+  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file)))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // Modules need one path each, even when two would come out the same
@@ -327,6 +327,18 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   })
   // careful to do this serially
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
+}
+
+/** One schema matched twice, through a symlink next to it, is compiled once. */
+function withoutLinkedDuplicates(files: [string, string | undefined][]): [string, string | undefined][] {
+  const seen = new Set<string>()
+  return files.filter(([file, outputPath]) => {
+    if (!outputPath) {
+      return true
+    }
+    const key = JSON.stringify([outputPath, realpathSync(file)])
+    return !seen.has(key) && seen.add(key)
+  })
 }
 
 function sameOutputError(file: string, otherFile: string, outputPath: string): UsageError {

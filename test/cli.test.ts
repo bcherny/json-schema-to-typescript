@@ -114,6 +114,12 @@ suite('CLI', () => {
       './test/resources/SameName/linked/latest',
       'junction',
     )
+    if (process.platform !== 'win32') {
+      const nested = resolve('test/resources/SameName/folders/nested/a.json')
+      mkdirSync('./test/resources/SameName/linked/file')
+      symlinkSync(nested, './test/resources/SameName/linked/file/a.json')
+      symlinkSync(nested, './test/resources/SameName/linked/file/a.yaml')
+    }
     spawners.forEach(spawn => spawn())
   })
   afterAll(async () => {
@@ -814,6 +820,18 @@ suite('CLI', () => {
     'node dist/src/cli.js -i "./test/resources/SameName/copies/*" -o ./test/resources/SameName/out/copies',
     () => expect(readFileSync('./test/resources/SameName/out/copies/a.d.ts', 'utf-8')).toContain('b?: string'),
   )
+
+  // A link to a file needs a privilege on Windows
+  if (process.platform !== 'win32') {
+    cliTest(
+      'one schema matched twice, through a link next to it, is compiled once with --imports',
+      'node dist/src/cli.js -i "./test/resources/SameName/linked/file/*" -o ./test/resources/SameName/out/linked-file --imports',
+      () => {
+        const out = './test/resources/SameName/out/linked-file/a.d.ts'
+        expect(readFileSync(out, 'utf-8')).toContain('type Inner = number')
+      },
+    )
+  }
 
   cliTest(
     'a glob follows linked folders, and keeps them',
