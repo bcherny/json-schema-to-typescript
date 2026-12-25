@@ -65,6 +65,8 @@ Requires Node.js 22.19 or later. On Node.js 16–20, use version 16: `npm instal
 
 ### CLI
 
+[Install](#installation) the package first: without it, `npx json2ts` downloads an unrelated package that has the same name.
+
 ```sh
 # one file
 npx json2ts -i foo.json -o foo.d.ts
@@ -80,7 +82,7 @@ npx json2ts -i schemas/ -o types/
 npx json2ts -i 'schemas/**/*.json' -o types/
 ```
 
-Without installing first, run `npx --package=json-schema-to-typescript json2ts`. If you installed globally (`npm install -g`), run plain `json2ts`.
+To run it without installing, use `npx --package=json-schema-to-typescript json2ts`. If you installed it globally (`npm install -g`), run plain `json2ts`.
 
 Every [option](#options) except `customName` is also a flag. Prefix a boolean with `no-` to turn it off, and use dots for nested options:
 

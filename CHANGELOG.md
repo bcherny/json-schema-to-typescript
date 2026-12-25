@@ -25,7 +25,7 @@ No option brings back the old types.
 - **`allOf`, `anyOf`, `oneOf` and `prefixItems` must be lists.** `null`, `false` and other values used to be ignored ([#888](https://github.com/bcherny/json-schema-to-typescript/issues/888)).
 - **Names in `tsEnumNames` must be different from each other** ([#875](https://github.com/bcherny/json-schema-to-typescript/issues/875)).
 - **The `maxItems` option must be a number.** Strings, `true` and `null` used to be accepted ([#880](https://github.com/bcherny/json-schema-to-typescript/issues/880)).
-- **Invalid options and unreadable schema files throw `UserError`,** which the package exports, instead of `TypeError` or `RangeError` ([#880](https://github.com/bcherny/json-schema-to-typescript/issues/880), [#885](https://github.com/bcherny/json-schema-to-typescript/issues/885)).
+- **Invalid options, and schema files with invalid JSON or YAML, throw `UserError`,** which the package exports, instead of `TypeError` or `RangeError` ([#880](https://github.com/bcherny/json-schema-to-typescript/issues/880), [#885](https://github.com/bcherny/json-schema-to-typescript/issues/885)).
 - **YAML files** can use at most about 5,000 merges (`<<: *alias`), and merging a list of anything but mappings is an error, as in version 15 ([#866](https://github.com/bcherny/json-schema-to-typescript/issues/866)).
 
 ### Breaking: types that change
@@ -180,7 +180,7 @@ With `maxItems`, the extra items are listed up to that number. A closed tuple is
 
 #### Comments and formatting
 
-These don't change any types, with one exception: two union members that differ only in their description are now both kept.
+These don't change any types, with one exception: two members of a union that each combine types (such as two `allOf`s) and differ only in their description are now both kept.
 
 - Descriptions of `anyOf`, `oneOf` and `allOf` members are kept as comments ([#773](https://github.com/bcherny/json-schema-to-typescript/issues/773), from [#716](https://github.com/bcherny/json-schema-to-typescript/issues/716), fixes [#419](https://github.com/bcherny/json-schema-to-typescript/issues/419)), including on `const` and `enum` members ([#869](https://github.com/bcherny/json-schema-to-typescript/issues/869), replaces [#481](https://github.com/bcherny/json-schema-to-typescript/issues/481), fixes [#475](https://github.com/bcherny/json-schema-to-typescript/issues/475)).
 - Descriptions with Windows line breaks (`\r\n`) give well-formed comments ([#853](https://github.com/bcherny/json-schema-to-typescript/issues/853)).
