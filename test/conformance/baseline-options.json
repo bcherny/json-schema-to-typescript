@@ -724,18 +724,14 @@
       "options/untyped property next to additionalProperties": [2,2,0,0]
     },
     "combined: declarations": {
-      "draft2019-09/mutation/wrap-ref-property(unevaluatedItems.json#12)": "invalid-output",
       "draft2019-09/recursiveRef.json#5": "invalid-output",
       "draft2019-09/recursiveRef.json#6": "invalid-output",
       "draft2019-09/ref.json#5": "invalid-output",
-      "draft2020-12/mutation/wrap-ref-property(items.json#6)": "invalid-output",
       "draft2020-12/ref.json#5": "invalid-output",
       "draft4/mutation/allOf-pair(additionalProperties.json#0, ref.json#5)": "invalid-output",
       "draft4/mutation/nest-properties-items(ref.json#5)": "invalid-output",
-      "draft4/mutation/wrap-ref-property(additionalItems.json#5)": "invalid-output",
       "draft4/ref.json#5": "invalid-output",
       "draft6/mutation/wrap-items(ref.json#5)": "invalid-output",
-      "draft6/mutation/wrap-ref-property(additionalProperties.json#5)": "invalid-output",
       "draft6/ref.json#5": "invalid-output",
       "draft7/ref.json#5": "invalid-output",
       "options/title on a property": "invalid-output",
