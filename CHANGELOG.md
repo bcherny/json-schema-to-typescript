@@ -1,6 +1,6 @@
 # Changelog
 
-*Note: This is a partial changelog, covering significant & breaking changes. For a full list of changes, please consult the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
+Significant and breaking changes only. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
 ## 17.0.0
 
