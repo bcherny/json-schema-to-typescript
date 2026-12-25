@@ -2,6 +2,10 @@
 
 *Note: This is a partial changelog, covering significant & breaking changes. For a full list of changes, please consult the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- Bugfix: With `ignoreMinAndMaxItems`, a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) (`items: [A, B]`) accepts shorter arrays, as the JSON Schema specification says and as it does without the option. It emits `[] | [A] | [A, B, ...unknown[]]`. Before, it emitted `[A, B, ...unknown[]]`, which rejected `[]` and `[a]`
+
 ## 17.0.0
 
 This is a major release: it requires Node.js 22.19 or later, and the types emitted for schemas that already compiled change by default. Some exported names change too. A `$ref` that carries a `description` no longer declares a numbered copy of its target (#803), so `Foo1`/`Foo2` duplicates disappear and any that remain are renumbered. None of the output changes below has an option that restores the 16.0.0 output; pin `^16` until you have re-checked imports of generated names. The rest is additive: six new options, `--imports`/`compileFiles()`, wider input types, a CLI that honours your Prettier configuration, fixes for crashes and the CLI, and a faster compiler.

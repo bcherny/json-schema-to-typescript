@@ -391,7 +391,9 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
 })
 
 rules.set('Normalize schema.minItems', (schema, _fileName, options) => {
-  if (options.ignoreMinAndMaxItems) {
+  // Even with `ignoreMinAndMaxItems` a tuple says how many of its items must be present: none, now
+  // that `minItems` is gone. Left out, all of them would be.
+  if (options.ignoreMinAndMaxItems && !Array.isArray(schema.items)) {
     return
   }
   // make sure we only add the props onto array types

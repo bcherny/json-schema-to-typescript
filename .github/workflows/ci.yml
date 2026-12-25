@@ -132,10 +132,11 @@ jobs:
   # What the generated code looks like beyond the fixtures. First, compile a corpus
   # of large real-world schemas under several option sets and run the TypeScript
   # compiler over every result (test/corpus/README.md). Then score the generated
-  # types against the official JSON-Schema-Test-Suite, group by group, and compare
-  # with the checked-in baseline (test/conformance/README.md): the job fails on any
+  # types against the official JSON-Schema-Test-Suite, group by group, with the
+  # default options and under every other one, and compare with the checked-in
+  # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
-  # to record with `node test/conformance/run.js --update`. About 40 s of checks;
+  # to record with `node test/conformance/run.js --update`. About 60 s of checks;
   # Linux only, since neither depends on the platform.
   output:
     runs-on: ubuntu-latest

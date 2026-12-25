@@ -3,14 +3,15 @@
 `node test/conformance/run.js` measures how faithfully generated types follow the
 JSON Schema specification, group by group over the official
 [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite),
-and compares the result with [baseline.json](baseline.json). The `output` job in
+and compares the result with [baseline.json](baseline.json). It does so with the
+default options, then again [under every option](#options). The `output` job in
 [ci.yml](../../.github/workflows/ci.yml) runs it on every push and pull request and
 `ci-ok` requires it.
 
 ```sh
 bun run build:server                          # the runner loads dist/
-node test/conformance/run.js                  # ~10 s; exit 1 and a list of what moved if anything differs from the baseline
-node test/conformance/run.js --update         # re-record baseline.json
+node test/conformance/run.js                  # ~15 s; exit 1 and a list of what moved if anything differs from the baselines
+node test/conformance/run.js --update         # re-record both baselines
 node test/conformance/run.js --filter draft7/ref.json --report /tmp/rows.json   # a few groups, every detail
 ```
 
@@ -56,6 +57,41 @@ Groups whose schema is a bare `true`/`false`, or that depend on `$id`-relative,
 `$anchor`, URN or metaschema references the resolver does not implement, show as
 `"crash"`; that is expected and is why the crash count is not zero.
 
+## Options
+
+An option can break types that are right by default, so [variants.js](variants.js) lists
+option sets to repeat the run under: each option that changes types, and a few
+combinations. Adding an option to the library without adding it there fails the run.
+
+[baseline-options.json](baseline-options.json) lists, for each set, only the groups whose
+result differs from baseline.json. An empty list means the option costs nothing:
+
+```json
+"ignoreMinAndMaxItems": {
+  "options/array with maxItems": [0,2,1,1]
+},
+"readonly": {}
+```
+
+Some differences are what the option is for. `removeOptionalIfDefaultExists` makes a
+property required, so it rejects objects that leave the property out. The comments in
+variants.js say which options reject valid data on purpose. `combined: harmless` turns on
+every option that has no reason to, so it should never reject more than the defaults.
+
+The suite has few titles, string enums and definitions, which is what many options act
+on. [options.json](options.json) adds groups for those, in the suite's format. Each
+links to the section of the specification that decides its instances.
+
+An enum member's type does not accept the string it stands for, so where the output
+declares an `enum`, instances are checked against the enum's values instead.
+
+```sh
+node test/conformance/run.js --variant ignoreMinAndMaxItems --report /tmp/rows.json   # one option set
+```
+
+To add a group, write it in options.json. To add an option set, write it in variants.js.
+Then run `--update` and commit the baselines.
+
 ## When the job fails
 
 The log lists every group that moved, worst first, with the instance and the
@@ -77,12 +113,14 @@ draft7/properties.json#0 (object properties validation)
   the suite file the id names; `compile()` it to read the output); fix the generator.
 - **Groups improved** and nothing regressed: the change fixed something. The job
   still fails, because the baseline has to keep describing master — run
-  `node test/conformance/run.js --update`, look at the diff of baseline.json (it is
+  `node test/conformance/run.js --update`, look at the diff of the baselines (they are
   one group per line, so the diff is exactly the groups that moved), and commit it
   as part of the change. Treat it like a snapshot: a reviewer should be able to read
   from the diff which spec behaviours the pull request changes.
 - **Both**: decide whether the regressions are the price of the improvement; if they
   are, say so in the pull request and update the baseline, otherwise fix them first.
+- **A line starts with `[name]`**: it moved under that option set. If a group moved
+  the same way under the defaults, only the default result is listed.
 - **"recorded for another suite commit or mutation seed"**: someone changed
   `SUITE_COMMIT`, `MUTATION_SEED` or `MUTATION_COUNT` in run.js without re-recording;
   run `--update` and commit the result together with that change.
