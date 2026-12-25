@@ -410,6 +410,23 @@ function parseLiteral(schema: JSONSchema4Type, keyName: string | undefined): AST
   }
 }
 
+/**
+ * Whether the key of a definition names this type. `applySchemaTyping` splits a schema that has both its
+ * own keywords and an `allOf` (or `properties` and an `anyOf`/`oneOf`): the `allOf` moves to a new schema,
+ * the intersection, which is the whole type, and its `owner` keeps the rest, one member of the intersection
+ * per type. The whole type takes the name (`Dog = Animal & {...}`) and its members have none.
+ *
+ * An `enum` with `tsEnumNames` is the exception. It has to be declared under some name, and code refers to
+ * its members by that name (`Size.Small`), which it could not if `Size` were an alias of the whole type.
+ */
+function takesDefinitionName(schema: NormalizedJSONSchema, type: SchemaType, owner?: NormalizedJSONSchema): boolean {
+  const hasNamedEnum = (owner ?? schema)[Types].has('NAMED_ENUM')
+  if (owner) {
+    return !hasNamedEnum
+  }
+  return !schema[Intersection] || (hasNamedEnum && (type === 'NAMED_ENUM' || type === 'UNNAMED_ENUM'))
+}
+
 function parseNonLiteral(
   schema: NormalizedJSONSchema,
   type: SchemaType,
@@ -420,12 +437,9 @@ function parseNonLiteral(
   scope: Scope,
   owner?: NormalizedJSONSchema,
 ): AST {
-  // `applySchemaTyping` splits a schema that has both its own properties and an `allOf` (or `anyOf`/`oneOf`):
-  // the `allOf` moves to a new intersection, which is the whole type, and the original schema keeps the rest.
-  // If `schema[Intersection]` exists, `schema` is the own-properties piece of a split schema, so it takes no name.
-  // If there is an `owner`, `schema` is that intersection, so it takes the original's `$defs` key.
-  // Otherwise, `schema` wasn't split, and takes its own `$defs` key.
-  const keyNameFromDefinition = schema[Intersection] ? undefined : (owner ?? schema)[DefinitionKey]
+  const keyNameFromDefinition = takesDefinitionName(schema, type, owner) ? (owner ?? schema)[DefinitionKey] : undefined
+  // What is under `schema` can take after the definition all the same
+  const keyForMembers = schema[DefinitionKey] ?? keyName
 
   switch (type) {
     case 'ALL_OF': {
@@ -437,7 +451,9 @@ function parseNonLiteral(
         keyName,
         standaloneName: name,
         params: members
-          .map(memberSchema => parseMember(memberSchema, schema, scope, options, processed, usedNames, name ?? keyName))
+          .map(memberSchema =>
+            parseMember(memberSchema, schema, scope, options, processed, usedNames, name ?? keyForMembers),
+          )
           .concat(
             parseRequired(
               schema,
@@ -471,7 +487,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: name,
-        params: parseBranches(schema.anyOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        params: parseBranches(schema.anyOf!, schema, scope, options, processed, usedNames, name ?? keyForMembers),
         type: 'UNION',
       }
     }
@@ -500,9 +516,7 @@ function parseNonLiteral(
       if (!values.every(isEnumMemberValue)) {
         return parseNonLiteral(schema, 'UNNAMED_ENUM', options, keyName, processed, usedNames, scope)
       }
-      // (An `enum` split off of a definition has to be declared, so it still goes by the definition's key,
-      // numbered after the whole type, rather than by whichever property happened to refer to it)
-      const enumName = standaloneName(schema, schema[DefinitionKey] ?? keyName, usedNames, options)
+      const enumName = standaloneName(schema, keyNameFromDefinition ?? keyName, usedNames, options)
       // A TypeScript enum declaration requires a name. In positions that supply
       // none (an `anyOf`/`oneOf` branch, say) fall back to a union of literals
       // rather than emitting a nameless `export enum { ... }`, which is invalid.
@@ -569,7 +583,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: name,
-        params: parseBranches(schema.oneOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        params: parseBranches(schema.oneOf!, schema, scope, options, processed, usedNames, name ?? keyForMembers),
         type: 'UNION',
       }
     }
@@ -612,7 +626,7 @@ function parseNonLiteral(
           maxItems,
           minItems,
           standaloneName: name,
-          params: schema.items.map(_ => parse(_, options, arrayKey(_, name ?? keyName), processed, usedNames)),
+          params: schema.items.map(_ => parse(_, options, arrayKey(_, name ?? keyForMembers), processed, usedNames)),
           type: 'TUPLE',
         }
         if (schema.additionalItems === true) {
@@ -621,7 +635,7 @@ function parseNonLiteral(
           arrayType.spreadParam = parse(
             schema.additionalItems,
             options,
-            arrayKey(schema.additionalItems, name ?? keyName),
+            arrayKey(schema.additionalItems, name ?? keyForMembers),
             processed,
             usedNames,
           )
@@ -639,7 +653,7 @@ function parseNonLiteral(
           params: parse(
             schema.items!,
             options,
-            itemsKey(name ?? keyName, schema.items, usedNames),
+            itemsKey(name ?? keyForMembers, schema.items, usedNames),
             processed,
             usedNames,
           ),
@@ -671,7 +685,7 @@ function parseNonLiteral(
           }
           applySchemaTyping(member)
           perTypeCopies.add(member)
-          return [parse(member, options, arrayKey(member, unionName ?? keyName), processed, usedNames)]
+          return [parse(member, options, arrayKey(member, unionName ?? keyForMembers), processed, usedNames)]
         }),
         type: 'UNION',
       }
@@ -1207,7 +1221,9 @@ function newInterface(
   keyNameFromDefinition?: string,
 ): TInterface {
   const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)!
-  const params = parseSchema(schema, scope, options, processed, usedNames, name)
+  // (the object part of a schema that was split has no name: the whole, which `parse` does first, has)
+  const whole = schema[Intersection] && processed.get(schema[Intersection])?.get('ALL_OF')
+  const params = parseSchema(schema, scope, options, processed, usedNames, name ?? whole?.standaloneName!)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed, usedNames) as TNamedInterface,
