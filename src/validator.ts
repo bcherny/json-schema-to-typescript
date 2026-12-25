@@ -1,5 +1,5 @@
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {traverse} from './utils'
+import {isSchemaLike, traverse} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
@@ -47,6 +47,17 @@ rules.set('When minItems exists, minItems >= 0', schema => {
 rules.set('deprecated must be a boolean', schema => {
   const typeOfDeprecated = typeof schema.deprecated
   return typeOfDeprecated === 'boolean' || typeOfDeprecated === 'undefined'
+})
+
+rules.set('properties must be an object', schema => {
+  // A property named `properties` is a schema object, not this keyword.
+  if (!isSchemaLike(schema)) {
+    return
+  }
+  return (
+    schema.properties === undefined ||
+    (typeof schema.properties === 'object' && schema.properties !== null && !Array.isArray(schema.properties))
+  )
 })
 
 export function validate(schema: LinkedJSONSchema, filename: string): string[] {
