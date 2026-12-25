@@ -34,9 +34,9 @@ export interface AbstractAST {
    */
   isUnreachableDefinition?: boolean
   /**
-   * The file and JSON Pointer this type's schema was read from. Only set in `imports`
-   * mode, where the generator uses it to import a type its own file declares instead of
-   * declaring a copy.
+   * The file and JSON Pointer this type's schema was read from. Set in `imports` mode,
+   * where the generator uses it to import a type its own file declares instead of declaring a
+   * copy, and with `declareExternallyReferenced: false`, for types from other files only.
    */
   source?: SchemaSource
 }

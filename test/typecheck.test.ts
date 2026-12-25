@@ -12,10 +12,18 @@ import {getTestCases} from './e2eCases'
  */
 
 // Test cases whose output intentionally doesn't compile standalone: their schemas
-// use `tsType` to reference types that are declared externally. (Cases with
-// `declareExternallyReferenced: false` are skipped for the same reason, below.)
+// use `tsType` to reference types that are declared externally, or set
+// `declareExternallyReferenced: false` and refer to types from other files.
 // Don't add generator bugs to this list — fix the generator instead.
-const REFERENCES_EXTERNAL_TYPES = new Set<string>(['optimize.ts'])
+const REFERENCES_EXTERNAL_TYPES = new Set<string>([
+  'extends.1b.ts',
+  'extends.2b.ts',
+  'optimize.ts',
+  'options.declarationStyle.declareExternallyReferenced.ts',
+  'ref.1b.ts',
+  'ref.6b.ts',
+  'ref.8b.ts',
+])
 
 const COMPILER_OPTIONS: ts.CompilerOptions = {
   strict: true,
@@ -23,10 +31,7 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
   skipLibCheck: true,
 }
 
-const cases = getTestCases().filter(
-  ([name, testCase]) =>
-    !testCase.error && testCase.options?.declareExternallyReferenced !== false && !REFERENCES_EXTERNAL_TYPES.has(name),
-)
+const cases = getTestCases().filter(([name, testCase]) => !testCase.error && !REFERENCES_EXTERNAL_TYPES.has(name))
 
 function fileName(name: string): string {
   return `${stripExtension(name)}.generated.ts`

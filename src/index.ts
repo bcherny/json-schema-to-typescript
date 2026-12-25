@@ -6,14 +6,14 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
-import {dirname, resolve} from 'path'
+import {dirname, extname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, describeValue, SchemaSet} from './resolver'
+import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
 import {validate} from './validator'
@@ -58,7 +58,8 @@ export interface Options {
    */
   declarationStyle: 'interface' | 'type'
   /**
-   * Declare external schemas referenced via `$ref`?
+   * Declare the types that come from other files, through a `$ref`? If not, the output refers to
+   * them all the same, and you provide them.
    */
   declareExternallyReferenced: boolean
   /**
@@ -308,7 +309,12 @@ async function compileToAST(
   prenormalize(schema)
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
-  const {dereferencedPaths, dereferencedSchema} = await dereference(schema, _options, set)
+  const {dereferencedPaths, dereferencedSchema} = await dereference(
+    schema,
+    _options,
+    set,
+    _options.declareExternallyReferenced ? undefined : ownFileTest(name, _options.cwd),
+  )
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -349,6 +355,16 @@ async function compileToAST(
     options: _options,
     time,
   }
+}
+
+/**
+ * Whether a file is the one being compiled, as far as the schema's name tells: `compileFromFile`
+ * and the CLI name a schema by its path, with or without the extension. A file that another one
+ * refers back to is read again, and its types are still its own.
+ */
+function ownFileTest(name: string, cwd: string): (file: string) => boolean {
+  const paths = [resolve(name), resolve(cwd, name)].map(fileKey)
+  return file => paths.includes(file) || paths.includes(file.slice(0, file.length - extname(file).length))
 }
 
 export class ValidationError extends Error {}

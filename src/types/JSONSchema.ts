@@ -71,8 +71,9 @@ export function markShared(node: object): void {
 export const ListsToJudge = Symbol('ListsToJudge')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
- * JSON Pointer inside that file. Only stamped when compiling a set of files together
- * (the `imports` mode); absent otherwise.
+ * JSON Pointer inside that file. Stamped when compiling a set of files together
+ * (the `imports` mode) and, on the nodes of other files, with `declareExternallyReferenced:
+ * false`; absent otherwise.
  */
 export const Source = Symbol('Source')
 export interface SchemaSource {

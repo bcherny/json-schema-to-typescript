@@ -49,6 +49,11 @@ export async function dereference(
    * from (its `Source`) before any `$ref` is inlined.
    */
   set?: SchemaSet,
+  /**
+   * Only with `declareExternallyReferenced: false`, outside of a set: tells whether a file is the
+   * one `schema` itself was read from. Every node of the other files is stamped with its `Source`.
+   */
+  isOwnFile?: (file: string) => boolean,
 ): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: LinkedJSONSchema}> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
@@ -83,6 +88,11 @@ export async function dereference(
       read: ({url}) => files.get(fileKey(url))!,
     }
     resolve = {...resolve, set: inMemory}
+  } else if (isOwnFile) {
+    prepare = (document, file) => {
+      const key = fileKey(file.url)
+      return isOwnFile(key) ? prenormalizeDocument(document) : stampSource(prenormalizeDocument(document), key)
+    }
   }
   // `resolve` and `parse` settings only concern other files; any other option can change what
   // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under

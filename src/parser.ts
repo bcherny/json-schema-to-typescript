@@ -381,7 +381,7 @@ function parseAsTypeWithCache(
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
   Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
-  // Where the schema was read from (`imports` mode only), so the generator can tell a
+  // Where the schema was read from (when stamped: see `Source`), so the generator can tell a
   // type another file declares from one this file has to declare itself
   if (schema[Source]) {
     ast.source = schema[Source]
