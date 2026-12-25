@@ -87,7 +87,8 @@ const EXPECTED: ReadonlyArray<{
   },
 ]
 
-// `any` was a type in draft 3: https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
+// `any` was a type in draft 3, which also allowed custom ones; those are not supported, as they read like typos:
+// https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
 const TYPE_NAMES = new Set<unknown>(['any', 'array', 'boolean', 'integer', 'null', 'number', 'object', 'string', null])
 
 /** What is wrong with the schema's own keywords */
@@ -119,17 +120,17 @@ const HOLDS = new Map<string, string>(SCHEMA_HOLDING_KEYWORDS)
  * What `traverse` also visits is not judged:
  * - what is under an unknown keyword or in a `const`, which can be anything
  *   (https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.1)
- * - `definitions`, unless `unreachableDefinitions` asks for a type for each. They may be grouped
- *   (`{common: {type: {…}}}`, for `#/definitions/common/type`), and a group is no schema.
- *   The ones in use are visited in place of the `$ref`s to them, which are dereferenced by now.
- * - what is next to a `tsType`, which decides the type on its own
+ * - what is next to a `tsType`, which decides the type on its own. (All but `properties`: a schema
+ *   composed with this one may require one of them, and looks up its type.)
+ * - definitions that nothing uses. The ones in use are visited in place of the `$ref`s to them,
+ *   which are dereferenced by now. `onDefinitions` is told of each map of definitions.
  */
 function eachTypedSchema(
   schema: unknown,
-  options: Pick<Options, 'unreachableDefinitions'>,
   visit: (schema: Record<string, unknown>, key: string | null) => void,
-  key: string | null = null,
-  seen = new Set<unknown>(),
+  onDefinitions: (definitions: object) => void,
+  key: string | null,
+  seen: Set<unknown>,
 ): void {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema) || seen.has(schema)) {
     return
@@ -139,14 +140,17 @@ function eachTypedSchema(
   const {tsType} = schema as JSONSchema
   for (const [keyword, value] of Object.entries(schema)) {
     const holds = HOLDS.get(keyword)
-    const isVisited = keyword === 'definitions' || keyword === '$defs' ? options.unreachableDefinitions : !tsType
-    if (holds === undefined || !isVisited || !value || typeof value !== 'object') {
+    if (holds === undefined || !value || typeof value !== 'object') {
       continue
     }
-    if (holds === 'schemaMap' || Array.isArray(value)) {
-      Object.entries(value).forEach(([key, child]) => eachTypedSchema(child, options, visit, key, seen))
+    if (keyword === 'definitions' || keyword === '$defs') {
+      onDefinitions(value)
+    } else if (tsType && keyword !== 'properties') {
+      continue
+    } else if (holds === 'schemaMap' || Array.isArray(value)) {
+      Object.entries(value).forEach(([key, child]) => eachTypedSchema(child, visit, onDefinitions, key, seen))
     } else {
-      eachTypedSchema(value, options, visit, null, seen)
+      eachTypedSchema(value, visit, onDefinitions, null, seen)
     }
   }
 }
@@ -166,9 +170,29 @@ export function validate(
     }
   })
   const malformed: string[] = []
-  eachTypedSchema(schema, options, (schema, key) => {
-    const at = key === null ? '' : ` at key "${key}"`
-    malformed.push(...malformedKeywords(schema).map(_ => `Error${at} in file "${filename}": ${_}`))
-  })
+  const seen = new Set<unknown>()
+  const definitions: object[] = []
+  const judge = (schema: unknown, key: string | null, isUnused: boolean) =>
+    eachTypedSchema(
+      schema,
+      (schema, key) => {
+        // Unused definitions may be grouped (`{common: {type: {…}, name: {…}}}`, for
+        // `#/definitions/common/type`): a `type` that holds a schema is a member of a group
+        const {type, ...rest} = schema
+        const at = key === null ? '' : ` at key "${key}"`
+        const errors = malformedKeywords(isUnused && isPlainObject(type) ? rest : schema)
+        malformed.push(...errors.map(_ => `Error${at} in file "${filename}": ${_}`))
+      },
+      _ => definitions.push(_),
+      key,
+      seen,
+    )
+  judge(schema, null, false)
+  if (options.unreachableDefinitions) {
+    // (this adds to the list as it finds definitions in definitions)
+    for (const map of definitions) {
+      Object.entries(map).forEach(([key, definition]) => judge(definition, key, true))
+    }
+  }
   return [...checks.flatMap(_ => _.errors), ...malformed]
 }

@@ -143,6 +143,11 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(property({type: 'array', items: {type: 'date'}, tsType: 'Date[]'}))).toContain(
       'a?: Date[];',
     )
+    // ...but a schema composed with it may look up its properties
+    for (const a of [{enum: 'x'}, {type: 'asd'}, {type: 'string', description: 12}]) {
+      const allOf = [{tsType: 'Foo', properties: {a}}]
+      expect(await errorsOf({type: 'object', required: ['a'], allOf})).toContain('Error at key "a"')
+    }
   })
 
   test('a definition is judged if it is used, or if `unreachableDefinitions` asks for its type', async () => {
@@ -168,6 +173,20 @@ suite('invalid schemas', () => {
     expect(await errorsOf({...property({$ref: '#/definitions/common/items/enum'}), definitions})).toContain(
       'type must be',
     )
+  })
+
+  // compileFiles() always has this option on
+  test('grouped definitions compile with `unreachableDefinitions` too, and are judged where used', async () => {
+    const options = {unreachableDefinitions: true}
+    const grouped = (type: string) => ({
+      ...property({$ref: '#/definitions/common/type'}),
+      definitions: {common: {type: {type}, name: {type: 'string'}}},
+    })
+    expect(await compileInvalid(grouped('string'), options)).toContain('a?: string;')
+    expect(await errorsOf(grouped('asd'), options)).toContain('Error at key "a"')
+    // used, so its `type` has to be one, wherever the definitions stand
+    const used = {definitions: {Bad: {type: {type: 'string'}}}, ...property({$ref: '#/definitions/Bad'})}
+    expect(await errorsOf(used, options)).toContain('type must be')
   })
 
   test('a keyword that holds `undefined`, as code can write, is absent', async () => {
