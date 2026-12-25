@@ -301,7 +301,12 @@ function runAll(groups, args) {
 function worker(suite) {
   const ts = require('typescript')
   const {compile} = require(join(ROOT, 'dist', 'src'))
-  const {Parent} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
+  // The root has to be called `Root` whatever `$id` it declares, and nothing on a schema says that it
+  // is the root: note each one as the normalizer is handed it, for `customName` below to recognise
+  const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
+  const {normalize} = normalizer
+  const roots = new Set()
+  normalizer.normalize = (root, ...rest) => normalize(roots.add(root) && root, ...rest)
   const check = typeChecker(ts)
 
   // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.
@@ -317,7 +322,7 @@ function worker(suite) {
   const options = {
     bannerComment: '',
     format: false,
-    customName: schema => (schema[Parent] === null ? 'Root' : undefined),
+    customName: schema => (roots.has(schema) ? 'Root' : undefined),
     cwd: join(suite, 'remotes') + '/',
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
@@ -331,6 +336,7 @@ function worker(suite) {
       const row = {id: g.id, description: g.description, state: 'ok'}
       rows.push(row)
       try {
+        roots.clear()
         sources.set(`${n}/out.ts`, await compile(g.schema, 'Root', options))
       } catch (e) {
         row.state = 'crash'
