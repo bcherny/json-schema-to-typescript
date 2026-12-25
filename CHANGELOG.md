@@ -2,6 +2,12 @@
 
 *Note: This is a partial changelog, covering significant & breaking changes. For a full list of changes, please consult the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- Bugfix: Importing the package under `module: node16` without `skipLibCheck` no longer fails with TS1541. The package's types now need TypeScript 5.3 or later (#918, fixes #551)
+- Bugfix: `format: false` no longer loads Prettier, so `compile()` can run where Prettier can't load, such as Cloudflare Workers (#918, credit @Zelys-DFKH #697; fixes #679)
+- Bugfix: Debug output (`VERBOSE=1`) starts each line with its label (`debug parser`) instead of `undefined undefined`, and is colored only in a terminal (#918, credit @Neal006 #736; fixes #444)
+
 ## 17.0.0
 
 This is a major release: it requires Node.js 22.19 or later, and the types emitted for schemas that already compiled change by default. Some exported names change too. A `$ref` that carries a `description` no longer declares a numbered copy of its target (#803), so `Foo1`/`Foo2` duplicates disappear and any that remain are renumbered. None of the output changes below has an option that restores the 16.0.0 output; pin `^16` until you have re-checked imports of generated names. The rest is additive: six new options, `--imports`/`compileFiles()`, wider input types, a CLI that honours your Prettier configuration, fixes for crashes and the CLI, and a faster compiler.
