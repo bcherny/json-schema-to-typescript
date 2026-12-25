@@ -358,12 +358,6 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Escape closing JSDoc comment', schema => {
-  if (typeof schema.description === 'string') {
-    schema.description = schema.description.replace(/\*\//g, '* /')
-  }
-})
-
 rules.set('Add JSDoc comments for minItems and maxItems', schema => {
   if (!isArrayType(schema)) {
     return
