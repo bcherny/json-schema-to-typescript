@@ -52,8 +52,6 @@ jobs:
       run: bun install --frozen-lockfile
     - name: Build
       run: bun run build:server
-    - name: TEMPORARY failure
-      run: exit 1
     - name: Run the built CLI under bun
       run: bun dist/src/cli.js test/resources/Schema.yaml
 
@@ -88,8 +86,6 @@ jobs:
       uses: actions/setup-node@v7
       with:
         node-version: ${{ matrix.node-version }}
-    - name: TEMPORARY failure
-      run: exit 1
     - name: Smoke-test the built package
       run: node test/smoke.cjs
 
