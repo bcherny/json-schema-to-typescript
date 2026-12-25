@@ -383,13 +383,7 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
     return
   }
   if ('minItems' in schema && options.ignoreMinAndMaxItems) {
-    // The option is there to keep bounds from turning arrays into tuples. A schema that is a tuple
-    // already keeps its lower bound, up to its own length: it says which items are always there.
-    if (Array.isArray(schema.items) && typeof schema.minItems === 'number') {
-      schema.minItems = Math.min(schema.minItems, schema.items.length)
-    } else {
-      delete schema.minItems
-    }
+    delete schema.minItems
   }
   if ('maxItems' in schema && (options.ignoreMinAndMaxItems || options.maxItems === -1)) {
     delete schema.maxItems
@@ -397,8 +391,7 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
 })
 
 rules.set('Normalize schema.minItems', (schema, _fileName, options) => {
-  // A tuple needs a number even with `ignoreMinAndMaxItems`: without one, all its items are required
-  if (options.ignoreMinAndMaxItems && !Array.isArray(schema.items)) {
+  if (options.ignoreMinAndMaxItems) {
     return
   }
   // make sure we only add the props onto array types
