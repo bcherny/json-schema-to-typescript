@@ -40,9 +40,8 @@ function safeDecodeURIComponent(segment: string): string {
  */
 
 interface Move {
-  /** The keywords that moved into the `allOf` member at index `to` */
-  keys: string[]
-  to: number
+  /** The keywords that moved, and the index of the `allOf` member that each is in now */
+  moved: Map<string, number>
   /** The index of the member that the `$ref` became, where that isn't 0: it was put behind the others */
   ref?: number
   /** The length of the `allOf` the schema had, if it had one: its members come one later if the `$ref` is at 0 */
@@ -52,7 +51,14 @@ interface Move {
 const moves = new WeakMap<object, Move>()
 
 export function markMoved(schema: JSONSchema, move: Move): void {
-  moves.set(schema, move)
+  const earlier = moves.get(schema)
+  if (earlier) {
+    const shift = move.ref === undefined ? 1 : 0
+    const moved = new Map([...[...earlier.moved].map(([key, to]) => [key, to + shift] as const), ...move.moved])
+    moves.set(schema, {...move, moved, ownMembers: earlier.ownMembers})
+  } else {
+    moves.set(schema, move)
+  }
 }
 
 /** A document, and the path or URL the ref-parser knows it by when there may be others */
@@ -63,9 +69,11 @@ export interface LoadedDocument {
 
 /**
  * Rewrites every `$ref` whose pointer passes through a schema that `markMoved` was told about: those
- * into the same document when given that document alone, those into another when given all of them
+ * into the same document when given that document alone, those into another when given all of them (and
+ * then what was moved is history: a schema can be marked anew)
+ * @param within whether those into the same document have to be rewritten once more
  */
-export function followMoves(documents: LoadedDocument[]): void {
+export function followMoves(documents: LoadedDocument[], within = false): void {
   const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
   const seen = new Set<unknown>()
   const refs: Array<{node: JSONSchema; path: string | undefined; keys: string[]; holder?: Record<string, unknown>}> = []
@@ -92,10 +100,10 @@ export function followMoves(documents: LoadedDocument[]): void {
   }
   for (const {node, path, keys, holder} of refs) {
     const [file, pointer] = splitRef(node.$ref!)
-    if (!pointer.startsWith('/') || (file === '') !== (path === undefined)) {
-      continue // (a document's pointers into itself are followed once, before there are others)
+    if (!pointer.startsWith('/') || ((file === '') !== (path === undefined) && !within)) {
+      continue // (a document's pointers into itself were followed before there were others)
     }
-    const root = roots.get(path === undefined ? file : locationOf(file, path))
+    const root = roots.get(path === undefined ? file : locationOf(file || path, file ? path : undefined))
     if (root) {
       const {followed, members, first = 0} = followPointer(root, pointer)
       if (members !== undefined && holder && mayHoldList(keys)) {
@@ -107,6 +115,14 @@ export function followMoves(documents: LoadedDocument[]): void {
       }
     }
   }
+  if (documents.some(_ => _.path !== undefined)) {
+    seen.forEach(_ => moves.delete(_ as object))
+  }
+}
+
+/** Where a pointer into `root` leads after what has moved so far */
+export function currentPointer(root: unknown, pointer: string): string {
+  return pointer && followPointer(root, pointer).followed
 }
 
 /** Whether a list may be written at the place in a document that `keys` lead to, rather than a schema */
@@ -142,7 +158,7 @@ function followPointer(root: unknown, pointer: string): {followed: string; membe
         : inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)
     ) {
       step('allOf')
-      step(String(move.keys.includes(segments[i]) ? move.to : (move.ref ?? 0)))
+      step(String(move.moved.get(segments[i]) ?? move.ref ?? 0))
       move = isPlainObject(node) ? moves.get(node) : undefined
     }
     if (move && segments[i] === 'allOf' && move.ownMembers !== undefined) {

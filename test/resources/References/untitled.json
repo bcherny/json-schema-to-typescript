@@ -1,0 +1,11 @@
+{
+  "$anchor": "top",
+  "$dynamicAnchor": "node",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

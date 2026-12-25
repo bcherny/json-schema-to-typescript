@@ -266,3 +266,8 @@ export const STRUCTURAL_KEYWORDS = keywordsWhere(({typed}) => typed === true)
 
 /** @see Keyword.annotation */
 export const ANNOTATION_KEYWORDS = keywordsWhere(({annotation}) => annotation === true)
+
+/** Draft 3's `required: true` flags the property, like an annotation; draft 4's list shapes the type */
+export function isRequiredFlag(schema: {required?: unknown}, key: string): boolean {
+  return key === 'required' && typeof schema.required === 'boolean'
+}

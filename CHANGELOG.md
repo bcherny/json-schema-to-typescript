@@ -4,15 +4,22 @@
 
 ## Unreleased
 
-Breaking — changes to emitted types or exported names for existing schemas:
+**References now follow the JSON Schema specification** ([#913](https://github.com/bcherny/json-schema-to-typescript/pull/913)). A `$ref` could already lead to a file or a path (`#/$defs/item`). Now it can also lead to:
 
-- Bugfix: `$dynamicRef` ([2020-12, 8.2.3.2](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref)) and `$recursiveRef` ([2019-09, 8.2.4.2](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref)) emit the type they lead to instead of `unknown`. One that can lead to several types, depending on how it is reached, is still `unknown` (#913)
+- a schema's [`$id`](https://json-schema.org/draft/2020-12/json-schema-core#id-keyword)
+- a schema's [`$anchor`](https://json-schema.org/draft/2020-12/json-schema-core#anchor), in the same file or in another
 
-Schemas that failed to compile, and now do:
+```json
+{
+  "properties": {"home": {"$ref": "#address"}},
+  "$defs": {"address": {"$anchor": "address", "type": "string"}}
+}
+```
 
-- A `$ref` can name a subschema by its `$id`, and a `#/…` pointer below that `$id` starts there ([2020-12, 8.2.1](https://json-schema.org/draft/2020-12/json-schema-core#id-keyword)). A relative `$ref` that names no `$id` in its document is a file, as before (#913)
-- A `$ref` can lead to an `$anchor`, or to an `$id: "#name"` in drafts 6 and 7, in the same document or in another ([2020-12, 8.2.2](https://json-schema.org/draft/2020-12/json-schema-core#anchor)) (#913)
-- A `$ref` can point through a key that has a backslash, a tab or a percent-encoded character in it: `#/patternProperties/%5E%5Cd+$` for `^\d+$` (#913)
+Two changes can break code that uses the generated types:
+
+- [`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) used to become `unknown`. Now they become the type they lead to. If that can be more than one type, they are still `unknown`.
+- A `$ref` to a draft 6 or 7 `"$id": "#name"` now names types the way a path does. If it is the root schema's own `$ref`, or has other keywords beside it, the output may gain a copy of the type (`Foo1`).
 
 ## 17.0.0
 

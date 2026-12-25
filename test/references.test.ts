@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test'
-import {compile, JSONSchema} from '../src'
+import {compile, compileFiles, JSONSchema} from '../src'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -62,6 +62,45 @@ suite('references to another file', () => {
     }
     expect(await members(schema)).toEqual(['home?: Address;'])
   })
+
+  test('an anchor that nothing refers to changes nothing', async () => {
+    const schema = {$ref: 'address.json', $defs: {x: {$anchor: 'x', type: 'string'}}} as JSONSchema
+    const {$defs: _, ...plain} = schema
+    const options = {cwd: 'test/resources/References/'}
+    expect(await compile(schema, 'Root', options)).toBe(await compile(plain, 'Root', options))
+  })
+
+  test('an anchor at the root of a file names the file', async () => {
+    const properties = {whole: {$ref: 'untitled.json'}, anchor: {$ref: 'untitled.json#top'}}
+    const dynamic = {dynamic: {$dynamicRef: 'untitled.json#node'}}
+    expect(await members({properties: {...properties, ...dynamic} as JSONSchema})).toEqual([
+      'whole?: Untitled;',
+      'anchor?: Untitled;',
+      'dynamic?: Untitled;',
+    ])
+  })
+
+  test('a $dynamicRef to a whole file reads the file', async () => {
+    const properties = {home: {$dynamicRef: 'address.json'}} as JSONSchema
+    expect(await members({properties})).toEqual(['home?: Address;'])
+  })
+
+  test('an anchor that several files have is the first one', async () => {
+    const properties = {a: {$ref: '#inner'}, b: {$ref: 'besideRootRef.json'}, c: {$ref: 'composed.json'}}
+    expect((await members({properties}))[0]).toBe('a?: Inner;')
+  })
+
+  test('an anchor below two $refs that each have a definition of that name', async () => {
+    const properties = {a: {$ref: 'nested.json#item'}}
+    expect(await members({properties})).toEqual(['a?: 1;'])
+  })
+
+  test('files that are compiled together share the type that is right for all of them', async () => {
+    const files = ['defaultList', 'numberList'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+    const [list, numbers] = await compileFiles(files, {cwd: 'test/resources/References/'})
+    expect(list).toContain('type List = unknown[];')
+    expect(numbers).toContain('import type {List} from "./defaultList.js"')
+  })
 })
 
 suite('references within a document', () => {
@@ -110,7 +149,7 @@ suite('references within a document', () => {
         Dynamic: {$dynamicAnchor: 'dynamic', ...closed('Dynamic')},
       },
     }
-    expect(await members(schema as unknown as JSONSchema)).toEqual(['both?: Dynamic & Member;', 'first?: Member;'])
+    expect(await members(schema as unknown as JSONSchema)).toEqual(['both?: Member & Dynamic;', 'first?: Member;'])
   })
 
   test('to an anchor that is an alias of another', async () => {
@@ -124,5 +163,95 @@ suite('references within a document', () => {
   test('a $dynamicRef to itself says nothing', async () => {
     const schema = {properties: {a: {$dynamicAnchor: 'a', $dynamicRef: '#a'}}} as unknown as JSONSchema
     expect(await members(schema)).toEqual(['a?: unknown;'])
+  })
+
+  test('what goes through a $ref is looked up in its own resource before the document', async () => {
+    const item = {
+      $id: 'item',
+      ...closed('Item'),
+      properties: {x: {$ref: '#/$defs/A/properties/x'}},
+      $defs: {A: {$ref: '#/$defs/B'}, B: {properties: {x: {const: 1}}}},
+    }
+    for (const A of [{}, {properties: {x: {const: 2}}}]) {
+      const schema = {$id: 'https://example.com/root', properties: {item: {$ref: 'item'}}, $defs: {item, A}}
+      const output = await compile(schema as JSONSchema, 'Root', {bannerComment: ''})
+      expect(output).toContain('interface Item {\n  x?: 1;\n}')
+    }
+  })
+
+  test('an $id that is a file and a name only names a place in that file', async () => {
+    const schema = {
+      $schema: 'http://json-schema.org/draft-07/schema#',
+      $id: 'http://example.com/a',
+      properties: {b: {$ref: 'http://example.com/a#b'}, c: {$ref: '#/definitions/holder/properties/root'}},
+      definitions: {
+        b: {$id: 'http://example.com/a#b', const: 1},
+        holder: {$id: 'http://example.com/a#holder', properties: {root: {$ref: '#'}}},
+      },
+    }
+    expect(await members(schema as unknown as JSONSchema)).toEqual(['b?: 1;', 'c?: Root;'])
+  })
+
+  test('one object used in two resources is relative to each', async () => {
+    const shared = {$ref: '#/$defs/sku'}
+    const schema = {
+      $defs: {
+        item: {$id: 'item', ...closed('Item'), properties: {sku: shared}, $defs: {sku: {const: 1}}},
+        sku: {const: 2},
+      },
+      properties: {item: {$ref: 'item'}, sku: shared},
+    }
+    const output = await compile(schema as unknown as JSONSchema, 'Root', {bannerComment: ''})
+    expect(output).toContain('type Sku = 2;')
+    expect(output).toContain('interface Item {\n  sku?: 1;\n}')
+  })
+
+  test('two resources with the same $id each have their own $dynamicAnchor', async () => {
+    const list = (value: number) => ({
+      $id: 'list',
+      type: 'array',
+      items: {$dynamicRef: '#item'},
+      $defs: {item: {$dynamicAnchor: 'item', const: value}},
+    })
+    const schema = {$defs: {a: list(1), b: list(2)}, properties: {a: {$ref: '#/$defs/a'}, b: {$ref: '#/$defs/b'}}}
+    const output = await compile(schema as unknown as JSONSchema, 'Root', {bannerComment: ''})
+    expect(output.match(/unknown\[\]/g)).toHaveLength(2)
+  })
+
+  test('dynamic references that lead to each other say nothing', async () => {
+    const schema = {
+      properties: {a: {$ref: '#/$defs/a'}},
+      $defs: {a: {$dynamicAnchor: 'a', $dynamicRef: '#b'}, b: {$dynamicAnchor: 'b', $dynamicRef: '#a'}},
+    }
+    expect(await compile(schema as unknown as JSONSchema, 'Root')).toContain('type A = unknown;')
+  })
+
+  test('a key with half a surrogate pair in it', async () => {
+    const schema = {$id: 'Root', patternProperties: {'^[\ud800-\udbff]': {type: 'string'}}} as JSONSchema
+    expect(await members(schema)).toContain('[k: string]: string;')
+  })
+
+  test("draft 3's `required: true` stays on the property", async () => {
+    const schema = {
+      properties: {
+        a: {$ref: '#/definitions/x', required: true, minItems: 1, definitions: {y: {$id: '#y', const: 1}}},
+        b: {$ref: '#y'},
+      },
+      definitions: {x: {type: 'array', definitions: {y: {const: 2}}}},
+    }
+    const output = await members(schema as unknown as JSONSchema)
+    expect(output[0]).toStartWith('a: ')
+    expect(output[1]).toBe('b?: 1;')
+  })
+
+  test('the `allOf` of a schema with a $ref and a $dynamicRef is the one it was written with', async () => {
+    const schema = {
+      properties: {
+        all: {$ref: '#/$defs/S', $dynamicRef: '#d', allOf: [{$ref: '#/$defs/M'}]},
+        list: {allOf: {$ref: '#/properties/all/allOf'}},
+      },
+      $defs: {S: closed('S'), M: closed('M'), D: {$dynamicAnchor: 'd', ...closed('D')}},
+    }
+    expect(await members(schema as unknown as JSONSchema)).toEqual(['all?: S & M & D;', 'list?: M;'])
   })
 })

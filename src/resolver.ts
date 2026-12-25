@@ -137,7 +137,7 @@ export async function dereference(
       }
       const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
       followMoves(loaded)
-      resolveReferencesAcross(loaded)
+      resolveReferencesAcross(loaded, set)
       encodedTwice = encodeTwice(loaded)
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target

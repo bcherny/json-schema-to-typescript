@@ -5,6 +5,7 @@ import {resolveReferences} from './references'
 import {eachSchemaNode, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
+  isRequiredFlag,
   META_KEYWORDS,
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
@@ -78,11 +79,6 @@ rules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => 
   }
 })
 
-/** Draft 3's `required: true` flags the property, like an annotation; draft 4's list shapes the type */
-function isRequiredFlag(schema: JSONSchema, key: string): boolean {
-  return key === 'required' && typeof schema.required === 'boolean'
-}
-
 function asksForOwnType(schema: JSONSchema, key: string): boolean {
   return TYPE_RELEVANT_KEYWORDS.has(key) && !isRequiredFlag(schema, key)
 }
@@ -146,7 +142,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   delete schema.$ref
   schema.allOf = members
-  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
+  markMoved(schema, {moved: new Map(Object.keys(assertions).map(_ => [_, members.length - 1])), ownMembers})
 })
 
 /**
@@ -177,7 +173,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
   if (siblings.some(key => key !== 'title')) {
     schema.allOf = [{$ref: schema.$ref}]
     delete schema.$ref
-    markMoved(schema, {keys: [], to: 0})
+    markMoved(schema, {moved: new Map()})
   }
 })
 
@@ -303,11 +299,11 @@ function setOwn(obj: object, key: string, value: unknown): void {
  * then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
-export function prenormalizeDocument<T>(document: T, compiled = false): T {
+export function prenormalizeDocument<T>(document: T, outermost = false): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
-    resolveReferences(document as JSONSchema | unknown[], compiled)
+    resolveReferences(document as JSONSchema | unknown[], outermost)
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
@@ -327,7 +323,10 @@ export function prenormalizeDocument<T>(document: T, compiled = false): T {
   return document
 }
 
-/** The entry point for the schema being compiled: the same rewrites as a loaded file gets */
-export function prenormalize(schema: JSONSchema): void {
-  prenormalizeDocument(schema, true)
+/**
+ * The entry point for the schema being compiled: the same rewrites as a loaded file gets
+ * @param inSet whether it is compiled as one of a set of files
+ */
+export function prenormalize(schema: JSONSchema, inSet = false): void {
+  prenormalizeDocument(schema, !inSet)
 }
