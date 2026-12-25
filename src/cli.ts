@@ -230,6 +230,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
   files = files.filter(([file]) => isSchemaFile(file))
+  assertDistinctOutputs(files)
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // main() has checked there is an output directory
@@ -254,6 +255,26 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   }
   // careful to do this serially
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
+}
+
+/** Two schemas with one output path would leave only the types of the one written last */
+function assertDistinctOutputs(files: [string, string | undefined][]): void {
+  const inputs = new Map<string, string>()
+  for (const [file, outputPath] of files) {
+    if (!outputPath) {
+      continue
+    }
+    const other = inputs.get(outputPath)
+    if (other !== undefined) {
+      // Only a glob brings files of different directories together: a directory input keeps its folders
+      const hint =
+        dirname(other) === dirname(file)
+          ? 'Rename one of them.'
+          : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
+      throw new UsageError(`"${other}" and "${file}" would both be written to "${outputPath}". ${hint}`)
+    }
+    inputs.set(outputPath, file)
+  }
 }
 
 /**

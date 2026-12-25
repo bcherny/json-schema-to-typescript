@@ -96,6 +96,7 @@ const OUTPUTS = [
   './test/resources/123',
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
+  './test/resources/SameName/out',
 ]
 
 suite('CLI', () => {
@@ -735,6 +736,54 @@ suite('CLI', () => {
       expect(stderr.trimEnd().split('\n')).toHaveLength(1)
       expect(existsSync('./test/resources/dup.1.d.ts')).toBe(false)
       expect(existsSync('./test/resources/dup.2.d.ts')).toBe(false)
+    },
+  )
+
+  // Both used to be written to a.d.ts, one over the other, with exit code 0
+  for (const flags of ['', ' --imports']) {
+    cliFailTest(
+      `a glob${flags} that matches two files of one name is a one-line usage error and writes nothing`,
+      `node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json" -o ./test/resources/SameName/out/glob${flags}`,
+      ({code, stderr}) => {
+        expect(code).toBe(1)
+        expect(stderr).toContain('test/resources/SameName/folders/a.json"')
+        expect(stderr).toContain('test/resources/SameName/folders/nested/a.json"')
+        expect(stderr).toContain('would both be written to "./test/resources/SameName/out/glob/a.d.ts"')
+        expect(stderr).toContain('pass their directory to --input')
+        expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+        expect(existsSync('./test/resources/SameName/out/glob')).toBe(false)
+      },
+    )
+  }
+
+  cliFailTest(
+    'files of a directory that differ only in extension are the same usage error',
+    'node dist/src/cli.js -i ./test/resources/SameName/extensions -o ./test/resources/SameName/out/extensions',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
+      expect(stderr).not.toContain('glob')
+      expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
+    },
+  )
+
+  cliTest(
+    'files of one name in different folders of a directory are each written to their own folder',
+    'node dist/src/cli.js -i ./test/resources/SameName/folders -o ./test/resources/SameName/out/directory',
+    () => {
+      expect(readFileSync('./test/resources/SameName/out/directory/a.d.ts', 'utf-8')).toContain('type Outer = string')
+      expect(readFileSync('./test/resources/SameName/out/directory/nested/a.d.ts', 'utf-8')).toContain(
+        'type Inner = number',
+      )
+    },
+  )
+
+  cliTest(
+    'files of one name can still be written to standard output together',
+    'node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json"',
+    ({stdout}) => {
+      expect(stdout).toContain('type Outer = string')
+      expect(stdout).toContain('type Inner = number')
     },
   )
 
