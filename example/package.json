@@ -9,9 +9,9 @@
     "clean": "rm -f index.js index.d.ts person.d.ts"
   },
   "dependencies": {
-    "@types/node": "^13.13.4",
-    "typescript": "3.8.3",
-    "json-schema-to-typescript": "9.0.0"
+    "@types/node": "^22.19.0",
+    "json-schema-to-typescript": "^17.0.0",
+    "typescript": "^5.9.3"
   },
   "repository": {
     "type": "git",

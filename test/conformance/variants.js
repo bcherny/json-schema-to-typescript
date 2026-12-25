@@ -10,6 +10,8 @@ const VARIANTS = {
   // One at a time
   'additionalProperties=false': {additionalProperties: false}, // on purpose: rejects undeclared keys the spec allows
   'declarationStyle=type': {declarationStyle: 'type'},
+  // on purpose for types from other files, which the caller declares. Types from the same file are
+  // left out too: https://github.com/bcherny/json-schema-to-typescript/issues/311
   'declareExternallyReferenced=false': {declareExternallyReferenced: false},
   'enableConstEnums=false': {enableConstEnums: false},
   // on purpose: a schema with a mapped `format` and no `type` becomes the mapped type. `string` keeps

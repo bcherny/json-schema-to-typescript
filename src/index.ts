@@ -79,7 +79,7 @@ export interface Options {
   formatTypes: Record<string, string>
   /**
    * Ignore maxItems and minItems for `array` types, preventing tuples being generated.
-   * If `items` is itself a list (a tuple), its minItems still applies.
+   * A schema that is already a tuple (`items: [A, B]`) keeps its minItems.
    */
   ignoreMinAndMaxItems: boolean
   /**
