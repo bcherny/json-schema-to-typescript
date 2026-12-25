@@ -787,6 +787,12 @@ suite('CLI', () => {
   )
 
   cliTest(
+    'copies of one schema that share an output path are not an error',
+    'node dist/src/cli.js -i "./test/resources/SameName/copies/**/*.json" -o ./test/resources/SameName/out/copies',
+    () => expect(readFileSync('./test/resources/SameName/out/copies/a.d.ts', 'utf-8')).toContain('b?: string'),
+  )
+
+  cliTest(
     'a schema that a glob matches twice, through a symlink, is compiled once',
     'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
     () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),

@@ -8,7 +8,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
 
-- **Two schemas can't overwrite each other's output.** A glob writes every file straight into the output folder, so `schemas/a.json` and `schemas/v2/a.json` both went to `out/a.d.ts`, and one was lost without a word. The command line now stops with an error that names both files. If you see it, a type was already missing from your output. Pass the folder instead, which keeps its subfolders ([#917](https://github.com/bcherny/json-schema-to-typescript/issues/917)):
+- **Two schemas can't overwrite each other's output.** A glob writes every file straight into the output folder, so `schemas/a.json` and `schemas/v2/a.json` both went to `out/a.d.ts`, and one was lost without a word. The command line now stops with an error that names both files. If you see it, a type was already missing from your output. Rename one of them, or pass the folder instead, which keeps its subfolders. The folder must hold only schemas ([#917](https://github.com/bcherny/json-schema-to-typescript/issues/917)):
 
   ```sh
   json2ts -i 'schemas/**/*.json' -o out   # before: a glob
