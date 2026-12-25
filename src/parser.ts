@@ -181,8 +181,17 @@ export function parse(
     }
     const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside, schema)
     const {params} = ast as TIntersection
+    // `deprecated` is about the whole type, so it goes on the declaration when there is one
+    const isDeclared = hasStandaloneName(ast)
+    if (isDeclared) {
+      ast.deprecated = schema.deprecated
+    }
     types.forEach(type => {
-      params.push(parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope))
+      const member = parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope)
+      if (isDeclared && !hasStandaloneName(member)) {
+        delete member.deprecated
+      }
+      params.push(member)
     })
 
     log('blue', 'parser', 'Types:', [...types], 'Input:', schema, 'Output:', ast)

@@ -30,8 +30,35 @@ export const input = {
     title: {
       $ref: '#/definitions/honorific',
     },
+    contact: {
+      $ref: '#/definitions/contact',
+    },
+    size: {
+      oneOf: [{$ref: '#/definitions/size'}, {type: 'number'}],
+    },
+    // The whole of the first branch has no declaration for the tag to go on, so its own object keeps it
+    branch: {
+      oneOf: [
+        {
+          type: 'object',
+          deprecated: true,
+          properties: {a: {type: 'string'}},
+          additionalProperties: false,
+          allOf: [{type: 'object', properties: {b: {type: 'string'}}, additionalProperties: false}],
+        },
+        {type: 'string'},
+      ],
+    },
   },
   definitions: {
+    // The enum is what gets declared
+    size: {
+      type: 'string',
+      deprecated: true,
+      enum: ['s'],
+      tsEnumNames: ['Small'],
+      allOf: [{type: 'string'}],
+    },
     nickname: {
       type: 'string',
       deprecated: true,
@@ -40,6 +67,16 @@ export const input = {
       type: 'string',
       deprecated: true,
       description: 'comment on a type alias',
+    },
+    // An object next to an `anyOf` is an intersection, and the whole of it is deprecated
+    contact: {
+      type: 'object',
+      deprecated: true,
+      properties: {
+        note: {type: 'string'},
+      },
+      anyOf: [{required: ['email']}, {required: ['phone']}],
+      additionalProperties: false,
     },
   },
   additionalProperties: false,

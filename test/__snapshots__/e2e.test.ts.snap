@@ -51352,6 +51352,24 @@ export type Nickname = string;
  * comment on a type alias
  */
 export type Honorific = string;
+/**
+ * @deprecated
+ */
+export type Contact = Contact1 & {
+  note?: string;
+};
+/**
+ * @deprecated
+ */
+export type Contact1 =
+  | {
+      email: unknown;
+      [k: string]: unknown;
+    }
+  | {
+      phone: unknown;
+      [k: string]: unknown;
+    };
 
 /**
  * @deprecated
@@ -51374,6 +51392,25 @@ export interface ExampleSchema {
   description?: string;
   nickname?: Nickname;
   title?: Honorific;
+  contact?: Contact;
+  size?: (string & Size) | number;
+  branch?:
+    | ({
+        b?: string;
+      } & /**
+       * @deprecated
+       */
+      {
+        a?: string;
+      })
+    | string;
+}
+
+/**
+ * @deprecated
+ */
+export const enum Size {
+  Small = "s"
 }
 "
 `;
