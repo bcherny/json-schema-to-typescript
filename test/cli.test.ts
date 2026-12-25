@@ -477,6 +477,28 @@ suite('CLI', () => {
     },
   )
 
+  // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
+  cliFailTest(
+    'unknown flags are a one-line usage error naming each as it was typed, without its value',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-fromat --no-format=true --unknownAny.x=1 -x --token secret',
+    ({code, stdout, stderr}) => {
+      expect(code).toBe(1)
+      expect(stdout).toBe('')
+      expect(stderr).toBe(
+        'error: Unknown option: --unknown-any, --no-fromat, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
+  // Every option in --help, in each spelling that the CLI takes
+  cliTest(
+    'no known flag is taken for an unknown one',
+    `node ${CLI} -i ReferencedType.json --no-additionalProperties --bannerComment "// hi" --cwd=. --declarationStyle type --declareExternallyReferenced --no-enableConstEnums --inferStringEnumKeysFromValues=false --ignoreMinAndMaxItems --format --formatTypes.date-time=Date --no-imports --maxItems -1 --readonly --readonlyKeyword --removeOptionalIfDefaultExists --strictIndexSignatures --style.singleQuote --no-style.semi ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote} --undefinedOptionalProperties --unknownAny --unreachableDefinitions`,
+    ({stderr}) => expect(stderr).toBe(''),
+    undefined,
+    STDIN_CWD,
+  )
+
   // A usage error is one `error: ...` line on stderr: the message, no stack trace around it
   cliFailTest(
     'a glob that matches no file is a one-line usage error',
@@ -758,19 +780,21 @@ suite('CLI', () => {
     },
   )
 
-  // Both used to be written to a.d.ts, one over the other, with exit code 0
-  for (const flags of ['', ' --imports']) {
-    cliFailTest(
-      `a glob${flags} that matches two files of one name is a one-line usage error and writes nothing`,
-      `node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json" -o ./test/resources/SameName/out/glob${flags}`,
-      ({code, stderr}) => {
-        expect(code).toBe(1)
-        expect(stderr).toContain('test/resources/SameName/folders/a.json"')
-        expect(stderr).toContain('test/resources/SameName/folders/nested/a.json"')
-        expect(stderr).toContain('would both be written to "./test/resources/SameName/out/glob/a.d.ts"')
-        expect(stderr).toContain('pass their directory to --input')
-        expect(stderr.trimEnd().split('\n')).toHaveLength(1)
-        expect(existsSync('./test/resources/SameName/out/glob')).toBe(false)
+  // https://github.com/bcherny/json-schema-to-typescript/issues/360: every output used to go directly in --output
+  for (const [name, glob] of [
+    ['folders', 'folders/**/*.json'],
+    ['folders-in-braces', 'folders/{a,nested/a}.json'],
+    ['folders-escaped', 'fold\\ers/**/*.json'],
+    ['folders-dotdot-late', 'extensions/*/../../folders/**/*.json'],
+    ['folders-dotdot', 'extensions/../folders/**/*.json'],
+  ]) {
+    cliTest(
+      `a glob (${name}) keeps the folders below its first wildcard`,
+      `node dist/src/cli.js -i "./test/resources/SameName/${glob}" -o ./test/resources/SameName/out/${name}`,
+      () => {
+        const out = `./test/resources/SameName/out/${name}`
+        expect(readFileSync(`${out}/a.d.ts`, 'utf-8')).toContain('type Outer = string')
+        expect(readFileSync(`${out}/nested/a.d.ts`, 'utf-8')).toContain('type Inner = number')
       },
     )
   }
@@ -781,21 +805,26 @@ suite('CLI', () => {
     ({code, stderr}) => {
       expect(code).toBe(1)
       expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
-      expect(stderr).not.toContain('glob')
       expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
     },
   )
 
   cliTest(
     'copies of one schema that share an output path are not an error',
-    'node dist/src/cli.js -i "./test/resources/SameName/copies/**/*.json" -o ./test/resources/SameName/out/copies',
+    'node dist/src/cli.js -i "./test/resources/SameName/copies/*" -o ./test/resources/SameName/out/copies',
     () => expect(readFileSync('./test/resources/SameName/out/copies/a.d.ts', 'utf-8')).toContain('b?: string'),
   )
 
   cliTest(
-    'a schema that a glob matches twice, through a symlink, is compiled once',
+    'a glob follows linked folders, and keeps them',
     'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
-    () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),
+    () => {
+      for (const folder of ['v2', 'latest']) {
+        expect(readFileSync(`./test/resources/SameName/out/linked/${folder}/a.d.ts`, 'utf-8')).toContain(
+          'type Inner = number',
+        )
+      }
+    },
   )
 
   cliTest(
