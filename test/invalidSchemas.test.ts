@@ -110,6 +110,15 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
   })
 
+  // "Unknown keywords SHOULD be treated as annotations", and `const` "MAY be of any type":
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.1
+  // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.3
+  test('what looks like a schema under a custom keyword or in a `const` is not judged as one', async () => {
+    const notASchema = {deprecated: 'no', tsEnumNames: 'A', minItems: -1}
+    expect(await compileInvalid(property({type: 'string', 'x-form': {field: notASchema}}))).toContain('a?: string')
+    expect(await compileInvalid(property({const: {field: notASchema}}))).toContain('deprecated: "no"')
+  })
+
   test('a property named like one of these keywords is a schema, wherever its `properties` map is', async () => {
     const properties = {
       description: {type: 'string'},
