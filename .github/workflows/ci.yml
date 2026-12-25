@@ -172,7 +172,14 @@ jobs:
     needs: [build, bun, engines, fuzz, output]
     runs-on: ubuntu-latest
     steps:
-    - name: Fail if any matrix job, the fuzz smoke or the output checks did not succeed
+    - name: Fail if any job in `needs` did not succeed
       # Checking for success (rather than for failure/cancellation) also catches
       # `skipped`, which would otherwise satisfy branch protection with no tests run.
-      run: '[ "${{ needs.build.result }}" = "success" ] && [ "${{ needs.fuzz.result }}" = "success" ] && [ "${{ needs.output.result }}" = "success" ]'
+      # No job above is conditional, so a skipped one is never expected. This reads
+      # every job in `needs`, so a new job only has to be added there.
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+        jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null ||
+          { echo "::error::Not every job this check depends on succeeded; see the list above."; exit 1; }
