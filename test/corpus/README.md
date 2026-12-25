@@ -44,7 +44,7 @@ Vendored under [schemas/](schemas/), byte-for-byte as served unless the `prep`
 column says otherwise, from URLs pinned to a commit or tag so that
 `node test/corpus/update.js` reproduces them exactly. Three more come from
 [bench/fixtures](../../bench/fixtures/README.md) rather than being copied twice.
-None of this ships in the npm package (test/ is in .npmignore).
+None of this ships in the npm package (package.json's `files` leaves test/ out).
 
 | entry | source (pinned in sources.json) | size | prep | licence |
 |---|---|---|---|---|

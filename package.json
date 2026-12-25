@@ -7,6 +7,12 @@
     "json2ts": "dist/src/cli.js"
   },
   "typings": "dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "!dist/**/*.map",
+    "src",
+    "CHANGELOG.md"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },

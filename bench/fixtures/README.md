@@ -1,6 +1,6 @@
 # Benchmark fixtures
 
-Real-world schemas vendored for `bench/bench.mjs`, so that the benchmark never touches the network and always compiles the same bytes. They are inputs only: nothing here ships in the npm package (`bench/` is in `.npmignore`).
+Real-world schemas vendored for `bench/bench.mjs`, so that the benchmark never touches the network and always compiles the same bytes. They are inputs only: nothing here ships in the npm package (`files` in package.json leaves `bench/` out).
 
 | file | what | source | fetched | licence |
 |---|---|---|---|---|
