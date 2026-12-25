@@ -1254,7 +1254,10 @@ function newInterface(
  */
 function isRequired(parentSchema: SchemaSchema, key: string, propertySchema: NormalizedJSONSchema): boolean {
   return (
-    propertySchema.required === true || (Array.isArray(parentSchema.required) && parentSchema.required.includes(key))
+    propertySchema.required === true ||
+    (Array.isArray(parentSchema.required)
+      ? parentSchema.required.includes(key)
+      : (parentSchema.required as unknown) === key)
   )
 }
 

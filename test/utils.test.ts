@@ -10,6 +10,7 @@ import {
   pathTransform,
   toSafeString,
 } from '../src/utils'
+import {compile} from '../src'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
 
@@ -177,6 +178,17 @@ suite('utils', () => {
     expect(schema.properties).toEqual(input.schema.properties)
     expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
     expect(schema.properties.a['x-pattern']).not.toBe((input.schema.properties as any).a['x-pattern'])
+
+    // An own key that shadows an accessor of the class
+    const lazy = Object.defineProperty(new Schema({}), 'type', {value: 'string', enumerable: true})
+    expect((cloneDeepPlain(lazy) as any).type).toBe('string')
+  })
+  test('compiling leaves built-in objects in the schema untouched', async () => {
+    for (const value of [new Set([1]), new Map(), new Uint8Array(1), runInNewContext('new Date(0)')]) {
+      const schema = {type: 'object', 'x-custom': {value}} as const
+      await compile(schema, 'A')
+      expect(Object.getOwnPropertySymbols(value)).toEqual([])
+    }
   })
   test('isPlainObject', () => {
     class A {}

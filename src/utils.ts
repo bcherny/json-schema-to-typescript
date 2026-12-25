@@ -246,7 +246,8 @@ export function toSafeString(string: string): string {
   // Rest: a-zA-Z | _ | $ | 0-9
 
   // remove accents, umlauts, ... by their basic latin letters
-  const name = deburr(string)
+  // (a `title` can be anything: a YAML file's `title: 404`, or a definition called `title`)
+  const name = deburr(String(string))
     // replace chars which are not valid for typescript identifiers with whitespace
     .replace(/(^\s*[^a-zA-Z_$])|([^a-zA-Z_$\d])/g, ' ')
     // uppercase leading underscores followed by lowercase
@@ -504,8 +505,8 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
  * Arrays, plain objects and class instances are copied by their own enumerable string
- * keys, dates (YAML has them) and regular expressions whole. Anything else, such as a
- * function, is carried over by reference. A node reachable along several paths, or
+ * keys, and the built-in objects that a YAML file or a caller may put in a schema (dates,
+ * sets, bytes...) whole. Anything else, such as a function, is carried over by reference. A node reachable along several paths, or
  * through a cycle, is copied exactly once, so the copy shares structure wherever the
  * input does.
  */
@@ -525,27 +526,36 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  if (value instanceof Date || value instanceof RegExp) {
-    const copy = structuredClone(value)
+  const isPlain = isPlainObject(value)
+  if (!isPlain && Object.prototype.toString.call(value) !== '[object Object]') {
+    const copy = cloneBuiltIn(value)
     copies.set(value, copy)
     return copy
   }
-  let copy: Record<string, unknown> = {}
-  if (!isPlainObject(value)) {
-    if (Object.prototype.toString.call(value) !== '[object Object]') {
-      return value
-    }
-    copy = Object.create(Object.getPrototypeOf(value))
-  }
+  const copy: Record<string, unknown> = isPlain ? {} : Object.create(Object.getPrototypeOf(value))
   copies.set(value, copy)
   for (const key of Object.keys(value)) {
     const member = cloneDeepPlain((value as Record<string, unknown>)[key], copies)
-    if (key === '__proto__') {
-      // An own `__proto__` key (JSON.parse makes those) must stay an own key, not set the prototype
+    if (key === '__proto__' || !isPlain) {
+      // An own `__proto__` key (JSON.parse makes those) must stay an own key, not set the prototype.
+      // Nor may a class instance's own key run into an accessor of the class.
       Object.defineProperty(copy, key, {value: member, writable: true, enumerable: true, configurable: true})
     } else {
       copy[key] = member
     }
   }
   return copy as T
+}
+
+const CLONEABLE = /^\[object (?:Date|RegExp|Map|Set|Boolean|Number|String|DataView|\w*Array|ArrayBuffer)\]$/
+
+function cloneBuiltIn<T>(value: T): T {
+  if (!CLONEABLE.test(Object.prototype.toString.call(value))) {
+    return value
+  }
+  try {
+    return structuredClone(value)
+  } catch {
+    return value // eg. a `Map` that holds a function
+  }
 }

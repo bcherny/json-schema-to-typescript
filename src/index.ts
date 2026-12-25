@@ -272,6 +272,8 @@ function withDefaults(options: Partial<Options>): Options {
   return {
     ...DEFAULT_OPTIONS,
     ...withoutUndefined(options),
+    // copied, since it is read after an `await`, when the caller may have changed it
+    formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
     style: {...DEFAULT_OPTIONS.style, ...withoutUndefined(options.style ?? {})},
   }
 }
