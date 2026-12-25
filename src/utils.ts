@@ -1,4 +1,4 @@
-import {cloneDeep, deburr, isPlainObject, trim, upperFirst} from 'lodash'
+import {cloneDeep, deburr, isPlainObject as isPlainObjectOfAnyRealm, trim, upperFirst} from 'lodash'
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {memoize} from './memoize'
@@ -8,17 +8,29 @@ import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, s
 import type {Options} from './'
 import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
 
+/**
+ * lodash's `isPlainObject`, with a quick answer for what a schema is made of. The walks over a
+ * document ask this of every value in it, and lodash builds a type tag to tell.
+ */
+export function isPlainObject(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  return Object.getPrototypeOf(value) === Object.prototype || isPlainObjectOfAnyRealm(value)
+}
+
 function traverseObjectKeys(
   obj: LinkedJSONSchema,
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
 ) {
-  Object.keys(obj).forEach(k => {
-    if (obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k])) {
-      traverse(obj[k], callback, processed, k, parent)
+  for (const k of Object.keys(obj)) {
+    const child = obj[k]
+    if (child && typeof child === 'object' && !Array.isArray(child)) {
+      traverse(child, callback, processed, k, parent)
     }
-  })
+  }
 }
 
 function traverseArray(
@@ -36,8 +48,11 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
-/** Each subschema keyword's position in `traverse`'s visiting order */
-const SUBSCHEMA_KEYWORD_ORDER = new Map(SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword as string, order]))
+/** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
+const KEYWORD_ORDER = new Map<string, number>([
+  ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),
+  ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
+])
 
 export function traverse(
   schema: LinkedJSONSchema,
@@ -46,12 +61,12 @@ export function traverse(
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
 ): void {
-  // Handle recursive schemas
-  if (processed.has(schema)) {
+  // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
+  const {size} = processed
+  if (processed.add(schema).size === size) {
     return
   }
 
-  processed.add(schema)
   callback(schema, key, parent)
 
   // One look at the node's own keys (rather than a probe for every subschema keyword there is,
@@ -60,16 +75,18 @@ export function traverse(
   const subschemaKeywords: number[] = []
   const otherKeys: string[] = []
   for (const key of Object.keys(schema)) {
-    const order = SUBSCHEMA_KEYWORD_ORDER.get(key)
-    if (order !== undefined) {
-      subschemaKeywords.push(order)
-    }
-    if (!NOT_SCANNED_FOR_DEFINITIONS.has(key)) {
+    const order = KEYWORD_ORDER.get(key)
+    if (order === undefined) {
       otherKeys.push(key)
+    } else if (order >= 0) {
+      subschemaKeywords.push(order)
     }
   }
 
-  for (const i of subschemaKeywords.sort((a, b) => a - b)) {
+  if (subschemaKeywords.length > 1) {
+    subschemaKeywords.sort((a, b) => a - b)
+  }
+  for (const i of subschemaKeywords) {
     const [keyword, holds] = SUBSCHEMA_KEYWORDS[i]
     const child = schema[keyword]
     if (!child) {
@@ -161,7 +178,10 @@ export function eachSchemaNode(
     if (JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
-    eachSchemaNode((schema as any)[childKey], visit, seen, schema, childKey)
+    const child = (schema as any)[childKey]
+    if (child && typeof child === 'object') {
+      eachSchemaNode(child, visit, seen, schema, childKey)
+    }
   }
 }
 
@@ -401,6 +421,14 @@ export function admitsType(schema: JSONSchema | boolean, bound: TypeKeyword, see
 
 export function hasOwn(object: unknown, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(object, key)
+}
+
+// Schema keys are attacker/document-controlled and may include names like
+// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
+// chain's setters, so a `__proto__` key would reassign obj's actual prototype
+// instead of setting a data property. Define the property directly instead.
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
 }
 
 /**

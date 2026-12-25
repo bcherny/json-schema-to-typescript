@@ -9,12 +9,14 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike, isPlainObject} from 'lodash'
+import {isObjectLike} from 'lodash'
+import {mergeDefinitions} from './definitions'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
+  DefinitionsToMerge,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -22,7 +24,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, hasOwn, log, UserError} from './utils'
+import {eachSchemaNode, hasOwn, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -71,6 +73,7 @@ export async function dereference(
   }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
+  let mergesDefinitions = isObjectLike(schema) && DefinitionsToMerge in schema
   let resolve = $refOptions.resolve
   if (set) {
     stampSource(schema, fileKey(set.file))
@@ -118,6 +121,7 @@ export async function dereference(
         parse: prenormalizingParsers($refOptions.parse, (document, file) => {
           const prepared = prepare(document, file)
           judgeLists = judgeLists || hasListsToJudge(prepared)
+          mergesDefinitions ||= isObjectLike(prepared) && DefinitionsToMerge in (prepared as object)
           return documents.hide(prepared)
         }),
         dereference: {...$refOptions.dereference, onDereference},
@@ -155,6 +159,11 @@ export async function dereference(
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
+  }
+  if (mergesDefinitions) {
+    mergeDefinitions(dereferencedSchema, dereferencedPaths)
+  }
+  if (!targets) {
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
   }
   if (judgeLists) {
@@ -183,7 +192,10 @@ export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
     }
     holders.set(node, holder)
     for (const key in node) {
-      visit((node as Record<string, object>)[key], node)
+      const held = (node as Record<string, unknown>)[key]
+      if (held && typeof held === 'object') {
+        visit(held, node)
+      }
     }
   }
   visit(schema, null)

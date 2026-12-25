@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, isPlainObject, map, omit, once} from 'lodash'
+import {includes, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -20,6 +20,7 @@ import {
   formatTypeOf,
   generateName,
   hasType,
+  isPlainObject,
   justName,
   log,
   nameOf,
@@ -1291,7 +1292,7 @@ function parseSchema(
   const patternProperties: TInterfaceParam[] = map(schema.patternProperties, (value, key: string) => {
     const ast = parse(value, options, key, processed, usedNames)
     const comment = `This interface was referenced by \`${parentSchemaName}\`'s JSON-Schema definition
-via the \`patternProperty\` "${key.replace('*/', '*\\/')}".`
+via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
     ast.comment = ast.comment ? `${ast.comment}\n\n${comment}` : comment
     return {
       ast,

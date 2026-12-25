@@ -1,8 +1,7 @@
-import {isDeepStrictEqual} from 'util'
-import {isEmpty, isPlainObject} from 'lodash'
-import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {isEmpty} from 'lodash'
+import {DefinitionsToMerge, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {eachSchemaNode, hasOwn, hasType, traverse} from './utils'
+import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
@@ -63,22 +62,6 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   schema.anyOf = [inner, {type: 'null'}]
   return inner
 }
-
-/**
- * A name that `definitions` and `$defs` define alike is one definition, for the normalizer to merge the
- * two under and for references to either to share a type. Dereferenced schemas can no longer be told
- * apart cheaply: each may lead to all the others, many times over.
- */
-rules.set('Share the definitions that `definitions` and `$defs` have in common', ({definitions, $defs}) => {
-  if (!isPlainObject(definitions) || !isPlainObject($defs)) {
-    return
-  }
-  for (const [key, definition] of Object.entries($defs!)) {
-    if (isPlainObject(definition) && hasOwn(definitions, key) && isDeepStrictEqual(definitions![key], definition)) {
-      setOwn($defs!, key, definitions![key])
-    }
-  }
-})
 
 /**
  * `nullable` next to a `$ref` has to be rewritten before dereferencing, while it still
@@ -233,6 +216,12 @@ rules.set('Mark a document in which a `$ref` or a non-schema stands in for a lis
 })
 const LIST_KEYWORDS = [...SCHEMA_LIST_KEYWORDS]
 
+rules.set('Mark a document in which a schema has both `definitions` and `$defs`', (schema, document) => {
+  if (schema.definitions !== undefined && schema.$defs !== undefined) {
+    Object.defineProperty(document, DefinitionsToMerge, {value: true, configurable: true})
+  }
+})
+
 /**
  * $RefParser can't correctly dereference a schema whose root is itself a
  * `$ref`: it leaves `$ref: "#"` behind on the root instead of resolving it,
@@ -304,14 +293,6 @@ function resolveRootRef(schema: JSONSchema): void {
 export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
   delete root.$ref
   setOwn(root, 'allOf', [...(Array.isArray(root.allOf) ? root.allOf : []), target])
-}
-
-// Schema keys are attacker/document-controlled and may include names like
-// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
-// chain's setters, so a `__proto__` key would reassign obj's actual prototype
-// instead of setting a data property. Define the property directly instead.
-export function setOwn(obj: object, key: string, value: unknown): void {
-  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
 }
 
 /**

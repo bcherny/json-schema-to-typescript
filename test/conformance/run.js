@@ -4,22 +4,27 @@
  * seeded set of recombinations of them, see mutate.js) through compile() and the
  * TypeScript compiler, count for each group how many spec-valid instances the
  * generated type rejects and how many spec-invalid ones it accepts, and compare
- * with test/conformance/baseline.json. See README.md.
+ * with test/conformance/baseline.json. The same groups are then compiled under each
+ * option set in variants.js; the groups an option set changes are compared with
+ * test/conformance/baseline-options.json. See README.md.
  *
  *   bun run build:server
- *   node test/conformance/run.js               # check against the baseline (exit 1 on any difference)
- *   node test/conformance/run.js --update      # rewrite the baseline
- *        [--suite <JSON-Schema-Test-Suite checkout>] [--jobs <n>] [--filter <substring of a group id>] [--report <file>]
+ *   node test/conformance/run.js               # check against the baselines (exit 1 on any difference)
+ *   node test/conformance/run.js --update      # rewrite the baselines
+ *        [--suite <JSON-Schema-Test-Suite checkout>] [--jobs <n>] [--filter <substring of a group id>]
+ *        [--variant <name in variants.js>] [--report <file>]
  *
  * Without --suite the suite is fetched once, at the pinned commit, into
  * node_modules/.cache/. --report writes every group's row, with the offending
- * instances and compiler messages, as JSON.
+ * instances and compiler messages, as JSON (for an option set, only the rows that
+ * differ from the defaults).
  */
 const {execFileSync, fork} = require('child_process')
 const {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} = require('fs')
 const minimist = require('minimist')
 const {availableParallelism} = require('os')
-const {join, resolve} = require('path')
+const {join, relative, resolve} = require('path')
+const {VARIANTS, assertCovered} = require('./variants')
 
 const SUITE_REPO = 'https://github.com/json-schema-org/JSON-Schema-Test-Suite'
 const SUITE_COMMIT = '3c25e5f709192aadf67cf7f2eb19771a57131fec'
@@ -34,11 +39,13 @@ const $SCHEMAS = {
 const MUTATION_SEED = 1
 const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
+const OPTIONS_BASELINE = join(__dirname, 'baseline-options.json')
+const DEFAULT = 'default' // the variant that baseline.json records
 const COLUMNS = ['valid instances rejected', 'valid instances', 'invalid instances accepted', 'invalid instances']
 
 const ROOT = join(__dirname, '..', '..')
 const GROUP_TIMEOUT_MS = 30_000 // a suite schema compiles in milliseconds; this only has to tell a hang from a slow machine
-const BATCH = 40 // groups per compile + type-check round trip in a worker
+const BATCH = 40 // groups, under every variant, per compile + type-check round trip in a worker
 
 if (process.argv[2] === '--worker') worker(process.argv[3])
 else
@@ -50,12 +57,14 @@ else
 // --------------------------------------------------------------------------- parent
 
 function parseArgs(argv) {
-  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', report: ''}
-  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'report']})
+  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', variant: '', report: ''}
+  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'variant', 'report']})
   const unknown = Object.keys(args)
     .filter(k => k !== '_' && !(k in defaults))
     .concat(args._)
   if (unknown.length) throw new Error(`unknown arguments: ${unknown.join(' ')}; usage: see the header of ${__filename}`)
+  if (args.variant && !VARIANTS[args.variant])
+    throw new Error(`unknown variant ${args.variant}; there are: ${Object.keys(VARIANTS).join(', ')}`)
   return {...args, suite: args.suite ? resolve(args.suite) : fetchSuite(), jobs: Math.max(1, Number(args.jobs) || 1)}
 }
 
@@ -116,38 +125,86 @@ function declareDraft(group) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
+  if (args.update && (args.filter || args.variant))
+    throw new Error('--update needs a full run; drop --filter and --variant')
+  assertCovered(require(join(ROOT, 'dist', 'src')).DEFAULT_OPTIONS)
   const suite = loadSuite(args.suite)
   const {mutate} = require('./mutate')
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
-  const groups = [...suite, ...mutations].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
+  const own = loadOwnGroups()
+  const groups = [...suite, ...mutations, ...own].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
+  const variants = args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
-    `${suite.length} suite groups + ${mutations.length} recombinations${args.filter ? `, ${groups.length} selected` : ''}; ${args.jobs} workers`,
+    `${suite.length} suite groups + ${mutations.length} recombinations + ${own.length} of our own` +
+      `${args.filter ? `, ${groups.length} selected` : ''}; ${variants.length} option sets; ${args.jobs} workers`,
   )
 
   const started = Date.now()
-  const rows = await runAll(groups, args)
+  const rows = await runAll(groups, variants, args)
   rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  console.log(`${rows.length} groups in ${((Date.now() - started) / 1000).toFixed(1)} s`)
-  if (args.report) writeFileSync(args.report, JSON.stringify(rows, null, 1))
-
+  console.log(`${rows.length} results in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+  const byVariant = new Map(variants.map(v => [v, rows.filter(r => r.variant === v)]))
+  const defaults = byVariant.get(DEFAULT)
+  const header = {suite: SUITE_COMMIT, mutations: {seed: MUTATION_SEED, count: MUTATION_COUNT}}
   const current = {
     '//': 'Written by `node test/conformance/run.js --update`; compared row by row in CI. See test/conformance/README.md.',
-    suite: SUITE_COMMIT,
-    mutations: {seed: MUTATION_SEED, count: MUTATION_COUNT},
+    ...header,
     columns: COLUMNS,
-    totals: totals(rows),
-    groups: Object.fromEntries(rows.map(r => [r.id, summary(r)])),
+    totals: totals(defaults),
+    groups: summaries(defaults),
+  }
+  if (args.report) {
+    const reported = rows.filter(r => r.variant === DEFAULT || !same(summary(r), current.groups[r.id]))
+    writeFileSync(args.report, JSON.stringify(reported, null, 1))
   }
   printTotals(current.totals)
+  for (const v of variants) if (v !== DEFAULT) printVariant(v, byVariant.get(v), current.groups)
 
   if (args.update) {
-    if (args.filter) throw new Error('--update needs a full run; drop --filter')
     writeFileSync(BASELINE, stringify(current))
-    console.log(`\nwrote ${BASELINE}`)
+    const changed = v => Object.entries(summaries(byVariant.get(v))).filter(([id, s]) => !same(s, current.groups[id]))
+    writeFileSync(
+      OPTIONS_BASELINE,
+      stringifyOptions({
+        '//': 'Written by `node test/conformance/run.js --update`: per option set in variants.js, the groups whose result is not the one in baseline.json.',
+        ...header,
+        variants: Object.fromEntries(
+          variants.filter(v => v !== DEFAULT).map(v => [v, Object.fromEntries(changed(v))]),
+        ),
+      }),
+    )
+    console.log(`\nwrote ${show(BASELINE)} and ${show(OPTIONS_BASELINE)}`)
     return
   }
-  process.exit(compare(JSON.parse(readFileSync(BASELINE, 'utf8')), current, rows, args.filter) ? 0 : 1)
+
+  const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'))
+  const options = JSON.parse(readFileSync(OPTIONS_BASELINE, 'utf8'))
+  if ([baseline, options].some(b => b.suite !== header.suite || !same(b.mutations, header.mutations))) {
+    console.log(`\nFAIL: the baselines were recorded for another suite commit or mutation seed; ${RERECORD}`)
+    process.exit(1)
+  }
+  if (!same(Object.keys(options.variants), Object.keys(VARIANTS).filter(v => v !== DEFAULT))) {
+    console.log(`\nFAIL: ${show(OPTIONS_BASELINE)} does not list the option sets in variants.js; ${RERECORD}`)
+    process.exit(1)
+  }
+  const expected = v => (v === DEFAULT ? baseline.groups : {...baseline.groups, ...options.variants[v]})
+  const totalsMatch = Boolean(args.filter) || same(baseline.totals, current.totals)
+  process.exit(compare(expected, rows, totalsMatch, args) ? 0 : 1)
 }
+
+const RERECORD = 're-record them with `node test/conformance/run.js --update`.'
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const show = file => relative(ROOT, file).replace(/\\/g, '/')
+
+/** Schemas the suite has no reason to contain, for keywords and names that only matter to an option: see options.json */
+function loadOwnGroups() {
+  return JSON.parse(readFileSync(join(__dirname, 'options.json'), 'utf8')).map(g => ({
+    ...g,
+    id: `options/${g.description}`,
+  }))
+}
+
+const summaries = rows => Object.fromEntries(rows.map(r => [r.id, summary(r)]))
 
 /** What the baseline records for a group: its four counts, or the name of the state that prevented counting. */
 const summary = row => (row.state === 'ok' ? row.counts : row.state)
@@ -171,11 +228,43 @@ function printTotals(t) {
   )
 }
 
+/** How an option set differs from the defaults, in one line */
+function printVariant(variant, rows, defaults) {
+  const n = {crash: 0, invalid: 0, rejects: 0, accepts: 0}
+  for (const row of rows) {
+    const was = defaults[row.id],
+      now = summary(row)
+    if (same(was, now)) continue
+    if (now === 'crash' || now === 'timeout') n.crash++
+    else if (now === 'invalid-output') n.invalid++
+    else if (Array.isArray(was)) {
+      if (now[0] > was[0]) n.rejects++
+      if (now[2] > was[2]) n.accepts++
+    }
+  }
+  console.log(
+    `  ${variant}: against the defaults, ${n.crash} more groups do not compile, ${n.invalid} more do not type-check, ` +
+      `${n.rejects} reject more valid instances, ${n.accepts} accept more invalid ones`,
+  )
+}
+
+const entries = (groups, indent) =>
+  Object.entries(groups)
+    .map(([id, v]) => `${indent}${JSON.stringify(id)}: ${JSON.stringify(v)}`)
+    .join(',\n')
+
 /** One row per line, so a baseline update reads as a diff. */
-function stringify(baseline) {
-  const {groups, ...head} = baseline
-  const lines = Object.entries(groups).map(([id, v]) => `    ${JSON.stringify(id)}: ${JSON.stringify(v)}`)
-  return JSON.stringify(head, null, 2).replace(/\n}$/, ',\n  "groups": {\n' + lines.join(',\n') + '\n  }\n}\n')
+function stringify({groups, ...head}) {
+  return JSON.stringify(head, null, 2).replace(/\n}$/, `,\n  "groups": {\n${entries(groups, '    ')}\n  }\n}\n`)
+}
+
+function stringifyOptions({variants, ...head}) {
+  const blocks = Object.entries(variants).map(([name, groups]) =>
+    Object.keys(groups).length
+      ? `    ${JSON.stringify(name)}: {\n${entries(groups, '      ')}\n    }`
+      : `    ${JSON.stringify(name)}: {}`,
+  )
+  return JSON.stringify(head, null, 2).replace(/\n}$/, `,\n  "variants": {\n${blocks.join(',\n')}\n  }\n}\n`)
 }
 
 /**
@@ -183,57 +272,60 @@ function stringify(baseline) {
  * job: the first because that is the point, the second so the baseline keeps
  * saying what master actually does. Prints what moved; returns true if nothing did.
  */
-function compare(baseline, current, rows, filtered) {
-  if (baseline.suite !== current.suite || JSON.stringify(baseline.mutations) !== JSON.stringify(current.mutations)) {
-    console.log(
-      `\nFAIL: ${BASELINE} was recorded for another suite commit or mutation seed; re-record it with --update.`,
-    )
-    return false
-  }
+function compare(expected, rows, totalsMatch, {filter, variant}) {
   const worse = [],
     better = [],
     gone = []
+  const defaults = new Map(rows.filter(r => r.variant === DEFAULT).map(r => [r.id, summary(r)]))
+  let alike = 0 // results that moved exactly as the same group did under the defaults
+  const seen = new Map() // variant -> ids in this run
   for (const row of rows) {
-    const was = baseline.groups[row.id],
+    if (!seen.has(row.variant)) seen.set(row.variant, {was: expected(row.variant), ids: new Set()})
+    const {was: groups, ids} = seen.get(row.variant)
+    ids.add(row.id)
+    const was = groups[row.id],
       now = summary(row)
-    if (was === undefined) gone.push(`${row.id}: not in the baseline`)
-    else if (JSON.stringify(was) !== JSON.stringify(now))
-      (isWorse(was, now) ? worse : better).push(describe(row, was, now))
+    if (was === undefined) gone.push(`${label(row)}: not in the baseline`)
+    else if (same(was, now)) continue
+    else if (row.variant !== DEFAULT && same(was, expected(DEFAULT)[row.id]) && same(now, defaults.get(row.id))) alike++
+    else (isWorse(was, now) ? worse : better).push(describe(row, was, now))
   }
-  if (!filtered)
-    for (const id of Object.keys(baseline.groups))
-      if (!(id in current.groups)) gone.push(`${id}: in the baseline but not in this run`)
+  if (!filter)
+    for (const [v, {was, ids}] of seen)
+      for (const id of Object.keys(was))
+        if (!ids.has(id)) gone.push(`${label({id, variant: v})}: in the baseline but not in this run`)
 
   if (!worse.length && !better.length && !gone.length) {
     // the rows all match, so totals that do not were edited or merged by hand
-    if (!filtered && JSON.stringify(baseline.totals) !== JSON.stringify(current.totals)) {
-      console.log(`\nFAIL: every group matches ${BASELINE.slice(ROOT.length + 1)} but its "totals" do not add up;`)
+    if (!totalsMatch) {
+      console.log(`\nFAIL: every group matches ${show(BASELINE)} but its "totals" do not add up;`)
       console.log('re-record it with `node test/conformance/run.js --update` rather than editing it.')
       return false
     }
-    console.log(`\nOK: all ${Object.keys(current.groups).length} groups match ${BASELINE.slice(ROOT.length + 1)}`)
+    console.log(`\nOK: all ${rows.length} results match the baselines`)
     return true
   }
   const annotate = process.env.GITHUB_ACTIONS
     ? (level, s) => console.log(`::${level}::${s.replace(/\n/g, '%0A')}`)
     : () => {}
   if (worse.length) {
-    console.log(`\nFAIL: ${worse.length} group(s) regressed against the baseline:\n`)
+    console.log(`\nFAIL: ${worse.length} result(s) regressed against the baseline:\n`)
     worse.forEach(s => console.log(s + '\n'))
-    annotate('error', `conformance: ${worse.length} group(s) regressed, first: ${worse[0].split('\n')[0]}`)
+    annotate('error', `conformance: ${worse.length} result(s) regressed, first: ${worse[0].split('\n')[0]}`)
   }
   if (better.length) {
-    console.log(`\n${worse.length ? 'Also, ' : 'FAIL: '}${better.length} group(s) improved on the baseline:\n`)
+    console.log(`\n${worse.length ? 'Also, ' : 'FAIL: '}${better.length} result(s) improved on the baseline:\n`)
     better.forEach(s => console.log(s + '\n'))
     if (!worse.length) {
       console.log('That is good news, but the baseline has to say so: run `node test/conformance/run.js --update`')
-      console.log('(after `bun run build:server`) and commit test/conformance/baseline.json with this change.')
+      console.log('(after `bun run build:server`) and commit the baselines with this change.')
       annotate(
         'error',
-        `conformance: ${better.length} group(s) improved; re-record test/conformance/baseline.json (see the job log)`,
+        `conformance: ${better.length} result(s) improved; re-record the baselines (see the job log)`,
       )
     }
   }
+  if (alike) console.log(`\n${alike} more result(s) moved under an option set just as they did under the defaults.`)
   if (gone.length) {
     console.log(`\nFAIL: the set of groups changed (${gone.length}); re-record the baseline with --update:\n`)
     gone.slice(0, 20).forEach(s => console.log('  ' + s))
@@ -247,9 +339,11 @@ function isWorse(was, now) {
   return RANK[Array.isArray(now) ? 'ok' : now] > RANK[Array.isArray(was) ? 'ok' : was]
 }
 
+const label = row => (row.variant === DEFAULT ? row.id : `[${row.variant}] ${row.id}`)
+
 function describe(row, was, now) {
-  const show = v => (Array.isArray(v) ? `rejects ${v[0]}/${v[1]} valid, accepts ${v[2]}/${v[3]} invalid` : v)
-  let s = `${row.id} (${row.description})\n    was: ${show(was)}\n    now: ${show(now)}`
+  const score = v => (Array.isArray(v) ? `rejects ${v[0]}/${v[1]} valid, accepts ${v[2]}/${v[3]} invalid` : v)
+  let s = `${label(row)} (${row.description})\n    was: ${score(was)}\n    now: ${score(now)}`
   if (row.state === 'crash' || row.state === 'timeout') s += `\n    ${row.detail.message}`
   if (row.state === 'invalid-output') s += row.detail.diagnostics.map(d => `\n    ${d}`).join('')
   if (row.state === 'ok' && Array.isArray(was)) {
@@ -260,9 +354,12 @@ function describe(row, was, now) {
   return s
 }
 
-/** Hand the groups to `jobs` worker processes BATCH at a time; a worker that goes quiet is killed and replaced. */
-function runAll(groups, args) {
-  const queue = [...groups]
+/**
+ * Hand every group under every variant to `jobs` worker processes, BATCH groups at a time; a
+ * worker that goes quiet is killed and replaced.
+ */
+function runAll(groups, variants, args) {
+  const queue = groups.flatMap(g => variants.map(variant => ({...g, variant})))
   const rows = []
   let live = 0
   return new Promise(done => {
@@ -273,19 +370,17 @@ function runAll(groups, args) {
         current = null,
         timer = null
       const feed = () => {
-        batch = queue.splice(0, BATCH)
+        batch = queue.splice(0, BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
       const hung = () => {
         child.removeAllListeners('exit')
         child.kill('SIGKILL')
-        rows.push({
-          id: current.id,
-          description: current.description,
-          state: 'timeout',
-          detail: {message: `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group`},
-        })
-        queue.unshift(...batch.filter(g => g !== current)) // the rest of its batch goes back on the queue
+        // Its other option sets likely hang too, and waiting for each would outlast the CI job
+        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group with: ${current.variant}`
+        for (const {id, variant, description} of batch.filter(g => g.id === current.id))
+          rows.push({id, variant, description, state: 'timeout', detail: {message}})
+        queue.unshift(...batch.filter(g => g.id !== current.id)) // the rest of its batch goes back on the queue
         live--
         spawn()
       }
@@ -308,7 +403,7 @@ function runAll(groups, args) {
       })
       feed()
     }
-    for (let i = 0; i < Math.min(args.jobs, Math.ceil(groups.length / BATCH)); i++) spawn()
+    for (let i = 0; i < Math.min(args.jobs, Math.max(1, Math.ceil(groups.length / BATCH))); i++) spawn()
   })
 }
 
@@ -318,11 +413,22 @@ function worker(suite) {
   const ts = require('typescript')
   const {compile} = require(join(ROOT, 'dist', 'src'))
   // The root has to be called `Root` whatever `$id` it declares, and nothing on a schema says that it
-  // is the root: note each one as the normalizer is handed it, for `customName` below to recognise
+  // is the root: note each one as the normalizer is handed it, for `customName` below to recognise.
+  // A root of several types at once (`allOf` next to `properties`, say) comes back split, with the
+  // type that is declared in its `Intersection`; naming the rest too would declare a `Root1`.
   const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
   const {normalize} = normalizer
+  const {Intersection} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
   const roots = new Set()
-  normalizer.normalize = (root, ...rest) => normalize(roots.add(root) && root, ...rest)
+  normalizer.normalize = (root, ...rest) => {
+    roots.add(root)
+    const normalized = normalize(root, ...rest)
+    if (normalized[Intersection]) {
+      roots.clear()
+      roots.add(normalized[Intersection])
+    }
+    return normalized
+  }
   const check = typeChecker(ts)
 
   // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.
@@ -335,7 +441,7 @@ function worker(suite) {
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
-  const options = {
+  const harnessOptions = {
     bannerComment: '',
     format: false,
     customName: schema => (roots.has(schema) ? 'Root' : undefined),
@@ -346,14 +452,20 @@ function worker(suite) {
   process.on('message', async m => {
     if (m.type === 'done') return process.exit(0)
     const rows = []
-    const sources = new Map() // `${n}/out.ts` is group n's output, `${n}/instances.ts` its instances, one per line
+    const sources = new Map() // `${n}/out.ts` is result n's output, `${n}/instances.ts` its instances, one per line
+    // Most options leave most groups alone: a group that comes out the same under several
+    // variants is type-checked once, as the first of them. `sameAs[n]` is that one's index.
+    const sameAs = []
+    const firstWith = new Map()
     for (const [n, g] of m.groups.entries()) {
       process.send({type: 'start', index: n})
-      const row = {id: g.id, description: g.description, state: 'ok'}
+      const row = {id: g.id, variant: g.variant, description: g.description, state: 'ok'}
       rows.push(row)
+      sameAs.push(n)
+      let output
       try {
         roots.clear()
-        sources.set(`${n}/out.ts`, await compile(g.schema, 'Root', options))
+        output = await compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
       } catch (e) {
         row.state = 'crash'
         row.detail = {
@@ -363,12 +475,28 @@ function worker(suite) {
         }
         continue
       }
-      const instances = g.tests.map((t, i) => `export const v${i}: Root = ${literal(t.data)}`)
-      sources.set(`${n}/instances.ts`, ["import type {Root} from './out'", ...instances].join('\n'))
+      const key = JSON.stringify([g.id, output])
+      if (firstWith.has(key)) {
+        sameAs[n] = firstWith.get(key)
+        continue
+      }
+      firstWith.set(key, n)
+      sources.set(`${n}/out.ts`, output)
+      const type = /^export (const )?enum /m.test(output) ? 'EnumValues<Root>' : 'Root'
+      const instances = g.tests.map((t, i) => `export const v${i}: ${type} = ${literal(t.data)}`)
+      sources.set(
+        `${n}/instances.ts`,
+        [`import type {Root} from './out'; ${ENUM_VALUES}`, ...instances].join('\n'),
+      )
     }
     const diagnostics = check(sources)
     for (const [n, row] of rows.entries()) {
       if (row.state !== 'ok') continue
+      if (sameAs[n] !== n) {
+        const {state, detail, counts} = rows[sameAs[n]]
+        Object.assign(row, {state, detail, counts})
+        continue
+      }
       const own = diagnostics.get(`${n}/out.ts`)
       if (own.length || !/^export (interface|type|enum|const enum) Root\b/m.test(sources.get(`${n}/out.ts`))) {
         row.state = 'invalid-output'
@@ -392,6 +520,16 @@ function worker(suite) {
     process.send({type: 'rows', rows})
   })
 }
+
+/**
+ * TypeScript never takes the literal "a" for a member of an `enum` whose value is "a". To see
+ * whether an enum holds the right values all the same, instances are checked against the type
+ * with each enum replaced by the union of its values. On one line, since line 0 is the preamble.
+ */
+const ENUM_VALUES =
+  'type EnumValues<T> = unknown extends T ? T : T extends string ? `${T}` ' +
+  ': T extends number ? (`${T}` extends `${infer N extends number}` ? N : never) ' +
+  ': T extends object ? {[K in keyof T]: EnumValues<T[K]>} : T'
 
 /** JSON is valid TypeScript, except that U+2028/9 may not appear raw in a string literal before ES2019. */
 const literal = data =>

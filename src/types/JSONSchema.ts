@@ -69,6 +69,8 @@ export function markShared(node: object): void {
  * dereferencing is done, in a walk that only marked documents pay for.
  */
 export const ListsToJudge = Symbol('ListsToJudge')
+/** Set the same way on a document in which a schema has both `definitions` and `$defs`: see `mergeDefinitions` */
+export const DefinitionsToMerge = Symbol('DefinitionsToMerge')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
  * JSON Pointer inside that file. Only stamped when compiling a set of files together

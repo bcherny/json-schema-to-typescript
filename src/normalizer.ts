@@ -1,4 +1,3 @@
-import {isPlainObject} from 'lodash'
 import {
   DefinitionKey,
   isBoolean,
@@ -10,7 +9,6 @@ import {
 } from './types/JSONSchema'
 import {
   formatTypeOf,
-  hasOwn,
   hasType,
   isSchemaLike,
   justName,
@@ -21,7 +19,7 @@ import {
   toSafeString,
   traverse,
 } from './utils'
-import {normalizeNullable, setOwn} from './prenormalizer'
+import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
@@ -359,12 +357,6 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Escape closing JSDoc comment', schema => {
-  if (typeof schema.description === 'string') {
-    schema.description = schema.description.replace(/\*\//g, '* /')
-  }
-})
-
 rules.set('Add JSDoc comments for minItems and maxItems', schema => {
   if (!isArrayType(schema)) {
     return
@@ -500,40 +492,14 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
 
 startNewPass()
 
-// Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
-// moving from one to the other does (https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4).
-// Where the root has both, the two are merged: a name they define alike is one object by now (see the
-// prenormalizer), and one they define differently stays with `$defs`, the current keyword, while the
-// other gets a number. Below the root nothing is named after its key, so both stay where they are.
-rules.set('Transform definitions to $defs', (schema, _, _o, _k, parent, _p, rootSchema) => {
-  const {definitions, $defs} = schema
-  if (!isSchemaLike(schema, parent) || !isPlainObject(definitions) || ($defs && schema !== rootSchema)) {
-    return
+// A schema has only one of the two by now (see `mergeDefinitions`). Whatever else has both is a map of
+// properties or a piece of data, which the walk also reaches.
+rules.set('Transform definitions to $defs', schema => {
+  if (schema.definitions && !schema.$defs) {
+    schema.$defs = schema.definitions
+    delete schema.definitions
   }
-  if ($defs) {
-    const merged = {}
-    for (const [key, definition] of Object.entries(definitions!)) {
-      const clashes = hasOwn($defs, key) && $defs[key] !== definition
-      setOwn(merged, clashes ? unusedKey(key, definitions!, $defs) : key, definition)
-    }
-    for (const [key, definition] of Object.entries($defs)) {
-      setOwn(merged, key, definition)
-    }
-    schema.$defs = merged
-  } else {
-    schema.$defs = definitions
-  }
-  delete schema.definitions
 })
-
-/** `key` with the first number after it that makes it the name of nothing in `maps` */
-function unusedKey(key: string, ...maps: object[]): string {
-  let n = 1
-  while (maps.some(map => hasOwn(map, key + n))) {
-    n++
-  }
-  return key + n
-}
 
 // Schemas that were rewritten by the rule below, so that the `tsEnumNames`
 // inference rule can tell them apart from hand-written enums.
