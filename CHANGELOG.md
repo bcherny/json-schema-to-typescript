@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.0.0 (not released yet)
 
-Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM).
+Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
 
 ## 17.0.1
 
