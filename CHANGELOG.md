@@ -8,6 +8,8 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
 
+- **`ignoreMinAndMaxItems` no longer rejects short tuples.** For a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), `items: [A, B]`, the option made every item required: `[A, B, ...unknown[]]`. The JSON Schema spec also allows `[]` and `[a]`, so the type is now `[] | [A] | [A, B, ...unknown[]]`, the same as without the option. This can break code that reads the items without checking the length. To keep the old type, add `minItems` next to `items`: `{items: [A, B], minItems: 2}` ([#926](https://github.com/bcherny/json-schema-to-typescript/pull/926)).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.

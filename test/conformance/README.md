@@ -61,7 +61,7 @@ An option can produce wrong types from a schema that is fine by default. So the 
 "readonly": {}
 ```
 
-Some options reject valid values on purpose. For example, `removeOptionalIfDefaultExists` makes properties required. The comments in variants.js say which. `combined: harmless` turns on all the options that have no reason to, so it should never reject more than the defaults do. For now it does, because `ignoreMinAndMaxItems` wrongly requires every item of a tuple.
+Some options reject valid values on purpose. For example, `removeOptionalIfDefaultExists` makes properties required. The comments in variants.js say which. `combined: harmless` turns on all the options that have no reason to, so it should never reject more than the defaults do.
 
 The test suite has few titles, string enums and definitions, so [options.json](options.json) adds groups for them. Each one links to the part of the spec that it follows.
 
