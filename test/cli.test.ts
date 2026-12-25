@@ -214,6 +214,13 @@ suite('CLI', () => {
   // flags like `style`; quoted, because of the `$`. These fixtures spell their `$ref`s relative
   // to the repository root, which only resolves with `externalReferenceResolution: 'root'`.
   const quote = process.platform === 'win32' ? '"' : "'"
+  // 'false' used to stay a string, which is truthy: external files were read all the same
+  cliErrorTest(
+    '$refOptions: a flag set to false is off',
+    `node dist/src/cli.js -i ./test/resources/cycle.3.json ${quote}--$refOptions.resolve.external=false${quote}`,
+    'Failed to resolve $ref "./cycle.4.json"',
+  )
+
   cliTest(
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
