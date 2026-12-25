@@ -3,7 +3,7 @@ import * as path from 'path'
 import {format} from './formatter'
 import {generate, ModuleLinker} from './generator'
 import type {Options} from './index'
-import {fileKey} from './resolver'
+import {fileKey} from './pointer'
 import {AST, ASTWithStandaloneName} from './types/AST'
 
 /** One schema file of a set compiled together (`compileFiles`), after every phase up to the generator */

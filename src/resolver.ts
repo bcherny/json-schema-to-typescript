@@ -10,7 +10,7 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
-import {followMoves, inDocumentPointerValue} from './pointer'
+import {fileKey, followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {connectReferences, isTargetsRef, settleReferences} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -73,6 +73,12 @@ export async function dereference(
       nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
     }
   }
+  // What a schema held, a copy of it holds
+  const onCopy = (schema: object, copy: object) => {
+    if (nonSchemaTargets.length) {
+      nonSchemaTargets.push(...nonSchemaTargets.filter(_ => _.holder === schema).map(_ => ({..._, holder: copy})))
+    }
+  }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
   let resolve = $refOptions.resolve
@@ -108,7 +114,7 @@ export async function dereference(
     const settled = settleReferences([{root: schema}])
     dereferenceInDocument(schema, targets, onDereference)
     if (settled) {
-      connectReferences(schema, settled, onDereference, ($ref, target) =>
+      connectReferences(schema, settled, onDereference, onCopy, ($ref, target) =>
         rejectNonSchemaTargets({$ref}, target, [], () => ({})),
       )
     }
@@ -165,7 +171,7 @@ export async function dereference(
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (settled && isSchema(dereferencedSchema)) {
-      connectReferences(dereferencedSchema, settled, onDereference, ($ref, target) =>
+      connectReferences(dereferencedSchema, settled, onDereference, onCopy, ($ref, target) =>
         rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
       )
     }
@@ -627,20 +633,6 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
 type ParserCallback = (error: Error | null, data: any) => any
 /** What is done to each parsed document before the ref-parser gets it back */
 type Prepare = <T>(document: T, file: FileInfo) => T
-
-/**
- * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
- * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
- */
-export function fileKey(urlOrPath: string): string {
-  let key = urlOrPath.replace(/^file:\/\//i, '')
-  try {
-    key = decodeURI(key)
-  } catch {}
-  key = key.replace(/\\/g, '/')
-  // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
-  return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
-}
 
 /**
  * Stamps every object in a freshly parsed document with the file it came from and its

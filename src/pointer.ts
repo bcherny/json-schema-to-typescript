@@ -182,3 +182,17 @@ export function locationOf(reference: string, from?: string): string {
 function toUrl(path: string): string {
   return /^[a-z][a-z\d+.-]+:/i.test(path) ? path : `file://${path.replace(/^(?!\/)/, '/')}`
 }
+
+/**
+ * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
+ * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
+ */
+export function fileKey(urlOrPath: string): string {
+  let key = urlOrPath.replace(/^file:\/\//i, '')
+  try {
+    key = decodeURI(key)
+  } catch {}
+  key = key.replace(/\\/g, '/')
+  // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
+  return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
+}

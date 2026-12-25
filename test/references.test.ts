@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import {compile, compileFiles, compileFromFile, JSONSchema} from '../src'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
 import {hasOnly} from './e2eCases'
@@ -470,6 +470,159 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     const [list] = await compileFiles(files, {cwd})
     rmSync(cwd, {recursive: true})
     expect(list).toContain('type List = unknown[];')
+  })
+
+  test('recursive schemas on both sides of a $ref', async () => {
+    const record = (additionalProperties: unknown) => ({type: 'object', additionalProperties})
+    const definitions = {
+      A: {$id: '#a', ...record(record({$ref: '#/definitions/A'}))},
+      B: record({$ref: '#/definitions/B'}),
+    }
+    const properties = {p: {$ref: '#a', additionalProperties: {$ref: '#/definitions/B'}}}
+    expect(await compiled({properties, definitions})).toContain('  p?: ')
+  })
+
+  test('a pointer from another file that goes through a $ref in a file with an $id', async () => {
+    const properties = {a: {$ref: 'hidden.json#/$defs/Order/properties/item/properties/sku'}}
+    expect(await members({properties})).toEqual(['a?: Sku;'])
+  })
+
+  test('a pointer that goes through a $ref to another names the type after its definition', async () => {
+    const definitions = {
+      Product: {type: 'object'},
+      Cart: {type: 'object', properties: {item: {$ref: '#/definitions/Product'}}},
+      Order: {type: 'object', properties: {cart: {$ref: '#/definitions/Cart'}}},
+    }
+    const properties = {
+      a: {$ref: '#/definitions/Order/properties/cart/properties/item'},
+      b: {$ref: '#/definitions/Product'},
+    }
+    for (const $id of ['https://example.com/root', undefined]) {
+      expect(await members({...($id && {$id}), properties, definitions})).toEqual(['a?: Product;', 'b?: Product;'])
+    }
+  })
+
+  test('$refs in what is beside a $ref to a schema that contains it', async () => {
+    const D = {$ref: '#/definitions/D'}
+    const x = {...D, type: 'object', additionalProperties: {title: 'E', properties: {q: D}}}
+    const definitions = {
+      A: {properties: {x}},
+      D: {
+        $id: '#D',
+        title: 'D',
+        type: 'object',
+        properties: {a: {$ref: '#/definitions/A'}},
+        additionalProperties: {$ref: '#D'},
+      },
+    }
+    expect(await compiled({properties: {d: D}, definitions})).toContain('  d?: D;\n')
+  })
+
+  test("$recursiveAnchor in what the root refers to is not the root's", async () => {
+    const tree = {
+      $id: 'tree',
+      $recursiveAnchor: true,
+      title: 'Tree',
+      type: 'object',
+      properties: {children: {type: 'array', items: {$recursiveRef: '#'}}},
+    }
+    const schema = {title: 'Closed', $ref: '#/$defs/tree', additionalProperties: false, $defs: {tree}}
+    expect(await compiled(schema)).toContain('children?: Tree[];')
+  })
+
+  test('a $ref to a list is an error beside a $ref to an $id too', async () => {
+    const schema = {
+      properties: {a: {$ref: '#a', additionalProperties: {$ref: '#/definitions/x/enum'}}},
+      definitions: {a: {$id: '#a', title: 'A', type: 'object', properties: {s: {}}}, x: {enum: ['q', 1]}},
+    }
+    expect(compiled(schema)).rejects.toThrow('resolves to an array of 2 items, which is not a JSON Schema')
+  })
+
+  test('a $dynamicRef to a path or a file, beside a $ref', async () => {
+    const properties = {
+      path: {$ref: '#/$defs/a', $dynamicRef: '#/$defs/b'},
+      file: {$ref: '#/$defs/a', $dynamicRef: 'address.json'},
+    }
+    const $defs = {a: closed('A'), b: closed('B')}
+    expect(await members({properties, $defs})).toEqual(['path?: A & B;', 'file?: A & Address;'])
+    const missing = {properties: {a: {$ref: '#/$defs/a', $dynamicRef: 'nope.json'}}, $defs}
+    expect(compiled(missing)).rejects.toThrow('nope.json')
+  })
+
+  test('an $id like the name of the file that a part of the schema refers to', async () => {
+    const properties = {home: {$id: 'address.json', allOf: [{$ref: 'address.json'}]}}
+    expect(await compiled({properties})).toContain('  c?: string;')
+  })
+
+  test('an $id that is the URI of the document and a pointer', async () => {
+    const child = {
+      $id: 'https://example.com/root.json#/properties/child',
+      title: 'Child',
+      type: 'object',
+      properties: {parent: {$ref: '#'}},
+    }
+    const schema = {$id: 'https://example.com/root.json', title: 'Root', properties: {child}}
+    expect(await compiled(schema)).toContain('  parent?: Root;')
+  })
+
+  test('files that are compiled together, in directories and from URLs of any name', async () => {
+    const tree = {
+      $id: 'https://example.com/tree.json',
+      $dynamicAnchor: 'node',
+      title: 'Tree',
+      type: 'object',
+      properties: {parent: {$dynamicRef: '#node'}, odd: {$ref: 'http://h.test/caf%E9.json'}},
+    }
+    const http = {order: 1, canRead: /^http/, read: () => '{"type": "string"}'}
+    const base = mkdtempSync(join(tmpdir(), 'references-'))
+    try {
+      for (const name of ['c#', '100%', 'a%20b', '[x]']) {
+        const cwd = join(base, name)
+        mkdirSync(cwd)
+        writeFileSync(join(cwd, 'tree.json'), JSON.stringify(tree))
+        writeFileSync(join(cwd, 'forest.json'), JSON.stringify({title: 'Forest', properties: {t: {$ref: 'tree.json'}}}))
+        const files = ['tree', 'forest'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+        const [output] = await compileFiles(files, {cwd, $refOptions: {resolve: {http}}})
+        expect(`${name}: ${/parent.*/.exec(output)}`).toBe(`${name}: parent?: Tree;`)
+      }
+    } finally {
+      rmSync(base, {recursive: true})
+    }
+  })
+
+  test('a $ref by name gives the type that one by path does, in any schema', async () => {
+    let seed = 1
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647 // (Lehmer's)
+      return seed % n
+    }
+    const names = ['A', 'B', 'C', 'D']
+    /** @param from the first definition it can be an alias or a union of, for none to be one of itself */
+    function anySchema(depth: number, from = 0): JSONSchema {
+      const kind = random(20)
+      if (from < names.length && (kind < 8 || !depth)) {
+        const $ref = names[from + random(names.length - from)]
+        const siblings = [{}, {}, {}, {description: `${random(9)}`}, {properties: {z: {type: 'null'}}}] as const
+        return {$ref, ...siblings[random(5)]}
+      }
+      switch (depth ? kind % 5 : 0) {
+        case 0:
+          return {const: random(5)}
+        case 1:
+          return {type: 'array', items: anySchema(depth - 1)}
+        case 2:
+          return {[['allOf', 'anyOf', 'oneOf'][random(3)]]: [anySchema(depth - 1, from), anySchema(depth - 1, from)]}
+        default:
+          return {type: 'object', properties: {x: anySchema(depth - 1), y: anySchema(depth - 1)}, required: ['x']}
+      }
+    }
+    for (let i = 0; i < 100; i++) {
+      const properties = {p: anySchema(2), q: anySchema(2)}
+      const $defs = Object.fromEntries(names.map((_, i) => [_, {$anchor: _, ...anySchema(3, i + 1)}]))
+      const schema = JSON.stringify({properties, $defs})
+      const output = (prefix: string) => compiled(JSON.parse(schema.replace(/(?<="\$ref":")/g, prefix)))
+      expect({schema, output: await output('#')}).toEqual({schema, output: await output('#/$defs/')})
+    }
   })
 
   test('large unions and long chains of $refs do not take long', async () => {

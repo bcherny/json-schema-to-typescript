@@ -549,22 +549,28 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
  * As $RefParser merges what is beside a `$ref` with its target: `source`'s members laid over a copy of
  * `target`'s, recursively; arrays are copied, never merged
  */
-export function deepMerge(target: unknown, source: object): object {
+export function deepMerge(target: unknown, source: object, merged = new Map<unknown, Map<object, object>>()): object {
   if (!target || typeof target !== 'object' || target === source) {
     return source
   }
   if (Array.isArray(source)) {
     return [...source]
   }
+  // Both may be recursive, and lead back to where they were merged before
+  const before = merged.get(target)?.get(source)
+  if (before) {
+    return before
+  }
   const base = target as Record<string, unknown>
-  const merged = {...base}
+  const result = {...base}
+  merged.set(target, (merged.get(target) ?? new Map()).set(source, result))
   for (const key of Object.keys(source)) {
-    const value = (source as typeof merged)[key]
-    merged[key] = Array.isArray(value)
+    const value = (source as typeof result)[key]
+    result[key] = Array.isArray(value)
       ? [...value]
       : value && typeof value === 'object'
-        ? deepMerge(Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined, value)
+        ? deepMerge(Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined, value, merged)
         : value
   }
-  return merged
+  return result
 }
