@@ -40,10 +40,12 @@ function safeDecodeURIComponent(segment: string): string {
  */
 
 interface Move {
-  /** The keywords that moved into the `allOf` member at index `to`. The `$ref` is the member at 0 */
+  /** The keywords that moved into the `allOf` member at index `to` */
   keys: string[]
   to: number
-  /** The length of the `allOf` the schema had, if it had one: its members now come one later */
+  /** The index of the member that the `$ref` became, where that isn't 0: it was put behind the others */
+  ref?: number
+  /** The length of the `allOf` the schema had, if it had one: its members come one later if the `$ref` is at 0 */
   ownMembers?: number
 }
 
@@ -95,10 +97,10 @@ export function followMoves(documents: LoadedDocument[]): void {
     }
     const root = roots.get(path === undefined ? file : locationOf(file, path))
     if (root) {
-      const {followed, members} = followPointer(root, pointer)
+      const {followed, members, first = 0} = followPointer(root, pointer)
       if (members !== undefined && holder && mayHoldList(keys)) {
         // The `allOf` as a whole, which now has more in it: the members it was written with
-        const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + 1}`}))
+        const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + first}`}))
         holder[keys[keys.length - 1]] = $refs
       } else if (followed !== pointer) {
         node.$ref = `${file}#${followed}`
@@ -117,8 +119,11 @@ const isDefinitions = (key: string | undefined) => key === 'definitions' || key 
 const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/.test(_)).map(([_]) => _))
 const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
 
-/** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
-function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
+/**
+ * `members` is given for a pointer to the whole of an `allOf` that a `$ref` was added to: how many it had,
+ * the first of them now at index `first`
+ */
+function followPointer(root: unknown, pointer: string): {followed: string; members?: number; first?: number} {
   const path: string[] = []
   let node: any = root
   const step = (segment: string) => {
@@ -129,20 +134,21 @@ function followPointer(root: unknown, pointer: string): {followed: string; membe
   for (let i = 0; i < segments.length; i++) {
     const move = isPlainObject(node) ? moves.get(node) : undefined
     if (move && segments[i] === 'allOf' && move.ownMembers !== undefined) {
+      const first = move.ref ? 0 : 1
       step('allOf')
       if (i === segments.length - 1) {
-        return {followed: `/${path.join('/')}`, members: move.ownMembers}
+        return {followed: `/${path.join('/')}`, members: move.ownMembers, first}
       }
       if (!/^\d+$/.test(segments[i + 1])) {
         continue
       }
-      step(String(Number(segments[++i]) + 1))
+      step(String(Number(segments[++i]) + first))
       continue
     }
     if (move && (segments[i] === 'allOf' || inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)) {
       // Not here any more; or it never was, and the pointer meant to go through the `$ref`
       step('allOf')
-      step(String(move.keys.includes(segments[i]) ? move.to : 0))
+      step(String(move.keys.includes(segments[i]) ? move.to : (move.ref ?? 0)))
     }
     step(segments[i])
   }

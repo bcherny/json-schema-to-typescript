@@ -12,6 +12,7 @@ import {
 import {isObjectLike, isPlainObject} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
+import {resolveReferencesAcross} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -22,7 +23,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, log} from './utils'
+import {log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -132,7 +133,9 @@ export async function dereference(
       } finally {
         documents.restore()
       }
-      followMoves(Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})))
+      const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
+      resolveReferencesAcross(loaded)
+      followMoves(loaded)
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -160,7 +163,7 @@ export async function dereference(
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
   }
-  return {dereferencedPaths, dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema))}
+  return {dereferencedPaths, dereferencedSchema: markSharedNodes(dereferencedSchema)}
 }
 
 /**
@@ -856,62 +859,4 @@ function hasOwn(object: unknown, key: PropertyKey): boolean {
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return typeof (value as PromiseLike<unknown>)?.then === 'function'
-}
-
-// A JSON Pointer fragment always starts with "#/" (or is exactly "#"); anything
-// else after the "#" is a draft-07 style plain-name anchor.
-function isAnchorRef($ref: string): boolean {
-  return $ref.startsWith('#') && $ref !== '#' && !$ref.startsWith('#/')
-}
-
-/**
- * @apidevtools/json-schema-ref-parser only resolves `$ref`s that are JSON Pointers
- * (`#/...`). It has no support for draft-07 style named anchors, where a subschema
- * declares `$id: "#name"` and other parts of the document reference it via
- * `$ref: "#name"` -- those `$ref`s are left completely untouched by the parser
- * (@see https://github.com/APIDevTools/json-schema-ref-parser/issues/97), and would
- * otherwise crash the parser downstream.
- *
- * Find every such anchor in the already-dereferenced schema, and rewrite any matching
- * `$ref` in place to point at the same schema node -- the same substitution the
- * ref-parser itself performs for an ordinary (possibly circular) JSON Pointer `$ref`,
- * which the rest of the pipeline already knows how to handle. Returns the (possibly
- * new) root schema, in case the root itself was a named-anchor `$ref`.
- */
-function resolveNamedAnchors(schema: JSONSchema): JSONSchema {
-  const anchors = new Map<string, JSONSchema>()
-  eachSchemaNode(schema, node => {
-    if (typeof node.$id === 'string' && isAnchorRef(node.$id) && !anchors.has(node.$id)) {
-      anchors.set(node.$id, node)
-    }
-  })
-  if (!anchors.size) {
-    return schema
-  }
-
-  // An anchor's own node can itself be an alias for another anchor
-  // (`$id: "#b", $ref: "#a"`); follow those chains up front so every map entry
-  // ends up pointing at a concrete (non-`$ref`) node.
-  function resolveChain($ref: string, seen = new Set<string>()): JSONSchema {
-    const node = anchors.get($ref)!
-    if (typeof node.$ref === 'string' && anchors.has(node.$ref) && !seen.has($ref)) {
-      return resolveChain(node.$ref, seen.add($ref))
-    }
-    return node
-  }
-  for (const name of anchors.keys()) {
-    anchors.set(name, resolveChain(name))
-  }
-
-  let resolvedRoot = schema
-  eachSchemaNode(schema, (node, replace) => {
-    if (typeof node.$ref === 'string' && anchors.has(node.$ref)) {
-      const target = anchors.get(node.$ref)!
-      if (node === schema) {
-        resolvedRoot = target
-      }
-      replace(target)
-    }
-  })
-  return resolvedRoot
 }

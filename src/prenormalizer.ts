@@ -1,6 +1,7 @@
 import {isEmpty, isPlainObject} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
+import {resolveReferences} from './references'
 import {eachSchemaNode, hasType, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
@@ -298,13 +299,17 @@ function setOwn(obj: object, key: string, value: unknown): void {
 }
 
 /**
- * Runs the rules over one document, then resolves its root `$ref` (anything else a parser may
+ * Resolves the references of one document that rely on an `$id` or an anchor, runs the rules over it,
+ * then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
 export function prenormalizeDocument<T>(document: T): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
+    if (isPlainObject(document)) {
+      resolveReferences(document as JSONSchema)
+    }
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;

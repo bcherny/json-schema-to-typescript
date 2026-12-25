@@ -52,8 +52,8 @@ verdict against the new schema follows from its verdict against the old one. The
 suite tests one keyword at a time at the root; these catch the keyword that is
 handled at the root but not one level down.
 
-Groups whose schema is a bare `true`/`false`, or that depend on `$id`-relative,
-`$anchor`, URN or metaschema references the resolver does not implement, show as
+Groups that refer to a metaschema (nothing is fetched), or by a relative `$ref` to a
+document found only from the `$id` around it (such a `$ref` is a file here), show as
 `"crash"`; that is expected and is why the crash count is not zero.
 
 ## When the job fails

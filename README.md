@@ -344,19 +344,19 @@ Every draft goes through the same pipeline; a `$schema` declaration does not cha
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
 | `$defs` | supported | same as `definitions` (using both in one schema errors) | |
-| `$anchor` | errors | a `$ref: "#name"` to it fails with "Failed to resolve $ref"; `$id: "#name"` or a JSON pointer works | |
-| `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
+| `$anchor` | supported | `$ref: "#name"`, and `$ref: "other.json#name"` for one in another file | [#220](https://github.com/bcherny/json-schema-to-typescript/issues/220) |
+| `$id` inside a subschema as a base URI | supported | a `$ref` can name a subschema's `$id`, and a `#/...` below one starts there. A relative `$ref` that names no `$id` in its document is a file, looked up from the file it is written in rather than from the `$id` around it | |
 | `$ref` with sibling keywords | supported | siblings that extend the referenced schema (`properties`, `patternProperties`, `required`, `items`, `allOf` / `anyOf` / `oneOf`) are intersected with it, as the equivalent `allOf` (`Foo & {...}`); annotations (`description`, `title`, `default`...) stay on the property and the reference resolves to `Foo` itself. Siblings that restate or adjust the referenced schema (`type` alone, `enum`, `const`, `additionalProperties`, `minItems` / `maxItems`, `format`) and `tsType` are still merged into a copy of it, which may be emitted as a second type (`Foo1`) | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
-| `$recursiveRef` / `$recursiveAnchor` | ignored | typed `unknown`, not the recursive type | |
+| `$recursiveRef` / `$recursiveAnchor` | supported | the recursive type; `unknown` where it can be more than one, depending on how it is reached | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
 | `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
 | `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
 | `deprecated` | supported | `@deprecated` in the JSDoc comment | |
 | **2020-12** | | | |
 | `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
-| `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
+| `$dynamicRef` / `$dynamicAnchor` | supported | as `$recursiveRef`: the root's `$dynamicAnchor` if it has that one, else the only schema that does; `unknown` where there are several | |
 
-Not supported from 2019-09 / 2020-12, by name: `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$dynamicRef`, `$dynamicAnchor`, `$vocabulary`, `unevaluatedItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains`, `contentSchema`, and `$id`-based reference resolution.
+Not supported from 2019-09 / 2020-12, by name: `$vocabulary`, `unevaluatedItems`, `dependentSchemas`, `dependentRequired`, `minContains`, `maxContains` and `contentSchema`.
 
 ## FAQ
 
