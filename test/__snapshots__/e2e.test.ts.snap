@@ -51353,6 +51353,21 @@ export type Nickname = string;
  * comment on a type alias
  */
 export type Honorific = string;
+/**
+ * @deprecated
+ */
+export type Contact = (
+  | {
+      email: unknown;
+      [k: string]: unknown;
+    }
+  | {
+      phone: unknown;
+      [k: string]: unknown;
+    }
+) & {
+  note?: string;
+};
 
 /**
  * @deprecated
@@ -51375,6 +51390,7 @@ export interface ExampleSchema {
   description?: string;
   nickname?: Nickname;
   title?: Honorific;
+  contact?: Contact;
 }
 "
 `;

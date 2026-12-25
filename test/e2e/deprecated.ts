@@ -30,6 +30,9 @@ export const input = {
     title: {
       $ref: '#/definitions/honorific',
     },
+    contact: {
+      $ref: '#/definitions/contact',
+    },
   },
   definitions: {
     nickname: {
@@ -40,6 +43,16 @@ export const input = {
       type: 'string',
       deprecated: true,
       description: 'comment on a type alias',
+    },
+    // An object next to an `anyOf` is an intersection, and the whole of it is deprecated
+    contact: {
+      type: 'object',
+      deprecated: true,
+      properties: {
+        note: {type: 'string'},
+      },
+      anyOf: [{required: ['email']}, {required: ['phone']}],
+      additionalProperties: false,
     },
   },
   additionalProperties: false,

@@ -75,7 +75,7 @@ function hasObjectShape(schema: JSONSchema): boolean {
  * Works out the schema's types (see `typesOfSchema`) once, ahead of parsing, and records them
  * on it as `[Types]`. A schema that is several types at once is emitted as their intersection:
  * it gets a companion `ALL_OF` schema, `[Intersection]`, that takes over its `allOf` (if any)
- * and its `$id`, `title`, `description` and `name`, so that the name and comment land on the
+ * and its `$id`, `title`, `description`, `deprecated` and `name`, so that the name and comment land on the
  * intersection rather than on each member; the parser adds one member per type to it. It is
  * built here rather than in the parser because the parser caches ASTs by schema object, so the
  * intersection has to be one object, not a new one per visit.
@@ -94,6 +94,7 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
     [Source]: schema[Source],
     [Types]: new Set(['ALL_OF']),
     $id: schema.$id,
+    deprecated: schema.deprecated,
     description: schema.description,
     name: schema.name,
     title: schema.title,
@@ -104,6 +105,7 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
   types.delete('ALL_OF')
   delete schema.allOf
   delete schema.$id
+  delete schema.deprecated
   delete schema.description
   delete schema.name
   delete schema.title
