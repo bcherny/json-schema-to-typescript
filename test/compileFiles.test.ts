@@ -206,6 +206,7 @@ describe('moduleSpecifier', () => {
     expect(moduleSpecifier(resolve('out/a.d.ts'), resolve('out/b.d.ts'))).toBe('./b.js')
     expect(moduleSpecifier(resolve('out/models/deep/b.d.ts'), resolve('out/common/x.d.ts'))).toBe('../../common/x.js')
     expect(moduleSpecifier(resolve('out/a.ts'), resolve('out/sub/my defs.d.ts'))).toBe('./sub/my defs.js')
+    expect(moduleSpecifier(resolve('out/a.ts'), resolve('out/.internal/b.d.ts'))).toBe('./.internal/b.js')
   })
 
   test('uses forward slashes for Windows paths', () => {

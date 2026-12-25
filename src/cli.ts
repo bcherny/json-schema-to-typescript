@@ -2,7 +2,7 @@
 
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
-import {omit} from 'lodash'
+import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname} from 'path'
 import {resolveConfig} from 'prettier'
@@ -84,14 +84,8 @@ async function main(argv: minimist.ParsedArgs) {
     process.exit(0)
   }
 
-  // `--style.X=false` and `--style.X false` reach us as the string 'false' (#199).
-  // Style flags are not registered as minimist booleans, because a registered
-  // boolean defaults to false and would override the project's Prettier config.
-  for (const key in argv.style) {
-    if (argv.style[key] === 'true' || argv.style[key] === 'false') {
-      argv.style[key] = argv.style[key] === 'true'
-    }
-  }
+  parseBooleans(argv.style)
+  parseBooleans(argv.$refOptions)
 
   const argIn: string = argv._[0] || argv.input
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
@@ -175,6 +169,22 @@ async function main(argv: minimist.ParsedArgs) {
       error(e)
     }
     process.exit(1)
+  }
+}
+
+/**
+ * `--style.X=false` and `--style.X false` reach us as the string 'false' (#199), which is truthy.
+ * Dotted flags are not registered as minimist booleans, because a registered boolean defaults
+ * to false and would override the project's Prettier config.
+ */
+function parseBooleans(options: Record<string, unknown>): void {
+  for (const key in options) {
+    const value = options[key]
+    if (value === 'true' || value === 'false') {
+      options[key] = value === 'true'
+    } else if (isPlainObject(value)) {
+      parseBooleans(value as Record<string, unknown>)
+    }
   }
 }
 
