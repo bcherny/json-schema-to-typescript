@@ -857,7 +857,7 @@ function deepMerge(target: unknown, source: object): object {
   return merged
 }
 
-function hasOwn(object: unknown, key: PropertyKey): boolean {
+export function hasOwn(object: unknown, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(object, key)
 }
 

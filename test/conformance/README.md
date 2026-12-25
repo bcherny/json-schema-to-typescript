@@ -31,7 +31,7 @@ The result is the same on every run, so a difference is never noise.
 
 ## How it works
 
-A test group is one schema, with example values marked valid or invalid. For each group, the script compiles the schema, then asks TypeScript whether each value fits the generated type.
+A test group is one schema, with example values marked valid or invalid. For each group, the script compiles the schema, then asks TypeScript whether each value fits the generated type. Every schema is compiled with the `$schema` of the draft it tests, which the suite leaves out for drafts 4, 6 and 7.
 
 Each group has one line in the baseline:
 

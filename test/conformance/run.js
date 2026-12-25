@@ -24,6 +24,13 @@ const {join, resolve} = require('path')
 const SUITE_REPO = 'https://github.com/json-schema-org/JSON-Schema-Test-Suite'
 const SUITE_COMMIT = '3c25e5f709192aadf67cf7f2eb19771a57131fec'
 const DRAFTS = ['draft4', 'draft6', 'draft7', 'draft2019-09', 'draft2020-12']
+const $SCHEMAS = {
+  draft4: 'http://json-schema.org/draft-04/schema#',
+  draft6: 'http://json-schema.org/draft-06/schema#',
+  draft7: 'http://json-schema.org/draft-07/schema#',
+  'draft2019-09': 'https://json-schema.org/draft/2019-09/schema',
+  'draft2020-12': 'https://json-schema.org/draft/2020-12/schema',
+}
 const MUTATION_SEED = 1
 const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
@@ -98,12 +105,21 @@ function loadSuite(suite) {
   return groups
 }
 
+/**
+ * Neither the suite's draft 4, 6 and 7 schemas nor the recombinations say which draft they are for.
+ * Adds it, so that each is compiled as its own draft. A boolean schema has no room for a `$schema`.
+ */
+function declareDraft(group) {
+  const $schema = $SCHEMAS[group.id.split('/')[0]]
+  return $schema && typeof group.schema === 'object' ? {...group, schema: {$schema, ...group.schema}} : group
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const suite = loadSuite(args.suite)
   const {mutate} = require('./mutate')
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
-  const groups = [...suite, ...mutations].filter(g => !args.filter || g.id.includes(args.filter))
+  const groups = [...suite, ...mutations].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
   console.log(
     `${suite.length} suite groups + ${mutations.length} recombinations${args.filter ? `, ${groups.length} selected` : ''}; ${args.jobs} workers`,
   )

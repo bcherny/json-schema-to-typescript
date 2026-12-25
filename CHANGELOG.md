@@ -9,6 +9,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 - **Types load without errors in more projects.** Importing the package with `module: node16` and without `skipLibCheck` failed with TypeScript error TS1541, inside the package's own types ([#551](https://github.com/bcherny/json-schema-to-typescript/issues/551), [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
 - **`format: false` no longer loads Prettier.** `compile()` now runs where Prettier can't load, such as Cloudflare Workers ([#679](https://github.com/bcherny/json-schema-to-typescript/issues/679), [#697](https://github.com/bcherny/json-schema-to-typescript/issues/697) by @Zelys-DFKH, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
 - **Debug output is labeled.** With `VERBOSE=1`, lines start with the step they come from, as in `debug parser`, instead of `undefined undefined`. They are colored only in a terminal ([#444](https://github.com/bcherny/json-schema-to-typescript/issues/444), [#736](https://github.com/bcherny/json-schema-to-typescript/issues/736) by @Neal006, [#918](https://github.com/bcherny/json-schema-to-typescript/issues/918)).
+- **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used ([#NNN](https://github.com/bcherny/json-schema-to-typescript/issues/NNN)).
 
 ## 17.0.0
 

@@ -19,10 +19,10 @@ import {
   toSafeString,
   traverse,
 } from './utils'
-import {normalizeNullable} from './prenormalizer'
+import {normalizeNullable, setOwn} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
-import {DereferencedPaths} from './resolver'
+import {DereferencedPaths, hasOwn} from './resolver'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -497,21 +497,35 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-// Compares the whole `definitions` and `$defs` subtrees, so no other rule may be part-way through
-// rewriting them
+// Compares definitions with each other, so no other rule may be part-way through rewriting them
 startNewPass()
 
-rules.set('Transform definitions to $defs', (schema, fileName) => {
-  if (schema.definitions && schema.$defs && !isDeepStrictEqual(schema.definitions, schema.$defs)) {
-    throw ReferenceError(
-      `Schema must define either definitions or $defs, not both. Given id=${schema.id} in ${fileName}`,
-    )
+// Draft 2019-09 renamed `definitions` to `$defs`, but no draft forbids having both, and a schema
+// moving from one to the other does (https://json-schema.org/draft/2019-09/release-notes)
+rules.set('Transform definitions to $defs', schema => {
+  if (!schema.definitions) {
+    return
   }
-  if (schema.definitions) {
-    schema.$defs = schema.definitions
-    delete schema.definitions
+  const $defs = {...schema.definitions}
+  for (const [key, definition] of Object.entries(schema.$defs ?? {})) {
+    if (!hasOwn($defs, key)) {
+      setOwn($defs, key, definition)
+    } else if (!isDeepStrictEqual($defs[key], definition)) {
+      setOwn($defs, unusedKey(key, $defs, schema.$defs!), definition)
+    }
   }
+  schema.$defs = $defs
+  delete schema.definitions
 })
+
+/** `key` with the first number after it that makes it the name of nothing in `maps` */
+function unusedKey(key: string, ...maps: object[]): string {
+  let n = 1
+  while (maps.some(map => hasOwn(map, key + n))) {
+    n++
+  }
+  return key + n
+}
 
 // Schemas that were rewritten by the rule below, so that the `tsEnumNames`
 // inference rule can tell them apart from hand-written enums.

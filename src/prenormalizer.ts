@@ -293,7 +293,7 @@ export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
 // `__proto__`: plain `obj[key] = value` assignment goes through the prototype
 // chain's setters, so a `__proto__` key would reassign obj's actual prototype
 // instead of setting a data property. Define the property directly instead.
-function setOwn(obj: object, key: string, value: unknown): void {
+export function setOwn(obj: object, key: string, value: unknown): void {
   Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
 }
 
