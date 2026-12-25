@@ -360,14 +360,11 @@ function runAll(groups, variants, args) {
       const hung = () => {
         child.removeAllListeners('exit')
         child.kill('SIGKILL')
-        rows.push({
-          id: current.id,
-          variant: current.variant,
-          description: current.description,
-          state: 'timeout',
-          detail: {message: `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group`},
-        })
-        queue.unshift(...batch.filter(g => g !== current)) // the rest of its batch goes back on the queue
+        // Its other option sets likely hang too, and waiting for each would outlast the CI job
+        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group with: ${current.variant}`
+        for (const {id, variant, description} of batch.filter(g => g.id === current.id))
+          rows.push({id, variant, description, state: 'timeout', detail: {message}})
+        queue.unshift(...batch.filter(g => g.id !== current.id)) // the rest of its batch goes back on the queue
         live--
         spawn()
       }
@@ -400,11 +397,22 @@ function worker(suite) {
   const ts = require('typescript')
   const {compile} = require(join(ROOT, 'dist', 'src'))
   // The root has to be called `Root` whatever `$id` it declares, and nothing on a schema says that it
-  // is the root: note each one as the normalizer is handed it, for `customName` below to recognise
+  // is the root: note each one as the normalizer is handed it, for `customName` below to recognise.
+  // A root of several types at once (`allOf` next to `properties`, say) comes back split, with the
+  // type that is declared in its `Intersection`; naming the rest too would declare a `Root1`.
   const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
   const {normalize} = normalizer
+  const {Intersection} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
   const roots = new Set()
-  normalizer.normalize = (root, ...rest) => normalize(roots.add(root) && root, ...rest)
+  normalizer.normalize = (root, ...rest) => {
+    roots.add(root)
+    const normalized = normalize(root, ...rest)
+    if (normalized[Intersection]) {
+      roots.clear()
+      roots.add(normalized[Intersection])
+    }
+    return normalized
+  }
   const check = typeChecker(ts)
 
   // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.

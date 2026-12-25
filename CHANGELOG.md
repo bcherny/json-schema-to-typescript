@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- Bugfix: With `ignoreMinAndMaxItems`, a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) (`items: [A, B]`) accepts shorter arrays, as the JSON Schema specification says and as it does without the option. It emits `[] | [A] | [A, B, ...unknown[]]`. Before, it emitted `[A, B, ...unknown[]]`, which rejected `[]` and `[a]`
+- Bugfix: `ignoreMinAndMaxItems` no longer makes every item of a [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) required. `items: [A, B]` now emits `[] | [A] | [A, B, ...unknown[]]`, as it does without the option, because the specification allows `[]` and `[a]`. It was `[A, B, ...unknown[]]`. If your code reads the items without checking the length, add `minItems` to the schema: a tuple with `minItems: 2` still emits `[A, B, ...unknown[]]` (#921)
 
 ## 17.0.0
 

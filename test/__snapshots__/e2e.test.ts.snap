@@ -389441,12 +389441,11 @@ export interface ArrayMaxMinItems {
      * @minItems 2
      */
     withMinItemsLessThanItemLength?:
-      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      */
-    withMinItemsGreaterThanItemLength?:
-      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @maxItems 2
      */
@@ -389462,19 +389461,18 @@ export interface ArrayMaxMinItems {
      * @maxItems 8
      */
     withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?:
-      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
+      [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 2
      * @maxItems 4
      */
     withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?:
-      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      * @maxItems 10
      */
-    withMinItemsGreaterThanItemLength_and_MaxItemsGreaterThanItemLength?:
-      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsGreaterThanItemLength_and_MaxItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @maxItems 0
      */
