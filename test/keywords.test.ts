@@ -35,6 +35,8 @@ suite('keywords', () => {
       ['items', 'schemaOrSchemaArray'],
       ['prefixItems', 'schemaArray'],
       ['additionalItems', 'schemaOrBoolean'],
+      ['unevaluatedItems', 'schemaOrBoolean'],
+      ['propertyNames', 'schemaOrBoolean'],
       ['dependencies', 'schemaMap'],
       ['definitions', 'schemaMap'],
       ['$defs', 'schemaMap'],
@@ -86,6 +88,8 @@ suite('keywords', () => {
         'format',
         'additionalProperties',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'propertyNames',
         'definitions',
         'properties',
         'patternProperties',
@@ -189,6 +193,8 @@ suite('keywords', () => {
         'tsType',
         'type',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'propertyNames',
       ].sort(),
     )
   })
@@ -247,6 +253,8 @@ suite('keywords', () => {
         'tsType',
         'type',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'propertyNames',
         'uniqueItems',
       ].sort(),
     )
