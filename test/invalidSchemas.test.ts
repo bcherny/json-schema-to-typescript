@@ -109,4 +109,13 @@ suite('invalid schemas', () => {
     )
     expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
   })
+
+  test.each([
+    ['^a', 'the string "^a"'],
+    [[{type: 'string'}], 'a list'],
+  ])('patternProperties: %j is an error, not a TypeError', async (patternProperties, found) => {
+    const error = compileInvalid({title: 'Test', type: 'object', patternProperties})
+    await expect(error).rejects.toBeInstanceOf(UserError)
+    await expect(error).rejects.toThrow(`patternProperties must be an object, but it is ${found} (at key "Test")`)
+  })
 })

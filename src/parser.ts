@@ -1294,6 +1294,16 @@ function parseSchema(
   }))
 
   // rendered through the index signature (below), not as params of their own
+  // A string or list is iterable, so `map` treated it as a pattern map and crashed on `key.replace`.
+  // `null`, a number and a boolean are left as they were: they already compiled.
+  if (typeof schema.patternProperties === 'string' || Array.isArray(schema.patternProperties)) {
+    throw malformedKeyword(
+      'patternProperties',
+      'an object',
+      schema.patternProperties,
+      parentSchemaName ?? schema.title ?? schema.$id ?? schema[DefinitionKey],
+    )
+  }
   const patternProperties: TInterfaceParam[] = map(schema.patternProperties, (value, key: string) => {
     const ast = parse(value, options, key, processed, usedNames)
     const parent = parentSchemaName === undefined ? ' ' : ` by \`${parentSchemaName}\`'s JSON-Schema definition\n`
