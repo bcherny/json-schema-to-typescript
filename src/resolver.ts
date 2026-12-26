@@ -15,7 +15,9 @@ import {DEFAULT_MAX_DEPTH, LoadedDocument, fileKey, followMoves, inDocumentPoint
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {
+  addCopy,
   connectReferences,
+  type Copies,
   isTargetsRef,
   pathForCaller,
   type Settled,
@@ -72,6 +74,7 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
+  const byPointer: Copies = new Map()
   let whole: ReturnType<typeof withTargets>
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
     if (isTargetsRef($ref) || (holder && holder === whole)) {
@@ -83,6 +86,7 @@ export async function dereference(
     // path they were referenced by.
     if (schema !== null && typeof schema === 'object') {
       dereferencedPaths.set(schema, $ref)
+      addCopy(byPointer, $ref, schema)
       if (isWholeDocumentRef($ref)) {
         externalDocuments.add(schema)
       }
@@ -135,6 +139,7 @@ export async function dereference(
     dereferenceInDocument(schema, targets, onDereference)
     if (settled) {
       connectReferences(schema, settled, {
+        byPointer,
         onDereference,
         onCopy,
         rejectRoot: ($ref, target) => rejectNonSchemaTargets({$ref}, target, [], () => ({})),
@@ -218,6 +223,7 @@ export async function dereference(
       dereferencedSchema = parser.schema as JSONSchema
       if (settled && isSchema(dereferencedSchema)) {
         const callbacks = {
+          byPointer,
           onDereference,
           onCopy,
           rejectRoot: ($ref: string, target: unknown) =>
@@ -671,6 +677,7 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
   const parsers: $RefOptions['parse'] = {...defaults, ...configured}
   // (a resolver or parser of the caller's can give the same object for several files: those are one, then)
   const prepared = new WeakMap<object, unknown>()
+  const copies = new Map<object, unknown>()
   for (const [name, options] of Object.entries(parsers)) {
     const plugin = typeof options === 'object' ? {...(defaults[name] as Plugin | undefined), ...options} : undefined
     const parse = plugin?.parse
@@ -685,7 +692,7 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
       }
       // What wasn't parsed from text here is the caller's, who may use it again: `prepare` changes it
       const isOwn = !isCustom && (typeof file.data === 'string' || Buffer.isBuffer(file.data))
-      const result = prepared.get(document) ?? prepare(isOwn ? document : cloneDeepPlain(document), file)
+      const result = prepared.get(document) ?? prepare(isOwn ? document : cloneDeepPlain(document, copies), file)
       prepared.set(document, result)
       return result
     }

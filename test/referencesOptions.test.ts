@@ -234,6 +234,23 @@ suite('options and references by name', () => {
     expect(await compiled({properties: {a: {$ref: 'defs.json#/$defs/A'}}}, {$refOptions})).toContain('  b?: B;')
   })
 
+  test('a resolver that gives objects with a part in common, or one with a name for two files', async () => {
+    const Address = {title: 'Address', ...object()}
+    const named = {$defs: {foo: {$anchor: 'foo', title: 'Foo', type: 'string'}}}
+    const files: Record<string, object> = {
+      'user.json': object({address: Address}),
+      'order.json': object({shipTo: Address}),
+      'one.json': named,
+      'two.json': named,
+    }
+    const read = ({url}: {url: string}) => files[url.split('/').pop()!] as unknown as string
+    const $refOptions = {resolve: {file: {order: 1, canRead: true, read}}}
+    const parts = {properties: {u: {$ref: 'user.json'}, o: {$ref: 'order.json'}}}
+    expect(await declared(parts, {$refOptions})).toEqual(['Root', 'User', 'Address', 'Order'])
+    const names = {properties: {a: {$ref: 'one.json#foo'}, b: {$ref: 'two.json#foo'}}}
+    expect(await compiled(names, {$refOptions})).toContain('  a?: Foo;\n  b?: Foo;\n')
+  })
+
   test('a parser that gives the same object more than once', async () => {
     const B = {title: 'Outer', type: 'string'}
     const A = {$id: 'https://e.com/A', ...object({b: {$ref: '#/$defs/B'}})}
@@ -452,6 +469,70 @@ suite('unusual documents', () => {
       expect((await declared(_)).filter(_ => _ === 'E')).toEqual(['E'])
     }
   })
+
+  test('a union that matches anything, in recursive schemas', async () => {
+    const D = object({u: {anyOf: [{}, {$ref: '#/$defs/Other'}]}})
+    const Other = object({x: {anyOf: [{$ref: '#/$defs/D'}, {type: 'null'}]}})
+    const output = await compiled({properties: {d: {$ref: '#/$defs/D'}}, $defs: {D, Other}})
+    expect(output).toContain('  u?: unknown;\n')
+  })
+
+  test('a definition that adjusts another by path, and is referred to by name and by path', async () => {
+    const definitions = {
+      base: object(),
+      named: {$id: '#named', title: 'Named', $ref: '#/definitions/base', additionalProperties: false},
+    }
+    const by = [{$ref: '#named'}, {$ref: '#/definitions/named'}]
+    for (const [a, b] of [by, [...by].reverse()]) {
+      const options = {additionalProperties: true}
+      expect(await declared({properties: {a, b}, definitions}, options)).toEqual(['Root', 'Named'])
+      await withFiles({'f.json': {definitions}}, async cwd => {
+        const properties = {a: {$ref: `f.json${a.$ref}`}, b: {$ref: `f.json${b.$ref}`}}
+        expect(await declared({properties}, {...options, cwd})).toEqual(['Root', 'Named'])
+      })
+    }
+  })
+
+  test('pointers that go through a name in another file', () => {
+    const foo = {$anchor: 'foo', ...object({y: {title: 'Y', type: 'string'}})}
+    const files = {
+      'd1.json': {$defs: {foo}},
+      'c.json': {definitions: {x: {$ref: 'd1.json#foo'}, w: {$ref: 'root.json'}}},
+      'root.json': {$ref: '#foo', $defs: {foo}},
+      'b.json': {definitions: {x: {$ref: '#/definitions/z', description: 'd'}, z: {$ref: '#foo'}, foo}},
+    }
+    return withFiles(files, async cwd => {
+      for (const $ref of [
+        '#/$defs/x/properties/y',
+        'c.json#/definitions/x/properties/y',
+        'c.json#/definitions/w/properties/y',
+        'b.json#/definitions/x/properties/y',
+      ]) {
+        const schema = {properties: {a: {$ref}}, $defs: {x: {$ref: 'd1.json#foo'}}}
+        expect(await compiled(schema, {cwd})).toContain('  a?: Y;\n')
+      }
+    })
+  })
+
+  test('a draft 4 id in a schema with a property called $id', async () => {
+    const definitions = {foo: {id: '#foo', type: 'string'}, item: {id: 'item', type: 'number'}}
+    const properties = {$id: {type: 'string', default: {$anchor: 1}}, a: {$ref: '#foo'}, b: {$ref: 'item'}}
+    expect(await compiled({properties, definitions})).toContain('  a?: Foo;\n  b?: Item;\n')
+  })
+
+  test('a sibling that is the same as in the target, and refers to one thing many times over', () => {
+    const $defs = Object.fromEntries(
+      [...Array(40)].map((_, i) => [
+        `d${i}`,
+        i < 39 ? object({a: {$ref: `#/$defs/d${i + 1}`}, b: {$ref: `#/$defs/d${i + 1}`}}) : {type: 'string'},
+      ]),
+    )
+    const thing = {$anchor: 'thing', type: 'object', additionalProperties: {$ref: 'qa.json#/$defs/d0'}}
+    return withFiles({'qa.json': {$defs}, 'qb.json': {$defs: {thing}}}, async cwd => {
+      const properties = {x: {$ref: 'qb.json#thing', additionalProperties: {$ref: '#/$defs/d0'}}}
+      expect(await compiled({properties, $defs}, {cwd})).toContain('  x?: ')
+    })
+  }, 20_000)
 
   const recursive = {$dynamicAnchor: 'node', ...object({child: {$dynamicRef: '#node'}})}
 
