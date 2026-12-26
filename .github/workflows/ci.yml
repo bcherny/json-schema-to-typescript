@@ -148,7 +148,7 @@ jobs:
 
   # Compile large schemas with the build of this change and with that of the commit it
   # goes on top of, in turns on the same machine, and fail if this one is clearly slower
-  # or takes clearly more memory (bench/README.md). About 3 minutes.
+  # or takes clearly more memory (bench/README.md). About 2 minutes.
   speed:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -168,17 +168,30 @@ jobs:
     - name: Build
       run: bun install --frozen-lockfile && bun run build:server
     - name: Build what it goes on top of
+      id: before
       # (a pull request is checked out as a merge: its first parent is the base branch)
       run: |
         git worktree add ../before HEAD^1
         cd ../before
-        bun install --frozen-lockfile && bun run build:server
+        if bun install --frozen-lockfile && bun run build:server; then
+          echo "built=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Nothing to compare with, as the commit before this one doesn't build."
+        fi
     - name: Compare the two
+      if: steps.before.outputs.built
+      # 2 is for slower, and anything else for an error
       run: |
-        node bench/bench.mjs --against ../before && exit
-        git log --format=%B HEAD^1..HEAD | grep -F '[slower]' ||
-          { echo "::error::Clearly slower than before. See bench/README.md for what to do."; exit 1; }
-        echo "::warning::Clearly slower than before, which a commit message says is worth it."
+        status=0
+        node bench/bench.mjs --against ../before || status=$?
+        if [ $status = 2 ] && { [ "$GITHUB_EVENT_NAME" = push ] || git log --format=%B HEAD^1..HEAD | grep -F '[slower]'; }; then
+          echo "::warning::Clearly slower than before, which was accepted in the pull request."
+        elif [ $status = 2 ]; then
+          echo "::error::Clearly slower than before. See bench/README.md for what to do."
+          exit 1
+        else
+          exit $status
+        fi
 
   # Aggregate check. Branch protection requires this one job instead of each
   # matrix job by name, so the matrix can change without editing the required

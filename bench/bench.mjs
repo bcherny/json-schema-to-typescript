@@ -116,6 +116,9 @@ async function main(opts) {
  * a compile slower, but never faster. What seems worse is measured some more before it counts.
  */
 function compare(cases, opts, caseDir) {
+  if (opts.src) {
+    throw new Error('--against compares builds: leave out --src')
+  }
   const against = resolve(opts.against)
   if (!existsSync(libraryPath(false, against))) {
     throw new Error(`${libraryPath(false, against)} not found: run \`bun run build:server\` there first`)
@@ -143,6 +146,13 @@ function compare(cases, opts, caseDir) {
         const [before, after] = [best.before[key], best.after[key]]
         return after > before * ratio && after - before > difference
       })
+    try {
+      runCase(c, {...opts, runs: 0}, caseDir, null, against)
+    } catch {
+      rows.push([c.name, 'fails', '', '', '', '', ''])
+      runCase(c, {...opts, runs: 0}, caseDir) // (but it has to work now)
+      continue
+    }
     measure(3)
     if (worse().length) {
       measure(5)
@@ -162,7 +172,7 @@ function compare(cases, opts, caseDir) {
   console.log(markdownTable(rows))
   if (failures.length) {
     console.log(`\nClearly slower, or takes clearly more memory:\n${failures.map(_ => `  ${_}`).join('\n')}`)
-    process.exitCode = 1
+    process.exitCode = 2 // (1 is for errors)
   }
 }
 
@@ -205,6 +215,7 @@ async function child(opts) {
 
   const times = []
   let peakHeap = 0
+  let maxRss = 0
   let output = ''
   const start = performance.now()
   for (let i = 0; i <= opts.runs || performance.now() - start < opts['min-time']; i++) {
@@ -218,6 +229,9 @@ async function child(opts) {
     if (i > 0) {
       times.push(ms) // run 0 is the warm-up
     }
+    if (i <= opts.runs) {
+      maxRss = process.resourceUsage().maxRSS // (it grows with every run, and a faster build fits in more of them)
+    }
   }
   console.log(
     JSON.stringify({
@@ -229,7 +243,7 @@ async function child(opts) {
       medianMs: median(times),
       minMs: Math.min(...times),
       peakHeapMB: mb(peakHeap),
-      maxRssMB: Math.round(process.resourceUsage().maxRSS / 1024),
+      maxRssMB: Math.round(maxRss / 1024),
     }),
   )
 }
