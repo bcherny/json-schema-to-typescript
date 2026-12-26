@@ -11,7 +11,6 @@ suite('text from the schema stays inside the comment it is printed in', () => {
   test.each<[string, object]>([
     ['description', {type: 'object', description: BREAKOUT}],
     ['description of a property', {type: 'object', properties: {a: {type: 'string', description: BREAKOUT}}}],
-    ['description that is a list, of an array item', {type: 'array', items: {type: 'string', description: [BREAKOUT]}}],
     ['minItems', {type: 'array', items: {type: 'string'}, minItems: BREAKOUT}],
     ['maxItems', {type: 'array', items: {type: 'string'}, maxItems: BREAKOUT}],
     ['patternProperties key', {type: 'object', patternProperties: {[BREAKOUT]: {type: 'string'}}}],

@@ -21,6 +21,7 @@ import {
   rootNameFromFile,
   toSafeString,
   traverse,
+  unwrapType,
 } from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
@@ -80,8 +81,11 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 })
 
 rules.set('Destructure unary types', schema => {
-  if (schema.type && Array.isArray(schema.type) && schema.type.length === 1) {
-    schema.type = schema.type[0]
+  if (Array.isArray(schema.type) && schema.type.length === 1) {
+    schema.type = unwrapType(schema.type)
+    if (schema.type === undefined) {
+      delete schema.type
+    }
   }
 })
 
@@ -491,7 +495,8 @@ rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves
     limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
     limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
   ].filter(Boolean)
-  if (tags.length) {
+  // (the parser reports a description that is no text, if it is used)
+  if (tags.length && typeof (schema.description ?? '') === 'string') {
     schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
   }
 })

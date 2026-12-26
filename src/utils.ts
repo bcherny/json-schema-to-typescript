@@ -400,33 +400,63 @@ export function hasType(schema: JSONSchema, type: JSONSchemaTypeName): boolean {
   return schema.type === type || (Array.isArray(schema.type) && schema.type.includes(type))
 }
 
+// `any` was a type in draft 3, which also allowed custom ones; those are not supported, as they read like typos:
+// https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
+export const TYPE_NAMES = new Set<unknown>([
+  'any',
+  'array',
+  'boolean',
+  'integer',
+  'null',
+  'number',
+  'object',
+  'string',
+  null,
+])
+
 type TypeKeyword = JSONSchemaTypeName | JSONSchemaTypeName[]
+
+/**
+ * The one type in a `type` list of one, else `type` as it is. Draft 3 allows a schema in the list.
+ * All that is read of it is its own `type`: with none, anything goes.
+ */
+export function unwrapType(type: TypeKeyword | undefined): TypeKeyword | undefined {
+  if (!Array.isArray(type) || type.length !== 1) {
+    return type
+  }
+  const only: unknown = type[0]
+  return isPlainObject(only) ? (only as JSONSchema).type : type[0]
+}
 
 /**
  * What is left of `schema`'s `type` once a schema of type `bound` must hold too (`integer` being
  * the whole-number part of `number`): `false` if no type is left, the narrower `type` if some of
  * it goes, `undefined` if `bound` takes nothing away (or `schema` declares no `type` to narrow).
+ * What names no type at all stays, for the parser to report.
  */
 export function narrowType(schema: JSONSchema | boolean, bound: TypeKeyword): TypeKeyword | false | undefined {
-  if (typeof schema !== 'object' || !schema || schema.type === undefined || schema.type === 'any') {
+  const type = typeof schema === 'object' && schema ? unwrapType(schema.type) : undefined
+  if (type === undefined || type === 'any') {
     return undefined
   }
   const bounds: readonly JSONSchemaTypeName[] = Array.isArray(bound) ? bound : [bound]
   if (bounds.includes('any')) {
     return undefined
   }
-  const types: readonly JSONSchemaTypeName[] = Array.isArray(schema.type) ? schema.type : [schema.type]
-  const narrowed = types.flatMap((type): JSONSchemaTypeName[] =>
-    bounds.includes(type) || (type === 'integer' && bounds.includes('number'))
-      ? [type]
-      : type === 'number' && bounds.includes('integer')
+  const types: readonly JSONSchemaTypeName[] = Array.isArray(type) ? type : [type]
+  const narrowed = types.flatMap((name): JSONSchemaTypeName[] =>
+    bounds.includes(name) ||
+    (name === 'integer' && bounds.includes('number')) ||
+    !(TYPE_NAMES.has(name) || (Array.isArray(type) && isPlainObject(name)))
+      ? [name]
+      : name === 'number' && bounds.includes('integer')
         ? ['integer']
         : [],
   )
   if (!narrowed.length) {
     return false
   }
-  if (narrowed.length === types.length && narrowed.every((type, i) => type === types[i])) {
+  if (narrowed.length === types.length && narrowed.every((name, i) => name === types[i])) {
     return undefined
   }
   return narrowed.length === 1 ? narrowed[0] : narrowed
@@ -562,6 +592,9 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
   copies.set(value, copy)
   for (const key of Object.keys(value)) {
     const member = cloneDeepPlain((value as Record<string, unknown>)[key], copies)
+    if (member === undefined) {
+      continue // JSON has no `undefined`: `{enum: undefined}`, written in code, is `{}`
+    }
     if (key === '__proto__') {
       // An own `__proto__` key (JSON.parse makes those) must stay an own key, not set the prototype
       Object.defineProperty(copy, key, {value: member, writable: true, enumerable: true, configurable: true})

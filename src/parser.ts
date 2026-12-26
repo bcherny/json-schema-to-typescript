@@ -10,7 +10,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
+import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
   DefinitionKey,
   ExternalName,
@@ -22,7 +22,7 @@ import {
   isPrimitive,
 } from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {DereferencedPaths, malformedKeyword} from './resolver'
+import {DereferencedPaths} from './resolver'
 import {
   admitsType,
   formatTypeOf,
@@ -37,6 +37,7 @@ import {
   rootNameFromFile,
   toSafeString,
 } from './utils'
+import {checkKeywords, MalformedKeywordError} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
 
@@ -343,6 +344,12 @@ export function parseUnreachableDefinitions(
   )
 }
 
+/**
+ * Whether what is being parsed is parsed for `unreachableDefinitions` alone. It may be no schema then,
+ * but a group of definitions, at any level: see `checkKeywords`.
+ */
+let isUnused = false
+
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
   key: string,
@@ -350,7 +357,14 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  const ast = parse(schema, options, key, processed, usedNames)
+  const wasUnused = isUnused
+  isUnused = true
+  let ast: AST
+  try {
+    ast = parse(schema, options, key, processed, usedNames)
+  } finally {
+    isUnused = wasUnused
+  }
   ast.isUnreachableDefinition = true
   return ast
 }
@@ -372,6 +386,9 @@ function parseAsTypeWithCache(
   /** The schema `applySchemaTyping` split `schema` off of, when `schema` is such an intersection */
   owner?: NormalizedJSONSchema,
 ): AST {
+  // (each time, as what a definition may hold depends on whether it is used)
+  checkSchema(schema, keyName)
+
   // If we've seen this node before, return it.
   let cachedTypeMap = processed.get(schema)
   if (!cachedTypeMap) {
@@ -391,7 +408,12 @@ function parseAsTypeWithCache(
 
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
-  Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
+  try {
+    Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
+  } catch (e) {
+    // (a member of an `anyOf`, say, has no name of its own to be found by)
+    throw e instanceof MalformedKeywordError ? e.within({key: nameInError(schema, keyName)}) : e
+  }
   // Where the schema was read from (`imports` mode only), so the generator can tell a
   // type another file declares from one this file has to declare itself
   if (schema[Source]) {
@@ -403,6 +425,16 @@ function parseAsTypeWithCache(
     ast.isExternal = isDeclaredExternally(ast)
   }
   return ast
+}
+
+/** Has `checkKeywords` look at a schema about to be turned into a type */
+function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
+  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || isUnused)
+}
+
+function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
+  const {title, $id} = schema[Intersection] ?? schema
+  return keyName ?? title ?? $id ?? schema[DefinitionKey]
 }
 
 /**
@@ -434,22 +466,6 @@ function parseLiteral(schema: JSONSchema4Type, keyName: string | undefined): AST
     params: schema,
     type: 'LITERAL',
   }
-}
-
-/**
- * The `enum` keyword's values, which have to be an array:
- * https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
- *
- * Checked where they are used rather than by the validator, so that a schema whose types don't
- * depend on the malformed `enum` (one in an unused definition, say) still compiles.
- */
-function enumValues(schema: NormalizedJSONSchema, keyName: string | undefined): JSONSchema4Type[] {
-  const values: unknown = schema.enum
-  if (!Array.isArray(values)) {
-    const name = keyName ?? schema.title ?? schema.$id ?? schema[DefinitionKey]
-    throw malformedKeyword('enum', 'an array', values, name)
-  }
-  return values
 }
 
 function parseNonLiteral(
@@ -530,7 +546,7 @@ function parseNonLiteral(
         type: 'CUSTOM_TYPE',
       }
     case 'NAMED_ENUM': {
-      const values = enumValues(schema, keyName)
+      const values = (schema as EnumJSONSchema).enum!
       // A TypeScript enum member holds a string or a number: an `enum` with a `null`,
       // boolean, object or array value cannot become one (`None = null` does not compile),
       // so it is typed as a union of its values instead, like an `enum` without `tsEnumNames`.
@@ -550,11 +566,7 @@ function parseNonLiteral(
           type: 'UNION',
         }
       }
-      // (the validator lets a falsy value through: next to no `enum`, or in a position that names no type, it is ignored)
-      if (!Array.isArray(schema.tsEnumNames)) {
-        throw malformedKeyword('tsEnumNames', 'an array of strings', schema.tsEnumNames, enumName)
-      }
-      const memberNames = enumMemberNames(schema.tsEnumNames)
+      const memberNames = enumMemberNames(schema.tsEnumNames!)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -722,7 +734,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
-        params: enumValues(schema, keyName).map(_ => parseLiteral(_, undefined)),
+        params: (schema as EnumJSONSchema).enum!.map(_ => parseLiteral(_, undefined)),
         type: 'UNION',
       }
     case 'UNNAMED_SCHEMA':
@@ -794,6 +806,7 @@ function parseMember(
     !isNamed(member, options) &&
     required.some(key => findDeclaration(schema, key, scope) !== undefined)
   ) {
+    checkSchema(member, key)
     return {
       comment: member.description,
       deprecated: member.deprecated,
@@ -1148,7 +1161,8 @@ function isObjectOnly(schema: NormalizedJSONSchema): boolean {
 }
 
 function hasProperty(schema: NormalizedJSONSchema, key: string): boolean {
-  return schema.properties !== undefined && Object.prototype.hasOwnProperty.call(schema.properties, key)
+  const {properties} = schema
+  return typeof properties === 'object' && properties !== null && Object.prototype.hasOwnProperty.call(properties, key)
 }
 
 /** True for a schema `standaloneName` will name (by a title or id since hoisted onto its intersection, maybe) */
