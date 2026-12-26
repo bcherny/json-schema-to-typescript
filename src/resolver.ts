@@ -10,6 +10,7 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
+import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -98,6 +99,8 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
+  // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
+  let hasHiddenRefs = !set && hideLiteralRefs([{root: schema}], false)
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
@@ -132,7 +135,10 @@ export async function dereference(
       } finally {
         documents.restore()
       }
-      followMoves(Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})))
+      const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path}))
+      followMoves(loaded)
+      // (the root's own come first: it was registered first)
+      hasHiddenRefs = hideLiteralRefs(loaded, true) || hasHiddenRefs
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -156,6 +162,9 @@ export async function dereference(
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
+  }
+  if (hasHiddenRefs) {
+    restoreLiteralRefs(dereferencedSchema)
   }
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)

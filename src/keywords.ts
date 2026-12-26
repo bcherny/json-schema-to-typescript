@@ -153,20 +153,9 @@ const LEGACY = {
    */
   notTraversed: new Set<KeywordName>(['extends']),
   /**
-   * ...and its definitions scan still descends into these. Observable for `const`, `examples`
-   * and `extends`, whose object values get walked (and normalized) as if they were definitions.
+   * ...so what is in it is only visited as if it were definitions
    */
-  scannedForDefinitions: new Set<KeywordName>([
-    'extends',
-    '$comment',
-    'deprecated',
-    'readOnly',
-    'writeOnly',
-    'examples',
-    'const',
-    'tsType',
-    'tsEnumNames',
-  ]),
+  scannedForDefinitions: new Set<KeywordName>(['extends']),
   /**
    * `isSchemaLike` also counts these as containers whose direct children are not schemas, for
    * an object the definitions scan finds directly under one: they hold values and names.
@@ -193,8 +182,8 @@ export const SUBSCHEMA_KEYWORDS: typeof SCHEMA_HOLDING_KEYWORDS = SCHEMA_HOLDING
 
 /**
  * Every keyword (bar the `LEGACY` carve-outs above). Definitions can technically sit under any
- * key, so `traverse` also looks for them one level below each key of a schema that is not one
- * of these.
+ * key, so `traverse` can also look for them one level below each key of a schema that is not
+ * one of these.
  */
 export const NOT_SCANNED_FOR_DEFINITIONS = keywordsWhere((_, name) => !LEGACY.scannedForDefinitions.has(name))
 

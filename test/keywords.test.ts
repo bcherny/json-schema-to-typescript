@@ -49,9 +49,17 @@ suite('keywords', () => {
     expect(SCHEMA_HOLDING_KEYWORDS).toEqual([...SUBSCHEMA_KEYWORDS, ['extends', 'schemaOrSchemaArray']])
   })
 
-  test("traverse's definitions scan skips the keys it always has (utils.ts's former BLACKLISTED_KEYS)", () => {
+  test("traverse's definitions scan skips every keyword but `extends`", () => {
     expect([...NOT_SCANNED_FOR_DEFINITIONS].sort()).toEqual(
       [
+        '$comment',
+        'deprecated',
+        'readOnly',
+        'writeOnly',
+        'examples',
+        'const',
+        'tsType',
+        'tsEnumNames',
         'id',
         '$defs',
         '$id',

@@ -16,9 +16,13 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
       if (!isPlainObject(node) && !Array.isArray(node)) {
         return undefined
       }
-      const key = safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+      const key = decodeSegment(segment)
       return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
     }, document)
+}
+
+export function decodeSegment(segment: string): string {
+  return safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
@@ -51,6 +55,13 @@ const moves = new WeakMap<object, Move>()
 
 export function markMoved(schema: JSONSchema, move: Move): void {
   moves.set(schema, move)
+}
+
+const writtenRefs = new WeakMap<object, string>()
+
+/** The `$ref` as it is in the document, if `followMoves` rewrote it (which it also does in data that only looks like a reference) */
+export function writtenRef(node: {$ref: string}): string {
+  return writtenRefs.get(node) ?? node.$ref
 }
 
 /** A document, and the path or URL the ref-parser knows it by when there may be others */
@@ -111,6 +122,7 @@ export function followMoves(documents: LoadedDocument[]): void {
         const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + 1}`}))
         holder[keys[keys.length - 1]] = $refs
       } else if (followed !== pointer) {
+        writtenRefs.set(node, writtenRef(node as {$ref: string}))
         node.$ref = `${file}#${followed}`
       }
     }
