@@ -2,16 +2,18 @@
 // schema's type as `Root`. Used by compare.mjs, and by test/conformance/run.js --compiler.
 const {readFileSync} = require('node:fs')
 const {join} = require('node:path')
+const {pathToFileURL} = require('node:url')
 
 const PACKAGES = join(__dirname, '..', '..', 'node_modules', '.cache', 'compare', 'node_modules')
 const load = name => require(join(PACKAGES, name))
 
 // ---------------------------------------------------------------- json-schema-to-typescript
 
+/** Only for the real schemas, which are all objects: the title names the root type */
 const ours =
   options =>
   ({schema}) =>
-    require(join(__dirname, '..', '..', 'dist', 'src')).compile(schema, 'Root', {bannerComment: '', ...options})
+    require(join(__dirname, '..', '..', 'dist', 'src')).compile({...schema, title: 'Root'}, 'Root', options)
 
 // ---------------------------------------------------------------- quicktype
 
@@ -99,7 +101,9 @@ function toOpenAPI(schema) {
 const openapiTypescript =
   options =>
   async ({schema}) => {
-    const {default: openapiTS, astToString} = await import(join(PACKAGES, 'openapi-typescript', 'dist', 'index.mjs'))
+    const {default: openapiTS, astToString} = await import(
+      pathToFileURL(join(PACKAGES, 'openapi-typescript', 'dist', 'index.mjs'))
+    )
     return `${astToString(await openapiTS(toOpenAPI(schema), {silent: true, ...options}))}
 export type Root = components["schemas"]["Root"]`
   }

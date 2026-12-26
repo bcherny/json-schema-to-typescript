@@ -49,12 +49,16 @@ const ROOT = join(__dirname, '..', '..')
 const GROUP_TIMEOUT_MS = 30_000 // a suite schema compiles in milliseconds; this only has to tell a hang from a slow machine
 const BATCH = 40 // groups, under every variant, per compile + type-check round trip in a worker
 
-if (process.argv[2] === '--worker') worker(process.argv[3], process.argv[4])
-else
-  main().catch(e => {
-    console.error(e)
-    process.exit(1)
-  })
+if (require.main === module) {
+  if (process.argv[2] === '--worker') worker(process.argv[3], process.argv[4])
+  else
+    main().catch(e => {
+      console.error(e)
+      process.exit(1)
+    })
+}
+
+module.exports = {fetchSuite, loadSuite} // for bench/compare
 
 // --------------------------------------------------------------------------- parent
 
@@ -459,6 +463,7 @@ function worker(suite, compiler) {
     // returns TypeScript source that exports `Root`
     const [file, name] = compiler.split('#')
     compileGroup = require(resolve(file))[name]
+    if (!compileGroup) throw new Error(`${file} doesn't export ${name}`)
   }
 
   process.on('message', async m => {

@@ -77,11 +77,26 @@ The results below are from 2026-12-26, with quicktype 27.0.0, json-schema-to-ts 
 | openapi-typescript | 40 | 660 (89%) | 675 (91%) | 216 (43%) |
 | openapi-typescript, `additionalProperties` | 40 | 673 (91%) | 688 (93%) | 184 (36%) |
 
+## Recursive schemas
+
+A definition can contain itself: through an object's property, or as an array of itself, such as the usual definition of "any JSON value":
+
+```json
+{"anyOf": [{"type": "string"}, {"type": "array", "items": {"$ref": "#/definitions/json"}}]}
+```
+
+| | through a property | through an array | through `additionalProperties` |
+|-|-|-|-|
+| json-schema-to-typescript | yes | yes | yes |
+| quicktype | yes | fails: "Maximum call stack size exceeded" | fails, the same way |
+| json-schema-to-ts | no | no | no |
+| openapi-typescript | yes | the type has an error (`TS2502`) | yes |
+
 ## Real schemas and speed
 
 The 14 published schemas that this repo tests with, such as Docker Compose, GitLab CI, tsconfig.json and a Kubernetes Deployment: [test/corpus](../../test/corpus/README.md) and [bench/fixtures](../fixtures/README.md). We chose them and fix what they break here, so expect this library to do well on them.
 
-- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. A schema of another draft than 7 doesn't count against json-schema-to-ts.
+- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. For json-schema-to-ts, only the 9 draft 7 schemas count.
 - **Generate** is the time to make the types, including loading the library. **Type-check** is how long TypeScript then takes to read them. For json-schema-to-ts that is all the work, and it happens every time you compile or open the file.
 - **Times** are the median of 3 runs, for the 8 schemas that every library can type.
 
@@ -90,10 +105,10 @@ The 14 published schemas that this repo tests with, such as Docker Compose, GitL
 | json-schema-to-typescript | TBD | TBD | TBD |
 | json-schema-to-typescript, `format: false` | TBD | TBD | TBD |
 | quicktype | 14 of 14 | 0.6 s | 0.1 s |
-| json-schema-to-ts | 8 of 11 | 0.0 s | 2.1 s |
+| json-schema-to-ts | 6 of 9 | 0.0 s | 2.1 s |
 | openapi-typescript | 12 of 14 | 0.7 s | 0.1 s |
 
 The schemas that a library can't type:
 
-- **json-schema-to-ts:** Dependabot and GitHub workflows are recursive, which it doesn't support (`TS2589`). GitLab CI doesn't fit the library's own type for a JSON Schema (`TS2344`). The other three are of other drafts.
+- **json-schema-to-ts:** Dependabot and GitHub workflows are recursive, which it doesn't support (`TS2589`). GitLab CI doesn't fit the library's own type for a JSON Schema (`TS2344`).
 - **openapi-typescript:** Dependabot and GitHub workflows give types that refer to a property that isn't there, or to themselves (`TS2339`, `TS2502`).

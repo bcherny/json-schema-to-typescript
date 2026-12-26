@@ -320,9 +320,9 @@ Pick by what you start from:
 |-|-|-|-|-|
 | Output | TypeScript types | types and parsing code, in 30+ languages | none: TypeScript computes the type | TypeScript types |
 | `$ref` to other files and URLs | yes | yes | you pass each schema in | yes |
-| Recursive schemas | yes | yes | no | yes |
+| Recursive schemas | yes | [some](bench/compare/README.md#recursive-schemas) | no | [some](bench/compare/README.md#recursive-schemas) |
 | Comments from `description` | yes | yes | no | yes |
-| Real schemas typed without errors | TBD | 14 of 14 | 8 of 11 | 12 of 14 |
+| Real schemas typed without errors | TBD | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
 | Valid values accepted, draft 7 | TBD | 93% | 98% | |
 | Invalid values rejected, draft 7 | TBD | 43% | 29% | |
 | Valid values accepted, 2020-12 | TBD | 93% | | 89% |

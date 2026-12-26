@@ -5,7 +5,7 @@
 //   node bench/compare/compare.mjs            (add `--report <dir>` to keep every result)
 
 import {execFileSync, spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {cpus, tmpdir} from 'node:os'
 import {basename, dirname, join, resolve} from 'node:path'
@@ -18,6 +18,7 @@ const ROOT = resolve(HERE, '..', '..')
 const LIBRARIES = join(HERE, 'libraries.cjs')
 const require = createRequire(import.meta.url)
 const libraries = require(LIBRARIES)
+const conformance = require('../../test/conformance/run.js')
 
 // Installed in node_modules/.cache/compare, so that none of them becomes a dependency of this package
 const VERSIONS = {
@@ -29,7 +30,7 @@ const VERSIONS = {
 
 const ALL_DRAFTS = ['draft4', 'draft6', 'draft7', 'draft2019-09', 'draft2020-12']
 
-// What a library can't type in another draft doesn't count against it with `onlyDraft7`.
+// With `onlyDraft7`, only the real schemas of that draft count.
 // `run` is a function in libraries.cjs, `speed` the one to time if that differs. `drafts` is what the library says it supports
 const COMPARED = [
   {name: 'json-schema-to-typescript', run: 'ours', drafts: ALL_DRAFTS},
@@ -66,12 +67,17 @@ function main({report}) {
 
 function install() {
   const dir = dirname(libraries.PACKAGES)
+  const installed = join(dir, 'installed.json')
+  if (existsSync(installed) && readFileSync(installed, 'utf8') === JSON.stringify(VERSIONS)) return
+  rmSync(dir, {recursive: true, force: true}) // a failed install must not pass for a finished one next time
   mkdirSync(dir, {recursive: true})
-  const manifest = JSON.stringify({private: true, dependencies: VERSIONS})
-  const file = join(dir, 'package.json')
-  if (existsSync(file) && readFileSync(file, 'utf8') === manifest && existsSync(libraries.PACKAGES)) return
-  writeFileSync(file, manifest)
-  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: dir, stdio: 'inherit'})
+  const packages = Object.entries(VERSIONS).map(([name, version]) => `${name}@${version}`)
+  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', '.', ...packages], {
+    cwd: dir,
+    stdio: 'inherit',
+    shell: process.platform === 'win32', // npm is a .cmd file there
+  })
+  writeFileSync(installed, JSON.stringify(VERSIONS))
 }
 
 // ---------------------------------------------------------------- the official test suite
@@ -79,6 +85,7 @@ function install() {
 function compliance(dir) {
   const results = COMPARED.filter(l => l.run).map(l => {
     const file = join(dir, `${l.run}.json`)
+    rmSync(file, {force: true}) // from an earlier run
     const args = ['test/conformance/run.js', '--filter', 'draft', '--report', file]
     if (l.run !== 'ours') args.push('--compiler', `${LIBRARIES}#${l.run}`)
     const {status, stdout, stderr} = spawnSync(process.execPath, args, {
@@ -86,12 +93,12 @@ function compliance(dir) {
       encoding: 'utf8',
       maxBuffer: 1 << 28,
     })
-    // for this library, run.js also compares with its baselines and exits with 1 if they differ
-    if (status && l.run !== 'ours') throw new Error(`${l.run}: ${stdout}${stderr}`)
+    // For this library, run.js also compares with its baselines, and exits with 1 if they differ
+    if (!existsSync(file) || (status && l.run !== 'ours')) throw new Error(`${l.run}: ${stdout}${stderr}`)
     const rows = JSON.parse(readFileSync(file, 'utf8')).filter(r => r.variant === 'default')
     return {...l, rows: new Map(rows.map(r => [r.id, r]))}
   })
-  const suite = loadSuite()
+  const suite = conformance.loadSuite(conformance.fetchSuite()).filter(g => isSelfContained(g.schema))
 
   for (const draft of ALL_DRAFTS) {
     const groups = suite.filter(g => g.draft === draft)
@@ -123,27 +130,7 @@ function compliance(dir) {
   }
 }
 
-/** The groups that need no other file: a library that only reads the schema it is given can't pass the rest */
-function loadSuite() {
-  const cache = join(ROOT, 'node_modules', '.cache')
-  const tests = join(
-    cache,
-    readdirSync(cache).find(d => d.startsWith('JSON-Schema-Test-Suite-')),
-    'tests',
-  )
-  return ALL_DRAFTS.flatMap(draft =>
-    readdirSync(join(tests, draft))
-      .filter(f => f.endsWith('.json'))
-      .flatMap(file =>
-        JSON.parse(readFileSync(join(tests, draft, file), 'utf8')).map((g, i) => ({
-          ...g,
-          draft,
-          id: `${draft}/${file}#${i}`,
-        })),
-      ),
-  ).filter(g => isSelfContained(g.schema))
-}
-
+/** Whether a schema needs no other file: a library that only reads the schema it is given can't load one */
 function isSelfContained(schema) {
   const ids = new Set()
   const refs = []
@@ -202,11 +189,15 @@ function realSchemas(dir) {
   const runs = new Map(timed.map(l => [l, []]))
   for (let i = 0; i < SPEED_RUNS; i++) {
     for (const [l, results] of runs) {
-      const {status, stdout, stderr} = spawnSync(process.execPath, [SELF, '--worker', l.speed ?? l.run], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        maxBuffer: 1 << 28,
-      })
+      const {status, stdout, stderr} = spawnSync(
+        process.execPath,
+        [SELF, '--worker', l.speed ?? l.run, l.run ?? l.speed],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          maxBuffer: 1 << 28,
+        },
+      )
       if (status) throw new Error(`${l.name}: ${stderr}`)
       results.push(JSON.parse(stdout.split('\n').find(line => line.startsWith('['))))
     }
@@ -226,7 +217,7 @@ function realSchemas(dir) {
     `| | schemas typed | generate ${schemaFiles().length - failed.size} | type-check ${schemaFiles().length - failed.size} |\n|-|-|-|-|`,
   )
   for (const [l, results] of runs) {
-    const supported = results[0].filter(r => !r.problem || !l.onlyDraft7 || r.draft7)
+    const supported = results[0].filter(r => !l.onlyDraft7 || r.draft7)
     const typed = `${supported.filter(r => !r.problem).length} of ${supported.length}`
     console.log(
       `| ${l.name} | ${typed} | ${seconds(median(results.map(r => total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} |`,
@@ -234,11 +225,15 @@ function realSchemas(dir) {
   }
   console.log('\nNot typed:\n')
   for (const [l, [rows]] of runs)
-    for (const r of rows) if (r.problem) console.log(`- ${l.name}, ${r.schema}: ${r.problem}`)
+    for (const r of rows)
+      if (r.problem && (!l.onlyDraft7 || r.draft7)) console.log(`- ${l.name}, ${r.schema}: ${r.problem}`)
 }
 
-/** Runs one library over every schema, in a process of its own: loading the library counts, as it does for a CLI */
-async function worker(library) {
+/**
+ * Runs one library over every schema, in a process of its own: loading the library counts, as it does for a CLI.
+ * `withRoot` is the function whose output is sure to export `Root`, if that takes more work than `library` does.
+ */
+async function worker(library, withRoot) {
   const ts = require('typescript')
   const check = typeChecker(ts)
   check('export type Root = 1') // reads TypeScript's own files, which is not to be timed
@@ -260,11 +255,16 @@ async function worker(library) {
     }
     const generated = performance.now()
     row.problem = check(source)
+    if (withRoot !== library && row.problem === NO_ROOT) row.problem = undefined
     row.check = performance.now() - generated
+    if (withRoot !== library) row.problem ??= check(await libraries[withRoot]({schema}))
+    else if (row.problem === NO_ROOT) throw new Error(`${library}, ${row.schema}: ${NO_ROOT}`)
   }
   console.log(JSON.stringify(rows))
   process.exit(0)
 }
+
+const NO_ROOT = 'no exported `Root`'
 
 /** Returns what is wrong with a module, if anything: its first error, or a `Root` that says nothing */
 function typeChecker(ts) {
@@ -288,11 +288,11 @@ function typeChecker(ts) {
     if (error) return `TS${error.code}: ${ts.flattenDiagnosticMessageText(error.messageText, ' ').slice(0, 200)}`
     const checker = program.getTypeChecker()
     const root = checker.getExportsOfModule(checker.getSymbolAtLocation(file)).find(s => s.name === 'Root')
-    if (!root) return undefined // this library names the root type after the schema's title
+    if (!root) return NO_ROOT
     const {flags} = checker.getDeclaredTypeOfSymbol(root)
     if (flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return 'the type is `any` or `unknown`'
   }
 }
 
-if (process.argv[2] === '--worker') await worker(process.argv[3])
+if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4])
 else main(minimist(process.argv.slice(2), {string: ['report']}))
