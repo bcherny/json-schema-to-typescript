@@ -164,53 +164,30 @@ export function traverse(
 }
 
 /**
- * Walks every object/array reachable from `schema`, invoking `visit` on each plain
- * object node found outside instance data (`enum`, `default`...). `replace` swaps the node out in
- * its parent container, in place (a no-op for the root node, which has no parent).
- * Where `traverse` knows which keywords hold schemas and visits each node once, this
- * walk is keyword-agnostic (container objects such as a `properties` map are visited
- * too) and per occurrence:
- *
- * the same node object can be reachable from more than one parent/key (eg. two
- * schemas sharing a `$ref` node via a YAML alias, or one that dereferencing already
- * folded into a cycle), so `visit` runs for every occurrence. Only the recursion
- * into a node's children is guarded against repeating -- via `seen` -- to keep
- * cycles from looping forever.
+ * Calls `visit` once with each plain object reachable from `schema`, outside instance data (`enum`, `default`...).
+ * Where `traverse` knows which keywords hold schemas, this walk is keyword-agnostic: container objects such as a
+ * `properties` map are visited too.
  */
 export function eachSchemaNode(
   schema: unknown,
-  visit: (node: JSONSchema, replace: (nextNode: JSONSchema) => void) => void,
+  visit: (node: JSONSchema) => void,
   seen = new Set<unknown>(),
-  parent?: any,
-  key?: string,
   isMap = false,
 ): void {
-  if (!schema || typeof schema !== 'object' || isOpaque(schema)) {
-    return
-  }
-
-  if (!Array.isArray(schema)) {
-    visit(schema as JSONSchema, nextNode => {
-      if (parent) {
-        parent[key!] = nextNode
-      }
-    })
-  }
-
-  if (seen.has(schema)) {
+  if (!schema || typeof schema !== 'object' || isOpaque(schema) || seen.has(schema)) {
     return
   }
   seen.add(schema)
+  if (!Array.isArray(schema)) {
+    visit(schema as JSONSchema)
+  }
 
   for (const childKey of Object.keys(schema)) {
+    const child = (schema as any)[childKey]
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
     // underneath is not schema vocabulary (but in a map, `const` is the name of a schema)
-    if (!isMap && JSON_DATA_KEYWORDS.has(childKey)) {
-      continue
-    }
-    const child = (schema as any)[childKey]
-    if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child, schema))
+    if (child && typeof child === 'object' && (isMap || !JSON_DATA_KEYWORDS.has(childKey))) {
+      eachSchemaNode(child, visit, seen, !isMap && isSchemaMap(childKey, child, schema))
     }
   }
 }
