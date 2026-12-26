@@ -5,14 +5,14 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
-import {dirname, extname, resolve} from 'path'
+import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
+import {dereference, describeValue, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
@@ -27,7 +27,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {isBoolean, JSONSchema as LinkedJSONSchema, JSONSchemaOrigin} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 
@@ -268,7 +268,7 @@ function pathsFor(file: string | undefined, cwd = ''): string[] {
   if (file === undefined) {
     return [] // (JavaScript callers can leave the name out)
   }
-  const names = extname(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  const names = /\.(json|ya?ml)$/i.test(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
   return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
 }
 
@@ -370,12 +370,15 @@ async function compileToAST(
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
   const compiledKeys = new Set(compiledFiles.map(fileKey))
-  const {dereferencedPaths, dereferencedSchema} = await dereference(
+  const {dereferencedPaths, dereferencedSchema, external} = await dereference(
     schema,
     _options,
     set,
     _options.declareExternallyReferenced ? undefined : file => compiledKeys.has(file),
   )
+  if (external && !set?.isExternal) {
+    await findExternalNames(external, options)
+  }
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -386,7 +389,9 @@ async function compileToAST(
 
   const errors = validate(dereferencedSchema, name)
   if (errors.length) {
-    errors.forEach(_ => error(_))
+    if (!set?.isExternal) {
+      errors.forEach(_ => error(_))
+    }
     throw new ValidationError(errors.join('\n'))
   }
   log('green', 'validator', time(), '✅ No change')
@@ -422,6 +427,40 @@ async function compileToAST(
     options: _options,
     time,
   }
+}
+
+/** Compiles the other files that types are from, to find out under which names they declare those */
+async function findExternalNames({origins, files}: ExternalDocuments, options: Partial<Options>): Promise<void> {
+  const contents = new Map([...files].map(([key, _]) => [key, _.contents]))
+  const byFile = new Map<string, Map<string, JSONSchemaOrigin>>()
+  for (const origin of origins) {
+    byFile.set(origin.file, (byFile.get(origin.file) ?? new Map()).set(origin.pointer, origin))
+  }
+  await Promise.all(
+    [...byFile].map(async ([key, wanted]) => {
+      const {path, document} = files.get(key)!
+      try {
+        const {ast, unreachableDefinitions, ...compiled} = await compileToAST(
+          document as JSONSchema4,
+          key,
+          {...options, unreachableDefinitions: true},
+          [],
+          {file: /^https?:/i.test(path) ? path : key, files: contents, isExternal: true},
+        )
+        generate(ast, {...compiled.options, bannerComment: ''}, unreachableDefinitions, {
+          imports: () => false,
+          declared({externalOrigin, standaloneName}) {
+            if (externalOrigin?.file === key) {
+              wanted.get(externalOrigin.pointer)?.names.add(standaloneName)
+            }
+          },
+        })
+      } catch (e) {
+        // It can't be compiled on its own, such as a list of schemas. So it declares nothing
+        log('yellow', 'dereferencer', 'No types from', key, e)
+      }
+    }),
+  )
 }
 
 export class ValidationError extends Error {}

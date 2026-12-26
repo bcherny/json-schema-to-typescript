@@ -1,5 +1,5 @@
 import {JSONSchema4Type} from 'json-schema'
-import type {SchemaSource} from './JSONSchema'
+import type {JSONSchemaOrigin, SchemaSource} from './JSONSchema'
 
 export type AST_TYPE = AST['type']
 
@@ -40,9 +40,9 @@ export interface AbstractAST {
    * declaring a copy.
    */
   source?: SchemaSource
-  /** The name another file gives this type, if it is from there: see `ExternalName` */
-  externalName?: string
-  /** Whether that is also its `standaloneName`, so that this file doesn't have to declare it */
+  /** Where the schema is from, if from another file: see `ExternalOrigin` */
+  externalOrigin?: JSONSchemaOrigin
+  /** Whether that file declares it by its `standaloneName`, so that this file doesn't have to */
   isExternal?: boolean
 }
 

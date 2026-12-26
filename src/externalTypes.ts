@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'util'
-import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
+import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {isPlainObject, rootNameFromFile} from './utils'
+import {isPlainObject} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
@@ -11,9 +11,9 @@ import {isPlainObject, rootNameFromFile} from './utils'
  * survive that. Afterwards it becomes a symbol, out of the way of everything that looks at a
  * schema's keys.
  *
- * A type is only left out if the other file has the same one under the same name (see `parser.ts`).
- * When in doubt it is declared: at worst that clashes with an import, which TypeScript points out
- * and which is easily removed, whereas a missing type may exist nowhere.
+ * A type is only left out if the other file declares it under the same name, which `compileToAST` finds
+ * out by compiling that file too. When in doubt it is declared: at worst that clashes with an import,
+ * which TypeScript points out and which is easily removed, whereas a missing type may exist nowhere.
  */
 
 const TAG = '\0json-schema-to-typescript:external'
@@ -23,8 +23,8 @@ const TYPED = '\0json-schema-to-typescript:typed'
 type Node = Record<string, unknown>
 
 export class ExternalTags {
-  /** By tag: the name of an object's type in its own file, and its `type` there (unless its `$ref` has a say in it) */
-  private readonly origins = new Map<string, ExternalOrigin & {type?: unknown}>()
+  /** By tag: where an object is from, and its `type` there (unless its `$ref` has a say in it) */
+  private readonly origins = new Map<string, {origin: JSONSchemaOrigin; type?: unknown}>()
 
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
@@ -34,7 +34,8 @@ export class ExternalTags {
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
       if (!isRef || makesOwnType(node) || node.type !== undefined) {
         const tag = String(this.origins.size)
-        this.origins.set(tag, {...nameInFile(node, path, file), ...(isRef ? {} : {type: node.type})})
+        const origin = {file, pointer: JSON.stringify(path), names: new Set<string>()}
+        this.origins.set(tag, {origin, ...(isRef ? {} : {type: node.type})})
         node[TAG] = tag
       }
     })
@@ -47,33 +48,50 @@ export class ExternalTags {
    */
   markOwn(document: unknown): void {
     eachObject(document, node => {
-      if (typeof node.$ref === 'string' && makesOwnType(node)) {
-        eachObject(node, _ => {
-          if (typeof _.$ref !== 'string' || Object.keys(_).length > 1) {
-            _[TAG] = ''
-          }
-        })
-      } else if (typeof node.$ref === 'string' && node.type !== undefined) {
+      if (typeof node.$ref !== 'string') {
+        return
+      }
+      // (what definitions it has beside it are its own in any case)
+      const own = makesOwnType(node) ? node : [node.definitions, node.$defs]
+      eachObject(own, _ => {
+        if (typeof _.$ref !== 'string' || Object.keys(_).length > 1) {
+          _[TAG] = ''
+        }
+      })
+      if (own !== node && node.type !== undefined) {
         node[TYPED] = true
       }
     })
   }
 
-  /** Turns the tags in the dereferenced schema into `ExternalName`s */
-  settle(schema: unknown): void {
+  /**
+   * Turns the tags in the dereferenced schema into `ExternalOrigin`s
+   *
+   * @returns those that it found, with `names` left to fill in
+   */
+  settle(schema: unknown): Set<JSONSchemaOrigin> {
+    const found = new Set<JSONSchemaOrigin>()
     eachObject(schema, node => {
-      const origin = this.origins.get(node[TAG] as string)
+      const tagged = this.origins.get(node[TAG] as string)
       const isTyped = node[TYPED] === true
-      delete node[TAG]
-      delete node[TYPED]
-      if (origin && ('type' in origin ? isDeepStrictEqual(origin.type, node.type) : !isTyped)) {
-        Object.defineProperty(node, ExternalName, {
+      if (tagged && ('type' in tagged ? isDeepStrictEqual(tagged.type, node.type) : !isTyped)) {
+        found.add(tagged.origin)
+        Object.defineProperty(node, ExternalOrigin, {
           configurable: true,
           enumerable: false,
-          value: {name: origin.name, definitionKey: origin.definitionKey},
+          value: tagged.origin,
           writable: false,
         })
       }
+    })
+    return found
+  }
+
+  /** Takes the tags off again. (Of all documents, because a `resolve` plugin can return the caller's own objects) */
+  static remove(documents: unknown[]): void {
+    eachObject(documents, node => {
+      delete node[TAG]
+      delete node[TYPED]
     })
   }
 }
@@ -81,23 +99,6 @@ export class ExternalTags {
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */
 function makesOwnType(node: Node): boolean {
   return Object.keys(node).some(_ => _ === 'title' || (_ !== 'type' && TYPE_RELEVANT_KEYWORDS.has(_)))
-}
-
-/** What compiling `file` on its own calls the type of `node`, which is at `path` in it; empty if it has no name there */
-function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
-  const [container, key] = path.slice(-2)
-  const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined
-  const {title, $id, id} = node as JSONSchema
-  const written = [title, $id, id].find(_ => typeof _ === 'string' && _ !== '')
-  if (written !== undefined) {
-    return {name: written, definitionKey}
-  }
-  if (path.length === 0) {
-    return {name: rootNameFromFile(file)}
-  }
-  // (a TypeScript enum is also named after its property)
-  const isNamed = definitionKey !== undefined || (container === 'properties' && 'tsEnumNames' in node)
-  return {name: isNamed ? key : '', definitionKey}
 }
 
 /** Calls `visit` once with each object in `document`, and the keys that first led to it */

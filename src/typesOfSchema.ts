@@ -1,6 +1,6 @@
 import {STRUCTURAL_KEYWORDS} from './keywords'
 import {
-  ExternalName,
+  ExternalOrigin,
   Intersection,
   isCompound,
   JSONSchema,
@@ -101,7 +101,7 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
   const intersection = {
     // The intersection stands for the schema as a whole, so it is what other files import
     [Source]: schema[Source],
-    [ExternalName]: schema[ExternalName],
+    [ExternalOrigin]: schema[ExternalOrigin],
     [Types]: new Set(['ALL_OF']),
     $id: schema.$id,
     description: schema.description,

@@ -200,3 +200,75 @@ test('recognizes itself by the URL in its `$id`, and in a folder with `#` in its
     rmSync(dir, {recursive: true})
   }
 })
+
+const colors = (value: string) => ({title: 'Color', enum: [value], tsEnumNames: [value.toUpperCase()]})
+
+test('declares a type that the other file has under another name', async () => {
+  // the second `Color` is `Color1` there
+  const two = {'ext.json': {properties: {a: colors('r'), b: colors('g')}}}
+  expect(await declaredWith(two, {properties: {a: {$ref: 'ext.json#/properties/a'}}})).toEqual([])
+  expect(await declaredWith(two, {properties: {b: {$ref: 'ext.json#/properties/b'}}})).toEqual(['Color'])
+  // `Buyer` is `Person` there, after the last `$ref` that led to it
+  const {title: _, ...untitled} = person
+  const alias = {
+    'customer.json': {
+      type: 'object',
+      properties: {buyer: {$ref: '#/definitions/Buyer'}},
+      definitions: {Buyer: {$ref: '#/definitions/Person'}, Person: untitled},
+    },
+  }
+  const definition = (name: string) => ({properties: {x: {$ref: `customer.json#/definitions/${name}`}}})
+  expect(await declaredWith(alias, definition('Buyer'))).toEqual(['Buyer'])
+  expect(await declaredWith(alias, definition('Person'))).toEqual([])
+  // both files name it after the escaped `$ref`
+  const x = {$ref: '#/definitions/Postal%20Address'}
+  const escaped = {'types.json': {properties: {x}, definitions: {'Postal Address': untitled}}}
+  expect(await declaredWith(escaped, {properties: {x: {$ref: `types.json${x.$ref}`}}})).toEqual([])
+})
+
+test('declares a type of another file that compiling that file never declares', async () => {
+  const openapi = {'openapi.json': {components: {schemas: {Color: colors('r')}}}}
+  const color = {$ref: 'openapi.json#/components/schemas/Color'}
+  expect(await declaredWith(openapi, {properties: {color}})).toEqual(['Color'])
+  // a list is no schema
+  const mixins = {'mixins.json': [{title: 'Named', type: 'object', properties: {color: colors('r')}}]}
+  expect(await declaredWith(mixins, {allOf: {$ref: 'mixins.json'}})).toEqual(['Color', 'Named'])
+})
+
+test('declares the definitions beside a `$ref` to another file', async () => {
+  const address = (name: string) => ({Address: {type: 'object', properties: {[name]: {type: 'string'}}}})
+  const base = {'base.json': {title: 'Base', type: 'object', definitions: address('street')}}
+  const schema = {title: undefined, $ref: 'base.json', definitions: address('zip')}
+  expect(await declaredWith(base, schema, {unreachableDefinitions: true})).toEqual(['Address', 'Base'])
+})
+
+test('tells the file being compiled from one with the same `$id`', async () => {
+  const $id = 'http://example.com/example.json'
+  const files = {'person.json': {$id, ...person}}
+  expect(await declaredWith(files, {$id, properties: {a: {$ref: 'person.json'}}})).toEqual([])
+})
+
+test('recognizes itself by a name with a dot in it', async () => {
+  const definitions = {Item: {type: 'object', properties: {sku: {type: 'string'}}}} as const
+  const files = {'order.schema.json': {definitions}}
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    writeFileSync(join(dir, 'order.schema.json'), JSON.stringify(files['order.schema.json']))
+    const schema = {title: 'Order', properties: {item: {$ref: 'order.schema.json#/definitions/Item'}}, definitions}
+    expect(declaredIn(await compile(schema, 'order.schema', {...options, cwd: dir}))).toEqual(['Item', 'Order'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('leaves the objects of a `resolve` plugin without a trace', async () => {
+  const customer = {title: 'Customer', type: 'object', properties: {name: {type: 'string'}}, definitions: {S: person}}
+  const file = {order: 1, canRead: true, read: () => customer as unknown as string}
+  const read = (definition: string) => {
+    const schema = {title: 'Order', properties: {a: {$ref: `customer.json#/definitions/${definition}`}}}
+    return compile(schema, 'order', {...options, $refOptions: {resolve: {file}}})
+  }
+  expect(declaredIn(await read('S'))).toEqual(['Order'])
+  await expect(read('Missing')).rejects.toThrow()
+  expect(JSON.stringify(customer)).not.toContain('json-schema-to-typescript')
+})

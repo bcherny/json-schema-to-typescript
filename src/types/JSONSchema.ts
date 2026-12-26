@@ -89,21 +89,21 @@ export interface SchemaSource {
 
 /**
  * On a schema that comes from a file other than those being compiled, only with
- * `declareExternallyReferenced: false`: the name its type has in that file (empty if none). See
- * ./externalTypes
+ * `declareExternallyReferenced: false`: where it is from. See ./externalTypes
  */
-export const ExternalName = Symbol('ExternalName')
-export interface ExternalOrigin {
-  name: string
-  /** Its key, if it is one of that file's `definitions` or `$defs` */
-  definitionKey?: string
+export const ExternalOrigin = Symbol('ExternalOrigin')
+export interface JSONSchemaOrigin {
+  file: string
+  pointer: string
+  /** The names of the types that compiling `file` on its own declares for it */
+  names: Set<string>
 }
-export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
-  if (from[ExternalName] !== undefined) {
-    Object.defineProperty(to, ExternalName, {
+export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void {
+  if (from[ExternalOrigin] !== undefined) {
+    Object.defineProperty(to, ExternalOrigin, {
       configurable: true,
       enumerable: false,
-      value: from[ExternalName],
+      value: from[ExternalOrigin],
       writable: false,
     })
   }
@@ -115,7 +115,7 @@ export interface LinkedJSONSchema extends JSONSchema {
   [Shared]?: true
   [ClosedByOption]?: true
   [Source]?: SchemaSource
-  [ExternalName]?: ExternalOrigin
+  [ExternalOrigin]?: JSONSchemaOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema

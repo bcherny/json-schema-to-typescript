@@ -14,7 +14,7 @@ import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchem
 import {
   ClosedByOption,
   DefinitionKey,
-  ExternalName,
+  ExternalOrigin,
   Intersection,
   Shared,
   Source,
@@ -421,9 +421,8 @@ function parseAsTypeWithCache(
   if (schema[Source]) {
     ast.source = schema[Source]
   }
-  if (schema[ExternalName] !== undefined) {
-    const {name, definitionKey} = schema[ExternalName]
-    ast.externalName = options.customName?.(schema, definitionKey) || name
+  if (schema[ExternalOrigin] !== undefined) {
+    ast.externalOrigin = schema[ExternalOrigin]
     ast.isExternal = isDeclaredExternally(ast)
   }
   return ast
@@ -444,8 +443,8 @@ function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined):
  * if the name comes from a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}`
  * names an `enum` there `Bg`), or had to be numbered.
  */
-function isDeclaredExternally({externalName, standaloneName}: AST): boolean {
-  return externalName !== undefined && standaloneName === toSafeString(externalName)
+function isDeclaredExternally({externalOrigin, standaloneName}: AST): boolean {
+  return standaloneName !== undefined && externalOrigin?.names.has(standaloneName) === true
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {
