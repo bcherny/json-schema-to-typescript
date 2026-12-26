@@ -1,4 +1,5 @@
 import {JSONParserError} from '@apidevtools/json-schema-ref-parser'
+import {sep} from 'path'
 import {fileURLToPath, pathToFileURL} from 'url'
 import {isDeepStrictEqual} from 'util'
 import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SCHEMA_LIST_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
@@ -407,7 +408,8 @@ export async function linkReferences(
       const {location} = resource.document
       const file = splitRef($ref)[0]
       const source = file ? locationOf(file, base ?? location) : resource.document === main ? '' : location
-      reference.error = new JSONParserError(missing(reference), source && toPath(source))
+      // (with forward slashes on every OS, as in the ref-parser's own errors)
+      reference.error = new JSONParserError(missing(reference), source && toPath(source).split(sep).join('/'))
     }
     link(node, reference)
   }
