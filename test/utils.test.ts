@@ -1,5 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import {execFileSync} from 'child_process'
+import {inspect} from 'util'
 import {runInNewContext} from 'vm'
 import {
   cloneDeepPlain,
@@ -147,9 +148,8 @@ suite('utils', () => {
     expect(copy).toEqual(input)
     expect(copy).not.toBe(input)
     expect(copy.properties.list.enum[1][1]).not.toBe(input.properties.list.enum[1][1])
-    // ...other objects copied too, and functions carried over by reference
-    expect(copy.properties.a.when).not.toBe(shared.when)
-    expect(copy.properties.a.when.getTime()).toBe(0)
+    // ...and any other value carried over by reference
+    expect(copy.properties.a.when).toBe(shared.when)
     expect(copy.properties.a.check).toBe(shared.check)
     // A node reachable several ways is copied once; a cycle stays a cycle
     expect(copy.properties.a).not.toBe(shared)
@@ -163,82 +163,61 @@ suite('utils', () => {
     expect(cloneDeepPlain('x')).toBe('x')
     expect(cloneDeepPlain(null)).toBe(null)
   })
-  test('cloneDeepPlain copies class instances and dates', () => {
+  test('cloneDeepPlain copies class instances', () => {
+    const symbol = Symbol()
     class Schema {
+      [symbol] = 1
       constructor(public properties: object) {}
       get type() {
         return 'object'
       }
     }
-    const symbol = Symbol()
-    const input = {schema: Object.assign(new Schema({a: {default: new Date(0)}}), {[symbol]: 1})}
+    const input = {schema: new Schema({a: {default: 1}})}
+    // (an own key that shadows an accessor of the class)
+    Object.defineProperty(input.schema, 'type', {value: 'string', enumerable: true})
     const {schema} = cloneDeepPlain(input) as any
     expect(schema).not.toBe(input.schema)
     expect(schema).toBeInstanceOf(Schema)
-    expect(schema.type).toBe('object')
+    expect(schema.type).toBe('string')
+    expect(schema[symbol]).toBe(1)
     expect(schema.properties).toEqual(input.schema.properties)
     expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
-    expect(schema.properties.a.default).not.toBe((input.schema.properties as any).a.default)
-    expect(schema[symbol]).toBe(1)
-
-    // An own key that shadows an accessor of the class
-    const lazy = Object.defineProperty(new Schema({}), 'type', {value: 'string', enumerable: true})
-    expect((cloneDeepPlain(lazy) as any).type).toBe('string')
   })
-  test('compiling leaves built-in objects in the schema untouched', async () => {
-    class Tagged {
-      [Symbol.toStringTag] = 'Map' // says what it is not
-    }
-    class Hex extends Uint8Array {
-      constructor(hex: string) {
-        super(Buffer.from(hex, 'hex'))
+  test('compiling leaves the objects in a schema untouched', async () => {
+    class Named {
+      required = false
+      properties = {a: {type: 'string'}}
+      get [Symbol.toStringTag]() {
+        return 'Named'
       }
     }
     for (const value of [
+      new Date(0),
+      runInNewContext('new Date(0)'),
       new Set([1]),
-      Object.freeze(Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}})),
+      Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}}),
       /a/,
       Buffer.from('a'),
-      new Hex('abcd'),
-      new DataView(new ArrayBuffer(2)),
       new String('a'),
-      Object(Symbol('a')),
-      new Proxy(new Map(), {}),
-      runInNewContext('new Date(0)'),
-      Object.assign(new Tagged(), {title: 'A', type: 'object', anyOf: [{required: ['a']}]}),
+      new URL('http://q'),
+      new Named(),
     ]) {
-      const schema: any = {type: 'object', 'x-custom': {value, nested: {items: value}}}
-      const before = Bun.inspect(value)
-      const symbols = Object.getOwnPropertySymbols(value)
+      const schema: any = {
+        type: 'object',
+        'x-custom': {value, nested: {items: value, properties: {value}}},
+        'x-value': value,
+        properties: {
+          a: {type: 'string', default: value},
+          b: value,
+          c: {type: 'string', anyOf: [{minLength: 1, 'x-value': value}, {maxLength: 2}]},
+        },
+      }
+      const before = inspect(value, {showHidden: true, depth: 9})
       const output = await compile(schema, 'A')
       expect(await compile(schema, 'A')).toBe(output)
-      expect(Object.getOwnPropertySymbols(value)).toEqual(symbols)
-      expect(Bun.inspect(value)).toBe(before)
+      expect(inspect(value, {showHidden: true, depth: 9})).toBe(before)
     }
-  })
-  test('a schema may hold objects that can not be copied', async () => {
-    const url = new URL('http://q')
-    expect(cloneDeepPlain({url}).url).toBe(url)
-    expect(await compile({enum: [url]} as any, 'A')).toContain('export type A = "http://q/"')
-    expect(cloneDeepPlain({proxy: new Proxy(new Map(), {})}).proxy).toBeInstanceOf(Map)
-  })
-  test('cloneDeepPlain keeps the class of a built-in object', () => {
-    class Registry extends Map<string, unknown> {
-      lookup(key: string) {
-        return this.get(key)
-      }
-    }
-    const node = {type: 'string'}
-    const registry = new Registry([['a', node]])
-    const copy = cloneDeepPlain({registry, node, bytes: Buffer.from('ab'), set: new Set([node])})
-    expect(copy.registry.lookup('a')).toBe(copy.node)
-    expect(copy.registry.lookup('a')).not.toBe(node)
-    expect(copy.set.has(copy.node)).toBe(true)
-    expect(copy.bytes.toString()).toBe('ab')
-    expect(cloneDeepPlain(Buffer.alloc(1e6).subarray(0, 2)).buffer.byteLength).toBeLessThan(1e5)
-    registry.set('self', registry)
-    const cyclic = cloneDeepPlain(registry)
-    expect(cyclic.lookup('self')).toBe(cyclic)
+    expect(await compile({enum: [new URL('http://q')]} as any, 'A')).toContain('export type A = "http://q/"')
   })
   test('toSafeString is linear in the length of the name', () => {
     const start = performance.now()

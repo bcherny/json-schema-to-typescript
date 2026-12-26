@@ -451,7 +451,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --declarationStyle=interface|type
       Declare object types as interfaces (default) or as type aliases
   --declareExternallyReferenced
-      Declare external schemas referenced via '$ref'?
+      Declare types that come from other files, through a '$ref'?
   --enableConstEnums
       Prepend enums with 'const'?
   --inferStringEnumKeysFromValues

@@ -31,7 +31,15 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   type After = [] | [string] | [string, number, ...unknown[]]
   ```
 
+- **`declareExternallyReferenced: false` leaves out only types from other files.** It left out almost every type, even ones from the same file, so the output referred to names that nothing declared. If you set this option ([#311](https://github.com/bcherny/json-schema-to-typescript/issues/311), [#930](https://github.com/bcherny/json-schema-to-typescript/issues/930)):
+  - Types from the same file are now declared. If you declared or imported them yourself, for example in `bannerComment`, remove those lines.
+  - Enums from other files are no longer declared. Import them, as you do with the other types from those files.
+
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
+
+## Unreleased
+
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
 
 ## 17.0.1
 

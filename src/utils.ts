@@ -2,7 +2,7 @@ import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {memoize} from './memoize'
 import {isPlainObject} from './objects'
-import {styleText, types} from 'util'
+import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
 import type {Options} from './'
@@ -52,6 +52,11 @@ export function traverse(
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
 ): void {
+  // Anything but a plain object is a value, also for the parser, and may be the caller's own (see `cloneDeepPlain`)
+  if (!isPlainObject(schema)) {
+    return
+  }
+
   // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
   const {size} = processed
   if (processed.add(schema).size === size) {
@@ -119,7 +124,7 @@ export function traverse(
 
   for (const key of otherKeys) {
     const child = schema[key]
-    if (child && typeof child === 'object') {
+    if (Array.isArray(child) || isPlainObject(child)) {
       traverseObjectKeys(child, child, callback, processed)
     }
   }
@@ -146,11 +151,12 @@ export function eachSchemaNode(
   parent?: any,
   key?: string,
 ): void {
-  if (!schema || typeof schema !== 'object') {
+  const isArray = Array.isArray(schema)
+  if (!isArray && !isPlainObject(schema)) {
     return
   }
 
-  if (!Array.isArray(schema)) {
+  if (!isArray) {
     visit(schema as JSONSchema, nextNode => {
       if (parent) {
         parent[key!] = nextNode
@@ -163,16 +169,13 @@ export function eachSchemaNode(
   }
   seen.add(schema)
 
-  for (const childKey of Object.keys(schema)) {
+  for (const childKey of Object.keys(schema as object)) {
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
     // underneath is not schema vocabulary
     if (JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
-    const child = (schema as any)[childKey]
-    if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey)
-    }
+    eachSchemaNode((schema as any)[childKey], visit, seen, schema, childKey)
   }
 }
 
@@ -247,7 +250,7 @@ export function toSafeString(string: string): string {
 
   // remove accents, umlauts, ... by their basic latin letters
   // (a `title` can be anything: a YAML file's `title: 404`, or a definition called `title`)
-  const name = deburr(String(string))
+  const name = deburr(String(string ?? ''))
     // replace chars which are not valid for typescript identifiers with whitespace
     .replace(/(^\s*[^a-zA-Z_$])|([^a-zA-Z_$\d])/g, ' ')
     // uppercase leading underscores followed by lowercase
@@ -504,10 +507,10 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
- * What a schema is made of, arrays and plain objects, is copied here by its own enumerable
- * string keys; for the rare value that is neither, see `cloneInstance`. A node reachable
- * along several paths, or through a cycle, is copied exactly once, so the copy shares
- * structure wherever the input does.
+ * Arrays, plain objects and class instances are copied by their own enumerable keys. Any
+ * other value is carried over by reference, so nothing after this may change one. A node
+ * reachable along several paths, or through a cycle, is copied exactly once, so the copy
+ * shares structure wherever the input does.
  */
 export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>()): T {
   if (typeof value !== 'object' || value === null) {
@@ -526,7 +529,21 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     return copy as T
   }
   if (!isPlainObject(value)) {
-    return cloneInstance(value, copies)
+    // A class instance, which gets a copy because `$ref`s are resolved inside of it too. Or a date, a `Map`,
+    // a `URL`...: those hold their data out of reach (a class of the language's or platform's own has a tag)
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return value
+    }
+    const instance = Object.create(Object.getPrototypeOf(value))
+    copies.set(value, instance)
+    for (const key of Reflect.ownKeys(value)) {
+      if (Object.prototype.propertyIsEnumerable.call(value, key)) {
+        const member = cloneDeepPlain((value as Record<PropertyKey, unknown>)[key], copies)
+        // (not by assignment, which could run into an accessor of the class)
+        Object.defineProperty(instance, key, {value: member, writable: true, enumerable: true, configurable: true})
+      }
+    }
+    return instance
   }
   const copy: Record<string, unknown> = {}
   copies.set(value, copy)
@@ -540,57 +557,4 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
   }
   return copy as T
-}
-
-/**
- * Copies a class instance or a built-in object (a date or a `Set` from a YAML file, a `Map` or
- * bytes from a caller), keeping its class. What can't be copied, such as a `URL`, comes back as it is.
- */
-function cloneInstance<T extends object>(value: T, copies: Map<object, unknown>): T {
-  const copy = emptyInstance(value)
-  copies.set(value, copy ?? value)
-  if (!copy) {
-    return value
-  }
-  if (copy instanceof Map) {
-    Map.prototype.forEach.call(value, (v, k) => copy.set(cloneDeepPlain(k, copies), cloneDeepPlain(v, copies)))
-  } else if (copy instanceof Set) {
-    Set.prototype.forEach.call(value, _ => copy.add(cloneDeepPlain(_, copies)))
-  }
-  Object.setPrototypeOf(copy, Object.getPrototypeOf(value))
-  for (const key of Reflect.ownKeys(value)) {
-    // (bytes and strings come with their elements)
-    if (Object.prototype.propertyIsEnumerable.call(value, key) && !Object.prototype.hasOwnProperty.call(copy, key)) {
-      const member = cloneDeepPlain((value as Record<PropertyKey, unknown>)[key], copies)
-      // (not by assignment, which could run into an accessor of the class)
-      Object.defineProperty(copy, key, {value: member, writable: true, enumerable: true, configurable: true})
-    }
-  }
-  return copy as T
-}
-
-/** What to copy `value`'s own keys (and a `Map`'s or `Set`'s entries) into */
-function emptyInstance(value: object): object | undefined {
-  if (types.isMap(value)) {
-    return new Map()
-  }
-  if (types.isSet(value)) {
-    return new Set()
-  }
-  if (types.isBoxedPrimitive(value)) {
-    return Object(value.valueOf())
-  }
-  if (types.isDate(value) || types.isRegExp(value) || types.isArrayBuffer(value)) {
-    return structuredClone(value)
-  }
-  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
-  if (types.isArrayBufferView(value)) {
-    // Not `structuredClone`, which copies all of the buffer that this may be a small part of
-    const View = (globalThis as any)[tag]
-    return View && new View(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength))
-  }
-  // A class that names itself (`URL`, `Temporal.Instant`, `Error`, `Promise`...) has state that isn't in its keys
-  const isBuiltIn =
-    tag !== 'Object' && !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) && !types.isProxy(value)
-  return isBuiltIn ? undefined : {}
 }
