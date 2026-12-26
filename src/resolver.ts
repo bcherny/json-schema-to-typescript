@@ -46,6 +46,12 @@ export interface SchemaSet {
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
 export type ExternalDocuments = ReadonlyMap<string, {path: string; contents: unknown; document: unknown}>
 
+/** The absolute paths of the files being compiled, or, if those aren't known, what they could be */
+export interface CompiledFiles {
+  paths: string[]
+  areKnown: boolean
+}
+
 export async function dereference(
   schema: JSONSchema,
   {cwd, $refOptions}: {cwd: string; $refOptions: $RefOptions},
@@ -59,10 +65,10 @@ export async function dereference(
    */
   set?: SchemaSet,
   /**
-   * Only with `declareExternallyReferenced: false`: whether a file is one of those being compiled.
-   * The schemas of all others get their `ExternalOrigin`.
+   * Only with `declareExternallyReferenced: false`: the files being compiled. The schemas of all others get
+   * their `ExternalOrigin`.
    */
-  isCompiled?: (file: string) => boolean,
+  compiledFiles?: CompiledFiles,
 ): Promise<{
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
@@ -104,7 +110,7 @@ export async function dereference(
     resolve = {...resolve, set: inMemory}
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
-  if (isCompiled) {
+  if (compiledFiles) {
     const inner = prepare
     prepare = (document, file) => {
       // (copies, because both may be a plugin's own objects, and be changed below)
@@ -194,7 +200,8 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
-      if (isCompiled) {
+      if (compiledFiles) {
+        const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
         // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
         const id = idOf(schema)
         const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
@@ -202,11 +209,14 @@ export async function dereference(
         // `order.json`; the same `$id` alone may be a copied one)
         const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
         const hasOwnId = ({root, path}: LoadedDocument) =>
-          ownLocation !== undefined && idOf(root) === id && nameOf(ownLocation) === nameOf(locationOf(path!))
+          !compiledFiles.areKnown &&
+          ownLocation !== undefined &&
+          idOf(root) === id &&
+          nameOf(ownLocation) === nameOf(locationOf(path!))
         const own = loaded.filter(
           _ =>
             _.root === schema ||
-            isCompiled(fileKey(_.path!)) ||
+            compiledKeys.has(fileKey(_.path!)) ||
             locationOf(_.path!) === ownLocation ||
             hasOwnId(_) ||
             isDeepStrictEqual(_.root, schema),
@@ -226,13 +236,13 @@ export async function dereference(
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
-      if (isCompiled) {
+      if (compiledFiles) {
         externalTags.settle(parser.schema)
       }
     } catch (error) {
       throw tooDeepFromRefParser(error) ?? error
     } finally {
-      if (isCompiled) {
+      if (compiledFiles) {
         ExternalTags.remove([parser.schema, ...loaded.map(_ => _.root)])
       }
       if (hasHiddenRefs) {
@@ -253,7 +263,7 @@ export async function dereference(
   return {
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
-    externalDocuments: isCompiled && files,
+    externalDocuments: compiledFiles && files,
   }
 }
 

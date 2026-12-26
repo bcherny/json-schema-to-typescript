@@ -91,6 +91,8 @@ export interface JSONSchemaOrigin {
   pointer: string
   /** The names of the types that compiling `file` on its own declares for it */
   names: Set<string>
+  /** Where the type is from that this one is a copy of, if it is a `$ref` that only repeats the target's `type` */
+  copyOf?: JSONSchemaOrigin
 }
 export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void {
   if (from[ExternalOrigin] !== undefined) {

@@ -12,7 +12,7 @@ import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, describeValue, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
@@ -227,7 +227,7 @@ export async function compileFiles(
         schema,
         name,
         {...options, cwd: dirname(file), unreachableDefinitions: true},
-        [...contents.keys()],
+        {paths: [...contents.keys()], areKnown: true},
         set,
       )
       return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
@@ -266,12 +266,13 @@ export function compile(
 }
 
 /** Where a schema called `file` may have been read from: that path, or without an extension one of the usual ones */
-function pathsFor(file: string | undefined, cwd = ''): string[] {
+function pathsFor(file: string | undefined, cwd = ''): CompiledFiles {
   if (file === undefined) {
-    return [] // (JavaScript callers can leave the name out)
+    return {paths: [], areKnown: false} // (JavaScript callers can leave the name out)
   }
-  const names = /\.(json|ya?ml)$/i.test(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
-  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+  const areKnown = /\.(json|ya?ml)$/i.test(file)
+  const names = areKnown ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  return {paths: names.flatMap(_ => [resolve(_), resolve(cwd, _)]), areKnown}
 }
 
 /** @param file the path `schema` was read from, or its name, which the CLI makes the path */
@@ -343,13 +344,13 @@ function withoutUndefined<T extends object>(options: T): Partial<T> {
 /**
  * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
  * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
- * the absolute paths of the files that a type can be in without being external.
+ * those that a type can be in without being external.
  */
 async function compileToAST(
   schema: JSONSchema4,
   name: string,
   options: Partial<Options>,
-  compiledFiles: string[],
+  compiledFiles: CompiledFiles,
   set?: SchemaSet,
 ): Promise<{
   ast: AST
@@ -383,12 +384,11 @@ async function compileToAST(
   prenormalize(schema)
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
-  const compiledKeys = new Set(compiledFiles.map(fileKey))
   const {dereferencedPaths, dereferencedSchema, externalDocuments} = await dereference(
     schema,
     _options,
     set,
-    _options.declareExternallyReferenced ? undefined : file => compiledKeys.has(file),
+    _options.declareExternallyReferenced ? undefined : compiledFiles,
   )
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
@@ -517,16 +517,24 @@ async function declaredTypes(
     const declared = new Map<string, Set<string>>()
     try {
       const copy = cloneDeepPlain(document) as JSONSchema4
-      const compiled = await compileToAST(copy, key, {...options, unreachableDefinitions}, [], file)
+      const compiled = await compileToAST(
+        copy,
+        key,
+        {...options, unreachableDefinitions},
+        {paths: [], areKnown: true},
+        file,
+      )
       generate(compiled.ast, {...compiled.options, bannerComment: ''}, compiled.unreachableDefinitions, {
         // (what is only in a type of a third file is not in this one's output, with this option)
         imports: ({externalOrigin}) => externalOrigin !== undefined && externalOrigin.file !== key,
         declared({externalOrigin, standaloneName}) {
-          if (externalOrigin?.file === key) {
-            const {pointer} = externalOrigin
-            // (a root that is just a `$ref` is a copy of what that leads to, and is the one that gets the name)
-            const pointers = pointer === '[]' && rootTarget !== undefined ? [pointer, rootTarget] : [pointer]
-            pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(standaloneName)))
+          // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
+          for (const origin of [externalOrigin, externalOrigin?.copyOf]) {
+            if (origin?.file === key) {
+              const {pointer} = origin
+              const pointers = pointer === '[]' && rootTarget !== undefined ? [pointer, rootTarget] : [pointer]
+              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(standaloneName)))
+            }
           }
         },
       })

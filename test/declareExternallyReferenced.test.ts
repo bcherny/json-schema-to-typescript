@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join, relative} from 'path'
 import {pathToFileURL} from 'url'
@@ -422,9 +422,49 @@ test('leaves out a type that its own file declares for a copy of it', async () =
   const $ref = '#/definitions/X'
   const files = {
     'typed.json': {title: 'E', properties: {a: {type: 'object', $ref}}, definitions: {X}},
-    'root.json': {$ref, definitions: {X: {title: 'X', ...X}}},
+    'copy.json': {$ref, definitions: {X: {title: 'X', ...X}}},
   }
   for (const file of Object.keys(files)) {
     expect([file, await declaredWith(files, {properties: {x: {$ref: file + $ref}}})]).toEqual([file, []])
+  }
+})
+
+test('declares a type made of a type of another file, or that has another type there', async () => {
+  const definitions = {X: {...person, title: 'X'}, Owner: {type: ['object', 'null'], $ref: 'person.json'}}
+  const files = {
+    'person.json': person,
+    'types.json': {title: 'Types', definitions},
+    'nullable.json': {type: ['object', 'null'], $ref: '#/definitions/X', definitions},
+  }
+  const a = {$ref: 'types.json#/definitions/Owner', additionalProperties: false}
+  expect(await declaredWith(files, {properties: {a}})).toEqual(['Person'])
+  expect(await declaredWith(files, {properties: {x: {$ref: 'nullable.json#/definitions/X'}}})).toEqual(['X'])
+})
+
+test('leaves out a type that another file makes of one from a third file', async () => {
+  const Home = {type: 'object', $ref: 'address.json'}
+  const files = {
+    'address.json': {type: 'object', properties: {city: {type: 'string'}}},
+    'person.json': {title: 'Person', properties: {home: {$ref: '#/definitions/Home'}}, definitions: {Home}},
+  }
+  expect(await declaredWith(files, {properties: {home: {$ref: 'person.json#/definitions/Home'}}})).toEqual([])
+})
+
+test('a file whose path is known is not another one with its `$id`', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    const v1 = {
+      $id: 'Order',
+      properties: {item: {$ref: '#/definitions/Item'}},
+      definitions: {Item: {...person, title: 'Item'}},
+    }
+    const v2 = {$id: 'Order', properties: {old: {$ref: '../v1/order.json#/definitions/Item'}}}
+    for (const [name, schema] of Object.entries({v1, v2})) {
+      mkdirSync(join(dir, name))
+      writeFileSync(join(dir, name, 'order.json'), JSON.stringify(schema))
+    }
+    expect(declaredIn(await compileFromFile(join(dir, 'v2/order.json'), options))).toEqual(['Order'])
+  } finally {
+    rmSync(dir, {recursive: true})
   }
 })
