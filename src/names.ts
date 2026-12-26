@@ -2,6 +2,7 @@ import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
 import {LinkedJSONSchema, Referenced, SchemaOrigin} from './types/JSONSchema'
 import {justName, toSafeString} from './utils'
+import {basename} from 'path'
 
 /*
  * Which name each exported type gets.
@@ -54,11 +55,11 @@ export function typeName(text: unknown): string {
 }
 
 /**
- * The name for a root schema that carries none of its own: the file's name as an identifier,
+ * The name for a root schema that carries none of its own: the file's name (without extension) as an identifier,
  * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
  */
 export function rootNameFromFile(fileName: string): string {
-  return typeName(justName(fileName)) || NO_NAME
+  return typeName(basename(fileName)) || NO_NAME
 }
 
 /** The name that a schema asks for, if any, and where it is from */
@@ -164,11 +165,13 @@ function reachableFrom(roots: AST[], next = membersOf): AST[] {
 /**
  * Gives every type that `root` and `definitions` lead to its final name, in place.
  *
+ * @param reserved the names of all definitions of the document, used or not: no type is named after its place by one
  * @returns `definitions`, those that turned out to be the same type as another replaced by it
  */
-export function assignNames(root: AST, definitions: AST[]): AST[] {
+export function assignNames(root: AST, definitions: AST[], reserved: Set<string>): AST[] {
   const roots = [root, ...definitions]
   const found = reachableFrom(roots)
+  nameUnusedDefinitions(root, found)
   labelPlainTypes(root, found)
   const merged = mergeSameTypes(root, roots, found)
   const types = reachableFrom(merged)
@@ -176,8 +179,8 @@ export function assignNames(root: AST, definitions: AST[]): AST[] {
   const places = findPlaces(root, types, used)
   const [first, last] = [true, false].map(_ => types.filter(hasStandaloneName).filter(ast => used.has(ast) === _))
   const taken = new Set<string>()
-  settleClaims(root, first, places, taken)
-  settleClaims(root, last, places, taken)
+  settleClaims(root, first, places, taken, reserved)
+  settleClaims(root, last, places, taken, reserved)
   for (const type of types) {
     // Another file may have it by another name, if this one has a better claim to that, or is a key in this file
     if (type.externalName !== undefined) {
@@ -194,27 +197,41 @@ export function assignNames(root: AST, definitions: AST[]): AST[] {
 
 /** The types that `root` refers to */
 function findUsed(root: AST): Set<AST> {
-  return new Set(
-    reachableFrom([root], ast =>
-      ast.type === 'INTERFACE' && ast.params.some(_ => _.isUnreachableDefinition)
-        ? edgesOf(ast)
-            .filter(isUse)
-            .map(_ => _.to)
-        : membersOf(ast),
-    ),
-  )
+  return new Set(reachableFrom([root], usedBy))
+}
+
+/** The types that `ast` refers to, without definitions that it just lists */
+function usedBy(ast: AST): AST[] {
+  return ast.type === 'INTERFACE' && ast.params.some(_ => _.isUnreachableDefinition)
+    ? edgesOf(ast)
+        .filter(_ => isUse(_) && !_.isPattern)
+        .map(_ => _.to)
+    : membersOf(ast)
+}
+
+/** A definition that nothing refers to is there to be declared, even if its key can't be a name (`404`) */
+function nameUnusedDefinitions(root: AST, types: AST[]): void {
+  const used = findUsed(root)
+  for (const ast of types) {
+    const {definitionKey} = ast.naming ?? {}
+    if (definitionKey !== undefined && !hasStandaloneName(ast) && !used.has(ast)) {
+      ast.standaloneName = typeName(`_${definitionKey}`) || NO_NAME
+    }
+  }
 }
 
 ////////////////////////////////////////////     titles that are labels
 
 function labelPlainTypes(root: AST, types: AST[]): void {
+  const labelable = findLabelable(types)
   // (whether an array is plain turns on whether its items have a name, so that is settled for all of them first)
   const labels = types.filter(ast => {
     const {source, title} = ast.naming ?? {}
     return (
       ast !== root &&
       title !== undefined &&
-      (ast.standaloneName === undefined || (source === 'title' && !isDefinition(ast) && isPlain(ast)))
+      (ast.standaloneName === undefined ||
+        (source === 'title' && !isDefinition(ast) && labelable.has(ast) && isPlain(ast, labelable)))
     )
   })
   for (const ast of labels) {
@@ -229,6 +246,48 @@ function labelPlainTypes(root: AST, types: AST[]): void {
       ast.comment = comment ? `${title}\n\n${comment}` : title
     }
   }
+}
+
+/**
+ * The types whose comment is printed wherever they are: that of a property goes above it, and that of an array's
+ * items above the property that has the array. There is no such place in a union, say.
+ */
+function findLabelable(types: AST[]): Set<AST> {
+  const elsewhere = new Set<AST>()
+  const inProperties = new Set<AST>()
+  const lists: AST[] = []
+  for (const type of types) {
+    if (type.type === 'ARRAY' || (type.type === 'TUPLE' && new Set(membersOf(type)).size === 1)) {
+      lists.push(type)
+    } else {
+      for (const edge of edgesOf(type)) {
+        if (isPrinted(edge)) {
+          inProperties.add(edge.to)
+        } else if (!edge.param && !edge.isPattern) {
+          elsewhere.add(edge.to)
+        }
+      }
+    }
+  }
+  const isInProperties = (ast: AST) => inProperties.has(ast) && !elsewhere.has(ast)
+  // (the items of an array of arrays have no such place either)
+  lists.forEach(
+    list => list !== membersOf(list)[0] && lists.includes(membersOf(list)[0]) && elsewhere.add(membersOf(list)[0]),
+  )
+  const inLists = groupBy(lists, _ => membersOf(_)[0])
+  return new Set(
+    types.filter(
+      ast =>
+        !elsewhere.has(ast) &&
+        (inProperties.has(ast) || inLists.has(ast)) &&
+        (inLists.get(ast) ?? []).every(list => isDefinition(list) || isInProperties(list)),
+    ),
+  )
+}
+
+/** Whether it is a property (or index signature) that is printed, with the comment of its type */
+function isPrinted({param}: Edge): boolean {
+  return param !== undefined && !param.isPatternProperty && !param.isUnreachableDefinition
 }
 
 /** Whether it is a definition, of this file or another: written to be referred to, by a name */
@@ -255,16 +314,20 @@ function lettersOf(text: string): string {
 }
 
 /** Whether a type is a keyword (or a constant), or an array or union of nothing but those: what is written out as easily as a name for it */
-function isPlain(ast: AST, isMember = false, seen = new Set<AST>()): boolean {
+function isPlain(ast: AST, labelable: Set<AST>, isMember = false, seen = new Set<AST>()): boolean {
   if (seen.has(ast)) {
     return false
   }
   // the title of a member may be a label too; any other name stays
-  if (isMember && hasStandaloneName(ast) && (ast.naming?.source !== 'title' || isDefinition(ast))) {
+  if (
+    isMember &&
+    hasStandaloneName(ast) &&
+    (ast.naming?.source !== 'title' || isDefinition(ast) || !labelable.has(ast))
+  ) {
     return false
   }
   const within = new Set(seen).add(ast)
-  const isPlainMember = (_: AST) => !isConstant(_) && isPlain(_, true, within)
+  const isPlainMember = (_: AST) => !isConstant(_) && isPlain(_, labelable, true, within)
   switch (ast.type) {
     case 'ENUM':
     case 'INTERFACE':
@@ -316,21 +379,31 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
       const same = all.filter(_ => used.has(_) === areUsed)
       same.sort((a, b) => comparePlaces(places.get(a)!, places.get(b)!))
       const [kept] = same
+      // What this file defines is declared here, even if it only uses the same type of another file
+      const own = all.find(_ => _ !== kept && isOwnDefinition(_.naming ?? {}))
+      if (own && !isOwnDefinition(kept.naming ?? {})) {
+        kept.source = own.source
+        delete kept.externalName
+      }
+      keepDefinitions(kept, all)
       kept.mergedSources = all.flatMap(_ => _.source ?? [])
       all.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
       // Each may describe the property it is in, rather than the type
-      if (same.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
+      if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
         const isDefined = kept === root || isDefinition(kept)
-        for (const ast of same) {
-          const {comment, deprecated} = ast
-          if (!isDefined || comment !== kept.comment || deprecated !== kept.deprecated) {
-            comments.set(ast, {comment, deprecated})
-          }
+        const shared = isDefined ? kept.comment : undefined
+        const isDeprecated = all.every(_ => _.deprecated)
+        for (const {comment, deprecated, ast} of all.map(ast => ({...ast, ast}))) {
+          comments.set(ast, {
+            comment: comment === shared ? undefined : comment,
+            deprecated: deprecated && !isDeprecated ? deprecated : undefined,
+          })
         }
-        if (!isDefined) {
-          kept.comment = joinComments(same.filter(_ => uncommentable.has(_)).map(_ => _.comment))
-          kept.deprecated = same.every(_ => _.deprecated) || undefined
-        }
+        kept.comment = joinComments([
+          shared,
+          ...[...same, ...all.filter(_ => !same.includes(_))].filter(_ => uncommentable.has(_)).map(_ => _.comment),
+        ])
+        kept.deprecated = isDeprecated || undefined
       }
     }
   }
@@ -350,10 +423,17 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
   return [...new Set(roots.map(replaced))]
 }
 
+/** Lists the definitions in `types`, which are the same type otherwise, in `kept`, to be declared */
+function keepDefinitions(kept: AST, types: AST[]): void {
+  if (kept.type === 'INTERFACE') {
+    const lists = types.map(_ => (_.type === 'INTERFACE' && _ !== kept ? _.params : []))
+    kept.params.push(...lists.flat().filter(_ => _.isUnreachableDefinition))
+  }
+}
+
 /** The types with a comment that not every place they are in has room for, as a property does: items of an array, members of a union */
 function findUncommentable(edges: Edge[]): Set<AST> {
-  const isShown = ({param}: Edge) => param !== undefined && !param.isPatternProperty && !param.isUnreachableDefinition
-  const shown = new Set(edges.filter(isShown).map(_ => _.to))
+  const shown = new Set(edges.filter(isPrinted).map(_ => _.to))
   return new Set(
     edges
       .filter(_ => (_.isPattern || _.param ? !shown.has(_.to) : true))
@@ -362,7 +442,8 @@ function findUncommentable(edges: Edge[]): Set<AST> {
   )
 }
 
-function joinComments(comments: unknown[]): string | undefined {
+function joinComments(all: unknown[]): string | undefined {
+  const comments = all.filter(_ => _ !== undefined)
   // (one that isn't a string is an error, once it is printed)
   const invalid = comments.find(_ => typeof _ !== 'string') as string | undefined
   return invalid ?? ([...new Set(comments)].join('\n\n') || undefined)
@@ -374,7 +455,7 @@ function joinComments(comments: unknown[]): string | undefined {
  */
 function compareTypes(types: AST[]): (ast: AST) => string {
   const indexes = new Map(types.map((_, i) => [_, i]))
-  const members = types.map(_ => membersOf(_).map(member => indexes.get(member)!))
+  const members = types.map(_ => usedBy(_).map(member => indexes.get(member)!))
   const descriptions = types.map(
     _ => `${describe(_)}${_.comment === undefined ? '' : JSON.stringify(_.comment)}${_.deprecated}`,
   )
@@ -444,7 +525,7 @@ function describe(ast: AST): string {
       return JSON.stringify([
         type,
         standaloneName,
-        ast.params.map(({ast: _, ...rest}) => rest),
+        ast.params.filter(_ => !_.isUnreachableDefinition).map(({ast: _, ...rest}) => rest),
         ast.superTypes.length,
         ast.patternProperties?.map(_ => _.pattern),
       ])
@@ -573,11 +654,10 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
  */
 function ownNames(ast: AST): string[] {
   const {definitionKey, origin} = ast.naming ?? {}
-  const key = typeName(origin?.key ?? definitionKey)
+  const key = typeName(isOwnDefinition(ast.naming ?? {}) ? definitionKey : origin?.key)
   const names = [key]
   if (origin && hasStandaloneName(ast)) {
-    const addWith = (prefix: string) =>
-      names.push(...[ast.standaloneName, key].filter(Boolean).map(_ => joinNames(toSafeString(prefix), _)))
+    const addWith = (prefix: string) => names.push(joinNames(toSafeString(prefix), key || ast.standaloneName))
     let prefix = ''
     for (const holder of [...origin.within].reverse()) {
       prefix = `${holder} ${prefix}`
@@ -628,18 +708,23 @@ function rankOf(ast: ASTWithStandaloneName, root: AST): number {
   if (ast === root) {
     return 0
   }
-  const isByKey = typeName(origin?.key ?? definitionKey) === ast.standaloneName
   if (isOwnDefinition(ast.naming ?? {})) {
-    return isByKey ? 1 : 2
+    return typeName(definitionKey) === ast.standaloneName ? 1 : 2
   }
   if (origin !== undefined) {
-    return origin.file !== undefined ? 4 : isByKey ? 2 : 3
+    return origin.file !== undefined ? 4 : typeName(origin.key) === ast.standaloneName ? 2 : 3
   }
   return source === 'key' ? 6 : 5
 }
 
 /** @param taken names that others have; those given here are added */
-function settleClaims(root: AST, types: ASTWithStandaloneName[], places: Map<AST, Place>, taken: Set<string>): void {
+function settleClaims(
+  root: AST,
+  types: ASTWithStandaloneName[],
+  places: Map<AST, Place>,
+  taken: Set<string>,
+  reserved: Set<string>,
+): void {
   const claims = types.map((ast): Claim => {
     const place = places.get(ast)!
     return {ast, place, names: [ast.standaloneName], at: 0, rank: rankOf(ast, root)}
@@ -660,18 +745,21 @@ function settleClaims(root: AST, types: ASTWithStandaloneName[], places: Map<AST
         claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
       }
       const rank = (_: Claim) => (_.at === 0 ? _.rank : BY_PLACE)
-      const best = Math.min(...claimants.map(rank))
-      const holders = claimants.filter(_ => rank(_) === best)
+      // A definition may yet come to use, or be declared
+      const isAllowed = ({ast, at}: Claim) =>
+        at === 0 || !reserved.has(name) || typeName(ast.naming?.definitionKey) === name
+      const best = Math.min(...claimants.filter(isAllowed).map(rank))
+      const holders = claimants.filter(_ => isAllowed(_) && rank(_) === best)
       // Nothing tells them apart (`foo-bar` and `fooBar` in `definitions`, members of one union): one has it, the rest get a number
       const areAlike = holders.every(_ => namesLeft(_) === namesLeft(holders[0]))
       const holder =
         isTaken || (best === BY_PLACE && contested.has(name))
           ? undefined
           : (holders.find(_ => isOwnDefinition(_.ast.naming ?? {}) && _.ast.naming!.definitionKey === name) ??
-            (areAlike ? first(holders) : undefined))
+            (areAlike && holders.length ? first(holders) : undefined))
       if (holder) {
         given.set(name, holder)
-      } else {
+      } else if (holders.length) {
         contested.add(name)
       }
       for (const claim of claimants) {

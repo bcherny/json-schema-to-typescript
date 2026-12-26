@@ -90,6 +90,8 @@ export interface ExternalOrigin {
   name: string
   /** Its key, if it is one of that file's `definitions` or `$defs` */
   definitionKey?: string
+  /** Whether other types there ask for that name too, so that it may have another one */
+  isContested?: boolean
 }
 export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
   if (from[ExternalName] !== undefined) {
@@ -111,7 +113,7 @@ export const Referenced = Symbol('Referenced')
  */
 export const Origin = Symbol('Origin')
 export interface SchemaOrigin {
-  /** None if it is the document being compiled */
+  /** None if it is the document being compiled. Relative to the folder that all other files are in */
   file?: string
   key?: string
   /** The keys of the properties and definitions around it, outermost first */

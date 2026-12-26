@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
-import {join} from 'path'
+import {dirname, join} from 'path'
 import {compile, compileFiles, compileFromFile, JSONSchema, Options} from '../src'
 
 /** Each declaration of `schema`'s output, by name: its lines, in alphabetical order */
@@ -168,6 +168,59 @@ describe('names', () => {
     expect(await typesOf(schema, {unreachableDefinitions: true})).toMatchObject(types)
   })
 
+  test('no type takes the name of a definition by its place', async () => {
+    const schema = {
+      definitions: {HomeAddress: object('zz')},
+      properties: {home: address('a'), server: address('b')},
+    }
+    const names = await namesOf(schema)
+    expect(names).not.toContain('HomeAddress')
+    const types = await typesOf(schema, {unreachableDefinitions: true})
+    expect(types.HomeAddress).toContain('  zz?: string;')
+    expect(Object.keys(types)).toEqual(expect.arrayContaining(names))
+  })
+
+  test('nested definitions make no other type of the one they are in', async () => {
+    const a = {...address('x'), definitions: {Inner: object('i', {title: 'Inner'})}}
+    const schema = {properties: {a, b: address('x')}}
+    expect(await namesOf(schema)).toEqual(['Address', 'Config'])
+    expect(await namesOf(schema, {unreachableDefinitions: true})).toEqual(['Address', 'Config', 'Inner'])
+  })
+
+  test('an unused definition is declared whatever its key', async () => {
+    const schema = {title: 'Main', type: 'array', definitions: {200: object('ok'), 404: object('no')}}
+    expect(await namesOf(schema, {unreachableDefinitions: true})).toEqual(['Main', '_200', '_404'])
+  })
+
+  test('a definition can be a $ref with more beside it, and be called like a keyword', async () => {
+    const schemas = {
+      id: {type: 'string'},
+      UserId: {$ref: '#/components/schemas/id', title: 'User id', type: 'string'},
+      items: {title: 'Item list', type: 'string'},
+    }
+    const properties = {a: {$ref: '#/components/schemas/UserId'}, b: {$ref: '#/components/schemas/items'}}
+    expect(await namesOf({components: {schemas}, properties})).toEqual(['Config', 'ItemList', 'UserId'])
+  })
+
+  test('a title stays a name where there is no room for a comment', async () => {
+    const number = (title: string) => ({title, type: 'number'})
+    const properties = {
+      position: {type: 'array', items: [number('Latitude'), number('Longitude')], minItems: 2, additionalItems: false},
+      list: {type: 'array', items: number('Size in cm')},
+    }
+    const {Config, ...types} = await typesOf({properties})
+    expect(Object.keys(types).sort()).toEqual(['Latitude', 'Longitude'])
+    expect(Config).toContain('  position?: [Latitude, Longitude];')
+    expect(Config).toContain('   * Items: Size in cm')
+  })
+
+  test('only what is deprecated in every place is a deprecated type', async () => {
+    const properties = {old: {$ref: '#/definitions/Address'}, fresh: address('street')}
+    const schema = {definitions: {Address: {...object('street'), deprecated: true}}, properties}
+    const output = await compile(schema as JSONSchema, 'config', {bannerComment: ''})
+    expect(output.match(/@deprecated\n.*\n.*/g)).toEqual([expect.stringContaining('old?: Address;')])
+  })
+
   test('a description stays when types are merged', async () => {
     const corner = {...address('x'), description: 'The corner'}
     const {Config, ...types} = await typesOf({properties: {list: {type: 'array', items: corner}, one: address('x')}})
@@ -206,12 +259,19 @@ describe('names', () => {
     async function inFolder<T>(files: Record<string, object>, run: (folder: string) => Promise<T>): Promise<T> {
       const folder = mkdtempSync(join(tmpdir(), 'names-'))
       try {
-        Object.entries(files).forEach(([name, schema]) => writeFileSync(join(folder, name), JSON.stringify(schema)))
+        for (const [name, schema] of Object.entries(files)) {
+          mkdirSync(dirname(join(folder, name)), {recursive: true})
+          writeFileSync(join(folder, name), JSON.stringify(schema))
+        }
         return await run(folder)
       } finally {
         rmSync(folder, {recursive: true})
       }
     }
+    const compileAll = (folder: string, files: string[]) =>
+      compileFiles(
+        files.map(_ => ({filename: join(folder, _), outputPath: join(folder, _.replace(/\.\w+$/, '.d.ts'))})),
+      )
     const inFile = (property: string) => ({
       type: 'object',
       definitions: {Address: address(property)},
@@ -256,6 +316,10 @@ describe('names', () => {
       const files = {
         'other.json': {definitions: {addr: address('street'), Address: object('host')}},
         'two.json': {properties: {home: address('a'), server: address('b')}},
+        'named.json': {
+          properties: {home: object('a', {'x-name': 'Addr'}), server: object('b', {'x-name': 'Addr'})},
+        },
+        'three.json': {properties: {home: address('a'), z: {$ref: 'other.json#/definitions/Address'}}},
         'dog.json': {title: 'Dog', 'x-name': 'Hound', ...object('a'), allOf: [object('b')]},
       }
       await inFolder(files, async cwd => {
@@ -269,6 +333,9 @@ describe('names', () => {
         expect(await namesOfRef('other.json#/definitions/Address')).toEqual(['Config'])
         expect(await namesOfRef('two.json#/properties/home')).toEqual(['Address', 'Config'])
         expect(await namesOfRef('dog.json')).toEqual(['Config'])
+        // `home` is `HomeAddr` or `HomeAddress` in these
+        expect(await namesOfRef('named.json#/properties/home')).toEqual(['Addr', 'Config'])
+        expect(await namesOfRef('three.json#/properties/home')).toEqual(['Address', 'Config'])
       })
     })
 
@@ -291,6 +358,76 @@ describe('names', () => {
       })
     })
 
+    test('definitions that are a $ref with more beside it, too', async () => {
+      const file = (property: string) => ({
+        type: 'object',
+        definitions: {Address: {$ref: '#/definitions/Base', additionalProperties: true}, Base: object(property)},
+        properties: {address: {$ref: '#/definitions/Address'}},
+      })
+      await inFolder({'billing.json': file('iban'), 'shipping.json': file('street')}, async cwd => {
+        const names = await namesOf({properties: {b: {$ref: 'billing.json'}, s: {$ref: 'shipping.json'}}}, {cwd})
+        expect(names).toEqual(expect.arrayContaining(['BillingAddress', 'ShippingAddress']))
+        expect(names).not.toContain('Address')
+      })
+    })
+
+    test('names do not have the folder in them that the files are in', async () => {
+      const definitions = (a: string, b: string) => ({definitions: {Address: address(a), home: address(b)}})
+      const files = {'v1/common.json': definitions('a', 'b'), 'v2/common.json': definitions('c', 'd')}
+      await inFolder(files, async cwd => {
+        const refs = ['v1', 'v2'].flatMap(_ => ['Address', 'home'].map(key => `${_}/common.json#/definitions/${key}`))
+        const properties = Object.fromEntries(refs.map(($ref, i) => [`p${i}`, {$ref}]))
+        const names = await namesOf({properties}, {cwd})
+        expect(names).toEqual(['CommonV1Address', 'CommonV1Home', 'CommonV2Address', 'CommonV2Home', 'Config'])
+      })
+    })
+
+    test('a file is called the same wherever it is referred to', async () => {
+      const files = {
+        'main.json': {properties: {a: {$ref: 'person.shape'}, b: {$ref: 'foo.ts.json'}}},
+        'person.shape': object('a'),
+        'foo.ts.json': object('b'),
+      }
+      await inFolder(files, async folder => {
+        const [main] = await compileAll(folder, Object.keys(files))
+        expect(main).toContain('import type {FooTs} from')
+        expect(main).toContain('import type {Person} from')
+        expect(await compileFromFile(join(folder, 'foo.ts.json'))).toContain('export interface FooTs {')
+        const external = await compileFromFile(join(folder, 'main.json'), {declareExternallyReferenced: false})
+        expect(external.match(/export interface \w+/g)).toEqual(['export interface Main'])
+      })
+    })
+
+    test('a file declares its own definition, also if it only uses the same one of another', async () => {
+      const files = {
+        'main.json': {
+          definitions: {Thing: object('x')},
+          properties: {a: {$ref: 'other.json#/definitions/Thing'}},
+        },
+        'other.json': {definitions: {Thing: object('x')}},
+      }
+      await inFolder(files, async folder => {
+        expect((await compileAll(folder, Object.keys(files)))[0]).toContain('export interface Thing {')
+        const options = {declareExternallyReferenced: false, unreachableDefinitions: true}
+        expect(await compileFromFile(join(folder, 'main.json'), options)).toContain('export interface Thing {')
+      })
+    })
+
+    test('one type can be imported under two names', async () => {
+      const kind = {type: 'object', properties: {kind: {enum: ['a', 'b'], tsEnumNames: ['A', 'B']}}}
+      const files = {
+        'main.json': {
+          properties: {
+            x: {$ref: 'other.json#/properties/a/properties/kind'},
+            y: {$ref: 'other.json#/properties/b/properties/kind'},
+          },
+        },
+        'other.json': {properties: {a: kind, b: kind}},
+      }
+      const [main] = await inFolder(files, folder => compileAll(folder, Object.keys(files)))
+      expect(main).toContain('import type {Kind as X, Kind as Y} from "./other.js";')
+    })
+
     test('only what a file uses is imported', async () => {
       const branch = {type: 'object', properties: {inner: {$ref: '#/definitions/Inner'}}}
       const files = {
@@ -301,14 +438,7 @@ describe('names', () => {
           properties: {u: {oneOf: [branch, structuredClone(branch)]}},
         },
       }
-      const [main] = await inFolder(files, folder =>
-        compileFiles(
-          Object.keys(files).map(_ => ({
-            filename: join(folder, _),
-            outputPath: join(folder, _.replace('.json', '.d.ts')),
-          })),
-        ),
-      )
+      const [main] = await inFolder(files, folder => compileAll(folder, Object.keys(files)))
       expect(main).toContain('import type {Other} from "./other.js";')
     })
   })

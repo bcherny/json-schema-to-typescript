@@ -49892,6 +49892,11 @@ exports[`oneOfConstWithDescription.properties.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+/**
+ * Lives on the NamedChoice declaration.
+ */
+export type NamedChoice = "named";
+
 export interface RuleOptions {
   /**
    * Every member described
@@ -49939,12 +49944,7 @@ export interface RuleOptions {
    * A titled member is declared on its own, with its description there
    */
   titledMember?:
-    /**
-     * NamedChoice
-     *
-     * Lives on the NamedChoice declaration.
-     */
-    | "named"
+    | NamedChoice
     /**
      * Stays inline.
      */
@@ -58261,6 +58261,8 @@ export type MicrosoftNetwork20190601ApplicationRuleCondition = {
 }
 /**
  * Rule condition of type network
+ *
+ * Rule condition of type network.
  */
 export type MicrosoftNetwork20190601NetworkRuleCondition = {
   /**
@@ -71024,6 +71026,8 @@ export interface MicrosoftNetworkFrontDoor20190401Backend {
 }
 /**
  * Reference to another subresource.
+ *
+ * A reference to a another resource.
  */
 export interface MicrosoftNetwork20171001SubResource {
   /**
@@ -72715,6 +72719,8 @@ export interface MicrosoftAnalysisServices20160516AnalysisServicesServerProperti
 }
 /**
  * An array of administrator user identities
+ *
+ * An array of administrator user identities.
  */
 export interface ServerAdministrators {
   /**
@@ -74861,6 +74867,10 @@ export interface MicrosoftKeyVault20180214PrivateEndpointConnectionProperties {
 }
 /**
  * The Private Endpoint resource.
+ *
+ * Private endpoint object properties.
+ *
+ * Private endpoint details
  */
 export interface MicrosoftCognitiveServicesPrivateEndpoint {
   [k: string]: unknown;
@@ -80595,6 +80605,9 @@ export interface MicrosoftKusto20180907PreviewClusterProperties {
   trustedExternalTenants?: TrustedExternalTenant[] | string;
   [k: string]: unknown;
 }
+/**
+ * Represents a tenant ID that is trusted by the cluster.
+ */
 export interface TrustedExternalTenant {
   /**
    * GUID representing an external tenant.
@@ -88835,6 +88848,8 @@ export interface MicrosoftDataLakeStore20161101KeyVaultMetaInfo {
 }
 /**
  * The parameters used to create a new firewall rule while creating a new Data Lake Analytics account.
+ *
+ * The parameters used to create a new firewall rule while creating a new Data Lake Store account.
  */
 export interface CreateFirewallRuleWithAccountParameters {
   /**
@@ -88911,6 +88926,8 @@ export interface CreateOrUpdateVirtualNetworkRuleProperties {
 }
 /**
  * Microsoft.DataLakeAnalytics/accounts/firewallRules
+ *
+ * Microsoft.DataLakeStore/accounts/firewallRules
  */
 export interface MicrosoftDataLakeAnalytics20161101AccountsFirewallRulesChildResource {
   apiVersion: "2016-11-01";
@@ -90220,6 +90237,9 @@ export interface MicrosoftContainerService20160330ContainerServiceAgentPoolProfi
     | string;
   [k: string]: unknown;
 }
+/**
+ * Profile for diagnostics on the container service cluster.
+ */
 export interface ContainerServiceDiagnosticsProfile {
   /**
    * Profile for diagnostics on the container service VMs.
@@ -98886,6 +98906,8 @@ export interface MicrosoftDevices20160203MessagingEndpointProperties {
 }
 /**
  * The operations monitoring properties for the IoT hub. The possible keys to the dictionary are Connections, DeviceTelemetry, C2DCommands, DeviceIdentityOperations, FileUploadOperations.
+ *
+ * The operations monitoring properties for the IoT hub. The possible keys to the dictionary are Connections, DeviceTelemetry, C2DCommands, DeviceIdentityOperations, FileUploadOperations, Routes, D2CTwinOperations, C2DTwinOperations, TwinQueries, JobsOperations, DirectMethods.
  */
 export interface OperationsMonitoringProperties {
   events?:
@@ -103145,6 +103167,9 @@ export interface MicrosoftResources20160901DeploymentProperties {
   templateLink?: MicrosoftResources20160901TemplateLink | string;
   [k: string]: unknown;
 }
+/**
+ * The debug setting.
+ */
 export interface MicrosoftResources20160901DebugSetting {
   /**
    * Specifies the type of information to log for debugging. The permitted values are none, requestContent, responseContent, or both requestContent and responseContent separated by a comma. The default is none. When setting this value, carefully consider the type of information you are passing in during deployment. By logging information about the request or response, you could potentially expose sensitive data that is retrieved through the deployment operations.
@@ -113688,6 +113713,8 @@ export interface MicrosoftCompute20160430PreviewAvailabilitySetProperties {
 }
 /**
  * Describes a virtual machine scale set sku.
+ *
+ * Describes a virtual machine scale set sku. NOTE: If the new VM SKU is not supported on the hardware the scale set is currently on, you need to deallocate the VMs in the scale set before you modify the SKU name.
  */
 export interface MicrosoftCompute20160430PreviewSku {
   /**
@@ -114187,6 +114214,10 @@ export interface MicrosoftCompute20160430PreviewManagedDiskParameters {
 }
 /**
  * Specifies information about the image to use. You can specify information about platform images, marketplace images, or virtual machine images. This element is required when you want to use a platform image, marketplace image, or virtual machine image, but is not used in other creation operations.
+ *
+ * Specifies information about the image to use. You can specify information about platform images, marketplace images, or virtual machine images. This element is required when you want to use a platform image, marketplace image, or virtual machine image, but is not used in other creation operations. NOTE: Image reference publisher and offer can only be set when you create the scale set.
+ *
+ * Specifies information about the image to use. You can specify information about platform images, marketplace images, or virtual machine images. This element is required when you want to use a platform image, marketplace image, or virtual machine image, but is not used in other creation operations. NOTE: Image reference publisher and offer can only be set when you create the scale set
  */
 export interface MicrosoftCompute20160430PreviewImageReference {
   /**
@@ -114979,6 +115010,8 @@ export interface MicrosoftContainerRegistry20170601PreviewRegistryProperties {
 }
 /**
  * The properties of a storage account for a container registry. Only applicable to Basic SKU.
+ *
+ * The properties of a storage account for a container registry. Only applicable to Classic SKU.
  */
 export interface MicrosoftContainerRegistry20170601PreviewStorageAccountProperties {
   /**
@@ -117640,6 +117673,9 @@ export interface MicrosoftNetwork20170601SubnetPropertiesFormat {
   provisioningState?: string;
   [k: string]: unknown;
 }
+/**
+ * Reference to another subresource.
+ */
 export interface MicrosoftNetwork20170601SubResource {
   /**
    * Resource ID.
@@ -117974,6 +118010,9 @@ export interface MicrosoftNetwork20170601Probe {
   etag?: string;
   [k: string]: unknown;
 }
+/**
+ * Load balancer probe resource.
+ */
 export interface MicrosoftNetwork20170601ProbePropertiesFormat {
   /**
    * The protocol of the end point. Possible values are: 'Http' or 'Tcp'. If 'Tcp' is specified, a received ACK is required for the probe to be successful. If 'Http' is specified, a 200 OK response from the specifies URI is required for the probe to be successful.
@@ -118949,6 +118988,8 @@ export interface MicrosoftNetwork20170601ApplicationGatewayProbePropertiesFormat
 }
 /**
  * Application gateway probe health response match
+ *
+ * Application gateway probe health response match.
  */
 export interface ApplicationGatewayProbeHealthResponseMatch {
   /**
@@ -119669,6 +119710,8 @@ export interface MicrosoftNetwork20170601VpnClientRootCertificate {
 }
 /**
  * Properties of SSL certificates of application gateway
+ *
+ * Properties of SSL certificates of application gateway.
  */
 export interface MicrosoftNetwork20170601VpnClientRootCertificatePropertiesFormat {
   /**
@@ -119704,6 +119747,8 @@ export interface MicrosoftNetwork20170601VpnClientRevokedCertificatePropertiesFo
 }
 /**
  * BGP settings details
+ *
+ * BGP settings details.
  */
 export interface MicrosoftNetwork20170601BgpSettings {
   /**
@@ -127365,6 +127410,8 @@ export interface MicrosoftNetwork20170801PublicIPAddresses {
 }
 /**
  * SKU of a public IP address
+ *
+ * SKU of a public IP address.
  */
 export interface PublicIPAddressSku {
   /**
@@ -127672,6 +127719,8 @@ export interface MicrosoftNetwork20170801LoadBalancers {
 }
 /**
  * SKU of a load balancer
+ *
+ * SKU of a load balancer.
  */
 export interface LoadBalancerSku {
   /**
@@ -134076,6 +134125,8 @@ export interface MicrosoftNetwork20171101PublicIPAddressPropertiesFormat {
 }
 /**
  * Contains the IpTag associated with the public IP address
+ *
+ * Contains the IpTag associated with the object
  */
 export interface MicrosoftNetwork20171101IpTag {
   /**
@@ -135992,6 +136043,9 @@ export interface MicrosoftDBforMariaDBPrivateEndpointConnectionProperties {
   privateLinkServiceConnectionState?: PrivateLinkServiceConnectionStateProperty | string;
   [k: string]: unknown;
 }
+/**
+ * Private endpoint which the connection belongs to.
+ */
 export interface PrivateEndpointProperty {
   /**
    * Resource id of the private endpoint.
@@ -135999,6 +136053,9 @@ export interface PrivateEndpointProperty {
   id?: string;
   [k: string]: unknown;
 }
+/**
+ * State of the private endpoint connection.
+ */
 export interface PrivateLinkServiceConnectionStateProperty {
   /**
    * The private link service connection description.
@@ -136253,6 +136310,8 @@ export interface MicrosoftDBforMySQL20171201ServerPropertiesForDefaultCreate {
 }
 /**
  * Microsoft.DBforMySQL/servers/firewallRules
+ *
+ * Microsoft.DBforPostgreSQL/servers/firewallRules
  */
 export interface MicrosoftDBforMySQL20171201ServersFirewallRulesChildResource {
   apiVersion: "2017-12-01";
@@ -136269,6 +136328,8 @@ export interface MicrosoftDBforMySQL20171201ServersFirewallRulesChildResource {
 }
 /**
  * Microsoft.DBforMySQL/servers/virtualNetworkRules
+ *
+ * Microsoft.DBforPostgreSQL/servers/virtualNetworkRules
  */
 export interface MicrosoftDBforMySQL20171201ServersVirtualNetworkRulesChildResource {
   apiVersion: "2017-12-01";
@@ -136285,6 +136346,8 @@ export interface MicrosoftDBforMySQL20171201ServersVirtualNetworkRulesChildResou
 }
 /**
  * Microsoft.DBforMySQL/servers/databases
+ *
+ * Microsoft.DBforPostgreSQL/servers/databases
  */
 export interface MicrosoftDBforMySQL20171201ServersDatabasesChildResource {
   apiVersion: "2017-12-01";
@@ -136301,6 +136364,8 @@ export interface MicrosoftDBforMySQL20171201ServersDatabasesChildResource {
 }
 /**
  * Microsoft.DBforMySQL/servers/configurations
+ *
+ * Microsoft.DBforPostgreSQL/servers/configurations
  */
 export interface MicrosoftDBforMySQL20171201ServersConfigurationsChildResource {
   apiVersion: "2017-12-01";
@@ -136317,6 +136382,8 @@ export interface MicrosoftDBforMySQL20171201ServersConfigurationsChildResource {
 }
 /**
  * Microsoft.DBforMySQL/servers/administrators
+ *
+ * Microsoft.DBforPostgreSQL/servers/administrators
  */
 export interface MicrosoftDBforMySQL20171201ServersAdministratorsChildResource {
   apiVersion: "2017-12-01";
@@ -136654,6 +136721,8 @@ export interface MicrosoftDBforMySQL20171201PreviewServers {
 }
 /**
  * Microsoft.DBforMySQL/servers/firewallRules
+ *
+ * Microsoft.DBforPostgreSQL/servers/firewallRules
  */
 export interface MicrosoftDBforMySQL20171201PreviewServersFirewallRulesChildResource {
   apiVersion: "2017-12-01-preview";
@@ -136670,6 +136739,8 @@ export interface MicrosoftDBforMySQL20171201PreviewServersFirewallRulesChildReso
 }
 /**
  * Microsoft.DBforMySQL/servers/virtualNetworkRules
+ *
+ * Microsoft.DBforPostgreSQL/servers/virtualNetworkRules
  */
 export interface MicrosoftDBforMySQL20171201PreviewServersVirtualNetworkRulesChildResource {
   apiVersion: "2017-12-01-preview";
@@ -136686,6 +136757,8 @@ export interface MicrosoftDBforMySQL20171201PreviewServersVirtualNetworkRulesChi
 }
 /**
  * Microsoft.DBforMySQL/servers/databases
+ *
+ * Microsoft.DBforPostgreSQL/servers/databases
  */
 export interface MicrosoftDBforMySQL20171201PreviewServersDatabasesChildResource {
   apiVersion: "2017-12-01-preview";
@@ -136702,6 +136775,8 @@ export interface MicrosoftDBforMySQL20171201PreviewServersDatabasesChildResource
 }
 /**
  * Microsoft.DBforMySQL/servers/configurations
+ *
+ * Microsoft.DBforPostgreSQL/servers/configurations
  */
 export interface MicrosoftDBforMySQL20171201PreviewServersConfigurationsChildResource {
   apiVersion: "2017-12-01-preview";
@@ -136718,6 +136793,8 @@ export interface MicrosoftDBforMySQL20171201PreviewServersConfigurationsChildRes
 }
 /**
  * Microsoft.DBforMySQL/servers/administrators
+ *
+ * Microsoft.DBforPostgreSQL/servers/administrators
  */
 export interface MicrosoftDBforMySQL20171201PreviewServersAdministratorsChildResource {
   apiVersion: "2017-12-01-preview";
@@ -137548,6 +137625,8 @@ export interface MicrosoftNetwork20150501PreviewExpressRouteCircuitPeeringConfig
 }
 /**
  * Contains Stats associated with the peering
+ *
+ * Contains stats associated with the peering.
  */
 export interface MicrosoftNetwork20150501PreviewExpressRouteCircuitStats {
   /**
@@ -139501,6 +139580,9 @@ export interface MicrosoftNetwork20150615ExpressRouteCircuitAuthorization {
   etag?: string;
   [k: string]: unknown;
 }
+/**
+ * Properties of ExpressRouteCircuitAuthorization.
+ */
 export interface MicrosoftNetwork20150615AuthorizationPropertiesFormat {
   /**
    * The authorization key.
@@ -141602,6 +141684,8 @@ export interface MicrosoftNetwork20160330ExpressRouteCircuitPeeringPropertiesFor
 }
 /**
  * Contains Stats associated with the peering
+ *
+ * Contains stats associated with the peering.
  */
 export interface MicrosoftNetwork20160330ExpressRouteCircuitStats {
   /**
@@ -143635,6 +143719,9 @@ export interface MicrosoftNetwork20180201ExpressRouteCircuitConnection {
   name?: string;
   [k: string]: unknown;
 }
+/**
+ * Properties of the express route circuit connection.
+ */
 export interface MicrosoftNetwork20180201ExpressRouteCircuitConnectionPropertiesFormat {
   /**
    * Reference to Express Route Circuit Private Peering Resource of the circuit initiating connection.
@@ -144322,6 +144409,8 @@ export interface MicrosoftNetwork20180401ApplicationGatewayPropertiesFormat {
 }
 /**
  * SKU of an application gateway
+ *
+ * SKU of an application gateway.
  */
 export interface MicrosoftNetwork20180401ApplicationGatewaySku {
   /**
@@ -145641,6 +145730,9 @@ export interface MicrosoftNetwork20180401ExpressRouteCrossConnectionProperties {
   peerings?: MicrosoftNetwork20180401ExpressRouteCrossConnectionPeering[] | string;
   [k: string]: unknown;
 }
+/**
+ * Reference to an express route circuit.
+ */
 export interface ExpressRouteCircuitReference {
   /**
    * Corresponding Express Route Circuit Id.
@@ -145659,6 +145751,9 @@ export interface MicrosoftNetwork20180401ExpressRouteCrossConnectionPeering {
   name?: string;
   [k: string]: unknown;
 }
+/**
+ * Properties of express route cross connection peering.
+ */
 export interface MicrosoftNetwork20180401ExpressRouteCrossConnectionPeeringProperties {
   /**
    * The peering type.
@@ -146298,6 +146393,8 @@ export interface MicrosoftNetwork20180401PacketCaptureParameters {
 }
 /**
  * Describes the storage location for a packet capture session.
+ *
+ * The storage location for a packet capture session.
  */
 export interface MicrosoftNetwork20180401PacketCaptureStorageLocation {
   /**
@@ -149326,6 +149423,8 @@ export interface MicrosoftNetwork20180701PublicIPPrefixes {
 }
 /**
  * SKU of a public IP prefix
+ *
+ * SKU of a public IP prefix.
  */
 export interface PublicIPPrefixSku {
   /**
@@ -151432,6 +151531,8 @@ export interface MicrosoftNetwork20180801ApplicationGatewayWebApplicationFirewal
 }
 /**
  * Allow to exclude some variable satisfy the condition for the WAF check
+ *
+ * Allow to exclude some variable satisfy the condition for the WAF check.
  */
 export interface MicrosoftNetwork20180801ApplicationGatewayFirewallExclusion {
   /**
@@ -157923,6 +158024,8 @@ export interface MicrosoftNetwork20190401VirtualNetworkGatewayConnectionProperti
 }
 /**
  * An IPSec Policy configuration for a virtual network gateway connection
+ *
+ * An IPSec Policy configuration for a virtual network gateway connection.
  */
 export interface MicrosoftNetwork20190201IpsecPolicy {
   /**
@@ -159190,6 +159293,8 @@ export interface MicrosoftNetwork20190401NatGateways {
 }
 /**
  * SKU of nat gateway
+ *
+ * SKU of nat gateway.
  */
 export interface NatGatewaySku {
   /**
@@ -160732,6 +160837,8 @@ export interface MicrosoftNetwork20190401VirtualNetworkGatewayIPConfiguration {
 }
 /**
  * Properties of VirtualNetworkGatewayIPConfiguration
+ *
+ * Properties of VirtualNetworkGatewayIPConfiguration.
  */
 export interface MicrosoftNetwork20190201VirtualNetworkGatewayIPConfigurationPropertiesFormat {
   /**
@@ -162119,6 +162226,8 @@ export interface MicrosoftNetwork20190601FirewallPolicies {
 }
 /**
  * Firewall Policy definition
+ *
+ * Firewall Policy definition.
  */
 export interface MicrosoftNetwork20190601FirewallPolicyPropertiesFormat {
   /**
@@ -195343,6 +195452,8 @@ export interface MicrosoftContainerInstance20180401ContainerProperties {
 }
 /**
  * The environment variable to set within the container instance.
+ *
+ * An environment variable definition.
  */
 export interface MicrosoftContainerInstance20180401EnvironmentVariable {
   /**
@@ -206187,6 +206298,8 @@ export interface MicrosoftSecurity20170801PreviewRecommendationConfigurationProp
 }
 /**
  * Properties of the solution's user defined resources.
+ *
+ * Properties of the IoT Security solution's user defined resources.
  */
 export interface UserDefinedResourcesProperties {
   /**
@@ -208774,6 +208887,8 @@ export interface MicrosoftServiceBus20150801Namespaces_AuthorizationRulesChildRe
 }
 /**
  * Properties supplied to create or update SharedAccessAuthorizationRule
+ *
+ * SharedAccessAuthorizationRule properties.
  */
 export interface MicrosoftEventHubSharedAccessAuthorizationRuleProperties {
   /**
@@ -209308,6 +209423,8 @@ export interface SBAuthorizationRuleProperties {
 }
 /**
  * Microsoft.EventHub/namespaces/networkRuleSets
+ *
+ * Microsoft.ServiceBus/namespaces/networkRuleSets
  */
 export interface MicrosoftEventHub20170401NamespacesNetworkRuleSetsChildResource {
   apiVersion: "2017-04-01";
@@ -209339,6 +209456,8 @@ export interface MicrosoftEventHub20170401NetworkRuleSetProperties {
 }
 /**
  * Description of NetWorkRuleSet - IpRules resource.
+ *
+ * The response from the List namespace operation.
  */
 export interface NWRuleSetIpRules {
   /**
@@ -210125,6 +210244,8 @@ export interface MicrosoftServiceBusKeyVaultProperties {
 }
 /**
  * Microsoft.EventHub/namespaces/ipfilterrules
+ *
+ * Microsoft.ServiceBus/namespaces/ipfilterrules
  */
 export interface NamespacesIpfilterrulesChildResource {
   apiVersion: "2018-01-01-preview";
@@ -210214,6 +210335,8 @@ export interface MicrosoftServiceBusNamespacesNetworkRuleSetsChildResource {
 }
 /**
  * Microsoft.EventHub/namespaces/privateEndpointConnections
+ *
+ * Microsoft.ServiceBus/namespaces/privateEndpointConnections
  */
 export interface NamespacesPrivateEndpointConnectionsChildResource {
   apiVersion: "2018-01-01-preview";
@@ -211395,6 +211518,10 @@ export interface MicrosoftEventHub20170401NamespacesAuthorizationRulesChildResou
 }
 /**
  * AuthorizationRule properties.
+ *
+ * Properties supplied to create or update AuthorizationRule
+ *
+ * Authorization rule properties.
  */
 export interface AuthorizationRuleProperties {
   /**
@@ -212076,6 +212203,8 @@ export interface MicrosoftRelay20160701Namespaces {
 }
 /**
  * Properties of the Namespace.
+ *
+ * Properties of the namespace.
  */
 export interface RelayNamespaceProperties {
   [k: string]: unknown;
@@ -212807,6 +212936,8 @@ export interface MicrosoftDataFactory20170901PreviewIntegrationRuntimeSsisCatalo
 }
 /**
  * Azure Data Factory secure string definition. The string value will be masked with asterisks '*' during Get or List API calls.
+ *
+ * Azure Synapse secure string definition. The string value will be masked with asterisks '*' during Get or List API calls.
  */
 export interface SecureString {
   type: "SecureString";
@@ -234932,6 +235063,8 @@ export interface MicrosoftEventGrid20170915PreviewWebHookEventSubscriptionDestin
 }
 /**
  * Information about the webhook destination properties for an event subscription
+ *
+ * Information about the webhook destination properties for an event subscription.
  */
 export interface WebHookEventSubscriptionDestinationProperties {
   /**
@@ -235119,6 +235252,11 @@ export interface MicrosoftEventGrid20180501PreviewJsonInputSchemaMappingProperti
 }
 /**
  * This is used to express the source of an input schema mapping for a single target field in the Event Grid Event schema. This is currently used in the mappings for the 'subject','eventType' and 'dataVersion' properties. This represents a field in the input event schema along with a default value to be used, and at least one of these two properties should be provided.
+ *
+ * This is used to express the source of an input schema mapping for a single target field
+ * in the Event Grid Event schema. This is currently used in the mappings for the 'subject',
+ * 'eventtype' and 'dataversion' properties. This represents a field in the input event schema
+ * along with a default value to be used, and at least one of these two properties should be provided.
  */
 export interface JsonFieldWithDefault {
   /**
@@ -235133,6 +235271,8 @@ export interface JsonFieldWithDefault {
 }
 /**
  * This is used to express the source of an input schema mapping for a single target field in the Event Grid Event schema. This is currently used in the mappings for the 'id','topic' and 'eventTime' properties. This represents a field in the input event schema.
+ *
+ * This is used to express the source of an input schema mapping for a single target field in the Event Grid Event schema. This is currently used in the mappings for the 'id', 'topic' and 'eventtime' properties. This represents a field in the input event schema.
  */
 export interface JsonField {
   /**
@@ -235262,6 +235402,8 @@ export interface HybridConnectionEventSubscriptionDestinationProperties {
 }
 /**
  * Information about the retry policy for an event subscription
+ *
+ * Information about the retry policy for an event subscription.
  */
 export interface MicrosoftEventGridRetryPolicy {
   /**
@@ -235884,6 +236026,8 @@ export interface ServiceBusQueueEventSubscriptionDestinationProperties {
 }
 /**
  * Filter for the Event Subscription
+ *
+ * Filter for the Event Subscription.
  */
 export interface MicrosoftEventGrid20190201PreviewEventSubscriptionFilter {
   /**
@@ -245276,6 +245420,8 @@ export interface MicrosoftAuthorizationResources20170601PreviewPolicyAssignmentP
 }
 /**
  * The policy sku.
+ *
+ * The policy sku. This property is optional, obsolete, and will be ignored.
  */
 export interface PolicySku {
   /**
@@ -248503,6 +248649,8 @@ export interface SiteConfigProperties {
 }
 /**
  * Information about the formal API definition for the web app.
+ *
+ * Information about the formal API definition for the app.
  */
 export interface ApiDefinitionInfo {
   /**
@@ -248725,6 +248873,9 @@ export interface MicrosoftWeb20150801RampUpRule {
 /**
  * The IIS handler mappings used to define which handler processes HTTP requests with certain extension. 
  *             For example it is used to configure php-cgi.exe process to handle all HTTP requests with *.php extension.
+ *
+ * The IIS handler mappings used to define which handler processes HTTP requests with certain extension. 
+ * For example, it is used to configure php-cgi.exe process to handle all HTTP requests with *.php extension.
  */
 export interface HandlerMapping {
   /**
@@ -248979,6 +249130,8 @@ export interface MicrosoftWeb20150801AzureTableStorageApplicationLogsConfig {
 }
 /**
  * Application logs to file system configuration
+ *
+ * Application logs to file system configuration.
  */
 export interface FileSystemApplicationLogsConfig {
   /**
@@ -249528,6 +249681,9 @@ export interface MicrosoftWeb20150801SitesHybridconnectionChildResource {
   type: "hybridconnection";
   [k: string]: unknown;
 }
+/**
+ * RelayServiceConnectionEntity resource specific properties
+ */
 export interface RelayServiceConnectionEntityProperties {
   biztalkUri?: string;
   entityConnectionString?: string;

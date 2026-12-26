@@ -8,6 +8,7 @@ import {
   isSchemaLike,
   parseFileAsJSONSchema,
   stripExtension,
+  stripSchemaExtension,
   toSafeString,
 } from '../src/utils'
 import {hasOnly} from './e2eCases'
@@ -55,14 +56,19 @@ suite('utils', () => {
   })
   test('justName', () => {
     expect(
-      ['a/b/user.json', 'user.v1.json', 'user.v1', 'user.schema.yaml', 'a.json#/definitions/v1.Foo'].map(justName),
-    ).toEqual(
-      ['user', 'user.v1', 'user.v1', 'user.schema', 'v1.Foo'], // prettier-ignore
-    )
+      ['a/b/user.json', 'user.v1.json', 'user.shape', 'https://a.b/user.json?v=1.2', 'a.json#/definitions/v1.Foo'].map(
+        justName,
+      ),
+    ).toEqual(['user', 'user.v1', 'user', 'user', 'v1.Foo'])
   })
   test('stripExtension', () => {
     // the last one, also where the same text comes earlier (#898)
     expect(['a.json', 'a.json.json', 'dir.ts/a.ts', 'a'].map(stripExtension)).toEqual(['a', 'a.json', 'dir.ts/a', 'a'])
+  })
+  test('stripSchemaExtension', () => {
+    expect(['user.json', 'user.v1', 'user.ts.json', 'com.acme.User'].map(stripSchemaExtension)).toEqual(
+      ['user', 'user.v1', 'user.ts', 'com.acme.User'], // prettier-ignore
+    )
   })
   test('isSchemaLike', () => {
     const schema: JSONSchema = {

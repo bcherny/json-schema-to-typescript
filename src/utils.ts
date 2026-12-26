@@ -199,7 +199,7 @@ export function eachSchemaNode(
 }
 
 /**
- * Eg. `foo/bar/baz.json` => `baz`, and `user.v1.json` => `user.v1`
+ * What a `$ref` calls its target, a file or part of one. Eg. `foo/bar/baz.json` => `baz`, and `user.v1.json` => `user.v1`
  *
  * `$ref`s that point into a document (eg `other.json#/definitions/v1.Foo` or
  * `#/definitions/v1.Foo`) are not file paths, so the part after `#` is a JSON
@@ -211,14 +211,15 @@ export function justName(filename = ''): string {
   if (hashIndex !== -1) {
     return basename(filename.slice(hashIndex + 1))
   }
-  return basename(filename).replace(SCHEMA_FILE_EXTENSION, '')
+  return stripExtension(basename(filename.replace(/\?.*$/, '')))
 }
 
-/** Only these: the rest of `user.v1.json` is the name, and so is all of `user.v1`, handed to `compile` as one */
-const SCHEMA_FILE_EXTENSION = /\.(json|json5|jsonc|jsonschema|ya?ml|[cm]?[jt]s)$/i
-
-export function hasSchemaExtension(filename: string): boolean {
-  return SCHEMA_FILE_EXTENSION.test(filename)
+/**
+ * The name that `compile` was given, without its extension if it is a file's. Only these are: all of `user.v1` is
+ * the name.
+ */
+export function stripSchemaExtension(name: string): string {
+  return name.replace(/\.(json|json5|jsonc|jsonschema|ya?ml|[cm]?[jt]s)$/i, '')
 }
 
 /** The path without its file's extension, whatever that is */

@@ -62,7 +62,7 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
   // this module's own naming pass gave it
   return Promise.all(
     modules.map(module => {
-      const imports = new Map<Module, Map<string, string>>() // owner -> (its name -> our name)
+      const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
       const linker: ModuleLinker = {
         imports(ast) {
           const owner = ownerOf(ast, module)
@@ -73,7 +73,7 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
           if (!imports.has(owner)) {
             imports.set(owner, new Map())
           }
-          imports.get(owner)!.set(theirs, ast.standaloneName)
+          imports.get(owner)!.set(ast.standaloneName, theirs)
           return true
         },
       }
@@ -101,8 +101,8 @@ function renderImports(module: Module, imports: Map<Module, Map<string, string>>
   )
     .map(
       ([specifier, names]) =>
-        `import type {${sortBy([...names], 0)
-          .map(([theirs, ours]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
+        `import type {${sortBy([...names], 1, 0)
+          .map(([ours, theirs]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
           .join(', ')}} from ${JSON.stringify(specifier)};`,
     )
     .join('\n')

@@ -13,17 +13,17 @@ import {forgetGeneratedTypes, generate} from './generator'
 import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
-import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
+import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
   error,
-  hasSchemaExtension,
   log,
   parseFileAsJSONSchema,
   readVerbose,
   stripExtension,
+  stripSchemaExtension,
   UserError,
 } from './utils'
 import {validate} from './validator'
@@ -251,8 +251,8 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
 function readSchemaFile(filename: string): string {
   try {
     return readFileSync(filename, 'utf8')
-  } catch {
-    throw new ReferenceError(`Unable to read file "${filename}"`)
+  } catch (error) {
+    throw new ReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
 }
 
@@ -261,7 +261,7 @@ export function compile(
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
-  return compileDocument(schema, name, options, name)
+  return compileDocument(schema, stripSchemaExtension(name ?? ''), options, name)
 }
 
 /** Where a schema called `file` may have been read from: that path, or without an extension one of the usual ones */
@@ -269,11 +269,11 @@ function pathsFor(file: string | undefined, cwd = ''): string[] {
   if (file === undefined) {
     return [] // (JavaScript callers can leave the name out)
   }
-  const names = hasSchemaExtension(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  const names = stripSchemaExtension(file) !== file ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
   return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
 }
 
-/** @param file the path `schema` was read from, or its name, which the CLI makes the path */
+/** @param file the path `schema` was read from, or the name it was given, which may be one */
 async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
@@ -379,7 +379,7 @@ async function compileToAST(
   // any other kind of root they are parsed here and handed to the generator.
   const parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
-  const unreachableDefinitions = assignNames(parsed, parsedDefinitions)
+  const unreachableDefinitions = assignNames(parsed, parsedDefinitions, definitionNames(normalized, _options))
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()

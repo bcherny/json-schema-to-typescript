@@ -10,14 +10,14 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
-import {ExternalTags} from './externalTypes'
+import {ExternalTags, LoadedFile} from './externalTypes'
 import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {LoadedDocument, followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {Origins, withoutCommonFolder} from './origins'
 import {
   DefinitionKey,
-  Origin,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -26,6 +26,7 @@ import {
   markShared,
 } from './types/JSONSchema'
 import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
+import type {Options} from './index'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -42,7 +43,7 @@ export interface SchemaSet {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: $RefOptions},
+  {cwd, $refOptions, customName}: Pick<Options, 'cwd' | '$refOptions' | 'customName'>,
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * registered with the ref-parser under its own path rather than under `cwd` -- so a `$ref`
@@ -106,7 +107,8 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
-  markOrigins(schema)
+  const origins = new Origins()
+  origins.mark(schema)
   // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
   let hasHiddenRefs = !set && hideLiteralRefs([{root: schema}])
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
@@ -163,6 +165,7 @@ export async function dereference(
         joinBooleanTarget(schema, rootTarget)
       }
       if (isCompiled) {
+        const external: LoadedFile[] = []
         for (const {path, value} of Object.values(parser.$refs._$refs)) {
           const file = fileKey(path!)
           // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
@@ -170,15 +173,14 @@ export async function dereference(
           if (isSelf || isCompiled(file)) {
             externalTags.markOwn(value)
           } else {
-            externalTags.tagExternal(value, file)
+            external.push({document: value, file})
           }
         }
+        externalTags.tagExternal(external, customName)
       }
-      for (const {path, value} of Object.values(parser.$refs._$refs)) {
-        if (value !== schema) {
-          markOrigins(value, fileKey(path!))
-        }
-      }
+      const others = loaded.filter(_ => _.root !== schema)
+      const names = withoutCommonFolder(others.map(_ => fileKey(_.path!)))
+      others.forEach((_, i) => origins.mark(_.root, names[i]))
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
@@ -201,6 +203,7 @@ export async function dereference(
     }
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
   }
+  origins.settle()
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
   }
@@ -595,65 +598,6 @@ export function describeValue(value: unknown): string {
 export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
   return new UserError(
     `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
-  )
-}
-
-/**
- * Marks what is in `document` to be referred to (see `Origin`): itself, if it is another `file` than the one being
- * compiled, and the schemas in `definitions`, `$defs`, and keywords that aren't JSON Schema's, such as
- * `components: {schemas: …}`
- */
-function markOrigins(document: unknown, file?: string): void {
-  const seen = new Set<unknown>()
-  const visit = (schema: unknown, within: string[], key?: string): void => {
-    if (!isPlainObject(schema) || seen.has(schema)) {
-      return
-    }
-    seen.add(schema)
-    const isTopLevel = schema === document
-    if (key !== undefined || (isTopLevel && file !== undefined)) {
-      Object.defineProperty(schema, Origin, {configurable: true, enumerable: false, value: {file, key, within}})
-    }
-    const inside = key === undefined ? within : [...within, key]
-    const visitMap = (map: unknown, areDefinitions: boolean) => {
-      if (isPlainObject(map)) {
-        Object.entries(map as object).forEach(([name, _]) =>
-          areDefinitions ? visit(_, inside, name) : visit(_, [...inside, name]),
-        )
-      }
-    }
-    for (const [keyword, value] of Object.entries(schema as JSONSchema)) {
-      if (keyword === 'definitions' || keyword === '$defs') {
-        visitMap(value, !isTopLevel || file !== undefined)
-      } else if (!hasOwn(KEYWORDS, keyword)) {
-        visitUnknown(value, inside, keyword, 2)
-      } else if (keyword === 'properties' || keyword === 'patternProperties') {
-        visitMap(value, false)
-      } else if (SCHEMA_HOLDS.has(keyword)) {
-        ;([] as unknown[]).concat(value).forEach(_ => visit(_, inside))
-      }
-    }
-  }
-  /** `value` is a schema, or has some in it, `depth` levels down at most */
-  const visitUnknown = (value: unknown, within: string[], key: string, depth: number): void => {
-    if (!isPlainObject(value)) {
-      return
-    }
-    if (looksLikeSchema(value as object)) {
-      visit(value, within, key)
-    } else if (depth > 0) {
-      Object.entries(value as object).forEach(([name, _]) => visitUnknown(_, within, name, depth - 1))
-    }
-  }
-  visit(document, [])
-}
-
-/** Whether `value` has a keyword in it, rather than schemas by names that may be keywords too (`title: {type: 'string'}`) */
-function looksLikeSchema(value: object): boolean {
-  return Object.entries(value).some(
-    ([key, _]) =>
-      (key === '$ref' && typeof _ === 'string') ||
-      (hasOwn(KEYWORDS, key) && (SCHEMA_HOLDS.has(key) ? typeof _ === 'object' : !isPlainObject(_))),
   )
 }
 

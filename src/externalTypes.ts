@@ -1,7 +1,9 @@
 import {isEqual, omit} from 'lodash'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
+import type {Options} from '.'
 import {rootNameFromFile, typeName} from './names'
+import {eachSchema} from './origins'
 import {isPlainObject, stripExtension} from './utils'
 
 /*
@@ -27,9 +29,13 @@ export class ExternalTags {
   /** By tag: the name of an object's type in its own file, and its `type` there (unless its `$ref` has a say in it) */
   private readonly origins = new Map<string, ExternalOrigin & {type?: unknown}>()
 
-  /** Tags every object in `document`, a file that was loaded for those being compiled */
-  tagExternal(document: unknown, file: string): void {
-    const names = namesInFile(document, file)
+  /** Tags every object in `files`, which were loaded for those being compiled */
+  tagExternal(files: LoadedFile[], customName: Options['customName']): void {
+    const names = namesInFiles(files, customName)
+    files.forEach(_ => this.tagDocument(_.document, names))
+  }
+
+  private tagDocument(document: unknown, names: Map<Node, ExternalOrigin>): void {
     eachObject(document, node => {
       const isRef = typeof node.$ref === 'string'
       // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
@@ -72,7 +78,7 @@ export class ExternalTags {
         Object.defineProperty(node, ExternalName, {
           configurable: true,
           enumerable: false,
-          value: {name: origin.name, definitionKey: origin.definitionKey},
+          value: {name: origin.name, definitionKey: origin.definitionKey, isContested: origin.isContested},
           writable: false,
         })
       }
@@ -85,33 +91,50 @@ function makesOwnType(node: Node): boolean {
   return Object.keys(node).some(_ => _ === 'title' || (_ !== 'type' && TYPE_RELEVANT_KEYWORDS.has(_)))
 }
 
-/**
- * What compiling `file` on its own calls the type of each object in `document`; empty if it has no name there, or
- * maybe another one, because different types ask for the same (see ./names)
- */
-function namesInFile(document: unknown, file: string): Map<Node, ExternalOrigin> {
+export interface LoadedFile {
+  document: unknown
+  file: string
+}
+
+/** What compiling each file on its own calls the type of each object in it */
+function namesInFiles(files: LoadedFile[], customName: Options['customName']): Map<Node, ExternalOrigin> {
   const names = new Map<Node, ExternalOrigin>()
-  const claims = new Map<string, Node[]>()
-  eachObject(document, (node, path) => {
-    const origin = wishInFile(node, path, file)
-    names.set(node, origin)
-    const name = typeName(origin.name)
-    if (name && (origin.definitionKey !== undefined || !isKeyword(node))) {
-      claims.set(name, [...(claims.get(name) ?? []), node])
-    }
-  })
-  claims.forEach((nodes, name) => {
-    if (nodes.length === 1) {
-      return
-    }
-    const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
-    const best = nodes.includes(document as Node) ? [document as Node] : byKey.length ? byKey : nodes
-    const type = omit(best[0], ANNOTATIONS)
-    const isHolder = (node: Node) => isEqual(omit(node, ANNOTATIONS), type)
-    const isKnown = best.every(isHolder)
-    nodes.filter(_ => !isKnown || !isHolder(_)).forEach(_ => (names.get(_)!.name = ''))
-  })
+  /** The schemas that ask for each name, by file */
+  const claims = new Map<string, Map<unknown, Node[]>>()
+  for (const {document, file} of files) {
+    eachObject(document, (node, path) => names.set(node, wishInFile(node, path, file)))
+    eachSchema(document, schema => {
+      const node = schema as Node
+      const {definitionKey, name: wish} = names.get(node)!
+      const isRef = typeof node.$ref === 'string' && !makesOwnType(node)
+      const name = isRef ? '' : typeName(customName?.(schema, definitionKey) || wish)
+      if (name && (definitionKey !== undefined || !isKeyword(node))) {
+        const byFile = claims.get(name) ?? new Map<unknown, Node[]>()
+        claims.set(name, byFile.set(document, [...(byFile.get(document) ?? []), node]))
+      }
+    })
+  }
+  // If different types ask for one name, the file's root has it, else the definition with that key. Who else is to
+  // have it, if anyone, may turn on what the file refers to (see ./names)
+  const referrers = new Set(files.map(_ => _.document).filter(refersToFile))
+  claims.forEach((byFile, name) =>
+    byFile.forEach((nodes, document) => {
+      const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
+      const holders = nodes.includes(document as Node) ? [document as Node] : byKey
+      const rivals = holders.length ? holders : referrers.has(document) ? [...byFile.values()].flat() : nodes
+      const type = omit(rivals[0], ANNOTATIONS)
+      const isHolder = (node: Node) => node === rivals[0] || isEqual(omit(node, ANNOTATIONS), type)
+      const isKnown = rivals.every(isHolder)
+      nodes.filter(_ => !isKnown || !isHolder(_)).forEach(_ => (names.get(_)!.isContested = true))
+    }),
+  )
   return names
+}
+
+function refersToFile(document: unknown): boolean {
+  let isReferrer = false
+  eachObject(document, ({$ref}) => (isReferrer ||= typeof $ref === 'string' && !$ref.startsWith('#')))
+  return isReferrer
 }
 
 const ANNOTATIONS = ['description', 'deprecated']
@@ -123,7 +146,7 @@ function isKeyword({enum: values, tsType, type}: Node): boolean {
   )
 }
 
-/** The name that the type of `node`, which is at `path` in `file`, asks for when that is compiled on its own */
+/** The name that the type of `node`, which is at `path` in `file`, asks for when that is compiled on its own; empty if none */
 function wishInFile(node: Node, path: string[], file: string): ExternalOrigin {
   const [container, key] = path.slice(-2)
   const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined

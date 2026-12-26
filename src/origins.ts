@@ -1,0 +1,130 @@
+import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {JSONSchema, Origin, SchemaOrigin} from './types/JSONSchema'
+import {isPlainObject} from './utils'
+
+const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(SCHEMA_HOLDING_KEYWORDS.map(([keyword]) => keyword))
+
+/** What holds a schema, by which key. The key of a definition is a name for it. */
+interface Holder {
+  map: Record<string, unknown>
+  key: string
+  isDefinition: boolean
+}
+
+/**
+ * Calls `visit` once with each schema in `document`. `within` has the keys of the properties and definitions
+ * around it, outermost first; `holder` is there if it is one of those itself. Definitions are what is in
+ * `definitions` and `$defs`, and in keywords that aren't JSON Schema's, such as `components: {schemas: …}`.
+ */
+export function eachSchema(
+  document: unknown,
+  visit: (schema: JSONSchema, within: string[], holder?: Holder) => void,
+): void {
+  const seen = new Set<unknown>()
+  const go = (schema: unknown, within: string[], holder?: Holder): void => {
+    if (!isPlainObject(schema) || seen.has(schema)) {
+      return
+    }
+    seen.add(schema)
+    visit(schema as JSONSchema, within, holder)
+    const inside = holder ? [...within, holder.key] : within
+    for (const [keyword, value] of Object.entries(schema as JSONSchema)) {
+      if (!Object.prototype.hasOwnProperty.call(KEYWORDS, keyword)) {
+        goUnknown({map: schema as Holder['map'], key: keyword, isDefinition: true}, inside, 2)
+      } else if (MAPS.has(keyword)) {
+        const isDefinition = keyword === 'definitions' || keyword === '$defs'
+        if (isPlainObject(value)) {
+          const map = value as Holder['map']
+          Object.keys(map).forEach(key => go(map[key], inside, {map, key, isDefinition}))
+        }
+      } else if (SCHEMA_KEYWORDS.has(keyword)) {
+        ;([] as unknown[]).concat(value).forEach(_ => go(_, inside))
+      }
+    }
+  }
+  /** What `holder` has there is a schema, or has some in it, `depth` levels down at most */
+  const goUnknown = (holder: Holder, within: string[], depth: number): void => {
+    const value = holder.map[holder.key]
+    if (!isPlainObject(value)) {
+      return
+    }
+    if (looksLikeSchema(value as object)) {
+      go(value, within, holder)
+    } else if (depth > 0) {
+      const map = value as Holder['map']
+      Object.keys(map).forEach(key => goUnknown({map, key, isDefinition: true}, within, depth - 1))
+    }
+  }
+  go(document, [])
+}
+
+const MAPS: ReadonlySet<string> = new Set(['definitions', '$defs', 'properties', 'patternProperties'])
+
+/** Whether `value` is a schema, rather than a map of schemas, some of which may be called like a keyword */
+function looksLikeSchema(value: object): boolean {
+  const entries = Object.entries(value)
+  const isKeyword = (key: string) => key === '$ref' || Object.prototype.hasOwnProperty.call(KEYWORDS, key)
+  const isMap =
+    entries.some(([key]) => !isKeyword(key)) &&
+    entries.every(([, _]) => isPlainObject(_) && looksLikeSchema(_ as object))
+  return (
+    !isMap &&
+    entries.some(([key, _]) =>
+      key === '$ref'
+        ? typeof _ === 'string'
+        : isKeyword(key) && (SCHEMA_KEYWORDS.has(key) ? typeof _ === 'object' : !isPlainObject(_)),
+    )
+  )
+}
+
+/** Marks what is there to be referred to with its `Origin` */
+export class Origins {
+  private readonly definitions: [Holder, SchemaOrigin][] = []
+
+  /** Marks the definitions in `document`, and itself if it is another `file` than the one being compiled */
+  mark(document: unknown, file?: string): void {
+    eachSchema(document, (schema, within, holder) => {
+      if (holder?.isDefinition) {
+        const origin = {file, key: holder.key, within}
+        setOrigin(schema, origin)
+        this.definitions.push([holder, origin])
+      } else if (schema === document && file !== undefined) {
+        setOrigin(schema, {file, within})
+      }
+    })
+  }
+
+  /** Marks the definitions that dereferencing made new objects of: a `$ref` with more beside it */
+  settle(): void {
+    for (const [{map, key}, origin] of this.definitions) {
+      const schema = map[key]
+      if (isPlainObject(schema) && !(Origin in (schema as object))) {
+        setOrigin(schema as object, origin)
+      }
+    }
+  }
+}
+
+function setOrigin(schema: object, origin: SchemaOrigin): void {
+  Object.defineProperty(schema, Origin, {configurable: true, enumerable: false, value: origin})
+}
+
+/**
+ * `files` relative to the folder that all of them are in, so that no name depends on where that is. (Those of a
+ * website are a group of their own.)
+ */
+export function withoutCommonFolder(files: string[]): string[] {
+  const hostOf = (file: string) => /^\w+:\/\/[^/]*/.exec(file)?.[0]
+  const common = new Map<string | undefined, string[]>()
+  for (const file of files) {
+    const folders = file.split('/').slice(0, -1)
+    const others = common.get(hostOf(file)) ?? folders
+    const end = folders.findIndex((_, i) => _ !== others[i])
+    common.set(hostOf(file), end === -1 ? folders : folders.slice(0, end))
+  }
+  return files.map(_ =>
+    _.split('/')
+      .slice(common.get(hostOf(_))!.length)
+      .join('/'),
+  )
+}

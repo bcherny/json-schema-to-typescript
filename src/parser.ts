@@ -225,6 +225,16 @@ export function parseUnreachableDefinitions(
   return map(rootSchema.$defs, (value, key: string) => parseUnreachableDefinition(value, key, options, processed))
 }
 
+/** The names that the definitions of `rootSchema` ask for, and their keys as names, used or not */
+export function definitionNames(rootSchema: NormalizedJSONSchema | boolean, options: Options): Set<string> {
+  const names = isBoolean(rootSchema)
+    ? []
+    : Object.entries(rootSchema.$defs ?? {}).flatMap(([key, _]) =>
+        isBoolean(_) ? [key] : [key, nameOf(asWritten(_), key, options)?.name],
+      )
+  return new Set(names.map(typeName).filter(Boolean))
+}
+
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
   key: string,
@@ -278,8 +288,8 @@ function parseAsTypeWithCache(
     ast.source = schema[Source]
   }
   if (schema[ExternalName] !== undefined) {
-    const {name, definitionKey} = schema[ExternalName]
-    ast.externalName = options.customName?.(asWritten(owner ?? schema), definitionKey) || name
+    const {name, definitionKey, isContested} = schema[ExternalName]
+    ast.externalName = isContested ? '' : options.customName?.(asWritten(owner ?? schema), definitionKey) || name
   }
   return ast
 }
