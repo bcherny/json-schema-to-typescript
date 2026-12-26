@@ -543,8 +543,7 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  // (one that something has been added to is a holder of schemas, whatever else it is)
-  if (isOpaque(value) && !Object.values(value).some(_ => typeof _ === 'object' && _ !== null)) {
+  if (isOpaque(value)) {
     return value
   }
   if (!isPlainObject(value)) {

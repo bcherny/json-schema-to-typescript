@@ -201,7 +201,7 @@ suite('utils', () => {
       new Date(0),
       runInNewContext('new Date(0)'),
       new Set([1]),
-      Object.assign(new Map([[1, () => 1]]), {config: {$ref: '#/definitions/d'}, map: {type: 'object'}}),
+      Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}}),
       /a/,
       Buffer.from('a'),
       new String('a'),
@@ -211,8 +211,6 @@ suite('utils', () => {
     ]) {
       const schema: any = {
         type: 'object',
-        definitions: {d: {type: 'string'}},
-        patternProperties: value,
         'x-custom': {value, nested: {items: value, properties: {value}}},
         'x-value': value,
         properties: {
@@ -229,6 +227,7 @@ suite('utils', () => {
     }
     expect(await compile({enum: [new URL('http://q')]} as any, 'A')).toContain('export type A = "http://q/"')
     expect(await compile({const: new Money()} as any, 'A')).toContain('export type A = "1 EUR"')
+    expect(await compile({const: Object.assign(new Date(0), {meta: {a: 1}})} as any, 'A')).toContain('A = "1970')
     await expect(compile(new Map() as any, 'A')).rejects.toThrow('"A" is not a JSON Schema')
   })
   test('toSafeString is linear in the length of the name', () => {
