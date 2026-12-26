@@ -11,22 +11,23 @@ const yaml = require('js-yaml')
 const {tmpdir} = require('os')
 const {basename, dirname, join} = require('path')
 
-// The official repository has a branch per draft; the files are saved by the path of their URL on json-schema.org.
+// The official repository has a branch per draft.
 const SPEC = 'https://github.com/json-schema-org/json-schema-spec'
 const VOCABULARIES = ['core', 'applicator', 'validation', 'meta-data', 'content']
+const inFolder = (folder, vocabularies) =>
+  Object.fromEntries(['schema', ...vocabularies.map(v => `meta/${v}`)].map(file => [file, `${folder}/${file}`]))
+// `files` maps the name of a file there to its name in metaschemas/
 const METASCHEMAS = [
-  {path: 'draft-04', commit: '955d185db846cfca84269d9d711b10f4f3353d38', files: ['schema']},
-  {path: 'draft-06', commit: '59ed5f6fc6f6386e23ca51d7f31d7fe9cf696713', files: ['schema']},
-  {path: 'draft-07', commit: '20a3fee852db88519dcb3bb329b7a872ebad8953', files: ['schema']},
+  {commit: '955d185db846cfca84269d9d711b10f4f3353d38', files: {schema: 'draft-04'}},
+  {commit: '59ed5f6fc6f6386e23ca51d7f31d7fe9cf696713', files: {schema: 'draft-06'}},
+  {commit: '20a3fee852db88519dcb3bb329b7a872ebad8953', files: {schema: 'draft-07'}},
   {
-    path: 'draft/2019-09',
     commit: 'c8eb3d320f60eca7cfb18da25337a426ceb40eaa',
-    files: ['schema', ...[...VOCABULARIES, 'format'].map(v => `meta/${v}`)],
+    files: inFolder('2019-09', [...VOCABULARIES, 'format']),
   },
   {
-    path: 'draft/2020-12',
     commit: '601a66c8b0f25246bf0e1fb488c5b5f030a79b72',
-    files: ['schema', ...[...VOCABULARIES, 'unevaluated', 'format-annotation'].map(v => `meta/${v}`)],
+    files: inFolder('2020-12', [...VOCABULARIES, 'unevaluated', 'format-annotation', 'format-assertion']),
   },
 ]
 
@@ -88,10 +89,10 @@ function write(file, text) {
 }
 
 function main() {
-  for (const {path, commit, files} of METASCHEMAS)
-    for (const file of files) {
+  for (const {commit, files} of METASCHEMAS)
+    for (const [file, name] of Object.entries(files)) {
       const text = readFileSync(join(checkout(SPEC, commit), `${file}.json`), 'utf8')
-      write(join(__dirname, 'metaschemas', path, `${file}.json`), text.trimEnd() + '\n')
+      write(join(__dirname, 'metaschemas', `${name}.json`), text.trimEnd() + '\n')
     }
 
   for (const {name, license, schema, documents} of DOCUMENTS) {

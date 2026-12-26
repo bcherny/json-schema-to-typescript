@@ -5,10 +5,9 @@ import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpat
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
-import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
 import {isPlainObject} from './objects'
-import {pathTransform, error, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
+import {pathTransform, error, parseFileAsJSONSchema, RefError, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -17,13 +16,6 @@ const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
-
-// What is wrong with the `$ref`s of one of several schemas, a line for each
-class RefErrors extends Error {
-  constructor(readonly lines: string[]) {
-    super(lines.join('\n'))
-  }
-}
 
 // Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
 const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output'])
@@ -186,14 +178,9 @@ async function main(argv: minimist.ParsedArgs) {
     // The user's mistake, not the program's: print what to fix, without the stack.
     // - UsageError: how the CLI was called
     // - ValidationError: compile() already printed one line per rule the schema breaks
-    // - json-schema-ref-parser's errors: a $ref it could not resolve (a missing or
-    //   unparsable file, a pointer to nothing), one line each
+    // - RefError: a $ref that leads nowhere, or to a file that can't be read
     if (e instanceof UserError) {
       error(e.message)
-    } else if (e instanceof RefErrors) {
-      e.lines.forEach(line => error(line))
-    } else if (isRefError(e)) {
-      refErrorLines(e).forEach(line => error(line))
     } else if (!(e instanceof ValidationError)) {
       error(e)
     }
@@ -215,25 +202,6 @@ function parseBooleans(options: Record<string, unknown>): void {
       parseBooleans(value as Record<string, unknown>)
     }
   }
-}
-
-/**
- * The message of each `$ref` error, naming the file it was found in when the message
- * itself does not (a missing pointer says which pointer, not which file it is in). For
- * the schema being compiled itself, `source` is its directory (a trailing slash), which
- * says nothing: the user knows which schema they passed, or, if they passed several,
- * it is `file`.
- */
-function refErrorLines(e: JSONParserError | JSONParserErrorGroup, file?: string): string[] {
-  const errors = e instanceof JSONParserErrorGroup ? e.errors : [e]
-  return errors.map(_ => {
-    const source = _.source && !_.source.endsWith('/') ? _.source : file
-    return source && !_.message.includes(source) ? `${_.message} (in ${source})` : _.message
-  })
-}
-
-function isRefError(e: unknown): e is JSONParserError | JSONParserErrorGroup {
-  return e instanceof JSONParserError || e instanceof JSONParserErrorGroup
 }
 
 // check if path is an existing directory
@@ -310,7 +278,8 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
         async ([file, out]) =>
           [
             await processFile(file, out, argv).catch(e => {
-              throw isRefError(e) ? new RefErrors(refErrorLines(e, file)) : e
+              // (of one schema, the user knows which it is)
+              throw e instanceof RefError && !e.file ? new RefError(`${e.message} (in ${file})`, file) : e
             }),
             out,
           ] as const,
@@ -469,7 +438,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --style.XXX=YYY
       Prettier configuration
   --$refOptions.XXX=YYY
-      Options for the $ref resolver (json-schema-ref-parser), eg.
+      How to resolve $refs, eg.
       '--$refOptions.dereference.externalReferenceResolution=root'. Quote it for your shell.
   --undefinedOptionalProperties
       Append '| undefined' to the type of optional properties, for consumers
