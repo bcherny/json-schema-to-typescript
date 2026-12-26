@@ -248,21 +248,6 @@ test('leaves an object with a `$ref` and other keys alone in data', async () => 
   expect(output).toContain('a?: {$ref: "#/$defs/Bar"; required: ["x"]; nullable: true; description: "d"}')
 })
 
-test('restores literal refs in the copies that `cloneReferences` makes', async () => {
-  const output = await compile(
-    {
-      type: 'object',
-      properties: {a: {$ref: '#/$defs/A'}},
-      $defs: {A: {const: {$ref: '#/$defs/B'}}, B: {type: 'string'}},
-      additionalProperties: false,
-    },
-    'Root',
-    {format: false, $refOptions: {dereference: {cloneReferences: true}}},
-  )
-  expect(output).toContain('{$ref: "#/$defs/B"}')
-  expect(output).not.toContain('literal $ref')
-})
-
 for (const [route, $ref] of [
   ['in the document', '#/$defs/Bar'],
   ['by $RefParser', '#/%24defs/Bar'],

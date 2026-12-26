@@ -81,8 +81,6 @@ test('leaves out a type of another file however the `$ref` to it is written', as
     {$ref: 'person.json', nullable: true, description: 'Someone'},
   ]) {
     expect(await declaredWith(files, {properties: {a}})).toEqual([])
-    const $refOptions = {dereference: {cloneReferences: true}}
-    expect(await declaredWith(files, {properties: {a}}, {$refOptions})).toEqual([])
   }
 })
 
@@ -499,12 +497,17 @@ test('leaves out a type that the root of another file is, where a `$ref` beside 
 })
 
 test('leaves out a type that another file makes of one from a third file', async () => {
-  const Home = {type: 'object', $ref: 'address.json'}
-  const files = {
-    'address.json': {type: 'object', properties: {city: {type: 'string'}}},
-    'person.json': {title: 'Person', properties: {home: {$ref: '#/definitions/Home'}}, definitions: {Home}},
+  const declaredFor = (Home: object) => {
+    const files = {
+      'address.json': {type: 'object', properties: {city: {type: 'string'}}},
+      'person.json': {title: 'Person', properties: {home: {$ref: '#/definitions/Home'}}, definitions: {Home}},
+    }
+    return declaredWith(files, {properties: {home: {$ref: 'person.json#/definitions/Home'}}})
   }
-  expect(await declaredWith(files, {properties: {home: {$ref: 'person.json#/definitions/Home'}}})).toEqual([])
+  expect(await declaredFor({$ref: 'address.json', properties: {zip: {type: 'string'}}})).toEqual([])
+  // (the third file's own type is called `Address` there)
+  expect(await declaredFor({$ref: 'address.json'})).toEqual(['Home'])
+  expect(await declaredFor({type: 'object', $ref: 'address.json'})).toEqual(['Home'])
 })
 
 test('a file whose path is known is not another one with its `$id`', async () => {

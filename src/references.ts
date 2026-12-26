@@ -586,10 +586,7 @@ export function inlineReferences(
     const base = value as JSONSchema
     for (const key of Object.keys(base)) {
       if (!hasOwn(result, key)) {
-        // (a `tsType` is not what the target's name is for)
-        if (node.tsType === undefined || !NAMES.has(key)) {
-          define(result, key, base[key])
-        }
+        define(result, key, base[key])
       } else if ([result[key], base[key]].every(_ => isPlainObject(_) && !linkOf(_))) {
         define(result, key, {...(base[key] as object), ...(result[key] as object)})
       }
@@ -654,8 +651,6 @@ export function inlineReferences(
   visit(result)
   return result
 }
-
-const NAMES = new Set(['$id', 'id', 'title'])
 
 /**
  * Whether a root and the schema that its `$ref` leads to are one type: they have the same name, and the root adds

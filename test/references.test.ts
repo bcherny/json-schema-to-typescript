@@ -685,12 +685,6 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     interfaces.slice(1).forEach(_ => expect(_).toMatch(/\[k: string\]: Node/))
   })
 
-  test('a tsType beside a $ref does not take the name of what it replaces', async () => {
-    const definitions = {n: {$id: '#n', title: 'N', type: 'object'}}
-    const output = await compiled({properties: {a: {$ref: '#n', tsType: 'Foo'}, b: {$ref: '#n'}}, definitions})
-    expect(output).toContain('  a?: Foo;\n  b?: N;\n')
-  })
-
   test('an id is no keyword in a schema that has newer ones, with no $schema', async () => {
     const a = {id: 'item.json', properties: {x: {$ref: '#/$defs/s'}}}
     const $defs = {a, s: {title: 'Outer', type: 'string'}}

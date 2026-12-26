@@ -84,4 +84,12 @@ suite('validateOptions', () => {
       RangeError('Expected options.maxItems to be a number >= -1, but was given -2.'),
     )
   })
+
+  test('$refOptions', () => {
+    const validate = ($refOptions: object) => () => validateOptions({$refOptions})
+    expect(validate({resolve: {http: false, db: {}}, parse: {}, dereference: {maxDepth: 9}})).not.toThrow()
+    expect(validate({continueOnError: true})).toThrow('There is no option $refOptions.continueOnError.')
+    expect(validate({dereference: {onCircular() {}}})).toThrow('There is no option $refOptions.dereference.onCircular.')
+    expect(validate({dereference: {circular: 'ignore'}})).toThrow('to be a boolean, but was given "ignore"')
+  })
 })

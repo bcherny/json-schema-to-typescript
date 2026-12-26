@@ -634,7 +634,6 @@ function tooDeep(maxDepth: number, path: string): ReferenceError {
   const levels = path.split('/') // root (`#`) first
   return new ReferenceError(
     `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
-      'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
-      'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
+      'if your schema really nests this deep, raise $refOptions.dereference.maxDepth.',
   )
 }

@@ -224,7 +224,7 @@ suite('CLI', () => {
   cliErrorTest(
     '$refOptions: a flag set to false is off',
     `node dist/src/cli.js -i ./test/resources/cycle.3.json ${quote}--$refOptions.resolve.external=false${quote}`,
-    'Failed to resolve $ref "./cycle.4.json"',
+    'Unable to follow $ref "./cycle.4.json" to another file: $refOptions.resolve.external is off',
   )
 
   cliTest(
