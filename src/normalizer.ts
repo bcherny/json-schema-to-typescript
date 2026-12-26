@@ -10,6 +10,7 @@ import {
 import {
   formatTypeOf,
   hasType,
+  isPlainObject,
   isSchemaLike,
   justName,
   log,
@@ -23,7 +24,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {idKeyword} from './drafts'
+import {hasBothIds} from './drafts'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -307,20 +308,19 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, _paths, rootSchema) => {
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, dereferencedPaths, rootSchema) => {
   if (!isSchemaLike(schema, parent)) {
     return
   }
-  if (schema.id && schema.$id) {
-    if (typeof schema.id !== 'string' || typeof schema.$id !== 'string') {
-      return // two properties of those names, in a map of them
+  if (hasBothIds(schema)) {
+    if (schema !== rootSchema && !dereferencedPaths.has(schema)) {
+      return // the value of a `const`, say (see `removeUnusedIds`)
     }
-    if (idKeyword(schema.$schema ?? rootSchema.$schema) === '$id') {
-      delete schema.id
-      return
-    }
-  }
-  if (schema.id) {
+    // One is from beside a `$ref`, the other from its target. The former comes first, and wins as any keyword does
+    const [name] = Object.keys(schema).filter(_ => _ === 'id' || _ === '$id')
+    schema.$id = schema[name]
+    delete schema.id
+  } else if (schema.id && !isPlainObject(schema.$id)) {
     schema.$id = schema.id
     delete schema.id
   }

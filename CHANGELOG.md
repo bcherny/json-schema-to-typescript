@@ -7,7 +7,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 ## Unreleased
 
 - **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
-- **A schema can have both `id` and `$id`.** JSON Schema draft 6 [replaced `id` with `$id`](https://json-schema.org/draft-06/json-schema-release-notes). A schema where the two differed failed with an error. Now the type is named after `id` if `$schema` says draft 3 or 4, and after `$id` otherwise ([#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
+- **A schema can have both `id` and `$id`.** JSON Schema draft 6 [replaced `id` with `$id`](https://json-schema.org/draft-06/json-schema-release-notes). A schema where the two differed failed with an error. Now the type is named after `id` if `$schema` says draft 5 or earlier, and after `$id` otherwise ([#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
 
 ## 17.0.2
 
