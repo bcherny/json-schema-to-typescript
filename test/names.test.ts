@@ -173,7 +173,8 @@ describe('names', () => {
     const {Config, ...types} = await typesOf({properties: {list: {type: 'array', items: corner}, one: address('x')}})
     expect(Config).toContain('  list?: Address[];')
     expect(Object.keys(types)).toEqual(['Address'])
-    const output = await compile({properties: {list: {type: 'array', items: corner}, one: address('x')}}, 'config')
+    const schema = {properties: {list: {type: 'array', items: corner}, one: address('x')}}
+    const output = await compile(schema as JSONSchema, 'config')
     expect(output).toContain('/**\n * The corner\n */\nexport interface Address {')
   })
 
