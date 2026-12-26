@@ -37,6 +37,10 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 
+## Unreleased
+
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
