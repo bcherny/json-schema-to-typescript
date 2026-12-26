@@ -5,20 +5,25 @@ type Rule = (schema: JSONSchema) => boolean | void
 const rules = new Map<string, Rule>()
 
 rules.set('Enum members and tsEnumNames must be of the same length', schema => {
-  if (schema.enum && schema.tsEnumNames && schema.enum.length !== schema.tsEnumNames.length) {
+  if (
+    Array.isArray(schema.enum) &&
+    Array.isArray(schema.tsEnumNames) &&
+    schema.enum.length !== schema.tsEnumNames.length
+  ) {
     return false
   }
 })
 
 rules.set('tsEnumNames must be an array of strings', schema => {
-  if (schema.tsEnumNames && schema.tsEnumNames.some(_ => typeof _ !== 'string')) {
-    return false
+  // (the parser reports a falsy value that is not an array, if it is used)
+  if (schema.tsEnumNames) {
+    return Array.isArray(schema.tsEnumNames) && schema.tsEnumNames.every(_ => typeof _ === 'string')
   }
 })
 
 // Two members of one enum cannot share a name (TS2300 "Duplicate identifier")
 rules.set('tsEnumNames must not contain duplicates', schema => {
-  if (schema.tsEnumNames) {
+  if (Array.isArray(schema.tsEnumNames)) {
     return new Set(schema.tsEnumNames).size === schema.tsEnumNames.length
   }
 })
