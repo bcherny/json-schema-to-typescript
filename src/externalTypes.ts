@@ -1,8 +1,8 @@
-import {isEqual} from 'lodash'
+import {isEqual, omit} from 'lodash'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {rootNameFromFile} from './names'
-import {isPlainObject} from './utils'
+import {rootNameFromFile, typeName} from './names'
+import {isPlainObject, stripExtension} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
@@ -29,13 +29,14 @@ export class ExternalTags {
 
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
-    eachObject(document, (node, path) => {
+    const names = namesInFile(document, file)
+    eachObject(document, node => {
       const isRef = typeof node.$ref === 'string'
       // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
       if (!isRef || makesOwnType(node) || node.type !== undefined) {
         const tag = String(this.origins.size)
-        this.origins.set(tag, {...nameInFile(node, path, file), ...(isRef ? {} : {type: node.type})})
+        this.origins.set(tag, {...names.get(node)!, ...(isRef ? {} : {type: node.type})})
         node[TAG] = tag
       }
     })
@@ -84,8 +85,46 @@ function makesOwnType(node: Node): boolean {
   return Object.keys(node).some(_ => _ === 'title' || (_ !== 'type' && TYPE_RELEVANT_KEYWORDS.has(_)))
 }
 
-/** What compiling `file` on its own calls the type of `node`, which is at `path` in it; empty if it has no name there */
-function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
+/**
+ * What compiling `file` on its own calls the type of each object in `document`; empty if it has no name there, or
+ * maybe another one, because different types ask for the same (see ./names)
+ */
+function namesInFile(document: unknown, file: string): Map<Node, ExternalOrigin> {
+  const names = new Map<Node, ExternalOrigin>()
+  const claims = new Map<string, Node[]>()
+  eachObject(document, (node, path) => {
+    const origin = wishInFile(node, path, file)
+    names.set(node, origin)
+    const name = typeName(origin.name)
+    if (name && (origin.definitionKey !== undefined || !isKeyword(node))) {
+      claims.set(name, [...(claims.get(name) ?? []), node])
+    }
+  })
+  claims.forEach((nodes, name) => {
+    if (nodes.length === 1) {
+      return
+    }
+    const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
+    const best = nodes.includes(document as Node) ? [document as Node] : byKey.length ? byKey : nodes
+    const type = omit(best[0], ANNOTATIONS)
+    const isHolder = (node: Node) => isEqual(omit(node, ANNOTATIONS), type)
+    const isKnown = best.every(isHolder)
+    nodes.filter(_ => !isKnown || !isHolder(_)).forEach(_ => (names.get(_)!.name = ''))
+  })
+  return names
+}
+
+const ANNOTATIONS = ['description', 'deprecated']
+
+/** Whether it is written as `string` or the like, so that its title is no name */
+function isKeyword({enum: values, tsType, type}: Node): boolean {
+  return (
+    typeof type === 'string' && type !== 'object' && type !== 'array' && values === undefined && tsType === undefined
+  )
+}
+
+/** The name that the type of `node`, which is at `path` in `file`, asks for when that is compiled on its own */
+function wishInFile(node: Node, path: string[], file: string): ExternalOrigin {
   const [container, key] = path.slice(-2)
   const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined
   const {title, $id, id} = node as JSONSchema
@@ -94,7 +133,7 @@ function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
     return {name: written, definitionKey}
   }
   if (path.length === 0) {
-    return {name: rootNameFromFile(file)}
+    return {name: rootNameFromFile(stripExtension(file))}
   }
   // (a TypeScript enum is also named after its property)
   const isNamed = definitionKey !== undefined || (container === 'properties' && 'tsEnumNames' in node)

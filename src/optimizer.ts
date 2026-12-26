@@ -26,36 +26,33 @@ type Processed = Map<AST, AST | undefined>
  * `processed` maps each node already visited to what it optimized to, so that a node reached
  * from several places (a definition with more than one referrer) optimizes to one node, not one
  * per referrer -- which matters when the result is a new node rather than the input, mutated.
- *
- * `dropped` gets the types left out for being the same as another. One may hold types that its text doesn't
- * mention, which are there to be declared (nested definitions, the types of `patternProperties`).
  */
-export function optimize(ast: AST, options: Options, processed: Processed = new Map(), dropped: AST[] = []): AST {
+export function optimize(ast: AST, options: Options, processed: Processed = new Map()): AST {
   const done = processed.get(ast)
   if (done !== undefined || processed.has(ast)) {
     return done ?? ast // a node reached again through itself (a cycle) stays as it is
   }
   processed.set(ast, undefined)
-  const optimized = optimizeNode(ast, options, processed, dropped)
+  const optimized = optimizeNode(ast, options, processed)
   processed.set(ast, optimized)
   return optimized
 }
 
-function optimizeNode(ast: AST, options: Options, processed: Processed, dropped: AST[]): AST {
+function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
   switch (ast.type) {
     case 'ARRAY':
       return Object.assign(ast, {
-        params: optimize(ast.params, options, processed, dropped),
+        params: optimize(ast.params, options, processed),
       })
     case 'INTERFACE':
       return Object.assign(ast, {
-        params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed, dropped)})),
+        params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
       })
     case 'INTERSECTION':
     case 'UNION':
       // Start with the leaves...
       const optimizedAST = Object.assign(ast, {
-        params: ast.params.map(_ => optimize(_, options, processed, dropped)),
+        params: ast.params.map(_ => optimize(_, options, processed)),
       })
 
       // [A | (B | C)] -> [A | B | C]: an unnamed set operation of the same kind, nested, only adds
@@ -69,6 +66,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed, dropped:
         _ !== optimizedAST
       if (optimizedAST.params.some(nested)) {
         log('cyan', 'optimizer', '[A | (B | C)] -> [A | B | C]', optimizedAST)
+        drop(optimizedAST, ...optimizedAST.params.filter(nested).flatMap(_ => _.dropped ?? []))
         optimizedAST.params = optimizedAST.params.flatMap(_ => (nested(_) ? _.params : [_]))
       }
 
@@ -106,7 +104,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed, dropped:
         const type = generateStructuralType(first, options, processed)
         if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
-          dropped.push(...optimizedAST.params.filter(_ => _.standaloneName === undefined))
+          drop(optimizedAST, ...optimizedAST.params.filter(_ => _.standaloneName === undefined))
           optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
         }
       }
@@ -115,15 +113,22 @@ function optimizeNode(ast: AST, options: Options, processed: Processed, dropped:
       const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
-        dropped.push(...optimizedAST.params.filter(_ => !params.includes(_)))
+        drop(optimizedAST, ...optimizedAST.params.filter(_ => !params.includes(_)))
         optimizedAST.params = params
       }
 
       return Object.assign(optimizedAST, {
-        params: optimizedAST.params.map(_ => optimize(_, options, processed, dropped)),
+        params: optimizedAST.params.map(_ => optimize(_, options, processed)),
       })
     default:
       return ast
+  }
+}
+
+/** Notes that `ast` is without `members`, which are the same as others of its members */
+function drop(ast: TIntersection | TUnion, ...members: AST[]): void {
+  if (members.length) {
+    ast.dropped = [...(ast.dropped ?? []), ...members]
   }
 }
 

@@ -201,14 +201,10 @@ export function justName(filename = ''): string {
 }
 
 /** Only these: the rest of `user.v1.json` is the name, and so is all of `user.v1`, handed to `compile` as one */
-const SCHEMA_FILE_EXTENSION = /\.(json|json5|jsonc|ya?ml|[cm]?[jt]s)$/i
+const SCHEMA_FILE_EXTENSION = /\.(json|json5|jsonc|jsonschema|ya?ml|[cm]?[jt]s)$/i
 
-/**
- * The name for a root schema that carries none of its own: the file's name as an identifier,
- * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
- */
-export function rootNameFromFile(fileName: string): string {
-  return toSafeString(justName(fileName)) || 'NoName'
+export function hasSchemaExtension(filename: string): boolean {
+  return SCHEMA_FILE_EXTENSION.test(filename)
 }
 
 /** The path without its file's extension, whatever that is */

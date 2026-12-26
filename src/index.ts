@@ -6,7 +6,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
-import {dirname, extname, resolve} from 'path'
+import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {forgetGeneratedTypes, generate} from './generator'
@@ -16,7 +16,16 @@ import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
+import {
+  cloneDeepPlain,
+  error,
+  hasSchemaExtension,
+  log,
+  parseFileAsJSONSchema,
+  readVerbose,
+  stripExtension,
+  UserError,
+} from './utils'
 import {validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
@@ -215,7 +224,7 @@ export async function compileFiles(
         options: full,
       } = await compileToAST(
         schema,
-        name,
+        stripExtension(name),
         {...options, cwd: dirname(file), unreachableDefinitions: true},
         [...contents.keys()],
         set,
@@ -260,7 +269,7 @@ function pathsFor(file: string | undefined, cwd = ''): string[] {
   if (file === undefined) {
     return [] // (JavaScript callers can leave the name out)
   }
-  const names = extname(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  const names = hasSchemaExtension(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
   return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
 }
 
@@ -374,11 +383,8 @@ async function compileToAST(
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const dropped: AST[] = []
-  const optimized = optimize(parsed, _options, optimizerMemo, dropped)
-  const optimizedUnreachableDefinitions = unreachableDefinitions
-    .map(ast => optimize(ast, _options, optimizerMemo, dropped))
-    .concat(dropped)
+  const optimized = optimize(parsed, _options, optimizerMemo)
+  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)

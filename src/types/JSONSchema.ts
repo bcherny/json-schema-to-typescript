@@ -106,13 +106,16 @@ export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
 export const Referenced = Symbol('Referenced')
 
 /**
- * On what another file has for others to refer to: the file as a whole, or a schema in its `definitions` or
- * `$defs`, by `key`. (`DefinitionKey` is for those of the document being compiled.)
+ * On what is there to be referred to: another file as a whole, or a schema in some `definitions`, `$defs` or the
+ * like, by `key`. (Those at the top of the document being compiled have just a `DefinitionKey`.)
  */
 export const Origin = Symbol('Origin')
 export interface SchemaOrigin {
-  file: string
+  /** None if it is the document being compiled */
+  file?: string
   key?: string
+  /** The keys of the properties and definitions around it, outermost first */
+  within: string[]
 }
 
 /** A dereferenced schema: every `$ref` is now the schema it pointed at */

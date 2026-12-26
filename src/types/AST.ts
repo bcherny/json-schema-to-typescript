@@ -82,7 +82,7 @@ export function membersOf(ast: AST): AST[] {
       return ast.params.map(_ => _.ast).concat(ast.superTypes)
     case 'INTERSECTION':
     case 'UNION':
-      return ast.params
+      return ast.dropped ? ast.params.concat(ast.dropped) : ast.params
     case 'TUPLE':
       return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
     default:
@@ -165,9 +165,17 @@ export interface TInterfaceParam {
   deprecated?: boolean
 }
 
-export interface TIntersection extends AbstractAST {
-  type: 'INTERSECTION'
+interface SetOperation {
   params: AST[]
+  /**
+   * Former `params` that the optimizer left out for being the same as another. One may hold types that its text
+   * doesn't mention, which are there to be declared (nested definitions, the types of `patternProperties`).
+   */
+  dropped?: AST[]
+}
+
+export interface TIntersection extends AbstractAST, SetOperation {
+  type: 'INTERSECTION'
 }
 
 export interface TLiteral extends AbstractAST {
@@ -201,11 +209,10 @@ export interface TTuple extends AbstractAST {
   isReadOnly?: boolean
 }
 
-export interface TUnion extends AbstractAST {
+export interface TUnion extends AbstractAST, SetOperation {
   type: 'UNION'
   /** Made to fold several `patternProperties` into one index signature */
   isOfPatterns?: boolean
-  params: AST[]
 }
 
 export interface TUnknown extends AbstractAST {

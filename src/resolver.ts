@@ -17,7 +17,6 @@ import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
   Origin,
-  SchemaOrigin,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -106,6 +105,7 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
+  markOrigins(schema)
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
@@ -584,37 +584,62 @@ export function malformedKeyword(keyword: string, expected: string, value: unkno
 }
 
 /**
- * Marks what is in `document` for other files to refer to (see `Origin`): itself, and the schemas in `definitions`,
- * `$defs`, and keywords that aren't JSON Schema's, such as `components: {schemas: …}`
+ * Marks what is in `document` to be referred to (see `Origin`): itself, if it is another `file` than the one being
+ * compiled, and the schemas in `definitions`, `$defs`, and keywords that aren't JSON Schema's, such as
+ * `components: {schemas: …}`
  */
-function markOrigins(document: unknown, file: string): void {
-  const mark = (schema: unknown, origin: SchemaOrigin) => {
-    if (isPlainObject(schema)) {
-      Object.defineProperty(schema, Origin, {configurable: true, enumerable: false, value: origin})
-    }
-  }
-  const markEach = (definitions: unknown, depth: number) => {
-    if (!isPlainObject(definitions)) {
+function markOrigins(document: unknown, file?: string): void {
+  const seen = new Set<unknown>()
+  const visit = (schema: unknown, within: string[], key?: string): void => {
+    if (!isPlainObject(schema) || seen.has(schema)) {
       return
     }
-    for (const [key, schema] of Object.entries(definitions as object)) {
-      mark(schema, {file, key})
-      if (depth > 1) {
-        markEach(schema, depth - 1)
+    seen.add(schema)
+    const isTopLevel = schema === document
+    if (key !== undefined || (isTopLevel && file !== undefined)) {
+      Object.defineProperty(schema, Origin, {configurable: true, enumerable: false, value: {file, key, within}})
+    }
+    const inside = key === undefined ? within : [...within, key]
+    const visitMap = (map: unknown, areDefinitions: boolean) => {
+      if (isPlainObject(map)) {
+        Object.entries(map as object).forEach(([name, _]) =>
+          areDefinitions ? visit(_, inside, name) : visit(_, [...inside, name]),
+        )
+      }
+    }
+    for (const [keyword, value] of Object.entries(schema as JSONSchema)) {
+      if (keyword === 'definitions' || keyword === '$defs') {
+        visitMap(value, !isTopLevel || file !== undefined)
+      } else if (!hasOwn(KEYWORDS, keyword)) {
+        visitUnknown(value, inside, keyword, 2)
+      } else if (keyword === 'properties' || keyword === 'patternProperties') {
+        visitMap(value, false)
+      } else if (SCHEMA_HOLDS.has(keyword)) {
+        ;([] as unknown[]).concat(value).forEach(_ => visit(_, inside))
       }
     }
   }
-  if (!isPlainObject(document)) {
-    return
-  }
-  mark(document, {file})
-  for (const [keyword, value] of Object.entries(document as JSONSchema)) {
-    if (keyword === 'definitions' || keyword === '$defs') {
-      markEach(value, 1)
-    } else if (!(keyword in KEYWORDS)) {
-      markEach(value, 2)
+  /** `value` is a schema, or has some in it, `depth` levels down at most */
+  const visitUnknown = (value: unknown, within: string[], key: string, depth: number): void => {
+    if (!isPlainObject(value)) {
+      return
+    }
+    if (looksLikeSchema(value as object)) {
+      visit(value, within, key)
+    } else if (depth > 0) {
+      Object.entries(value as object).forEach(([name, _]) => visitUnknown(_, within, name, depth - 1))
     }
   }
+  visit(document, [])
+}
+
+/** Whether `value` has a keyword in it, rather than schemas by names that may be keywords too (`title: {type: 'string'}`) */
+function looksLikeSchema(value: object): boolean {
+  return Object.entries(value).some(
+    ([key, _]) =>
+      (key === '$ref' && typeof _ === 'string') ||
+      (hasOwn(KEYWORDS, key) && (SCHEMA_HOLDS.has(key) ? typeof _ === 'object' : !isPlainObject(_))),
+  )
 }
 
 /**

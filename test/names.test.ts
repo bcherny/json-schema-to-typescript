@@ -1,5 +1,8 @@
 import {describe, expect, test} from 'bun:test'
-import {compile, JSONSchema, Options} from '../src'
+import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {tmpdir} from 'os'
+import {join} from 'path'
+import {compile, compileFiles, compileFromFile, JSONSchema, Options} from '../src'
 
 /** Each declaration of `schema`'s output, by name: its lines, in alphabetical order */
 async function typesOf(schema: object, options: Partial<Options> = {}): Promise<Record<string, string[]>> {
@@ -135,6 +138,180 @@ describe('names', () => {
     expect(await namesOf({title: 'Настройки', properties})).toEqual(['Настройки', '住所'])
   })
 
+  test('a key that ends in the title is told apart from one that does not', async () => {
+    const properties = {homeAddress: address('street'), server: address('host')}
+    expect(await namesOf({properties})).toEqual(['Config', 'HomeAddress', 'ServerAddress'])
+    expect((await typesOf({properties: {...properties, home: address('planet')}})).HomeAddress).toBeUndefined()
+  })
+
+  test('definitions can be anywhere', async () => {
+    const schemas = {Address: address('street'), UserId: {type: 'string', title: 'User id'}}
+    const properties = {
+      a: {$ref: '#/components/schemas/Address'},
+      id: {$ref: '#/components/schemas/UserId'},
+      server: address('host'),
+    }
+    const types = await typesOf({components: {schemas}, properties})
+    expect(Object.keys(types).sort()).toEqual(['Address', 'Config', 'ServerAddress', 'UserId'])
+    expect(types.Address).toContain('  street?: string;')
+  })
+
+  test('a $ref to a property gives its type no better claim', async () => {
+    const properties = {home: address('street'), server: address('host'), work: {$ref: '#/properties/home'}}
+    expect(await namesOf({properties})).toEqual(['Config', 'HomeAddress', 'ServerAddress'])
+  })
+
+  test('declaring unused definitions changes no other name', async () => {
+    const schema = {definitions: {Address: object('street')}, properties: {server: address('host')}}
+    const types = await typesOf(schema)
+    expect(types.Address).toContain('  host?: string;')
+    expect(await typesOf(schema, {unreachableDefinitions: true})).toMatchObject(types)
+  })
+
+  test('a description stays when types are merged', async () => {
+    const corner = {...address('x'), description: 'The corner'}
+    const {Config, ...types} = await typesOf({properties: {list: {type: 'array', items: corner}, one: address('x')}})
+    expect(Config).toContain('  list?: Address[];')
+    expect(Object.keys(types)).toEqual(['Address'])
+    const output = await compile({properties: {list: {type: 'array', items: corner}, one: address('x')}}, 'config')
+    expect(output).toContain('/**\n * The corner\n */\nexport interface Address {')
+  })
+
+  test('built-in types are not shadowed', async () => {
+    const map = (property: string) => object(property, {title: 'Map'})
+    expect(await namesOf({properties: {home: map('a')}})).toEqual(['Config', 'Map1'])
+    expect(await namesOf({properties: {home: map('a'), server: map('b')}})).toEqual(['Config', 'HomeMap', 'ServerMap'])
+    const exp = (property: string) => object(property, {title: 'Exp'})
+    expect(await namesOf({properties: {reg: exp('a'), x: exp('b')}})).toEqual(['Config', 'RegExp1', 'XExp'])
+  })
+
+  test('what has no name gets no placeholder', async () => {
+    const definitions = {200: object('a'), 404: object('b')}
+    const properties = {a: {$ref: '#/definitions/200'}, b: {$ref: '#/definitions/404'}}
+    expect(await namesOf({definitions, properties})).toEqual(['Config'])
+    const extending = {...object('x'), extends: object('b', {title: 'Base'}), allOf: [object('q', {title: 'Q'})]}
+    expect(await namesOf({anyOf: [extending, {type: 'string'}]})).toEqual(['Base', 'Config', 'Properties', 'Q'])
+  })
+
+  test('the title of a longer tsType is a name', async () => {
+    const properties = {
+      save: {title: 'Save handler', tsType: '(id: string) => void'},
+      at: {title: 'Moment', tsType: 'Date'},
+    }
+    expect(await namesOf({properties})).toEqual(['Config', 'SaveHandler'])
+  })
+
+  describe('of several files', () => {
+    async function inFolder<T>(files: Record<string, object>, run: (folder: string) => Promise<T>): Promise<T> {
+      const folder = mkdtempSync(join(tmpdir(), 'names-'))
+      try {
+        Object.entries(files).forEach(([name, schema]) => writeFileSync(join(folder, name), JSON.stringify(schema)))
+        return await run(folder)
+      } finally {
+        rmSync(folder, {recursive: true})
+      }
+    }
+    const inFile = (property: string) => ({
+      type: 'object',
+      definitions: {Address: address(property)},
+      properties: {address: {$ref: '#/definitions/Address'}},
+    })
+
+    test('definitions are named after their file, or key', async () => {
+      const files = {
+        'billing.json': inFile('iban'),
+        'shipping.json': inFile('street'),
+        'other.json': {definitions: {home: address('a'), web: address('b')}},
+      }
+      await inFolder(files, async cwd => {
+        const whole = {properties: {b: {$ref: 'billing.json'}, s: {$ref: 'shipping.json'}}}
+        expect(await namesOf(whole, {cwd})).toEqual([
+          'Billing',
+          'BillingAddress',
+          'Config',
+          'Shipping',
+          'ShippingAddress',
+        ])
+        const parts = {
+          properties: {h: {$ref: 'other.json#/definitions/home'}, w: {$ref: 'other.json#/definitions/web'}},
+        }
+        expect(await namesOf(parts, {cwd})).toEqual(['Config', 'Home', 'Web'])
+      })
+    })
+
+    test('a file can be a map of schemas', async () => {
+      const files = {'common.json': {Zip: {type: 'string', title: 'Zip code'}, Address: address('street')}}
+      await inFolder(files, async cwd => {
+        const properties = {
+          zip: {$ref: 'common.json#/Zip'},
+          home: {$ref: 'common.json#/Address'},
+          server: address('host'),
+        }
+        expect(await namesOf({properties}, {cwd})).toEqual(['Address', 'Config', 'ServerAddress', 'ZipCode'])
+      })
+    })
+
+    test('a type is only external under the name it has in its file', async () => {
+      const files = {
+        'other.json': {definitions: {addr: address('street'), Address: object('host')}},
+        'two.json': {properties: {home: address('a'), server: address('b')}},
+        'dog.json': {title: 'Dog', 'x-name': 'Hound', ...object('a'), allOf: [object('b')]},
+      }
+      await inFolder(files, async cwd => {
+        const options = {
+          cwd,
+          declareExternallyReferenced: false,
+          customName: (_: JSONSchema) => (_ as Record<string, string>)['x-name'],
+        }
+        const namesOfRef = ($ref: string) => namesOf({properties: {a: {$ref}}}, options)
+        expect(await namesOfRef('other.json#/definitions/addr')).toEqual(['Address', 'Config'])
+        expect(await namesOfRef('other.json#/definitions/Address')).toEqual(['Config'])
+        expect(await namesOfRef('two.json#/properties/home')).toEqual(['Address', 'Config'])
+        expect(await namesOfRef('dog.json')).toEqual(['Config'])
+      })
+    })
+
+    test('the extension of a file is not in its name', async () => {
+      const files = {
+        'person.jsonschema': {type: 'object', properties: {a: {$ref: 'address.jsonschema'}}},
+        'address.jsonschema': object('street'),
+        'user.v1.json': {definitions: {Item: object('a')}, properties: {i: {$ref: 'user.v1.json#/definitions/Item'}}},
+      }
+      await inFolder(files, async cwd => {
+        const output = await compileFromFile(join(cwd, 'person.jsonschema'))
+        expect(output).toContain('export interface Person {')
+        expect(output).toContain('export interface Address {')
+        const user = await compile(files['user.v1.json'] as JSONSchema, 'user.v1', {
+          cwd,
+          declareExternallyReferenced: false,
+        })
+        expect(user).toContain('export interface UserV1 {')
+        expect(user).toContain('export interface Item {')
+      })
+    })
+
+    test('only what a file uses is imported', async () => {
+      const branch = {type: 'object', properties: {inner: {$ref: '#/definitions/Inner'}}}
+      const files = {
+        'main.json': {type: 'object', properties: {other: {$ref: 'other.json'}}},
+        'other.json': {
+          type: 'object',
+          definitions: {Inner: object('a')},
+          properties: {u: {oneOf: [branch, structuredClone(branch)]}},
+        },
+      }
+      const [main] = await inFolder(files, folder =>
+        compileFiles(
+          Object.keys(files).map(_ => ({
+            filename: join(folder, _),
+            outputPath: join(folder, _.replace('.json', '.d.ts')),
+          })),
+        ),
+      )
+      expect(main).toContain('import type {Other} from "./other.js";')
+    })
+  })
+
   test('the root type keeps its name', async () => {
     expect(await namesOf({title: 'Address', properties: {a: address('x')}})).toEqual(['AAddress', 'Address'])
   })
@@ -142,7 +319,7 @@ describe('names', () => {
   // Random schemas with few titles, so that many types ask for the same names
   describe('an edit leaves unrelated names alone', () => {
     const TITLES = ['Address', 'Item', 'Server']
-    const KEYS = ['home', 'item', 'list', 'server', 'work']
+    const KEYS = ['home', 'homeAddress', 'item', 'server', 'work']
 
     function random(seed: number): <T>(options: readonly T[]) => T {
       return options => {
@@ -155,7 +332,10 @@ describe('names', () => {
     type Schema = Record<string, any>
 
     function randomSchema(pick: Pick, depth: number): Schema {
-      const kind = depth === 0 ? 'string' : pick(['object', 'object', 'object', 'array', 'anyOf', 'ref', 'variation'])
+      const kind =
+        depth === 0
+          ? 'string'
+          : pick(['object', 'object', 'object', 'array', 'anyOf', 'ref', 'variation', 'component', 'x'])
       switch (kind) {
         case 'object': {
           const properties = Object.fromEntries([1, 2, 3].map(() => [pick(KEYS), randomSchema(pick, depth - 1)]))
@@ -167,6 +347,10 @@ describe('names', () => {
           return {anyOf: [randomSchema(pick, depth - 1), randomSchema(pick, depth - 1)]}
         case 'ref':
           return {$ref: `#/definitions/${pick(KEYS)}`}
+        case 'component':
+          return {$ref: `#/components/schemas/${pick(KEYS)}`}
+        case 'x':
+          return {$ref: '#/properties/x'}
         case 'variation':
           return {$ref: `#/definitions/${pick(KEYS)}`, required: [pick(KEYS)]}
         default:
@@ -176,17 +360,23 @@ describe('names', () => {
 
     function randomRoot(seed: number): Schema {
       const pick = random(seed)
-      const definitions = Object.fromEntries(
-        KEYS.map(_ => [
-          _,
-          {
-            type: 'object',
-            ...pick([{}, {title: pick(TITLES)}]),
-            properties: {a: randomSchema(pick, 2)},
-          },
-        ]),
-      )
-      return {type: 'object', definitions, properties: {x: randomSchema(pick, 3), y: randomSchema(pick, 3)}}
+      const definitions = () =>
+        Object.fromEntries(
+          KEYS.map(_ => [
+            _,
+            {
+              type: 'object',
+              ...pick([{}, {title: pick(TITLES)}]),
+              properties: {a: randomSchema(pick, 2)},
+            },
+          ]),
+        )
+      return {
+        type: 'object',
+        definitions: definitions(),
+        components: {schemas: definitions()},
+        properties: {x: {type: 'object', properties: {b: randomSchema(pick, 2)}}, y: randomSchema(pick, 3)},
+      }
     }
 
     function eachObject(value: unknown, visit: (schema: Schema) => void): void {
@@ -228,7 +418,8 @@ describe('names', () => {
       for (const seed of SEEDS) {
         const schema = randomRoot(seed)
         const before = await typesOf(schema)
-        const edited = {...schema, properties: {extra: object('unlike', {title: 'Address'}), ...schema.properties}}
+        const extra = {[random(seed)(['extra', 'home', 'homeAddress'])]: object('unlike', {title: 'Address'})}
+        const edited = {...schema, properties: {...extra, ...schema.properties}}
         const after = await typesOf(edited)
         // A name may go, so that code which imports it stops compiling. It never comes to mean another type
         for (const [name, lines] of Object.entries(before)) {

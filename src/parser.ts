@@ -279,7 +279,7 @@ function parseAsTypeWithCache(
   }
   if (schema[ExternalName] !== undefined) {
     const {name, definitionKey} = schema[ExternalName]
-    ast.externalName = options.customName?.(schema, definitionKey) || name
+    ast.externalName = options.customName?.(asWritten(owner ?? schema), definitionKey) || name
   }
   return ast
 }
@@ -1046,6 +1046,9 @@ function enumMemberNames(names: readonly string[]): string[] {
   })
 }
 
+/** What `parse` gets as the key of `additionalProperties` */
+const INDEX_SIGNATURE_KEY = '[k: string]'
+
 /** A schema that `applySchemaTyping` split in two, in one piece again */
 function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
   const intersection = schema[Intersection]
@@ -1088,7 +1091,11 @@ function nameFor(
       return byKey(definitionKey === undefined ? keyName : `${definitionKey} enum`)
     }
     const isExtending = schema.extends?.length && (type === 'NAMED_SCHEMA' || type === 'UNNAMED_SCHEMA')
-    return isExtending ? byKey(`${nameOf(asWritten(schema), definitionKey, options)?.name ?? keyName} properties`) : {}
+    if (!isExtending) {
+      return {}
+    }
+    const holder = nameOf(asWritten(schema), definitionKey, options)?.name ?? keyName
+    return byKey(holder === undefined || holder === INDEX_SIGNATURE_KEY ? 'properties' : `${holder} properties`)
   }
 
   const whole = asWritten(owner ?? schema)
@@ -1096,13 +1103,13 @@ function nameFor(
   const wish = nameOf(whole, definitionKey ?? (takesKey ? keyName : undefined), options)
   const isByKey = wish?.source === 'definition' && definitionKey === undefined
   return {
-    standaloneName: wish?.name,
+    // (an enum can't do without a name, whatever its key)
+    standaloneName: wish?.name ?? (takesKey && definitionKey !== undefined ? typeName(`_${definitionKey}`) : undefined),
     naming: {
       source: isByKey ? 'key' : wish?.source,
       definitionKey,
       title: typeof whole.title === 'string' ? whole.title : undefined,
       origin: whole[Origin],
-      isReferenced: whole[Referenced] !== undefined,
     },
   }
 }
@@ -1227,7 +1234,7 @@ function parseSchema(
       break
     default:
       indexSignatureMembers = patternProperties.concat({
-        ast: parse(schema.additionalProperties, options, '[k: string]', processed),
+        ast: parse(schema.additionalProperties, options, INDEX_SIGNATURE_KEY, processed),
         isIndexSignature: false,
         isPatternProperty: true,
         isReadOnly: isReadOnly(schema.additionalProperties),

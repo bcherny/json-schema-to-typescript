@@ -276304,6 +276304,8 @@ exports[`options.unreachableDefinitions.extendsClosedEmptyObject.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type D = string;
+
 export type Child = Base & {
   x: string;
 };
@@ -280335,6 +280337,7 @@ export type Tags = string[];
  * @maxItems 2
  */
 export type AtMostTwoTags = [] | [string] | [string, string];
+export type OverriddenBase = Record<string, string>;
 
 export interface RefWithExtendingSiblings {
   person?: Person;
@@ -280386,10 +280389,7 @@ export interface RefWithExtendingSiblings {
   noProperties?: Base;
   typeOnly?: Base;
   atMostTwo?: AtMostTwoTags;
-  /**
-   * Base
-   */
-  overridden?: Record<string, string>;
+  overridden?: OverriddenBase;
 }
 export interface Base {
   name: string;
@@ -284046,7 +284046,7 @@ export interface HerokuPlatformAPIInboundRuleset {
    * when inbound-ruleset was created
    */
   created_at?: string;
-  rules?: HerokuPlatformAPIInboundRulesetRulesRule[];
+  rules?: InboundRulesetRule[];
   /**
    * unique email address of account
    */
@@ -284056,7 +284056,7 @@ export interface HerokuPlatformAPIInboundRuleset {
 /**
  * the combination of an IP address in CIDR notation and whether to allow or deny it's traffic.
  */
-export interface HerokuPlatformAPIInboundRulesetRulesRule {
+export interface InboundRulesetRule {
   /**
    * states whether the connection is allowed or denied
    */
@@ -285210,7 +285210,7 @@ export interface HerokuPlatformAPIOutboundRuleset {
    * when outbound-ruleset was created
    */
   created_at?: string;
-  rules?: HerokuPlatformAPIOutboundRulesetRulesRule[];
+  rules?: OutboundRulesetRule[];
   /**
    * unique email address of account
    */
@@ -285220,7 +285220,7 @@ export interface HerokuPlatformAPIOutboundRuleset {
 /**
  * the combination of an IP address in CIDR notation, a from_port, to_port and protocol.
  */
-export interface HerokuPlatformAPIOutboundRulesetRulesRule {
+export interface OutboundRulesetRule {
   /**
    * is the target destination in CIDR notation
    */
@@ -288259,6 +288259,7 @@ export type Size = SizeEnum & (string | number);
 export type Nested = {
   [k: string]: unknown;
 };
+export type Inner = string;
 export type RenamedHound = Animal & {
   y?: string;
 };

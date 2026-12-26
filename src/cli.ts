@@ -8,7 +8,7 @@ import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
-import {pathTransform, error, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
+import {pathTransform, error, hasSchemaExtension, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -386,7 +386,9 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   const cwd = filename ? dirname(resolve(process.cwd(), filename)) : undefined
   // filename is null when input comes from stdin (no file to derive a name from), so fall
   // back to the same placeholder name used elsewhere for schemas without a derivable name.
-  return compile(schema, filename ?? 'NoName', {
+  // An extension that a schema's name may as well end in (`person.shape`) isn't part of the name here
+  const name = filename && !hasSchemaExtension(filename) ? stripExtension(filename) : filename
+  return compile(schema, name ?? 'NoName', {
     ...(cwd ? {cwd} : {}),
     ...argv,
     style: await styleFor(configPath, argv),
