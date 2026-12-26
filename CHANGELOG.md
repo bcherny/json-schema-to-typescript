@@ -8,6 +8,14 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
 
+Version 18 names types so that editing a schema doesn't rename unrelated ones, and reports mistakes that used to be ignored. Your output will change.
+
+To upgrade:
+
+1. Run your build, and fix the schemas and flags that it now reports. See "New errors" and "The command line".
+2. Delete the old output, generate it again and read the diff.
+3. Fix imports of types that were renamed. See "Type names".
+
 ### Breaking: the command line
 
 - **A glob keeps your folders.** Each output goes to the same folder as its schema, below the part of the glob before its first wildcard. Before, all of them went straight into the output folder. Delete the old output, run the command again, and update imports of the files that moved ([#360](https://github.com/bcherny/json-schema-to-typescript/issues/360), [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)):
@@ -31,9 +39,48 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **Lodash is no longer installed with it,** which saves 2.2 MB. If your own code imports `lodash` but `package.json` doesn't list it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
 - **The `cwd` option must be a string.** `null` and a repeated `--cwd` used to be turned into a path that doesn't exist. Pass one path, or leave it out ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+- **json-schema-ref-parser is no longer installed with it.** We now read files and follow `$ref`s ourselves, which fixes the bugs below. If you use `$refOptions` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+  - `resolve`, `parse`, `dereference.circular`, `dereference.externalReferenceResolution` and `dereference.maxDepth` work as before. See [the options](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#refs-to-other-files).
+  - The others are gone, and are an error: `continueOnError`, and `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`. Remove them.
+  - So are `encoding` and `allowEmpty` of the built-in parsers in `parse`. Files are read as UTF-8, and an empty one is `undefined`.
+  - Your own `read` and `parse` functions return a value or a promise. They no longer get a callback. A file has a `url`, `extension` and `data`, and no longer `hash`, `reference` or `baseUrl`. The `url` of a local file is always its path, also for a `$ref` that starts with `file://`.
+  - A `$ref` that can't be followed throws `UserError`, with another message, and not one of the parser's own errors.
+
+### Breaking: type names
+
+Names used to depend on the order in which types are found, so a new property could swap `Address` and `Address1`. A type is now named after its place in the schema, and an edit elsewhere rarely renames it. See [Type names](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#type-names) for the rules ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)).
+
+- **Different types with the same title are named after their places,** not numbered. Definitions keep their names. Fix the imports that TypeScript complains about. If you had both `Address` and `Address1`, also check the imports of `Address`: it can now be the other type. To choose names yourself, give the schemas different titles or set [`customName`](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#options):
+
+  ```ts
+  // {"home": {"title": "Address", …}, "server": {"title": "Address", …}}
+  {home?: Address; server?: Address1}           // before
+  {home?: HomeAddress; server?: ServerAddress}  // after
+  ```
+
+- **Identical schemas with the same title share one type.** Before, a different description was enough to get a copy such as `Point1`. The descriptions are now on the properties. Import `Point` instead. [Renovate's schema](https://docs.renovatebot.com/renovate-schema.json) gave 110 copies of one type, and now gives none ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
+- **The title of a plain type is a comment.** This covers `string`, `number`, `string | null`, `string[]` and the like. If you import such a type, move its schema to `definitions`, where it keeps its name ([#373](https://github.com/bcherny/json-schema-to-typescript/issues/373)):
+
+  ```ts
+  // {"surname": {"type": "string", "title": "Family name"}}
+  surname?: FamilyName               // before, with `export type FamilyName = string`
+  /** Family name */ surname?: string // after
+  ```
+
+- **Titles in any script are names.** `{"title": "住所"}` gives `住所`, not `NoName`. Accented Latin letters still become plain ones: `Café` gives `Cafe` ([#279](https://github.com/bcherny/json-schema-to-typescript/issues/279), [#891](https://github.com/bcherny/json-schema-to-typescript/issues/891) by @Premdakshin-NAVA).
+- **`compileFromFile()` uses the whole file name,** except its extension, as the command line does. `user.v1.json` gives `UserV1`, not `User` ([#898](https://github.com/bcherny/json-schema-to-typescript/issues/898) by @chessing234).
+- **A definition with `allOf`, `anyOf` or `oneOf` next to other keywords names the whole type.** Before, the name could go to one part of it. If it also has `tsEnumNames`, the enum gets a name such as `SizeEnum`, and `Size` is the whole type. Use `SizeEnum.Small` where you used `Size.Small` ([#894](https://github.com/bcherny/json-schema-to-typescript/issues/894) by @ramikg):
+
+  ```ts
+  // "Dog": {"allOf": [{"$ref": "#/definitions/Animal"}], "properties": {"barks": …}}
+  // compiled with unreachableDefinitions, and used by nothing
+  interface Dog {barks?: boolean}       // before
+  type Dog = Animal & {barks?: boolean} // after
+  ```
 
 ### Breaking: types that change
 
+- **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id` (or draft 4's `id`), `"$ref": "#"` is that definition and not the whole document. And a `$ref` to the `$id` of the file it is in leads to that file, not to one next to it with that name. If a type refers to itself where it didn't before, remove the `$id`, or use a `title` if you only want a name ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 
   ```ts
@@ -45,7 +92,7 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 - **`declareExternallyReferenced: false` leaves out only types from other files.** It left out almost every type, even ones from the same file, so the output referred to names that nothing declared. If you set this option ([#311](https://github.com/bcherny/json-schema-to-typescript/issues/311), [#930](https://github.com/bcherny/json-schema-to-typescript/issues/930)):
   - Types from the same file are now declared. If you declared or imported them yourself, for example in `bannerComment`, remove those lines.
   - Enums from other files are no longer declared. Import them, as you do with the other types from those files. If nothing in the other file uses the type, compile that file with `unreachableDefinitions: true`, or its output won't have the type.
-  - A type from another file is declared if compiling that file never gives a type of that name. That is so for schemas in OpenAPI's `components.schemas`, and for one that is called `Color1` there because the file has two called `Color`.
+  - A type from another file is declared if compiling that file never gives a type of that name. That is so for schemas in OpenAPI's `components.schemas`, and for one that is called `HomeAddress` there because the file has two with the title `Address`.
 
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 
@@ -57,15 +104,6 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   {$ref: "#/$defs/Name"}  // after
   ```
 
-- **A `type` next to a `$ref` no longer copies the type it refers to.** Each such `$ref` to the same file could get its own copy, with a number in its name. Types for [Renovate](https://docs.renovatebot.com/renovate-schema.json) 36's schema go from 110 to 1. If you import a numbered type, import the one without a number ([#945](https://github.com/bcherny/json-schema-to-typescript/issues/945)):
-
-  ```ts
-  // {"title": "Config", "properties": {"major": {"$ref": "#", "type": "object"}, "minor": {"$ref": "#", "type": ["object", "null"]}}}
-  interface Config {major?: Config1; minor?: Config2}     // before, with Config1 and Config2 repeating Config
-  interface Config {major?: Config; minor?: Config | null} // after
-  ```
-
-- **An `additionalProperties` schema next to a `$ref` applies as well as the type it refers to,** if that is an object in the same file. The result is `Foo & {[k: string]: string}`, instead of a copy of `Foo` with a looser index signature. Values of the other properties must fit both, [as the specification says](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3) ([#945](https://github.com/bcherny/json-schema-to-typescript/issues/945)).
 - **Schemas under other keys, as in OpenAPI's `components.schemas`, get no made-up properties.** One with a property called `properties` could also get a `required` and an `additionalProperties` that it doesn't have ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
 - **`unknownAny: false` no longer rejects valid data.** For a property without a type, next to `additionalProperties` with one, the index signature now allows any value too. TypeScript checks every property against it ([#933](https://github.com/bcherny/json-schema-to-typescript/issues/933)):
 
@@ -76,9 +114,25 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   ```
 
 - **`extends` with a single schema** (`"extends": {…}`) **treats it like any other schema.** Its arrays with `minItems` and `maxItems` become tuples. And if it has no properties and says `"additionalProperties": false`, only `{}` fits the type that extends it, as the schema says. That was ignored before ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934), [#937](https://github.com/bcherny/json-schema-to-typescript/issues/937), [#940](https://github.com/bcherny/json-schema-to-typescript/issues/940)).
+- **A type without a name keeps what it [`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26).** Before, it lost the other schema's properties ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)):
+
+  ```ts
+  // {"pet": {"extends": {"$ref": "#/definitions/Animal"}, "properties": {"barks": …}}}
+  pet?: {barks?: boolean}          // before
+  pet?: Animal & {barks?: boolean} // after
+  ```
+
+- **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where there is only one that they can lead to. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
 ### Not breaking
+
+- **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+
+  ```js
+  {"$ref": "#address"}                          // an "$anchor": "address", also in another file
+  {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
+  ```
 
 - **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 

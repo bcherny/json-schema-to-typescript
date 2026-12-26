@@ -3,12 +3,11 @@
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname, relative, posix} from 'path'
+import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
-import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
-import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
+import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
 import {isPlainObject} from './objects'
-import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
+import {pathTransform, error, parseFileAsJSONSchema, RefError, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -17,13 +16,6 @@ const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
-
-// What is wrong with the `$ref`s of one of several schemas, a line for each
-class RefErrors extends Error {
-  constructor(readonly lines: string[]) {
-    super(lines.join('\n'))
-  }
-}
 
 // Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
 const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output'])
@@ -186,14 +178,9 @@ async function main(argv: minimist.ParsedArgs) {
     // The user's mistake, not the program's: print what to fix, without the stack.
     // - UsageError: how the CLI was called
     // - ValidationError: compile() already printed one line per rule the schema breaks
-    // - json-schema-ref-parser's errors: a $ref it could not resolve (a missing or
-    //   unparsable file, a pointer to nothing), one line each
+    // - RefError: a $ref that leads nowhere, or to a file that can't be read
     if (e instanceof UserError) {
       error(e.message)
-    } else if (e instanceof RefErrors) {
-      e.lines.forEach(line => error(line))
-    } else if (isRefError(e)) {
-      refErrorLines(e).forEach(line => error(line))
     } else if (!(e instanceof ValidationError)) {
       error(e)
     }
@@ -217,25 +204,6 @@ function parseBooleans(options: Record<string, unknown>): void {
   }
 }
 
-/**
- * The message of each `$ref` error, naming the file it was found in when the message
- * itself does not (a missing pointer says which pointer, not which file it is in). For
- * the schema being compiled itself, `source` is its directory (a trailing slash), which
- * says nothing: the user knows which schema they passed, or, if they passed several,
- * it is `file`.
- */
-function refErrorLines(e: JSONParserError | JSONParserErrorGroup, file?: string): string[] {
-  const errors = e instanceof JSONParserErrorGroup ? e.errors : [e]
-  return errors.map(_ => {
-    const source = _.source && !_.source.endsWith('/') ? _.source : file
-    return source && !_.message.includes(source) ? `${_.message} (in ${source})` : _.message
-  })
-}
-
-function isRefError(e: unknown): e is JSONParserError | JSONParserErrorGroup {
-  return e instanceof JSONParserError || e instanceof JSONParserErrorGroup
-}
-
 // check if path is an existing directory
 function isDir(path: string): boolean {
   return existsSync(path) && lstatSync(path).isDirectory()
@@ -252,7 +220,10 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
 
   const base = globBase(argIn)
   await processFiles(
-    files.map(file => [file, argOut && join(argOut, relative(base, dirname(file)), `${justName(file)}.d.ts`)]),
+    files.map(file => [
+      file,
+      argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
+    ]),
     argv,
   )
 }
@@ -271,7 +242,10 @@ function globBase(pattern: string): string {
 
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
   await processFiles(
-    getPaths(argIn).map(file => [file, argOut && `${pathTransform(argOut, argIn, file)}/${justName(file)}.d.ts`]),
+    getPaths(argIn).map(file => [
+      file,
+      argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
+    ]),
     argv,
   )
 }
@@ -304,7 +278,8 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
         async ([file, out]) =>
           [
             await processFile(file, out, argv).catch(e => {
-              throw isRefError(e) ? new RefErrors(refErrorLines(e, file)) : e
+              // (of one schema, the user knows which it is)
+              throw e instanceof RefError && !e.file ? new RefError(`${e.message} (in ${file})`, file) : e
             }),
             out,
           ] as const,
@@ -370,21 +345,16 @@ function outputResult(result: string, outputPath: string | undefined): void {
 }
 
 async function processFile(argIn: string, outputPath: string | undefined, argv: Partial<Options>): Promise<string> {
-  const {filename, contents} = await readInput(argIn)
-  const schema = parseFileAsJSONSchema(filename, contents)
   // When writing to stdout, the Prettier config is the one for the .d.ts next to
   // the input (stdin: <cwd>/stdin.d.ts).
-  const configPath = outputPath || `${filename ? stripExtension(filename) : 'stdin'}.d.ts`
-  // Resolve $refs relative to the directory of the file being compiled, not
-  // process.cwd(), unless the user explicitly passed --cwd (see #324).
-  const cwd = filename ? dirname(resolve(process.cwd(), filename)) : undefined
-  // filename is null when input comes from stdin (no file to derive a name from), so fall
-  // back to the same placeholder name used elsewhere for schemas without a derivable name.
-  return compile(schema, filename ?? 'NoName', {
-    ...(cwd ? {cwd} : {}),
-    ...argv,
-    style: await styleFor(configPath, argv),
-  })
+  const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
+  const options = {...argv, style: await styleFor(configPath, argv)}
+  if (argIn) {
+    // $refs are relative to the directory of the file, unless the user explicitly passed --cwd (see #324)
+    return compileFromFile(argIn, options)
+  }
+  // There is no file to derive a name from, so the placeholder is used that other schemas without one get
+  return compile(parseFileAsJSONSchema(null, await readStream(process.stdin)), 'NoName', options)
 }
 
 /**
@@ -405,19 +375,6 @@ function getPaths(path: string, paths: string[] = []) {
   }
 
   return paths
-}
-
-async function readInput(argIn?: string): Promise<{filename: string | null; contents: string}> {
-  if (!argIn) {
-    return {
-      filename: null,
-      contents: await readStream(process.stdin),
-    }
-  }
-  return {
-    filename: argIn,
-    contents: readFileSync(resolve(process.cwd(), argIn), 'utf-8'),
-  }
 }
 
 async function readStream(stream: NodeJS.ReadStream): Promise<string> {
@@ -481,7 +438,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --style.XXX=YYY
       Prettier configuration
   --$refOptions.XXX=YYY
-      Options for the $ref resolver (json-schema-ref-parser), eg.
+      How to resolve $refs, eg.
       '--$refOptions.dereference.externalReferenceResolution=root'. Quote it for your shell.
   --undefinedOptionalProperties
       Append '| undefined' to the type of optional properties, for consumers

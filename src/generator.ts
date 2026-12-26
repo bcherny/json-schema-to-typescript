@@ -1,5 +1,5 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
-import {nameEntry} from './externalTypes'
+import {isDeclaredInOrigin} from './externalTypes'
 import {isPlainObject} from './objects'
 import {memoize} from './memoize'
 import {DEFAULT_OPTIONS, Options} from './index'
@@ -8,6 +8,8 @@ import {
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
+  matchesAnything,
+  membersOf,
   omitStandaloneName,
   T_ANY,
   T_ANY_ADDITIONAL_PROPERTIES,
@@ -21,7 +23,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import {log, testPattern, toSafeString} from './utils'
+import {hasTag, log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -122,21 +124,7 @@ function collectDeclarations(
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
   }
-  childASTs(ast).forEach(child => collectDeclarations(child, options, scope, processed, declarations))
-}
-
-function childASTs(ast: AST): AST[] {
-  switch (ast.type) {
-    case 'INTERFACE':
-      return ast.params.map(param => param.ast).concat(ast.superTypes)
-    case 'INTERSECTION':
-    case 'UNION':
-      return ast.params
-    case 'TUPLE':
-      return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
-    default:
-      return []
-  }
+  membersOf(ast).forEach(child => collectDeclarations(child, options, scope, processed, declarations))
 }
 
 /** A declaration on its way out: its `anchored` line breaks made plain ones, the linker (if any) told */
@@ -156,10 +144,17 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   }
   // (if that file doesn't have it under the name it got here, it has to be declared: the name can come from a key
   // in this file, or be numbered)
-  return ast.externalOrigin?.names.has(nameEntry(ast)) === true || scope.linker?.imports(ast) === true
+  return isDeclaredInOrigin(ast) || scope.linker?.imports(ast) === true
 }
 
-export const generateType = memoize(generateRawType)
+export let generateType = memoize(generateRawType)
+
+/** For when the types have changed since: `generateType` remembers its results */
+export function forgetGeneratedTypes(): void {
+  generateType = memoize(generateRawType)
+  bareSetOperations = new WeakSet()
+  commentedTypes = new WeakMap()
+}
 
 function generateRawType(ast: AST, options: Options): string {
   log('magenta', 'generator', ast)
@@ -192,7 +187,7 @@ function generateRawType(ast: AST, options: Options): string {
     case 'BOOLEAN':
       return 'boolean'
     case 'INTERFACE':
-      return generateInterface(ast, options)
+      return intersectWithBases(ast, generateInterface(ast, options), options)
     case 'INTERSECTION':
       return generateSetOperation(ast, options)
     case 'LITERAL':
@@ -401,7 +396,7 @@ function mayTerminate(type: string): boolean {
  * parentheses before `[]` is appended to it or it becomes a member of another one: recorded as
  * the text is made (generateSetOperation, the TUPLE case), so it says what the memoized text says.
  */
-const bareSetOperations = new WeakSet<AST>()
+let bareSetOperations = new WeakSet<AST>()
 
 /**
  * `ast`'s type where a type operator applies to it (`T[]`, `A | T`, `A & T`): parenthesized if it is
@@ -441,7 +436,7 @@ function commented({type, comment}: Member): string {
  * comment where its members' comments go -- before the `|`, where the formatter reads it as the
  * union's when it comes first -- rather than finding it inside the member's text.
  */
-const commentedTypes = new WeakMap<AST, Member>()
+let commentedTypes = new WeakMap<AST, Member>()
 
 /** `member` as `ast`'s text (see `commented`), remembered in `commentedTypes` if it has a comment */
 function commentedType(ast: AST, member: Member): string {
@@ -591,7 +586,8 @@ function setOperationMember(ast: AST): AST {
  * keeps the formatter from attaching it to the end of the previous member (`} /** ... * / | {`).
  */
 function memberComment(ast: AST): string | undefined {
-  return (ast.type === 'INTERFACE' || isLiteralUnion(ast)) && hasComment(ast) && !hasStandaloneName(ast)
+  const isUnit = ast.type === 'INTERFACE' || isLiteralUnion(ast)
+  return (isUnit || (ast.type === 'INTERSECTION' && ast.deprecated)) && hasComment(ast) && !hasStandaloneName(ast)
     ? generateComment(ast.comment, ast.deprecated)
     : undefined
 }
@@ -873,11 +869,12 @@ function generateInterface(ast: TInterface, options: Options): string {
     if (!isRequired && !isIndexSignature && options.undefinedOptionalProperties) {
       type = orUndefined(ast, type, options)
     }
-    const commented = withItemsComment(ast)
+    // (a named type has its comment where it is declared, and maybe more to say about this property)
+    const commented = ast.standaloneName
+      ? {...ast, comment: param.comment, deprecated: param.deprecated}
+      : withItemsComment(ast)
     const member =
-      (hasComment(commented) && !ast.standaloneName
-        ? generateComment(commented.comment, commented.deprecated) + '\n'
-        : '') +
+      (hasComment(commented) ? generateComment(commented.comment, commented.deprecated) + '\n' : '') +
       readonlyModifier(param.isReadOnly, options) +
       (isIndexSignature ? keyName : escapeKeyName(keyName)) +
       (isRequired ? '' : '?') +
@@ -912,6 +909,11 @@ function getItemsComment(ast: AST): string | undefined {
     case 'TUPLE':
       members = ast.spreadParam ? [...ast.params, ast.spreadParam] : ast.params
       break
+    case 'INTERSECTION': {
+      // (an array with an `allOf`, say)
+      const [comment, ...others] = ast.params.filter(_ => !hasStandaloneName(_)).flatMap(_ => getItemsComment(_) ?? [])
+      return others.length ? undefined : comment
+    }
     default:
       return undefined
   }
@@ -925,10 +927,8 @@ function getItemsComment(ast: AST): string | undefined {
   // that minItems/maxItems expanded). Distinct positional descriptions have no
   // agreed rendering and are left out, as before.
   const [comment] = comments
-  // TypeScript reads a JSDoc block tag (`@word` at line start or after whitespace)
-  // anywhere in a comment as a tag of the declaration the comment sits on, so a
-  // tagged item description (e.g. `@deprecated`) is not hoisted onto the array.
-  if (comments.size !== 1 || !comment || /(^|\s)@\w/.test(comment)) {
+  // A tagged item description (e.g. `@deprecated`) would tag the array.
+  if (comments.size !== 1 || !comment || hasTag(comment)) {
     return undefined
   }
   return 'Items: ' + comment
@@ -991,19 +991,59 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
   )
 }
 
+/** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
+function intersectWithBases(ast: TInterface, body: string, options: Options): string {
+  const bases = ast.superTypes.filter(
+    _ =>
+      !matchesAnything(_) &&
+      !isMadeOf(_, ast, options) &&
+      // (`never` for all other properties is to close the base, not what extends it)
+      (hasStandaloneName(ast) || !(_.type === 'INTERFACE' && isClosedEmptyObject(_))),
+  )
+  if (!bases.length) {
+    return body
+  }
+  if (!hasStandaloneName(ast)) {
+    bareSetOperations.add(ast)
+  }
+  return generateIntersection([...bases.map((base): Member => ({type: operandType(base, options)})), {type: body}])
+}
+
+/** Whether TypeScript has to know what `part` is to tell what `ast` is: it doesn't for the members of an interface */
+function isMadeOf(ast: AST, part: AST, options: Options, seen = new Set<AST>()): boolean {
+  if (ast === part) {
+    return true
+  }
+  if (seen.has(ast)) {
+    return false
+  }
+  seen.add(ast)
+  switch (ast.type) {
+    case 'INTERFACE':
+      return !isDeclaredAsInterface(ast, options) && ast.superTypes.some(_ => isMadeOf(_, part, options, seen))
+    case 'INTERSECTION':
+    case 'UNION':
+      return ast.params.some(_ => isMadeOf(_, part, options, seen))
+    default:
+      return false
+  }
+}
+
+/**
+ * `extends` means an instance also validates against each base schema: an intersection. It is
+ * printed as an `interface … extends` clause when every base is something an interface may
+ * extend, and as the intersection itself otherwise (or when type aliases were asked for)
+ */
+function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
+  return hasStandaloneName(ast) && options.declarationStyle !== 'type' && ast.superTypes.every(_ => isExtendable(_))
+}
+
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): string {
   const name = toSafeString(ast.standaloneName)
   const body = generateInterface(ast, options)
   const comment = hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : ''
-  // `extends` means an instance also validates against each base schema: an intersection. It is
-  // printed as an `interface … extends` clause when every base is something an interface may
-  // extend, and as the intersection itself otherwise (or when type aliases were asked for)
-  if (options.declarationStyle === 'type' || !ast.superTypes.every(_ => isExtendable(_))) {
-    const members = [...ast.superTypes, ast].map((_): Member => {
-      const type = _ === ast ? body : generateType(_, options)
-      return {type: bareSetOperations.has(_) ? parenthesize(type) : type}
-    })
-    return comment + `export type ${name} = ${generateIntersection(members)}`
+  if (!isDeclaredAsInterface(ast, options)) {
+    return comment + `export type ${name} = ${intersectWithBases(ast, body, options)}`
   }
   const superTypes = ast.superTypes.map(superType => toSafeString(superType.standaloneName))
   return comment + `export interface ${name} ${superTypes.length > 0 ? `extends ${superTypes.join(', ')} ` : ''}${body}`
