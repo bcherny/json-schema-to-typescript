@@ -358,17 +358,13 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Add JSDoc comments for minItems and maxItems', schema => {
-  if (!isArrayType(schema)) {
-    return
-  }
-  const commentsToAppend = [
-    'minItems' in schema ? `@minItems ${schema.minItems}` : '',
-    'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
-  ].filter(Boolean)
-  if (commentsToAppend.length) {
-    const tags = commentsToAppend.join('\n')
-    schema.description = schema.description ? `${schema.description}\n\n${tags}` : tags
+// What `minItems` and `maxItems` said, before the rules below drop or default them
+const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
+
+rules.set('Note minItems and maxItems', schema => {
+  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema)) {
+    const {minItems, maxItems} = schema
+    itemLimits.set(schema, {minItems, maxItems})
   }
 })
 
@@ -456,6 +452,30 @@ rules.set('Normalize schema.items', (schema, _fileName, options) => {
   }
 
   return schema
+})
+
+rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves out', schema => {
+  const limits = itemLimits.get(schema)
+  if (!limits) {
+    return
+  }
+  itemLimits.delete(schema)
+  const {items, minItems, maxItems, additionalItems} = schema
+  // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
+  const isTyped = !('tsType' in schema)
+  const showsMax = isTyped && typeof maxItems === 'number'
+  const showsMin =
+    isTyped &&
+    minItems !== undefined &&
+    minItems === limits.minItems && // (a malformed one became 0)
+    (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))
+  const tags = [
+    limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
+    limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
+  ].filter(Boolean)
+  if (tags.length) {
+    schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
+  }
 })
 
 rules.set('Remove extends, if it is empty', schema => {
