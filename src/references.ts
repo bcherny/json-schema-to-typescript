@@ -555,9 +555,7 @@ export async function linkReferences(
       const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: pathOf(document, node)}
     }
-    // What is found on the way of another path, or before all files are read, may be another schema than in the end
-    const isOnTheWay = passed.size > 0
-    const known = isOnTheWay ? undefined : target.targets.get(fragment)
+    const known = target.targets.get(fragment)
     if (known) {
       return known
     }
@@ -574,7 +572,8 @@ export async function linkReferences(
         if (found) {
           const path = pathOf(resourceOf(found.node)?.document ?? document, found.node)
           const result = {node: found.node, path}
-          if (!isOnTheWay && started[0] === refs.length && started[1] === dynamicRefs.length) {
+          // (another `$ref` on the way may yet lead elsewhere, as more files and `$id`s are found)
+          if (!passed.size) {
             target.targets.set(fragment, result)
           }
           return result

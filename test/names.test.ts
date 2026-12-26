@@ -1026,4 +1026,12 @@ describe('names', () => {
     expect(types.V10.join()).toContain('field10?: string')
     expect(types.Config).toContain('  p10?: V10[];')
   })
+
+  test('a deprecation message is told apart from the members of a type', async () => {
+    const foo = (p: object) => ({title: 'Foo', type: 'object', properties: {p}})
+    const [text, number] = [{type: 'string'}, {type: 'number'}]
+    const x = foo({deprecated: 'since 2', anyOf: [text, number]})
+    const y = foo({deprecated: 'since 2,1', anyOf: [number]})
+    expect(await namesOf({properties: {x, y}})).toEqual(['Config', 'XFoo', 'YFoo'])
+  })
 })

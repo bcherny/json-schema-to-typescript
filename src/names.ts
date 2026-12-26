@@ -702,7 +702,7 @@ function compareTypes(graph: Graph, groups: AST[][], isSet: boolean): (ast: AST)
     const start = `${descriptionOf(type)}`
     return comment === undefined && deprecated === undefined
       ? start
-      : `${start} ${intern(comments, comment)} ${deprecated}`
+      : `${start} ${intern(comments, comment)} ${intern(comments, deprecated)}`
   }
 
   // From the bottom up: a type is known by what it says and the types it refers to, once those are

@@ -806,4 +806,18 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     expect(output).toContain('y?: string')
     rmSync(folder, {recursive: true})
   })
+
+  test('a path through a $ref leads to a schema with its $id that is only found later', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'later-'))
+    writeFileSync(join(folder, 'b.json'), JSON.stringify({properties: {p: {type: 'number'}}}))
+    const p = {$ref: '#/definitions/d/properties/p'}
+    const schema = {
+      definitions: {d: {$ref: 'b.json'}},
+      examples: [{$id: 'b.json', properties: {p: {type: 'string'}}}],
+      properties: {x: p, z: {$ref: '#/examples/0'}, y: {...p}},
+    }
+    const output = await compile(schema as JSONSchema, 'Root', {cwd: folder, bannerComment: ''})
+    expect(output).toContain('y?: string')
+    rmSync(folder, {recursive: true})
+  })
 })
