@@ -17,7 +17,7 @@ import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
   error,
-  isPlainObject,
+  isOpaque,
   stripExtension,
   log,
   parseFileAsJSONSchema,
@@ -346,7 +346,7 @@ async function compileToAST(
   options: Options
   time(): string
 }> {
-  if (!isBoolean(schema) && !isPlainObject(schema)) {
+  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
     throw new UserError(
       `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
     )

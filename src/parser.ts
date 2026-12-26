@@ -28,6 +28,7 @@ import {
   formatTypeOf,
   generateName,
   hasType,
+  isOpaque,
   isPlainObject,
   justName,
   log,
@@ -1124,7 +1125,7 @@ function findDeclarationIn(
   key: string,
   seen = new Set<NormalizedJSONSchema>(),
 ): NormalizedJSONSchema | undefined {
-  if (isPrimitive(schema) || seen.has(schema) || !isObjectOnly(schema)) {
+  if (isOpaque(schema) || seen.has(schema) || !isObjectOnly(schema)) {
     return undefined
   }
   seen.add(schema)

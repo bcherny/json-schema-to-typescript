@@ -15,11 +15,12 @@ function traverseObjectKeys(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
+  scan: boolean,
 ) {
   for (const k of Object.keys(obj)) {
     const child = obj[k]
     if (child && typeof child === 'object' && !Array.isArray(child)) {
-      traverse(child, callback, processed, k, parent)
+      traverse(child, callback, processed, k, parent, scan)
     }
   }
 }
@@ -29,8 +30,9 @@ function traverseArray(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
+  scan: boolean,
 ) {
-  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent))
+  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent, scan))
 }
 
 /**
@@ -45,15 +47,22 @@ const KEYWORD_ORDER = new Map<string, number>([
   ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
 ])
 
+/**
+ * Visits a schema and its subschemas: what is under the keywords that hold those.
+ *
+ * Schemas can technically sit under any other key too (OpenAPI's `components`), and are found through the
+ * `$ref`s that lead to them. For before those are resolved, `scan` looks for them under every other key.
+ */
 export function traverse(
   schema: LinkedJSONSchema,
   callback: TraverseCallback,
   processed = new Set<LinkedJSONSchema>(),
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
+  scan = false,
 ): void {
-  // Anything but a plain object is a value, also for the parser, and may be the caller's own (see `cloneDeepPlain`)
-  if (!isPlainObject(schema)) {
+  // (it may be the caller's own: see `cloneDeepPlain`)
+  if (isOpaque(schema)) {
     return
   }
 
@@ -90,42 +99,47 @@ export function traverse(
     }
     switch (holds) {
       case 'schema':
-        traverse(child, callback, processed, null, schema)
+        traverse(child, callback, processed, null, schema, scan)
         break
       case 'schemaOrBoolean':
         if (typeof child === 'object') {
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaOrSchemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed)
+          traverseArray(child, schema, callback, processed, scan)
         } else {
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed)
+          traverseArray(child, schema, callback, processed, scan)
         } else if (typeof child === 'object') {
           // a `$ref` standing in for the whole list, until dereferenced (the resolver judges what it led to)
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaMap':
-        traverseObjectKeys(child, schema, callback, processed)
+        traverseObjectKeys(child, schema, callback, processed, scan)
         break
     }
   }
   const intersection = (schema as NormalizedJSONSchema)[Intersection]
   if (intersection && Array.isArray(intersection.allOf)) {
-    traverseArray(intersection.allOf, schema, callback, processed)
+    traverseArray(intersection.allOf, schema, callback, processed, scan)
   }
 
   for (const key of otherKeys) {
     const child = schema[key]
-    if (Array.isArray(child) || isPlainObject(child)) {
-      traverseObjectKeys(child, child, callback, processed)
+    if (!child || typeof child !== 'object') {
+      continue
+    }
+    if (key === 'extends' && !Array.isArray(child)) {
+      traverse(child, callback, processed, null, schema, scan)
+    } else if (key === 'extends' || scan) {
+      traverseObjectKeys(child, child, callback, processed, scan)
     }
   }
 }
@@ -151,12 +165,11 @@ export function eachSchemaNode(
   parent?: any,
   key?: string,
 ): void {
-  const isArray = Array.isArray(schema)
-  if (!isArray && !isPlainObject(schema)) {
+  if (!schema || typeof schema !== 'object' || isOpaque(schema)) {
     return
   }
 
-  if (!isArray) {
+  if (!Array.isArray(schema)) {
     visit(schema as JSONSchema, nextNode => {
       if (parent) {
         parent[key!] = nextNode
@@ -169,13 +182,16 @@ export function eachSchemaNode(
   }
   seen.add(schema)
 
-  for (const childKey of Object.keys(schema as object)) {
+  for (const childKey of Object.keys(schema)) {
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
     // underneath is not schema vocabulary
     if (JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
-    eachSchemaNode((schema as any)[childKey], visit, seen, schema, childKey)
+    const child = (schema as any)[childKey]
+    if (child && typeof child === 'object') {
+      eachSchemaNode(child, visit, seen, schema, childKey)
+    }
   }
 }
 
@@ -507,8 +523,7 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
- * Arrays, plain objects and class instances are copied, by their own enumerable string keys,
- * into arrays and plain objects: what a schema is made of, for every phase after this. Any
+ * Arrays, plain objects and class instances are copied by their own enumerable keys. Any
  * other value is carried over by reference. A node reachable along several paths, or through
  * a cycle, is copied exactly once, so the copy shares structure wherever the input does.
  */
@@ -528,8 +543,20 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  if (!isPlainObject(value) && isOpaque(value)) {
+  if (isOpaque(value)) {
     return value
+  }
+  if (!isPlainObject(value)) {
+    const instance = Object.create(Object.getPrototypeOf(value))
+    copies.set(value, instance)
+    for (const key of Reflect.ownKeys(value)) {
+      if (Object.prototype.propertyIsEnumerable.call(value, key)) {
+        const member = cloneDeepPlain((value as Record<PropertyKey, unknown>)[key], copies)
+        // (not by assignment, which could run into an accessor of the class)
+        Object.defineProperty(instance, key, {value: member, writable: true, enumerable: true, configurable: true})
+      }
+    }
+    return instance
   }
   const copy: Record<string, unknown> = {}
   copies.set(value, copy)
@@ -546,12 +573,15 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
 }
 
 /**
- * Whether an object is more than its keys: one of the language's or platform's own (a date, a `Map`,
- * a `URL`...: these have a tag), or an instance of a class that says what it is as JSON
+ * Whether an object holds its data somewhere other than under its keys, as those of the language and
+ * the platform do: a date, a `Map`, a `URL`... It can be a value in a schema, but not a schema.
  */
-function isOpaque(value: object): boolean {
+export function isOpaque(value: unknown): boolean {
   return (
-    Object.prototype.toString.call(value) !== '[object Object]' ||
-    typeof (value as {toJSON?: unknown}).toJSON === 'function'
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !isPlainObject(value) &&
+    Object.prototype.toString.call(value) !== '[object Object]'
   )
 }

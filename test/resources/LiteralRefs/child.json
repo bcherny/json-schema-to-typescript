@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "constValue": {"const": {"$ref": "#/$defs/Literal"}},
+    "enumValue": {"enum": [{"$ref": "#/$defs/Literal"}]},
+    "actual": {"$ref": "#/$defs/Literal"}
+  },
+  "$defs": {
+    "Literal": {"type": "string"}
+  },
+  "additionalProperties": false
+}
