@@ -4,8 +4,6 @@ on:
   push:
     branches: [master]
   pull_request:
-  schedule:
-  - cron: '17 6 * * *' # every day, for newest-dependencies: no commit announces a dependency's release
 
 # These jobs run dependencies and third-party actions and never write to the
 # repository, so they don't get the repository's default (write) token.
@@ -42,36 +40,10 @@ jobs:
       env:
         CI: true
 
-  # Run the tests with the newest version of each of our `dependencies` that package.json allows,
-  # which is what users get from a fresh install. The other jobs use the versions in
-  # bun.lock, so they can't see a dependency's release changing our output. If this
-  # fails on a pull request that didn't cause it, users are affected already: fix it, or
-  # exclude the release in package.json. One Node.js version is enough, on Linux only.
+  # Run the tests with the dependencies of a fresh install. The other jobs use the
+  # versions in bun.lock, so they can't see a dependency's release changing our output.
   newest-dependencies:
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v7
-    - name: Use Node.js 24.x
-      uses: actions/setup-node@v7
-      with:
-        node-version: 24.x
-    - name: Use Bun
-      uses: oven-sh/setup-bun@v2
-      with:
-        bun-version-file: .bun-version
-    - name: Install the newest dependencies
-      # Only what users install: the development tools stay as locked.
-      run: |
-        bun install --frozen-lockfile
-        bun update $(jq -r '.dependencies | keys[]' package.json)
-        git diff package.json bun.lock
-    - name: Build
-      run: bun run build:server
-    - name: Run tests
-      run: bun test --timeout 300000
-      env:
-        CI: true
+    uses: ./.github/workflows/newest-dependencies.yml
 
   # Bun is not a supported runtime for the published package, but plenty of
   # users run json2ts under it, so build the package and run the CLI under bun
