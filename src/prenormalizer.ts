@@ -1,7 +1,7 @@
 import {typeName} from './names'
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {isLinked} from './references'
-import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
+import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
@@ -229,15 +229,6 @@ rules.set('Note which of `definitions` and `$defs` a document has', (schema, doc
     }
   }
 })
-
-/**
- * A root cannot become the boolean schema its `$ref` leads to: keeps that as one more member of the
- * root's `allOf` instead, as a `$ref` below the root would be kept (`never` or `unknown`)
- */
-export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
-  delete root.$ref
-  setOwn(root, 'allOf', [...(Array.isArray(root.allOf) ? root.allOf : []), target])
-}
 
 /**
  * Runs the rules over one document, then resolves its root `$ref` (anything else a parser may

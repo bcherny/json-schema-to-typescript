@@ -2,6 +2,7 @@ import {describe, expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join} from 'path'
+import {pathToFileURL} from 'url'
 import {compile, compileFiles, JSONSchema, Options} from '../src'
 import {hasOnly} from './e2eCases'
 
@@ -706,5 +707,79 @@ test('a path from another file into an OpenAPI document, to a $ref by name', () 
     const output = await compiled({properties: {pets: {$ref}}}, {cwd})
     expect(output).toContain('= Pet[];')
     expect(output).toContain('interface Pet {\n  owner?: Owner;\n  friend?: Pet;\n}')
+  })
+})
+
+suite('found in review', () => {
+  const definitions = {yes: true, E: {const: {a: 1}}, A: object({b: {$ref: '#/definitions/B'}}), B: object()}
+
+  test('aliases with an $id that lead to each other by path do not take forever', async () => {
+    const alias = (i: number, to: number) => ({$id: `https://e.com/C${i}`, $ref: `#/$defs/C${to}`})
+    const aliases = Object.fromEntries([...Array(12).keys()].map(i => [`C${i}`, alias(i, i + 1)]))
+    const properties = {q: {$ref: '#/$defs/C0'}}
+    expect(await compiled({properties, $defs: {...aliases, C12: object()}})).toContain('  id?: string;')
+    await expect(compiled({properties, $defs: {...aliases, C12: alias(12, 0)}})).rejects.toThrow('$ref')
+  })
+
+  test('what a schema with an $id under a custom keyword refers to', async () => {
+    const Pet = {
+      $id: 'https://x.com/pet',
+      ...object({kind: {$ref: '#/$defs/Kind'}, self: {$ref: '#'}}),
+      $defs: {Kind: {enum: ['cat']}},
+    }
+    const rest = {properties: {p: {$ref: '#/components/schemas/Pet'}}, components: {schemas: {Pet}}}
+    for (const $defs of [{}, {Kind: {enum: ['root']}}]) {
+      const output = await compiled({$schema: 'https://json-schema.org/draft/2020-12/schema', ...rest, $defs})
+      expect(output).toMatch(/interface (\w*Pet) \{\n  kind\?: "cat";\n  self\?: \1;/)
+    }
+  })
+
+  test('an object keyword beside a $ref adds to all levels of the target', async () => {
+    const A = {type: 'object', additionalProperties: {...object({x: {type: 'string'}}), required: ['x']}}
+    const p = {$ref: '#/definitions/A', additionalProperties: {properties: {y: {type: 'number'}}}}
+    expect(await compiled({properties: {p}, definitions: {A}})).toMatch(/x: string;\n +y\?: number;/)
+  })
+
+  test('a root that is a boolean by its $ref, with definitions', async () => {
+    const schema = {$ref: '#/definitions/yes', definitions}
+    for (const declareExternallyReferenced of [true, false]) {
+      const output = await compiled(schema, {unreachableDefinitions: true, declareExternallyReferenced})
+      expect(output).toContain('export type Root = unknown;')
+      expect(output).toContain('  b?: B;')
+      expect(output).not.toContain('json-schema-to-typescript')
+    }
+  })
+
+  test('a $ref in an object that a class made', async () => {
+    class Schema {
+      constructor(keywords: object) {
+        Object.assign(this, keywords)
+      }
+    }
+    for (const properties of [{p: new Schema({$ref: '#/definitions/B'})}, new Schema({p: {$ref: '#/definitions/B'}})]) {
+      expect(await compile({properties, definitions} as JSONSchema, 'Root', {bannerComment: ''})).toContain('  p?: B;')
+    }
+  })
+
+  test('files with a % in their names, and a cwd that is a URL', () =>
+    withFiles({'100%.json': {title: 'All', ...object()}}, async cwd => {
+      const schema = {properties: {a: {$ref: '100%.json'}}}
+      expect(await compiled(schema, {cwd})).toContain('  a?: All;')
+      expect(await compiled(schema, {cwd: pathToFileURL(cwd).href})).toContain('  a?: All;')
+      await expect(compiled({properties: {a: {$ref: '//server/x.json'}}}, {cwd})).rejects.toThrow('Unable to read')
+    }))
+
+  test('compileFiles without external references, and with a $ref that leads nowhere', () => {
+    const files = {
+      'one.json': {$dynamicAnchor: 'n', title: 'One', ...object({n: {$dynamicRef: '#n'}})},
+      'two.json': {title: 'Two', ...object()},
+      'bad.json': object({a: {$ref: '#/definitions/Nope'}}),
+    }
+    return withFiles(files, async cwd => {
+      const set = (...names: string[]) => names.map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+      const [one] = await compileFiles(set('one', 'two'), {cwd, $refOptions: {resolve: {external: false}}})
+      expect(one).toContain('  n?: One;')
+      await expect(compileFiles(set('two', 'bad'), {cwd})).rejects.toThrow(/Nope.*bad\.json\)/)
+    })
   })
 })

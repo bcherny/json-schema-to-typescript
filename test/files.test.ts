@@ -1,7 +1,7 @@
 import {afterAll, describe, expect, test} from 'bun:test'
 import {createServer, IncomingMessage, ServerResponse} from 'http'
 import {AddressInfo} from 'net'
-import {brotliCompressSync, gzipSync} from 'zlib'
+import {brotliCompressSync, deflateSync, gzipSync} from 'zlib'
 import {compile, JSONSchema, RefOptions} from '../src'
 import {download} from '../src/download'
 import {hasOnly} from './e2eCases'
@@ -89,6 +89,9 @@ suite('download', () => {
     for (const [encoding, body] of [
       ['gzip', gzipSync('{"a": 1}')],
       ['br', brotliCompressSync('{"a": 1}')],
+      ['deflate', deflateSync('{"a": 1}')],
+      ['identity, br, gzip', gzipSync(brotliCompressSync('{"a": 1}'))],
+      ['', '{"a": 1}'],
     ] as const) {
       const url = await serve((_, response) => response.writeHead(200, {'content-encoding': encoding}).end(body))
       expect(String(await download(url, local))).toBe('{"a": 1}')

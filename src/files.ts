@@ -67,7 +67,11 @@ export interface Parser {
 
 /** A file's path as people write it, with forward slashes on Windows too, or a URL */
 export function toPath(location: string): string {
-  return location.startsWith('file:') ? fileURLToPath(location).split(sep).join('/') : location
+  try {
+    return location.startsWith('file:') ? fileURLToPath(location).split(sep).join('/') : location
+  } catch {
+    return location // (`file://server/a.json` has no path on Linux)
+  }
 }
 
 const RESOLVERS: Record<string, Resolver> = {

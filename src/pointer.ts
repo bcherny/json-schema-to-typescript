@@ -58,7 +58,9 @@ export function locationOf(reference: string, from?: string): string {
       from === undefined ? undefined : toUrl(from),
     )
     // (Windows has the drive in either case)
-    return href.replace(/^(file:\/\/\/)([a-z]:)/, (_, scheme, drive) => scheme + drive.toUpperCase())
+    const location = href.replace(/^(file:\/\/\/)([a-z]:)/, (_, scheme, drive) => scheme + drive.toUpperCase())
+    // (a file can be called `100%.json`)
+    return location.startsWith('file:') ? location.replace(/%(?![\da-f]{2})/gi, '%25') : location
   } catch {
     return reference
   }

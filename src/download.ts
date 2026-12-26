@@ -2,9 +2,10 @@ import {lookup} from 'dns/promises'
 import {request as httpRequest, IncomingMessage} from 'http'
 import {request as httpsRequest} from 'https'
 import {BlockList} from 'net'
-import {PassThrough} from 'stream'
+import type {Transform} from 'stream'
 import {pipeline} from 'stream/promises'
-import {createBrotliDecompress, createGunzip} from 'zlib'
+import {createBrotliDecompress, createGunzip, createInflate} from 'zlib'
+import {hasOwn} from './utils'
 
 export interface DownloadOptions {
   /** Sent along, but not to another site that the first one redirects to */
@@ -100,8 +101,24 @@ async function get(
   })
 }
 
+const UNPACKERS: Record<string, () => Transform> = {
+  br: createBrotliDecompress,
+  deflate: createInflate,
+  gzip: createGunzip,
+  'x-gzip': createGunzip,
+}
+
 async function unpack(response: IncomingMessage, maxLength: number, signal?: AbortSignal): Promise<Buffer> {
-  const encoding = response.headers['content-encoding']?.toLowerCase() ?? 'identity'
+  // Several are listed in the order that they were applied in
+  const encodings = (response.headers['content-encoding'] ?? '')
+    .split(',')
+    .map(_ => _.trim().toLowerCase())
+    .filter(_ => _ && _ !== 'identity')
+  const unknown = encodings.find(_ => !hasOwn(UNPACKERS, _))
+  if (unknown !== undefined) {
+    response.destroy()
+    throw new Error(`unknown content-encoding "${unknown}"`)
+  }
   const chunks: Buffer[] = []
   let length = 0
   let tooLarge: Error | undefined
@@ -114,13 +131,7 @@ async function unpack(response: IncomingMessage, maxLength: number, signal?: Abo
       chunks.push(chunk)
     }
   }
-  const unpacker =
-    encoding === 'br' ? createBrotliDecompress() : /^(x-)?gzip$/.test(encoding) ? createGunzip() : new PassThrough()
-  if (unpacker instanceof PassThrough && encoding !== 'identity') {
-    response.destroy()
-    throw new Error(`unknown content-encoding "${encoding}"`)
-  }
-  await pipeline(response, unpacker, collect, {signal}).catch(error => {
+  await pipeline([response, ...encodings.reverse().map(_ => UNPACKERS[_]()), collect], {signal}).catch(error => {
     throw tooLarge ?? error // (Node's may only say that it was aborted)
   })
   return Buffer.concat(chunks)

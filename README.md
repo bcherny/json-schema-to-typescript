@@ -281,7 +281,7 @@ A `$ref` can lead to a JSON or YAML file or to a URL, and is relative to the fil
 await compileFromFile('order.json', {
   $refOptions: {
     resolve: {
-      http: {headers: {authorization: `Bearer ${token}`}, timeout: 5000}, // or `false`, to refuse URLs
+      http: {timeout: 5000}, // or `false`, to refuse URLs
       // your own, for {"$ref": "db://address"}
       db: {order: 1, canRead: /^db:/, read: ({url}) => loadSchema(url)},
     },
@@ -292,7 +292,7 @@ await compileFromFile('order.json', {
 | Key | Description |
 |-|-|
 | resolve.external | `false` refuses all `$ref`s to other files and URLs |
-| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers`, `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#why-is-my-localhost-ref-refused) |
+| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers` (sent to every site that a `$ref` names, so a token belongs in a resolver of your own), `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#why-is-my-localhost-ref-refused) |
 | resolve.&lt;name> | Your own way to read files. `canRead` is a function, a pattern for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise. The lowest `order` goes first (`file` has 100, `http` 200), and the next one if it throws |
 | parse.&lt;name> | Your own way to parse files, with `canParse` and `parse({url, extension, data})`. `json` has the order 100, `yaml` 200, `text` 300 |
 | dereference.circular | `false` refuses schemas that refer back to themselves |

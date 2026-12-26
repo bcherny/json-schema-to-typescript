@@ -4,7 +4,7 @@ import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
 import {Document, InlineOptions, inlineReferences, linkReferences, toLocation} from './references'
 import {isObjectLike} from './objects'
-import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
+import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {Origins, withoutCommonFolder} from './origins'
 import {
@@ -108,8 +108,8 @@ export async function dereference(
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   /** Reads and parses one file, with the user's resolvers and parsers */
-  async function read(location: string, written: string): Promise<unknown> {
-    if ($refOptions.resolve?.external === false) {
+  async function read(location: string, written?: string): Promise<unknown> {
+    if (written !== undefined && $refOptions.resolve?.external === false) {
       throw new RefError(`Unable to follow $ref "${written}" to another file: $refOptions.resolve.external is off`)
     }
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
@@ -123,7 +123,7 @@ export async function dereference(
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const {links, documents, pointerOf} = await linkReferences(
     schema,
-    toLocation(set?.file ?? (/^https?:/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
+    toLocation(set?.file ?? (/^(https?|file):/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
@@ -140,7 +140,7 @@ export async function dereference(
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }
-  let dereferencedSchema = inlineReferences(
+  const dereferencedSchema = inlineReferences(
     schema,
     documents.map(_ => _.root),
     links,
@@ -154,10 +154,6 @@ export async function dereference(
   if (compiledFiles) {
     externalTags.settle(dereferencedSchema)
     ExternalTags.remove([dereferencedSchema])
-  }
-  if (typeof dereferencedSchema === 'boolean' && isPlainObject(schema)) {
-    joinBooleanTarget(schema, dereferencedSchema)
-    dereferencedSchema = schema
   }
   if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
     rejectNonSchemaTargets(rootRef, dereferencedSchema, nonSchemaTargets, () =>
