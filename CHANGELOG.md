@@ -6,8 +6,15 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## Unreleased
 
-- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
+- **A schema can have both `id` and `$id`.** JSON Schema draft 6 [replaced `id` with `$id`](https://json-schema.org/draft-06/json-schema-release-notes). A schema where the two differed failed with an error. Now the type is named after `$id` ([#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
 
+## 17.0.2
+
+Better comments in the generated code. The types stay the same.
+
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **Comments no longer mention `undefined`.** Types from `patternProperties` could say that they were "referenced by `undefined`", if the type they are in has no name ([#161](https://github.com/bcherny/json-schema-to-typescript/issues/161), [#841](https://github.com/bcherny/json-schema-to-typescript/issues/841) by @terminalchai, [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
