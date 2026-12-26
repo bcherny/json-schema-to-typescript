@@ -938,6 +938,23 @@ suite('found in review', () => {
     })
   })
 
+  test('a file whose root is a $ref back into the document being compiled', () => {
+    const $defs = {A: object({b: {$ref: '#B'}}), B: {$anchor: 'B', type: 'string'}}
+    const main = {properties: {x: {$ref: 'back.json'}}, $defs}
+    return withFiles({'main.json': main, 'back.json': {$ref: 'main.json#/$defs/A'}}, async cwd => {
+      const output = await compiled(main, {cwd})
+      expect(output).toContain('  x?: A;')
+      expect(output).toContain('interface A {\n  b?: B;\n}')
+    })
+  })
+
+  test('a file whose root is a $ref through another $ref, next to one by name', () => {
+    const $defs = {P: {$ref: '#/$defs/Q'}, Q: object({q: {type: 'number'}}), N: {$anchor: 'N'}, U: {$ref: '#N'}}
+    return withFiles({'through.json': {$ref: '#/$defs/P/properties/q', $defs}}, async cwd => {
+      expect(await compiled({properties: {x: {$ref: 'through.json'}}}, {cwd})).toContain('  x?: number;')
+    })
+  })
+
   test('a cwd with a scheme of your own, and a file name with a ~', async () => {
     const db = {order: 1, canRead: /^db:/, read: ({url}: {url: string}) => ({const: url})}
     const $refOptions = {resolve: {db}}
