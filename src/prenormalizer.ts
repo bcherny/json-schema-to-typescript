@@ -19,6 +19,40 @@ type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
 
 /**
+ * Draft 2019-09 `$recursiveRef` is a `$ref` that can also follow a dynamic scope when a
+ * `$recursiveAnchor` is in play. `"$recursiveRef": "#"` is relative to the current schema
+ * resource, so a nested `$id` makes a blind rewrite to `$ref: "#"` point at the wrong root.
+ * In a single-resource document it is the same pointer `$ref` already resolves. Rewrite it
+ * before the `$ref` rules below so siblings compose the same way, and so the ref-parser
+ * actually sees a `$ref`. A schema that already has `$ref` is left alone.
+ */
+const nestedResource = new WeakMap<object, boolean>()
+function documentHasNestedResource(document: JSONSchema): boolean {
+  const cached = nestedResource.get(document)
+  if (cached !== undefined) {
+    return cached
+  }
+  let nested = false
+  eachSchemaNode(document, node => {
+    if (node !== document && (typeof node.$id === 'string' || typeof node.id === 'string')) {
+      nested = true
+    }
+  })
+  nestedResource.set(document, nested)
+  return nested
+}
+rules.set('Treat `$recursiveRef` as `$ref`', (schema, document) => {
+  if (typeof schema.$recursiveRef !== 'string' || schema.$ref !== undefined) {
+    return
+  }
+  if (documentHasNestedResource(document)) {
+    return
+  }
+  schema.$ref = schema.$recursiveRef
+  delete schema.$recursiveRef
+})
+
+/**
  * OpenAPI 3.0 `nullable: true` becomes `anyOf: [<schema>, {type: 'null'}]`, which the
  * parser already turns into `X | null` for every shape of schema (typed or untyped,
  * enum, const, allOf, array...). Keywords that describe the property or definition rather

@@ -16,9 +16,9 @@
     "crash": 142,
     "invalid-output": 0,
     "timeout": 0,
-    "valid instances rejected": 263,
+    "valid instances rejected": 265,
     "valid instances": 5422,
-    "invalid instances accepted": 1596,
+    "invalid instances accepted": 1595,
     "invalid instances": 3716
   },
   "groups": {
@@ -439,7 +439,7 @@
     "draft2019-09/propertyNames.json#3": [0,1,1,1],
     "draft2019-09/propertyNames.json#4": [0,2,1,1],
     "draft2019-09/propertyNames.json#5": [0,3,1,1],
-    "draft2019-09/recursiveRef.json#0": [0,2,1,2],
+    "draft2019-09/recursiveRef.json#0": [2,2,0,2],
     "draft2019-09/recursiveRef.json#1": [0,3,2,2],
     "draft2019-09/recursiveRef.json#2": [0,5,0,0],
     "draft2019-09/recursiveRef.json#3": [0,3,2,2],
