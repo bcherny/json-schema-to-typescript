@@ -2,18 +2,18 @@
 
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
-import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname} from 'path'
+import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
-import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
-import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
+import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
+import {isPlainObject} from './objects'
+import {pathTransform, error, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
 // flags are applied afterwards, so they still take precedence.
-const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
+const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
@@ -24,6 +24,11 @@ class RefErrors extends Error {
     super(lines.join('\n'))
   }
 }
+
+// Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
+const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output'])
+const DOTTED_FLAGS = new Set(['$refOptions', 'formatTypes', 'style'])
+const unknownFlags = new Set<string>()
 
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
@@ -51,8 +56,26 @@ main(
     default: defaultOptions,
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
+    // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
+    unknown(arg) {
+      if (!isUnknownFlag(arg)) {
+        return true
+      }
+      unknownFlags.add(arg.split('=')[0]) // not the value, which may be a secret
+      return false
+    },
   }),
 )
+
+function isUnknownFlag(arg: string): boolean {
+  if (!arg.startsWith('-') || arg === '-') {
+    return false // a path
+  }
+  // `--no-style.semi` is `style`; `--no-format=true` is nothing, as minimist negates no flag that has a value.
+  // The short flags are all named above, so any other `-x` is unknown.
+  const [, name, key] = /^--(?:no-(?![^]*=))?([^.=]*)(\.)?/.exec(arg) ?? []
+  return !(key ? DOTTED_FLAGS : FLAGS).has(name)
+}
 
 // minimist reads any token that starts with `-` as the next flag, so `--maxItems -1` (the spelling
 // --help suggests) parsed as `maxItems: true` followed by a short flag `-1` that took the *next*
@@ -91,6 +114,12 @@ async function main(argv: minimist.ParsedArgs) {
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
 
   try {
+    // Checked first: an unknown flag takes the argument after it as its value, which may be the input path
+    if (unknownFlags.size) {
+      throw new UsageError(
+        `Unknown option: ${[...unknownFlags].join(', ')}. Run json2ts --help for the list of options.`,
+      )
+    }
     for (const flag of ['input', 'output'] as const) {
       const values: unknown[] = ([] as unknown[]).concat(argv[flag]) // the same flag twice parses as an array
       // A path flag with nothing after it (`json2ts schema.json -o`, `--output=`) parses as ''
@@ -221,15 +250,34 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
     )
   }
 
+  const base = globBase(argIn)
   await processFiles(
-    files.map(file => [file, argOut && `${argOut}/${justName(file)}.d.ts`]),
+    files.map(file => [
+      file,
+      argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
+    ]),
     argv,
   )
 }
 
+/**
+ * The directory that a glob starts from: its leading path segments with nothing to expand in
+ * them (`schemas` for `schemas/**\/*.json`). What it matches keeps its folders below there.
+ */
+function globBase(pattern: string): string {
+  // Normalized as tinyglobby does it, or `a/*/../../b/*.json` would match files that are not below its own start
+  const segments = posix.normalize(pattern).split('/').slice(0, -1)
+  const firstDynamic = segments.findIndex(_ => /[*?[{(]|^!/.test(_.replace(/\\./g, '')))
+  const base = (firstDynamic === -1 ? segments : segments.slice(0, firstDynamic)).join('/')
+  return base.replace(/\\(.?)/g, '$1') || (pattern.startsWith('/') ? '/' : '.')
+}
+
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
   await processFiles(
-    getPaths(argIn).map(file => [file, argOut && `${pathTransform(argOut, argIn, file)}/${justName(file)}.d.ts`]),
+    getPaths(argIn).map(file => [
+      file,
+      argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
+    ]),
     argv,
   )
 }
@@ -287,7 +335,7 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
 }
 
-/** One schema matched twice, through a symlink, is compiled once. */
+/** One schema matched twice, through a symlink next to it, is compiled once. */
 function withoutLinkedDuplicates(files: [string, string | undefined][]): [string, string | undefined][] {
   const seen = new Set<string>()
   return files.filter(([file, outputPath]) => {
@@ -300,12 +348,7 @@ function withoutLinkedDuplicates(files: [string, string | undefined][]): [string
 }
 
 function sameOutputError(file: string, otherFile: string, outputPath: string): UsageError {
-  // Only a glob brings files of different directories together: a directory input keeps its folders
-  const hint =
-    dirname(file) === dirname(otherFile)
-      ? 'Rename one of them.'
-      : 'Rename one of them, or pass their directory to --input instead of a glob, which keeps its folders in the output.'
-  return new UsageError(`"${file}" and "${otherFile}" would both be written to "${outputPath}". ${hint}`)
+  return new UsageError(`"${file}" and "${otherFile}" would both be written to "${outputPath}". Rename one of them.`)
 }
 
 /**
@@ -333,21 +376,16 @@ function outputResult(result: string, outputPath: string | undefined): void {
 }
 
 async function processFile(argIn: string, outputPath: string | undefined, argv: Partial<Options>): Promise<string> {
-  const {filename, contents} = await readInput(argIn)
-  const schema = parseFileAsJSONSchema(filename, contents)
   // When writing to stdout, the Prettier config is the one for the .d.ts next to
   // the input (stdin: <cwd>/stdin.d.ts).
-  const configPath = outputPath || `${filename ? stripExtension(filename) : 'stdin'}.d.ts`
-  // Resolve $refs relative to the directory of the file being compiled, not
-  // process.cwd(), unless the user explicitly passed --cwd (see #324).
-  const cwd = filename ? dirname(resolve(process.cwd(), filename)) : undefined
-  // filename is null when input comes from stdin (no file to derive a name from), so fall
-  // back to the same placeholder name used elsewhere for schemas without a derivable name.
-  return compile(schema, filename ?? 'NoName', {
-    ...(cwd ? {cwd} : {}),
-    ...argv,
-    style: await styleFor(configPath, argv),
-  })
+  const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
+  const options = {...argv, style: await styleFor(configPath, argv)}
+  if (argIn) {
+    // $refs are relative to the directory of the file, unless the user explicitly passed --cwd (see #324)
+    return compileFromFile(argIn, options)
+  }
+  // There is no file to derive a name from, so the placeholder is used that other schemas without one get
+  return compile(parseFileAsJSONSchema(null, await readStream(process.stdin)), 'NoName', options)
 }
 
 /**
@@ -356,7 +394,7 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
  * always TypeScript, so a configured `parser` is not taken over.
  */
 async function styleFor(outputPath: string, argv: Partial<Options>): Promise<Options['style']> {
-  const prettierConfig = omit((await resolveConfig(resolve(process.cwd(), outputPath))) || {}, 'parser')
+  const {parser, ...prettierConfig} = (await resolveConfig(resolve(process.cwd(), outputPath))) ?? {}
   return {...prettierConfig, ...argv.style}
 }
 
@@ -368,19 +406,6 @@ function getPaths(path: string, paths: string[] = []) {
   }
 
   return paths
-}
-
-async function readInput(argIn?: string): Promise<{filename: string | null; contents: string}> {
-  if (!argIn) {
-    return {
-      filename: null,
-      contents: await readStream(process.stdin),
-    }
-  }
-  return {
-    filename: argIn,
-    contents: readFileSync(resolve(process.cwd(), argIn), 'utf-8'),
-  }
 }
 
 async function readStream(stream: NodeJS.ReadStream): Promise<string> {
@@ -400,8 +425,9 @@ Usage: json2ts [--input, -i] [IN_FILE] [--output, -o] [OUT_FILE] [OPTIONS]
 With no IN_FILE, read standard input.
 With no OUT_FILE, write to standard output.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
-with --output DIR, one .d.ts file per schema is written under DIR; without
---output, every result is written to standard output, one after another.
+with --output DIR, one .d.ts file per schema is written under DIR, in the same
+folders as the schemas (below the part of the glob before its first wildcard);
+without --output, every result is written to standard output, one after another.
 
 You can use any of the following options by adding them at the end.
 Boolean values can be set to false using the 'no-' prefix.
@@ -413,7 +439,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --declarationStyle=interface|type
       Declare object types as interfaces (default) or as type aliases
   --declareExternallyReferenced
-      Declare external schemas referenced via '$ref'?
+      Declare types that come from other files, through a '$ref'?
   --enableConstEnums
       Prepend enums with 'const'?
   --inferStringEnumKeysFromValues

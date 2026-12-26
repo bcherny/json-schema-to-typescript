@@ -1,5 +1,11 @@
+import {nameOf, rootNameFromFile, typeName} from './names'
 import {
+  copyExternalOrigin,
   DefinitionKey,
+  NamedByKey,
+  Origin,
+  Referenced,
+  ExternalOrigin,
   isBoolean,
   isPrimitive,
   LinkedJSONSchema,
@@ -9,16 +15,19 @@ import {
 } from './types/JSONSchema'
 import {
   formatTypeOf,
+  hasOwn,
   hasType,
+  isPlainObject,
   isSchemaLike,
   justName,
   log,
-  nameOf,
   narrowType,
-  rootNameFromFile,
   toSafeString,
   traverse,
+  unwrapType,
 } from './utils'
+import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -61,6 +70,9 @@ function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
 
+// What `minItems` and `maxItems` said, for each array schema that has them, before any rule drops or defaults them
+const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
+
 rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
   if (
     Array.isArray(schema.enum) &&
@@ -73,8 +85,11 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 })
 
 rules.set('Destructure unary types', schema => {
-  if (schema.type && Array.isArray(schema.type) && schema.type.length === 1) {
-    schema.type = schema.type[0]
+  if (Array.isArray(schema.type) && schema.type.length === 1) {
+    schema.type = unwrapType(schema.type)
+    if (schema.type === undefined) {
+      delete schema.type
+    }
   }
 })
 
@@ -96,12 +111,19 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
+    if (schema[ExternalOrigin] !== undefined) {
+      copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
+    }
     made.add(copy)
+    const limits = itemLimits.get(member)
+    if (limits) {
+      itemLimits.set(copy, limits)
+    }
     return copy
   }
   const settle = (node: object) =>
     Object.values(node).forEach(held => {
-      if (typeof held === 'object' && held && !made.has(held)) {
+      if ((Array.isArray(held) || isPlainObject(held)) && !made.has(held)) {
         markShared(held)
       }
     })
@@ -270,10 +292,39 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-rules.set('Default additionalProperties', (schema, _, options) => {
-  if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
-    schema.additionalProperties = options.additionalProperties
+/** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
+const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const bases = new Set<unknown>()
+  const others = new Set<unknown>([rootSchema])
+  traverse(rootSchema, schema => {
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      const held: unknown = schema[keyword]
+      if (keyword === 'extends' && !Array.isArray(held)) {
+        bases.add(held)
+      } else {
+        const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
+        schemas.forEach(_ => others.add(_))
+      }
+    }
+  })
+  others.forEach(_ => bases.delete(_))
+  return bases
+})
+
+rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
+  if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
+    return
   }
+  // Closed, a base without properties would be `{[k: string]: never}`, which rejects every property that
+  // another schema adds to it. So one that is only a base stays open.
+  const isEmptyObject = [schema.properties, schema.required, schema.extends].every(
+    _ => Object.keys(_ ?? {}).length === 0,
+  )
+  if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
+    delete schema.required // (without it, `{type: 'object'}` is `object`)
+    return
+  }
+  schema.additionalProperties = options.additionalProperties
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
@@ -321,7 +372,7 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Top-level schema. A name with no usable identifier characters (stdin, or a file
-  // called `2024.json`) gets the same placeholder generateName() uses, rather than an
+  // called `2024.json`) gets the same placeholder a definition does, rather than an
   // empty `$id` -- which would leave the root type undeclared and the output empty.
   if (!schema.$id && schema === rootSchema) {
     schema.$id = rootNameFromFile(fileName)
@@ -329,39 +380,48 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Sub-schemas with references
-  if (!isArrayType(schema) && !isObjectType(schema)) {
+  const dereferencedName = dereferencedPaths.get(schema)
+  if (dereferencedName === undefined) {
     return
   }
-
-  // We'll infer from $id and title downstream
-  // TODO: Normalize upstream
-  const dereferencedName = dereferencedPaths.get(schema)
   // `tsType` (see typesOfSchema.ts) supersedes the schema's own shape, so naming this
   // schema after the $ref path it was dereferenced from is misleading here: when `$ref`
   // has sibling keywords, the ref-resolution library merges the referenced schema into a
   // new object (not the definitions entry it looks like it came from) before this rule
   // runs, so the derived $id collides with -- or stands in for -- the real definition's
   // own name instead of being treated as the opaque, unnamed override `tsType` calls for.
-  if (!schema.$id && !schema.title && !schema.tsType && dereferencedName) {
+  const isNameable = isArrayType(schema) || isObjectType(schema)
+  const isId = isNameable && !schema.$id && !typeName(schema.title) && !schema.tsType
+  const isDefinition = leadsToDefinition(dereferencedName)
+  Object.defineProperty(schema, Referenced, {configurable: true, enumerable: false, value: {isId, isDefinition}})
+
+  // We'll infer from $id and title downstream
+  // TODO: Normalize upstream
+  if (isId) {
     schema.$id = toSafeString(justName(dereferencedName))
   }
-
-  if (dereferencedName) {
+  if (isNameable) {
     dereferencedPaths.delete(schema)
   }
 })
 
-rules.set('Add JSDoc comments for minItems and maxItems', schema => {
-  if (!isArrayType(schema)) {
-    return
+/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
+function leadsToDefinition($ref: string): boolean {
+  const pointer = $ref.split('#')[1] ?? ''
+  if (pointer === '' || pointer === '/') {
+    return true // (a whole file)
   }
-  const commentsToAppend = [
-    'minItems' in schema ? `@minItems ${schema.minItems}` : '',
-    'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
-  ].filter(Boolean)
-  if (commentsToAppend.length) {
-    const tags = commentsToAppend.join('\n')
-    schema.description = schema.description ? `${schema.description}\n\n${tags}` : tags
+  const [group, key] = pointer.split('/').slice(-2)
+  return (
+    key !== undefined &&
+    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
+  )
+}
+
+rules.set('Note minItems and maxItems', schema => {
+  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
+    const {minItems, maxItems} = schema
+    itemLimits.set(schema, {minItems, maxItems})
   }
 })
 
@@ -370,7 +430,13 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
     return
   }
   if ('minItems' in schema && options.ignoreMinAndMaxItems) {
-    delete schema.minItems
+    // The option is there to keep bounds from turning arrays into tuples. A schema that is a tuple
+    // already keeps its lower bound, up to its own length: it says which items are always there.
+    if (Array.isArray(schema.items) && typeof schema.minItems === 'number') {
+      schema.minItems = Math.min(schema.minItems, schema.items.length)
+    } else {
+      delete schema.minItems
+    }
   }
   if ('maxItems' in schema && (options.ignoreMinAndMaxItems || options.maxItems === -1)) {
     delete schema.maxItems
@@ -378,7 +444,8 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
 })
 
 rules.set('Normalize schema.minItems', (schema, _fileName, options) => {
-  if (options.ignoreMinAndMaxItems) {
+  // A tuple needs a number even with `ignoreMinAndMaxItems`: without one, all its items are required
+  if (options.ignoreMinAndMaxItems && !Array.isArray(schema.items)) {
     return
   }
   // make sure we only add the props onto array types
@@ -449,6 +516,32 @@ rules.set('Normalize schema.items', (schema, _fileName, options) => {
   }
 
   return schema
+})
+
+rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves out', schema => {
+  const limits = itemLimits.get(schema)
+  if (!limits) {
+    return
+  }
+  itemLimits.delete(schema)
+  const {items, minItems, maxItems, additionalItems} = schema
+  // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
+  const isArray =
+    !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
+  const showsMax = isArray && typeof maxItems === 'number'
+  const showsMin =
+    isArray &&
+    minItems !== undefined &&
+    minItems === limits.minItems && // (a malformed one became 0)
+    (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))
+  const tags = [
+    limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
+    limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
+  ].filter(Boolean)
+  // (the parser reports a description that is no text, if it is used)
+  if (tags.length && typeof (schema.description ?? '') === 'string') {
+    schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
+  }
 })
 
 rules.set('Remove extends, if it is empty', schema => {
@@ -548,9 +641,18 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
+  if (inner.$id !== undefined && dereferencedName === undefined) {
+    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+  }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
+    // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
+    copyExternalOrigin(schema, inner)
+    delete schema[ExternalOrigin]
+    if (schema[Origin] !== undefined) {
+      Object.defineProperty(inner, Origin, {configurable: true, enumerable: false, value: schema[Origin]})
+    }
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {
@@ -634,6 +736,9 @@ export function normalize(
   filename: string,
   options: Options,
 ): NormalizedJSONSchema {
+  if (options.additionalProperties === false && !isBoolean(rootSchema)) {
+    onlyBases(rootSchema) // (before any rule drops or moves a schema)
+  }
   passes.forEach(pass =>
     traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {
@@ -650,6 +755,8 @@ export function normalize(
     const definition = $defs[key]
     if (!isPrimitive(definition) && !named.has(definition)) {
       Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value: key})
+      // (this file defines it, even as a `$ref` to another one)
+      Object.defineProperty(definition, Origin, {configurable: true, enumerable: false, value: {key, within: []}})
       named.add(definition)
     }
   }

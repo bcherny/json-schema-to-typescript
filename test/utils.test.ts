@@ -1,7 +1,19 @@
 import {describe, expect, test} from 'bun:test'
 import {execFileSync} from 'child_process'
-import {omit} from 'lodash'
-import {cloneDeepPlain, pathTransform, generateName, isSchemaLike, parseFileAsJSONSchema} from '../src/utils'
+import {inspect} from 'util'
+import {runInNewContext} from 'vm'
+import {
+  cloneDeepPlain,
+  isPlainObject,
+  isSchemaLike,
+  justName,
+  parseFileAsJSONSchema,
+  pathTransform,
+  stripExtension,
+  stripSchemaExtension,
+  toSafeString,
+} from '../src/utils'
+import {compile} from '../src'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
 
@@ -11,7 +23,7 @@ suite('utils', () => {
   test('VERBOSE logs carry their labels, colored only where colors belong', () => {
     // The built package under node: what VERBOSE and the color variables do is decided per process
     const script = `require('./dist/src/index.js').compile({type: 'string'}, 'A', {format: false})`
-    const env = omit(process.env, 'FORCE_COLOR', 'NO_COLOR')
+    const {FORCE_COLOR, NO_COLOR, ...env} = process.env
     const run = (extra: NodeJS.ProcessEnv, setup = '') =>
       execFileSync('node', ['-e', setup + script], {encoding: 'utf-8', env: {...env, VERBOSE: '1', ...extra}})
 
@@ -31,37 +43,36 @@ suite('utils', () => {
     expect(pathTransform('./schemas/types', './schemas', 'schemas/foo/bar/a.json')).toBe('schemas/types/foo/bar')
     expect(pathTransform('types', './src/../types/../schemas', 'schemas/foo/a.json')).toBe('types/foo')
   })
-  test('generateName', () => {
-    const usedNames = new Set<string>()
-    expect(generateName('a', usedNames)).toBe('A')
-    expect(generateName('abc', usedNames)).toBe('Abc')
-    expect(generateName('ABcd', usedNames)).toBe('ABcd')
-    expect(generateName('$Abc_123', usedNames)).toBe('$Abc_123')
-    expect(generateName('Abc-de-f', usedNames)).toBe('AbcDeF')
-
-    // Index should increment:
-    expect(generateName('a', usedNames)).toBe('A1')
-    expect(generateName('a', usedNames)).toBe('A2')
-    expect(generateName('a', usedNames)).toBe('A3')
-
-    // ...to the smallest free index, skipping names taken in the meantime:
-    expect(generateName('A4', usedNames)).toBe('A4')
-    expect(generateName('A6', usedNames)).toBe('A6')
-    expect(generateName('a', usedNames)).toBe('A5')
-    expect(generateName('a', usedNames)).toBe('A7')
-    expect(generateName('A4', usedNames)).toBe('A41')
-
-    // A fresh set starts over:
-    expect(generateName('a', new Set(['A']))).toBe('A1')
-
-    // Many same-named schemas (eg. one copy of a definition per `$ref` with a sibling
-    // keyword) must not make naming quadratic
-    const start = Date.now()
-    for (let i = 0; i < 20000; i++) {
-      generateName('Element', usedNames)
-    }
-    expect(generateName('Element', usedNames)).toBe('Element20000')
-    expect(Date.now() - start).toBeLessThan(2000)
+  test('toSafeString', () => {
+    expect(['a', 'abc', 'ABcd', '$Abc_123', 'Abc-de-f', 'foo_bar', '_foo', 'v1beta'].map(toSafeString)).toEqual(
+      ['A', 'Abc', 'ABcd', '$Abc_123', 'AbcDeF', 'FooBar', '_Foo', 'V1Beta'], // prettier-ignore
+    )
+    expect(toSafeString('მისამართი')).toBe('მისამართი') // its capitals are none in ES5
+    // letters of every script are letters: https://tc39.es/ecma262/#prod-IdentifierName
+    expect(['呵呵', 'имя пользователя', 'foo_бар', 'हिन्दी', '𠮷野家', 'おはよう!'].map(toSafeString)).toEqual(
+      ['呵呵', 'ИмяПользователя', 'FooБар', 'हिन्दी', '野家', 'おはよう'], // prettier-ignore
+    )
+    // accents go, however they are encoded
+    expect(['café', 'cafe\u0301', 'Größe', 'naïve'].map(toSafeString)).toEqual(['Cafe', 'Cafe', 'Grosse', 'Naive'])
+    expect(['й'.normalize('NFD'), 'й'].map(toSafeString)).toEqual(['Й', 'Й'])
+    // nothing that can start an identifier
+    expect(['', '123', '1st', '👍', '\u0301', '---'].map(toSafeString)).toEqual(['', '', 'St', '', '', ''])
+  })
+  test('justName', () => {
+    expect(
+      ['a/b/user.json', 'user.v1.json', 'user.shape', 'https://a.b/user.json?v=1.2', 'a.json#/definitions/v1.Foo'].map(
+        justName,
+      ),
+    ).toEqual(['user', 'user.v1', 'user', 'user', 'v1.Foo'])
+  })
+  test('stripExtension', () => {
+    // the last one, also where the same text comes earlier (#898)
+    expect(['a.json', 'a.json.json', 'dir.ts/a.ts', 'a'].map(stripExtension)).toEqual(['a', 'a.json', 'dir.ts/a', 'a'])
+  })
+  test('stripSchemaExtension', () => {
+    expect(['user.json', 'user.v1', 'user.ts.json', 'com.acme.User'].map(stripSchemaExtension)).toEqual(
+      ['user', 'user.v1', 'user.ts', 'com.acme.User'], // prettier-ignore
+    )
   })
   test('isSchemaLike', () => {
     const schema: JSONSchema = {
@@ -138,9 +149,8 @@ suite('utils', () => {
     expect(copy).toEqual(input)
     expect(copy).not.toBe(input)
     expect(copy.properties.list.enum[1][1]).not.toBe(input.properties.list.enum[1][1])
-    // ...other objects copied too (by lodash), and what it cannot copy carried over by reference
-    expect(copy.properties.a.when).not.toBe(shared.when)
-    expect(copy.properties.a.when.getTime()).toBe(0)
+    // ...and any other value carried over by reference
+    expect(copy.properties.a.when).toBe(shared.when)
     expect(copy.properties.a.check).toBe(shared.check)
     // A node reachable several ways is copied once; a cycle stays a cycle
     expect(copy.properties.a).not.toBe(shared)
@@ -154,8 +164,110 @@ suite('utils', () => {
     expect(cloneDeepPlain('x')).toBe('x')
     expect(cloneDeepPlain(null)).toBe(null)
   })
+  test('cloneDeepPlain copies class instances', () => {
+    const symbol = Symbol()
+    class Schema {
+      [symbol] = 1
+      constructor(public properties: object) {}
+      get type() {
+        return 'object'
+      }
+    }
+    const input = {schema: new Schema({a: {default: 1}})}
+    // (an own key that shadows an accessor of the class)
+    Object.defineProperty(input.schema, 'type', {value: 'string', enumerable: true})
+    const {schema} = cloneDeepPlain(input) as any
+    expect(schema).not.toBe(input.schema)
+    expect(schema).toBeInstanceOf(Schema)
+    expect(schema.type).toBe('string')
+    expect(schema[symbol]).toBe(1)
+    expect(schema.properties).toEqual(input.schema.properties)
+    expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
+  })
+  test('compiling leaves the objects in a schema untouched', async () => {
+    class Named {
+      required = false
+      properties = {a: {type: 'string'}}
+      get [Symbol.toStringTag]() {
+        return 'Named'
+      }
+    }
+    class Money {
+      amount = {type: 1}
+      toJSON() {
+        return '1 EUR'
+      }
+    }
+    for (const value of [
+      new Date(0),
+      runInNewContext('new Date(0)'),
+      new Set([1]),
+      Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}}),
+      /a/,
+      Buffer.from('a'),
+      new String('a'),
+      new URL('http://q'),
+      new Named(),
+      new Money(),
+    ]) {
+      const schema: any = {
+        type: 'object',
+        'x-custom': {value, nested: {items: value, properties: {value}}},
+        'x-value': value,
+        properties: {
+          a: {type: 'string', default: value},
+          b: value,
+          d: {type: 'object', required: ['a'], allOf: [value]},
+          c: {type: 'string', anyOf: [{minLength: 1, 'x-value': value}, {maxLength: 2}]},
+        },
+      }
+      const before = inspect(value, {showHidden: true, depth: 9})
+      const output = await compile(schema, 'A')
+      expect(await compile(schema, 'A')).toBe(output)
+      expect(inspect(value, {showHidden: true, depth: 9})).toBe(before)
+    }
+    expect(await compile({enum: [new URL('http://q')]} as any, 'A')).toContain('export type A = "http://q/"')
+    expect(await compile({const: new Money()} as any, 'A')).toContain('export type A = "1 EUR"')
+    expect(await compile({const: Object.assign(new Date(0), {meta: {a: 1}})} as any, 'A')).toContain('A = "1970')
+    await expect(compile(new Map() as any, 'A')).rejects.toThrow('"A" is not a JSON Schema')
+  })
+  test('toSafeString leaves a safe string alone', () => {
+    // No capital of their own, an invisible mark, marks after no letter
+    const strings = ['ẖet', 'ǰ', 'ΐ', 'a ẖ', 'Settings ⚙️', 'User ❤️ list', '1️⃣ a', 'a_\u05b0b', 'ﬁ', 'ŉ']
+    expect(strings.map(toSafeString).slice(0, 6)).toEqual(['Het', 'J', 'Ϊ', 'AH', 'Settings', 'UserList'])
+    for (let code = 0; code < 0x20000; code += 7) {
+      strings.push(`a${String.fromCodePoint(code)}b ${String.fromCodePoint(code + 1)}`)
+    }
+    for (const string of strings) {
+      const safe = toSafeString(string)
+      expect(toSafeString(safe)).toBe(safe)
+    }
+  })
+
+  test('toSafeString is linear in the length of the name', () => {
+    const start = performance.now()
+    for (const character of ['-', '$', '1', '_', 'é']) {
+      toSafeString(character.repeat(300_000))
+    }
+    expect(performance.now() - start).toBeLessThan(2_000)
+  })
+  test('isPlainObject', () => {
+    class A {}
+    for (const value of [{}, {constructor: 1}, Object.create(null), runInNewContext('({a: 1})')]) {
+      expect(isPlainObject(value)).toBe(true)
+    }
+    for (const value of [null, undefined, 1, 'a', [], runInNewContext('[]'), () => 1, new A(), new Date(), new Map()]) {
+      expect(isPlainObject(value)).toBe(false)
+    }
+  })
+  test('toSafeString writes accented Latin letters as basic ones', () => {
+    expect(toSafeString('crème brûlée')).toBe('CremeBrulee')
+    expect(toSafeString('a -- b')).toBe('AB')
+    expect(toSafeString('cre\u0300me')).toBe('Creme') // a letter and a combining accent
+    expect(toSafeString('ÆØÅ Straße łódź Đorđe œuvre')).toBe('AeOAStrasseLodzDordeOeuvre')
+  })
   test('cloneDeepPlain is linear in the size of the schema', () => {
-    // lodash's cloneDeep takes ~7 s for this under bun (its seen-set degrades to a linear scan); this takes ~30 ms
+    // A quadratic clone (such as lodash's cloneDeep under bun) takes ~7 s for this; this takes ~30 ms
     const definitions: Record<string, object> = {}
     for (let i = 0; i < 20_000; i++) {
       definitions[`D${i}`] = {type: 'object', properties: {v: {type: 'string'}}, additionalProperties: false}

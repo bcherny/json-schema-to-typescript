@@ -23,7 +23,7 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
 
 /** The key that a segment of a JSON Pointer in a `$ref` stands for */
 export function decodeSegment(segment: string): string {
-  return safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+  return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
@@ -56,6 +56,13 @@ const moves = new WeakMap<object, Move>()
 
 export function markMoved(schema: JSONSchema, move: Move): void {
   moves.set(schema, move)
+}
+
+const writtenRefs = new WeakMap<object, string>()
+
+/** The `$ref` as it is in the document, if `followMoves` rewrote it (which it also does in data that only looks like a reference) */
+export function writtenRef(node: {$ref: string}): string {
+  return writtenRefs.get(node) ?? node.$ref
 }
 
 /** A document, and the path or URL the ref-parser knows it by when there may be others */
@@ -116,6 +123,7 @@ export function followMoves(documents: LoadedDocument[]): void {
         const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + 1}`}))
         holder[keys[keys.length - 1]] = $refs
       } else if (followed !== pointer) {
+        writtenRefs.set(node, writtenRef(node as {$ref: string}))
         node.$ref = `${file}#${followed}`
       }
     }
@@ -133,7 +141,7 @@ const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/
 const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
 
 /** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
-function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
+export function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
   const path: string[] = []
   let node: any = root
   const step = (segment: string) => {
@@ -173,7 +181,12 @@ export function splitRef($ref: string): [file: string, fragment: string] {
 /** One spelling for a file or URL, given by a path the ref-parser uses or by a reference from there */
 export function locationOf(reference: string, from?: string): string {
   try {
-    return new URL(from === undefined ? toUrl(reference) : reference, from === undefined ? undefined : toUrl(from)).href
+    const {href} = new URL(
+      from === undefined ? toUrl(reference) : reference,
+      from === undefined ? undefined : toUrl(from),
+    )
+    // (the ref-parser makes `c:/x` of `C:/x` when it resolves something against it)
+    return href.replace(/^(file:\/\/\/)([a-z]:)/, (_, scheme, drive) => scheme + drive.toUpperCase())
   } catch {
     return reference
   }

@@ -32,7 +32,7 @@ export default [
       '@typescript-eslint/no-namespace': 'error',
       '@typescript-eslint/no-this-alias': 'error',
       '@typescript-eslint/no-unsafe-function-type': 'error',
-      '@typescript-eslint/no-unused-vars': 'warn',
+      '@typescript-eslint/no-unused-vars': ['warn', {ignoreRestSiblings: true}],
       '@typescript-eslint/no-wrapper-object-types': 'error',
       camelcase: 'off',
       'no-array-constructor': 'off',

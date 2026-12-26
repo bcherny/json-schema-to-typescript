@@ -1,5 +1,6 @@
 import {JSONSchema4Type} from 'json-schema'
-import type {SchemaSource} from './JSONSchema'
+import type {Naming} from '../names'
+import type {JSONSchemaOrigin, SchemaSource} from './JSONSchema'
 
 export type AST_TYPE = AST['type']
 
@@ -25,9 +26,12 @@ export type AST =
 export interface AbstractAST {
   comment?: string
   keyName?: string
+  /** The name that its schema asks for, until `assignNames` settles which one it gets */
   standaloneName?: string
+  naming?: Naming
   type: AST_TYPE
-  deprecated?: boolean
+  /** A text says what to use instead */
+  deprecated?: boolean | string
   /**
    * Set on ASTs produced from `unreachableDefinitions`, so the generator knows to declare
    * them even though they aren't the root type and aren't reachable via `$ref`.
@@ -39,6 +43,12 @@ export interface AbstractAST {
    * declaring a copy.
    */
   source?: SchemaSource
+  /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
+  mergedSources?: SchemaSource[]
+  /** Where the schema is from, if from another file: see `ExternalOrigin` */
+  externalOrigin?: JSONSchemaOrigin
+  /** The same for each type that this one stands for */
+  mergedOrigins?: (JSONSchemaOrigin | undefined)[]
 }
 
 export type ASTWithComment = AST & {comment: string}
@@ -47,9 +57,7 @@ export type ASTWithStandaloneName = AST & {standaloneName: string}
 
 export function hasComment(ast: AST): ast is ASTWithComment {
   return (
-    ('comment' in ast && ast.comment != null && ast.comment !== '') ||
-    // Compare to true because ast.deprecated might be undefined
-    ('deprecated' in ast && ast.deprecated === true)
+    ('comment' in ast && ast.comment != null && ast.comment !== '') || ('deprecated' in ast && Boolean(ast.deprecated))
   )
 }
 
@@ -62,6 +70,23 @@ export function isLiteralUnion(ast: AST): boolean {
 
 export function hasStandaloneName(ast: AST): ast is ASTWithStandaloneName {
   return 'standaloneName' in ast && ast.standaloneName != null && ast.standaloneName !== ''
+}
+
+/** The types that `ast` refers to */
+export function membersOf(ast: AST): AST[] {
+  switch (ast.type) {
+    case 'ARRAY':
+      return [ast.params]
+    case 'INTERFACE':
+      return ast.params.map(_ => _.ast).concat(ast.superTypes)
+    case 'INTERSECTION':
+    case 'UNION':
+      return ast.dropped ? ast.params.concat(ast.dropped) : ast.params
+    case 'TUPLE':
+      return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
+    default:
+      return []
+  }
 }
 
 // TODO: More clearly disambiguate standalone names vs. aliased names instead.
@@ -110,6 +135,8 @@ export interface TInterface extends AbstractAST {
   type: 'INTERFACE'
   params: TInterfaceParam[]
   superTypes: TNamedInterface[]
+  /** The types of its `patternProperties`, which are in `params` as part of the index signature */
+  patternProperties?: {ast: AST; pattern: string}[]
 }
 
 export interface TNamedInterface extends TInterface {
@@ -132,11 +159,27 @@ export interface TInterfaceParam {
   // The property schema is annotated `readOnly: true` (for the index signature: every
   // schema folded into it is)
   isReadOnly?: boolean
+  /** What to say about the property, where its type is declared with a comment of its own */
+  comment?: string
+  deprecated?: boolean | string
+  // For one of the schema's own `properties`: the patterns of its `patternProperties`. The schemas
+  // folded into the index signature apply to this property only if it matches one of these.
+  siblingPatterns?: string[]
+  // Its schema is written elsewhere, and this property has a `$ref` to it
+  isReference?: boolean
 }
 
-export interface TIntersection extends AbstractAST {
-  type: 'INTERSECTION'
+interface SetOperation {
   params: AST[]
+  /**
+   * Former `params` that the optimizer left out for being the same as another. One may hold types that its text
+   * doesn't mention, which are there to be declared (nested definitions, the types of `patternProperties`).
+   */
+  dropped?: AST[]
+}
+
+export interface TIntersection extends AbstractAST, SetOperation {
+  type: 'INTERSECTION'
 }
 
 export interface TLiteral extends AbstractAST {
@@ -170,9 +213,10 @@ export interface TTuple extends AbstractAST {
   isReadOnly?: boolean
 }
 
-export interface TUnion extends AbstractAST {
+export interface TUnion extends AbstractAST, SetOperation {
   type: 'UNION'
-  params: AST[]
+  /** Made to fold several `patternProperties` into one index signature */
+  isOfPatterns?: boolean
 }
 
 export interface TUnknown extends AbstractAST {
@@ -212,4 +256,26 @@ export const T_UNKNOWN_ADDITIONAL_PROPERTIES: TUnknown & ASTWithName = {
 export const T_NEVER_ADDITIONAL_PROPERTIES: TNever & ASTWithName = {
   keyName: '[k: string]',
   type: 'NEVER',
+}
+
+/**
+ * `any`, `unknown`, or a set operation over nothing but those (which is printed as its member) --
+ * not one with no members at all, which the generator prints as an open object or `never`. A set
+ * operation can be its own member (`allOf: [{$ref: '#'}]`): one met again matches nothing more.
+ */
+export function matchesAnything(ast: AST, seen = new Set<AST>()): boolean {
+  switch (ast.type) {
+    case 'ANY':
+    case 'UNKNOWN':
+      return true
+    case 'INTERSECTION':
+    case 'UNION':
+      if (seen.has(ast)) {
+        return false
+      }
+      seen.add(ast)
+      return ast.params.length > 0 && ast.params.every(_ => matchesAnything(_, seen))
+    default:
+      return false
+  }
 }

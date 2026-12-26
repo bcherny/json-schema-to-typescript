@@ -134,7 +134,7 @@ export interface Person {
 
 - **What can be imported:** a file's root type, everything under its `definitions` or `$defs`, and any other named type its root type uses. Anything else is declared inline, as are types from URLs and from files outside the set.
 - **Unused definitions** are always declared, because another file may import them.
-- **Names** stay what they would be without `--imports`. If two clash, the import is renamed: `import type {Thing as Thing1}`.
+- **Names** stay what they would be without `--imports`. If two clash, the import is renamed: `import type {Thing as OrderThing}` for the `Thing` of `order.json`.
 - **Cycles** between files are fine.
 - **`$ref`s** resolve from the file they are in, so `--imports` can't be combined with `--cwd`. It also needs an output directory.
 
@@ -175,11 +175,11 @@ All options are optional.
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the type name for a schema, or `undefined` to use the default. `keyNameFromDefinition` is the schema's key under `definitions`, but it can be `undefined` even when there is one, so fall back to `schema.$id` or `schema.title`. For a TypeScript enum outside `definitions`, it is the property name |
 | cwd | string | `process.cwd()`, or the input file's directory | Directory that relative [`$ref`](https://json-schema.org/understanding-json-schema/structuring)s resolve from. For `compileFiles`: the directory that `filename` and `outputPath` are relative to |
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Declare objects as `interface B extends A {…}` or as `type B = A & {…}` |
-| declareExternallyReferenced | boolean | `true` | Declare every type the schema uses. With `false`, only the root type and enums are declared, and you provide the others |
+| declareExternallyReferenced | boolean | `true` | Declare every type the schema uses. With `false`, types from other files are left out, and you provide them, for example by importing them in `bannerComment`. Compile those files with `unreachableDefinitions: true`, so that their output has every type |
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
 | format | boolean | `true` | Format the output with [Prettier](https://prettier.io/). `false` is [much faster on large schemas](#json-schema-to-typescript-is-slow-or-runs-out-of-memory-on-my-giant-file-what-can-i-do), and still readable |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). With `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`), a `date-time` string becomes `Date`. Formats you don't list stay `string`; `tsType`, `enum` and `const` win over this option. Import your own types with `bannerComment` |
-| ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples |
+| ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples. A schema that is already a tuple (`items: [A, B]`) keeps its `minItems` |
 | inferStringEnumKeysFromValues | boolean | `false` | Turn string `enum`s into TypeScript enums whose keys are their values, instead of unions |
 | maxItems | number | `20` | Most tuples to list in a union like `[T] \| [T, T] \| …` for an array with `maxItems`. If it would take more, `maxItems` is ignored. Raise it for precision, lower it for speed, or use `-1` to always ignore `maxItems` |
 | readonly | boolean | `false` | Make every property, index signature, array and tuple `readonly` |
@@ -196,7 +196,7 @@ All options are optional.
 
 | JSON Schema | TypeScript |
 |-|-|
-| `type: "object"` | `interface`, named after the `title`, `$id`, key in `definitions`, or file name |
+| `type: "object"` | `interface`. See [Type names](#type-names) |
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#custom-schema-properties)) |
@@ -210,6 +210,32 @@ All options are optional.
 | `$ref` | the referenced type, from the same file, another file or a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A` |
 | `description`, `deprecated` | JSDoc comment, `@deprecated` |
+
+## Type names
+
+A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`. The root type can also take the file's name. To choose names yourself, use [`customName`](#options).
+
+- **Same title, same type:** schemas that are identical share one type.
+- **Same title, different types:** each is named after the place it is in, not numbered, so that adding one doesn't change what the others are called. A definition keeps its name.
+
+  ```json
+  {
+    "title": "Config",
+    "properties": {
+      "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
+      "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
+    }
+  }
+  ```
+
+  ```ts
+  export interface Config {
+    home?: HomeAddress
+    server?: ServerAddress
+  }
+  ```
+
+- **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Custom schema properties
 

@@ -1,10 +1,10 @@
-import {sortBy} from 'lodash'
 import * as path from 'path'
 import {format} from './formatter'
 import {generate, ModuleLinker} from './generator'
 import type {Options} from './index'
 import {fileKey} from './resolver'
 import {AST, ASTWithStandaloneName} from './types/AST'
+import type {SchemaSource} from './types/JSONSchema'
 
 /** One schema file of a set compiled together (`compileFiles`), after every phase up to the generator */
 export interface Module {
@@ -47,9 +47,11 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
     generate(module.ast, {...module.options, bannerComment: ''}, module.unreachableDefinitions, {
       imports: ast => ownerOf(ast, module) !== undefined,
       declared(ast) {
-        if (ast.source?.file === keys.get(module)) {
-          const key = exportKey(ast)
-          own.set(key, own.has(key) ? null : ast.standaloneName)
+        for (const source of ast.mergedSources ?? (ast.source ? [ast.source] : [])) {
+          if (source.file === keys.get(module)) {
+            const key = exportKey(source, ast)
+            own.set(key, own.has(key) ? null : ast.standaloneName)
+          }
         }
       },
     })
@@ -59,18 +61,18 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
   // this module's own naming pass gave it
   return Promise.all(
     modules.map(module => {
-      const imports = new Map<Module, Map<string, string>>() // owner -> (its name -> our name)
+      const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
       const linker: ModuleLinker = {
         imports(ast) {
           const owner = ownerOf(ast, module)
-          const theirs = owner && exports.get(owner)!.get(exportKey(ast))
+          const theirs = owner && exports.get(owner)!.get(exportKey(ast.source!, ast))
           if (!owner || !theirs) {
             return false // eg. an inline schema that only this module names: declare our copy
           }
           if (!imports.has(owner)) {
             imports.set(owner, new Map())
           }
-          imports.get(owner)!.set(theirs, ast.standaloneName)
+          imports.get(owner)!.set(ast.standaloneName, theirs)
           return true
         },
       }
@@ -87,22 +89,27 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
 /** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
 type PathModule = Pick<typeof path, 'relative' | 'dirname' | 'sep'>
 
-function exportKey(ast: ASTWithStandaloneName): string {
-  return `${ast.source!.pointer}|${ast.type}`
+function exportKey(source: SchemaSource, ast: ASTWithStandaloneName): string {
+  return `${source.pointer}|${ast.type}`
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {
-  return sortBy(
-    [...imports].map(([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names] as const),
-    0,
-  )
+  return [...imports]
+    .map(([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names] as const)
+    .sort(byKey)
     .map(
       ([specifier, names]) =>
-        `import type {${sortBy([...names], 0)
+        `import type {${[...names]
+          .map(([ours, theirs]) => [theirs, ours] as const)
+          .sort((a, b) => byKey(a, b) || (a[1] < b[1] ? -1 : 1))
           .map(([theirs, ours]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
           .join(', ')}} from ${JSON.stringify(specifier)};`,
     )
     .join('\n')
+}
+
+function byKey([a]: readonly [string, unknown], [b]: readonly [string, unknown]): number {
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 /** A TypeScript file extension, `.d` prefix and all; group 1 is the `m`/`c` of `.mts`/`.cts` */

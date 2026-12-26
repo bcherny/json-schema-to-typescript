@@ -165,26 +165,26 @@ exports[`compileFiles sametitle: test/resources/Imports/sametitle/two.json 1`] =
 `;
 
 exports[`compileFiles sametitle: test/resources/Imports/sametitle/user.json 1`] = `
-"import type {Thing1 as Thing2} from "./defs.js";
-import type {Thing} from "./one.js";
-import type {Thing as Thing1} from "./two.js";
+"import type {Thing1 as DefsThing} from "./defs.js";
+import type {Thing as OneThing} from "./one.js";
+import type {Thing as TwoThing} from "./two.js";
 
 export interface User {
-  a?: Thing;
-  b?: Thing1;
-  c?: Thing2;
+  a?: OneThing;
+  b?: TwoThing;
+  c?: DefsThing;
 }
 "
 `;
 
 exports[`compileFiles doublealias: test/resources/Imports/doublealias/main.json 1`] = `
-"import type {Thing as Thing1} from "./p.js";
-import type {Thing as Thing2} from "./q.js";
+"import type {Thing as PThing} from "./p.js";
+import type {Thing as QThing} from "./q.js";
 
 export interface Main {
   mine?: Thing;
-  p?: Thing1;
-  q?: Thing2;
+  p?: PThing;
+  q?: QThing;
 }
 export interface Thing {
   m?: string;
@@ -301,9 +301,6 @@ exports[`compileFiles positions: test/resources/Imports/positions/use.json 1`] =
 
 export interface Use {
   items?: Obj[];
-  /**
-   * @minItems 2
-   */
   tuple?: [Named, MaybeObj, ...unknown[]];
   any?: Custom | ObjList;
   all?: Obj & {

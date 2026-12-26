@@ -1,4 +1,3 @@
-import {uniqBy} from 'lodash'
 import {Options} from '.'
 import {generateType} from './generator'
 import {
@@ -6,6 +5,7 @@ import {
   hasComment,
   hasStandaloneName,
   isLiteralUnion,
+  matchesAnything,
   omitStandaloneName,
   T_ANY,
   T_UNKNOWN,
@@ -25,7 +25,7 @@ type Processed = Map<AST, AST | undefined>
 /**
  * `processed` maps each node already visited to what it optimized to, so that a node reached
  * from several places (a definition with more than one referrer) optimizes to one node, not one
- * per referrer -- which matters when the result is a new node rather than the input, mutated
+ * per referrer -- which matters when the result is a new node rather than the input, mutated.
  */
 export function optimize(ast: AST, options: Options, processed: Processed = new Map()): AST {
   const done = processed.get(ast)
@@ -47,6 +47,12 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
     case 'INTERFACE':
       return Object.assign(ast, {
         params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
+        superTypes: ast.superTypes.map(_ => optimize(_, options, processed)),
+      })
+    case 'TUPLE':
+      return Object.assign(ast, {
+        params: ast.params.map(_ => optimize(_, options, processed)),
+        spreadParam: ast.spreadParam && optimize(ast.spreadParam, options, processed),
       })
     case 'INTERSECTION':
     case 'UNION':
@@ -66,6 +72,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         _ !== optimizedAST
       if (optimizedAST.params.some(nested)) {
         log('cyan', 'optimizer', '[A | (B | C)] -> [A | B | C]', optimizedAST)
+        drop(optimizedAST, ...optimizedAST.params.filter(nested).flatMap(_ => _.dropped ?? []))
         optimizedAST.params = optimizedAST.params.flatMap(_ => (nested(_) ? _.params : [_]))
       }
 
@@ -103,14 +110,20 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         const type = generateStructuralType(first, options, processed)
         if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
+          drop(optimizedAST, ...optimizedAST.params.filter(_ => _.standaloneName === undefined))
           optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
         }
       }
 
       // [A, B, B] -> [A, B]
-      const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
+      const types = new Set<string>()
+      const params = optimizedAST.params.filter(_ => {
+        const {size} = types
+        return types.add(generateType(_, options)).size > size
+      })
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
+        drop(optimizedAST, ...optimizedAST.params.filter(_ => !params.includes(_)))
         optimizedAST.params = params
       }
 
@@ -122,13 +135,22 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
   }
 }
 
+/** Notes that `ast` is without `members`, which are the same as others of its members */
+function drop(ast: TIntersection | TUnion, ...members: AST[]): void {
+  if (members.length) {
+    ast.dropped = [...(ast.dropped ?? []), ...members]
+  }
+}
+
 /**
  * `ast` with its members gone: what names, documents and places it stays, so that a root (or
  * definition) whose set operation matches anything is still declared, as an alias
  */
 function collapsed(ast: AST, to: TAny | TUnknown): AST {
   const {comment, deprecated, isUnreachableDefinition, keyName, standaloneName} = ast
-  return {...to, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
+  const {externalOrigin, mergedOrigins, mergedSources, source} = ast
+  const from = {externalOrigin, mergedOrigins, mergedSources, source}
+  return {...to, ...from, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
 }
 
 const structuralTypes = new WeakMap<AST, string>()
@@ -162,26 +184,4 @@ function rendersFromOtherNodes(ast: AST): boolean {
     ast.type === 'INTERFACE' &&
     ast.params.some(_ => _.isIndexSignature && _.ast.type !== 'ANY' && _.ast.type !== 'UNKNOWN')
   )
-}
-
-/**
- * `any`, `unknown`, or a set operation over nothing but those (which is printed as its member) --
- * not one with no members at all, which the generator prints as an open object or `never`. A set
- * operation can be its own member (`allOf: [{$ref: '#'}]`): one met again matches nothing more.
- */
-function matchesAnything(ast: AST, seen = new Set<AST>()): boolean {
-  switch (ast.type) {
-    case 'ANY':
-    case 'UNKNOWN':
-      return true
-    case 'INTERSECTION':
-    case 'UNION':
-      if (seen.has(ast)) {
-        return false
-      }
-      seen.add(ast)
-      return ast.params.length > 0 && ast.params.every(_ => matchesAnything(_, seen))
-    default:
-      return false
-  }
 }

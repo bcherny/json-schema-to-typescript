@@ -1,4 +1,4 @@
-import {isEmpty} from 'lodash'
+import {typeName} from './names'
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
@@ -50,7 +50,7 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
       delete schema[key]
     }
   }
-  if (isNamedEnum && !inner.title && enumName) {
+  if (isNamedEnum && !typeName(inner.title) && enumName) {
     inner.$id = enumName
   }
   // `readOnly` ends up in both places: it moved into the member with every other non-meta
@@ -120,7 +120,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   for (const key of ['properties', 'patternProperties', 'required'] as const) {
     const value = schema[key]
-    if ((isPlainObject(value) || Array.isArray(value)) && isEmpty(value)) {
+    if ((isPlainObject(value) || Array.isArray(value)) && Object.keys(value as object).length === 0) {
       delete schema[key]
     }
   }
@@ -140,7 +140,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
       delete schema[key]
     }
   }
-  if (!isEmpty(assertions)) {
+  if (Object.keys(assertions).length) {
     members.push(assertions)
   }
   delete schema.$ref
@@ -316,7 +316,7 @@ export function prenormalizeDocument<T>(document: T): T {
     for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
       // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
       // values in a file of their own. In an actual schema it's an error, which later phases raise.)
-      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]))
+      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]), null, null, true)
     }
     eachSchemaNode(document, apply)
     followMoves([{root: document}])
