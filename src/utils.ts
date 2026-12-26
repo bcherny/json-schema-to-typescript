@@ -558,6 +558,8 @@ export class RefError extends UserError {
     message: string,
     readonly file?: string,
     readonly cause?: unknown,
+    /** Whether that is because there is no such file */
+    readonly isMissing = false,
   ) {
     super(message)
   }
