@@ -82,7 +82,12 @@ const RESOLVERS: Record<string, Resolver> = {
   file: {
     order: 100,
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
-    read: ({url}) => promises.readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
+    read({url}) {
+      if (!promises?.readFile || !fileURLToPath) {
+        throw new NoSuchFile('there are no files in a browser')
+      }
+      return promises.readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`))
+    },
   },
   http: {
     order: 200,
@@ -155,7 +160,7 @@ export async function readDocument(
     async _ => {
       const data = await call(_, _.read, file)
       if (data === undefined) {
-        throw new Error('there is nothing')
+        throw new NoSuchFile('there is nothing')
       }
       return data
     },
@@ -224,19 +229,16 @@ async function firstOf<T>(
   throw failures.length ? failures[failures.length - 1] : new Error('nothing can')
 }
 
+class NoSuchFile extends Error {
+  readonly code = 'ENOENT'
+}
+
 /** (a path with an encoded slash can't be one) */
 const NO_SUCH_FILE = ['ENOENT', 'ENOTDIR', 'EISDIR', 'ERR_INVALID_FILE_URL_PATH']
 
-/**
- * Whether there is no file, going by why no resolver could read it. One without a code may say just that: a user's own
- * resolver, or, in browsers, the lack of a `readFile`. (`fetch` has the code in the cause)
- */
+/** Whether all resolvers say that there is no file. Any other error may be an outage, say, of the user's own */
 function isMissing(failures: unknown[]): boolean {
-  return failures.every(_ => {
-    const {code, cause} = (_ ?? {}) as {code?: string; cause?: {code?: string}}
-    const reason = code ?? cause?.code
-    return reason === undefined || NO_SUCH_FILE.includes(reason)
-  })
+  return failures.every(_ => NO_SUCH_FILE.includes((_ as NodeJS.ErrnoException | undefined)?.code ?? ''))
 }
 
 export function messageOf(error: unknown): string {

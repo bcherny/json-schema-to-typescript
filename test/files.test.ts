@@ -275,6 +275,7 @@ suite('download', () => {
     })
     const folder = mkdtempSync(join(tmpdir(), 'jstt-'))
     const schemas = {
+      data: {default: {id: `${url}/item`}},
       order: {$id: `${url}/order`, properties: {a1: {$ref: 'a1'}, a2: {$ref: 'a2'}, item: {$ref: 'item'}}},
       item: {$id: `${url}/item`, title: 'Item', properties: {defs: {$ref: './defs.json#/$defs/y'}}},
       defs: {$id: `${url}/defs`, $defs: {x: {$id: 'x', title: 'X', properties: {new: {}}}, y: {title: 'Y'}}},
@@ -285,7 +286,7 @@ suite('download', () => {
     const files = Object.keys(schemas).map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
     try {
       for (slow of ['/a1', '/a2']) {
-        const [order] = await compileFiles(files, {
+        const [, order] = await compileFiles(files, {
           cwd: folder,
           bannerComment: '',
           $refOptions: {resolve: {http: local}},
@@ -299,6 +300,31 @@ suite('download', () => {
     expect([...new Set(asked)].sort()).toEqual(['/a1', '/a2'])
   })
 
+  test('all $refs to a URL lead to the same schema', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end(JSON.stringify({title: 'Person', properties: {a: {$ref: 'address'}, root: {$ref: 'root'}}}))
+    })
+    const $id = `${url}/address`
+    const schema = {
+      $id: `${url}/root`,
+      title: 'Main',
+      properties: {absolute: {$ref: $id}, person: {$ref: `${url}/person`}, file: {$ref: './test/address.json'}},
+    }
+    const files = {order: 1, canRead: /address\.json$/, read: () => ({$id, title: 'Address', properties: {}})}
+    const types = await compiled(schema, {resolve: {http: local, files}})
+    for (const property of ['absolute?: Address;', 'file?: Address;', 'a?: Address;', 'root?: Main;']) {
+      expect(types).toContain(property)
+    }
+    // (also if the schema is itself from a URL)
+    const properties = {person: {$ref: 'person'}}
+    const options = {cwd: `${url}/`, $refOptions: {resolve: {http: local}}}
+    asked.length = 0
+    expect(await compile({...schema, properties} as JSONSchema, 'Root', options)).toContain('root?: Main;')
+    expect(asked.sort()).toEqual(['/address', '/person'])
+  })
+
   test('nor does what has the $id of the schema that it is in lead to itself', async () => {
     const own = {$id: 'http://example.com/address', anyOf: [{$ref: 'address'}, {type: 'string'}]}
     for (const schema of [own, {properties: {a: own}}]) {
@@ -309,22 +335,15 @@ suite('download', () => {
   test('a resolver of your own that does not have the file makes no difference', async () => {
     const url = await serve((_, response) => response.end('{"title": "There"}'))
     const schema = {$id: `${url}/root`, properties: {a: {$ref: 'there'}}}
-    const failing = () => {
-      throw new Error('not here')
-    }
-    for (const read of [() => undefined, failing]) {
-      for (const resolve of [{mine: {canRead: true, read}}, {file: {read}}] as RefOptions['resolve'][]) {
-        expect(await compiled(schema, {resolve: {http: local, ...resolve}})).toContain('There')
-      }
+    const read = () => undefined
+    for (const resolve of [{mine: {canRead: true, read}}, {file: {read}}] as RefOptions['resolve'][]) {
+      expect(await compiled(schema, {resolve: {http: local, ...resolve}})).toContain('There')
     }
   })
 
   test('nor does one that is out of order lead to another schema', async () => {
     const url = await serve((_, response) => response.end('{"title": "Public"}'))
-    for (const error of [
-      Object.assign(new Error('refused'), {code: 'ECONNREFUSED'}),
-      new TypeError('fetch refused', {cause: {code: 'ECONNREFUSED'}}),
-    ]) {
+    for (const error of [Object.assign(new Error('refused'), {code: 'ECONNREFUSED'}), new Error('HTTP status 503')]) {
       const mine = {order: 1, canRead: true, read: () => Promise.reject(error)}
       const compiling = compiled({$id: `${url}/root`, properties: {a: {$ref: 'item'}}}, {resolve: {http: local, mine}})
       await expect(compiling).rejects.toThrow('item')
