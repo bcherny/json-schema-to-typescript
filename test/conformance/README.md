@@ -39,6 +39,8 @@ A test group is one schema, with example values marked valid or invalid. For eac
 
 The suite says little about how schemas are used. So [files/](files) has a few real GitHub workflows, Docker Compose files and GitLab CI files, and the run checks them against the types of the schemas in the [corpus](../corpus/README.md). [Ajv](https://ajv.js.org) confirms which ones are valid.
 
+GitLab CI jobs can have any name, which our type can only describe as `unknown`. So the run also checks each job by itself, as `files/gitlab-ci/job`.
+
 A valid file that our type rejects fails the run. That's a bug: fix it. If you can't yet, add the file to [known-rejections.json](known-rejections.json) with the reason, and record new baselines. Once it's fixed, the run fails until you take the file out again.
 
 To add a file, pin its URL in [update-fixtures.js](update-fixtures.js), run that and record new baselines. Its licence has to let us copy it.

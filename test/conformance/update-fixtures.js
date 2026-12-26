@@ -130,6 +130,9 @@ const FILES = [
     name: 'gitlab-ci',
     license: 'MIT (gitlab-org/gitlab, outside ee/)',
     schemaFile: 'test/corpus/schemas/gitlab-ci.json',
+    // A file's jobs are next to its settings, under any name. TypeScript has no type for "all other
+    // keys", so ours says `unknown`, and run.js checks each job by itself too.
+    otherKeys: '#/definitions/job',
     valid: [
       ...gitlab(
         'lib/gitlab/ci/templates',
@@ -220,17 +223,17 @@ async function main() {
     writeDocuments('documents', head, tests)
   }
 
-  for (const {name, license, schemaFile, valid, invalid} of FILES) {
+  for (const {name, license, schemaFile, otherKeys, valid, invalid} of FILES) {
     const tests = []
     for (const url of [...valid, ...invalid])
       tests.push({description: url, data: parseText(await download(url)), valid: valid.includes(url)})
-    writeDocuments('files', {description: name, license, schemaFile}, tests)
+    writeDocuments('files', {description: name, license, schemaFile, otherKeys}, tests)
   }
 }
 
 /** One document per line, so that an update reads as a diff */
 function writeDocuments(folder, head, tests) {
-  const text = JSON.stringify(head).replace(/}$/, `,\n"tests": [\n${tests.map(t => JSON.stringify(t)).join(',\n')}\n]}\n`)
+  const text = `${JSON.stringify(head).slice(0, -1)},\n"tests": [\n${tests.map(t => JSON.stringify(t)).join(',\n')}\n]}\n`
   write(join(__dirname, folder, `${head.description}.json`), text)
   console.log(`${head.description}: ${tests.length} documents`)
 }

@@ -23,7 +23,7 @@ const {execFileSync, fork} = require('child_process')
 const {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} = require('fs')
 const minimist = require('minimist')
 const {availableParallelism} = require('os')
-const {join, relative, resolve} = require('path')
+const {basename, join, relative, resolve} = require('path')
 const {VARIANTS, assertCovered} = require('./variants')
 
 const SUITE_REPO = 'https://github.com/json-schema-org/JSON-Schema-Test-Suite'
@@ -154,20 +154,39 @@ function loadDocuments() {
 
 /** Schemas of the corpus, with real files for them: see update-fixtures.js */
 function loadFiles() {
-  return readFolder('files').map(({description, schemaFile, tests}) => {
+  return readFolder('files').flatMap(({description, schemaFile, otherKeys, tests}) => {
     const schema = JSON.parse(readFileSync(join(ROOT, schemaFile), 'utf8'))
-    checkWithAjv(schema, tests)
-    return {id: `files/${description}`, description: `real ${description} files`, schema, tests}
+    // Nobody but us says whether a real file is valid, so have a validator confirm it
+    const validate = validator(schema)
+    for (const {description, data, valid} of tests)
+      if (validate(data) !== valid)
+        throw new Error(`${description} is ${valid ? 'invalid' : 'valid'}, says Ajv: ${JSON.stringify(validate.errors)}`)
+    const group = {id: `files/${description}`, description: `real ${description} files`, schema, tests}
+    return otherKeys ? [group, checkOtherKeys(group, otherKeys)] : [group]
   })
 }
 
-/** Nobody but us says whether a real file is valid, so have a validator confirm it. */
-function checkWithAjv(schema, tests) {
+/** The value of every key that the schema has no name or pattern for, against the definition that they all follow */
+function checkOtherKeys({id, description, schema, tests}, $ref) {
+  const {$schema, definitions, properties, patternProperties} = schema
+  const patterns = Object.keys(patternProperties ?? {}).map(p => new RegExp(p, 'u'))
+  const own = {$schema, definitions, allOf: [{$ref}]}
+  const validate = validator(own)
+  return {
+    id: `${id}/${basename($ref)}`,
+    description: `each ${basename($ref)} in ${description}`,
+    schema: own,
+    tests: tests.flatMap(t =>
+      Object.entries(t.data)
+        .filter(([key]) => !Object.hasOwn(properties, key) && !patterns.some(p => p.test(key)))
+        .map(([key, data]) => ({description: `${t.description} ${key}`, data, valid: validate(data)})),
+    ),
+  }
+}
+
+function validator(schema) {
   const {default: Ajv} = schema.$schema.includes('2020-12') ? require('ajv/dist/2020') : require('ajv')
-  const validate = new Ajv({strict: false, validateFormats: false}).compile(schema)
-  for (const {description, data, valid} of tests)
-    if (validate(data) !== valid)
-      throw new Error(`${description} is ${valid ? 'invalid' : 'valid'}, says Ajv: ${JSON.stringify(validate.errors)}`)
+  return new Ajv({strict: false, validateFormats: false}).compile(schema)
 }
 
 /**
@@ -177,7 +196,11 @@ function checkWithAjv(schema, tests) {
 function checkRejections(rows, files) {
   const known = JSON.parse(readFileSync(join(__dirname, 'known-rejections.json'), 'utf8'))
   const problems = []
-  for (const row of rows.filter(r => r.id.startsWith('files/') && r.state === 'ok')) {
+  for (const row of rows.filter(r => r.id.startsWith('files/'))) {
+    if (row.state !== 'ok') {
+      problems.push(`${row.id}: ${row.state}, ${JSON.stringify(row.detail)}`)
+      continue
+    }
     const rejected = new Map(row.detail.rejectsValid.map(f => [f.description, f.message]))
     for (const [name, message] of rejected)
       if (!known[name]) problems.push(`${row.id}: the type rejects a valid file, ${name}\n    ${message}`)
@@ -246,7 +269,7 @@ async function main() {
 
   const problems = checkRejections(defaults, files)
   const fail = () => {
-    console.log(`\nFAIL: real files do not fit their types as known-rejections.json says (see README.md):\n`)
+    console.log(`\nFAIL: real files and their types are not as known-rejections.json says (see README.md):\n`)
     problems.forEach(p => console.log(p + '\n'))
     process.exit(1)
   }
