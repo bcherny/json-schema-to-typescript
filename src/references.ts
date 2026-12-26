@@ -1,10 +1,16 @@
 import {sep} from 'path'
 import {isDeepStrictEqual} from 'util'
 import {toPath} from './files'
-import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SCHEMA_LIST_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {
+  JSON_DATA_KEYWORDS,
+  KEYWORDS,
+  SCHEMA_HOLDING_KEYWORDS,
+  SCHEMA_LIST_KEYWORDS,
+  TYPE_RELEVANT_KEYWORDS,
+} from './keywords'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
-import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
-import {hasOwn, isOpaque, isPlainObject, RefError, toSafeString} from './utils'
+import {JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
+import {hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
 /*
  * Every `$ref` goes through here, in two steps, with the prenormalizer in between:
@@ -66,8 +72,8 @@ interface Reference {
   target?: Target
   /** Why there is no target */
   error?: Error
-  /** Whether that is because other files are not to be read, which only matters if the reference is used */
-  isRefused?: boolean
+  /** Whether that only matters if the reference is used */
+  isLazy?: boolean
 }
 
 interface Target {
@@ -193,7 +199,7 @@ export async function linkReferences(
       resource = readNames(node as JSONSchema, resource)
     } else if (kind === 'unknown') {
       const {$anchor, $dynamicAnchor, $id = resource.draft.hasLegacyId ? node.id : undefined} = node
-      const [file, name] = splitRef(typeof $id === 'string' ? $id : '')
+      const [file, name] = splitRef(typeof $id === 'string' && looksLikeSchema(node) ? $id : '')
       const uri = file && resolveUri(file, resource.uri)
       if (uri) {
         setNew(resource.document.unknownIds, uri, node)
@@ -307,6 +313,17 @@ export async function linkReferences(
     return !file || embeddedIn(resource, $ref, from) ? undefined : locationOf(file, base ?? resource.document.location)
   }
 
+  /** Why a reference may not lead to a file, if so */
+  function refusalOf(location: string, {document}: Resource): string | undefined {
+    if (!isExternalAllowed) {
+      return 'to another file: $refOptions.resolve.external is off'
+    }
+    // Whoever serves a schema should not get to read the files of who compiles it
+    return /^https?:/i.test(document.location) && (/^file:/i.test(location) || !/^[a-z][a-z\d+.-]+:/i.test(location))
+      ? `to a local file, as it is in ${document.location}`
+      : undefined
+  }
+
   /** Reads what the references found so far lead to, all at once, and then what those lead to */
   let started = [0, 0]
   async function load(): Promise<void> {
@@ -318,7 +335,7 @@ export async function linkReferences(
     await Promise.all(
       found.map(async ({$ref, resource, node}) => {
         const location = typeof $ref === 'string' ? locationOfFile($ref, resource, node) : undefined
-        if (location === undefined || documents.has(location) || !isExternalAllowed) {
+        if (location === undefined || documents.has(location) || refusalOf(location, resource)) {
           return
         }
         if (!loading.has(location)) {
@@ -349,7 +366,9 @@ export async function linkReferences(
     const location = locationOfFile($ref, resource, from)
     const target =
       location !== undefined
-        ? documents.get(location)?.resources[0]
+        ? refusalOf(location, resource)
+          ? undefined
+          : documents.get(location)?.resources[0]
         : file
           ? embeddedIn(resource, $ref, from)
           : resource
@@ -526,12 +545,9 @@ export async function linkReferences(
           visit(target, resourceOf.get(target) ?? resource, kind === 'unknown' ? (seen.get(target) ?? 'schema') : kind)
           await load()
         }
-      } else if (!isExternalAllowed && locationOfFile($ref, resource, node) !== undefined) {
-        reference.isRefused = true
-        reference.error = new RefError(
-          `Unable to follow $ref "${$ref}" to another file: $refOptions.resolve.external is off`,
-        )
       } else {
+        const refused = locationOfFile($ref, resource, node)
+        const refusal = refused === undefined ? undefined : refusalOf(refused, resource)
         const {location} = resource.document
         const file = splitRef($ref)[0]
         const source = file
@@ -540,7 +556,10 @@ export async function linkReferences(
             ? undefined
             : location
         const path = source === undefined ? undefined : toPath(source)
-        reference.error = new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
+        reference.isLazy = refusal !== undefined || isName(splitRef($ref)[1])
+        reference.error = refusal
+          ? new RefError(`Unable to follow $ref "${$ref}" ${refusal}`)
+          : new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
       }
     }
   }
@@ -615,7 +634,10 @@ export function inlineReferences(
   /** Where the targets of references are */
   const paths = new Map<unknown, string>()
   links.forEach(({target}) => target && paths.set(target.node, target.path))
-  /** Where `root` has another file as a definition of its own, which names it better than what the file is called */
+  /**
+   * Where `root` has another file, or a part of a schema, as a definition of its own: that names it better than what
+   * the file or the keyword is called
+   */
   const aliases = new Map<unknown, string>()
   /** What the root is another name for, and the root */
   const standIns = new Map<unknown, unknown>()
@@ -630,16 +652,17 @@ export function inlineReferences(
    * What a reference becomes: its target, or that and what is beside the reference in a new object. There is one
    * for each reference, however often one comes by it, so a recursive schema has an end
    */
-  function resolve(node: JSONSchema, {$ref, target, error, isRefused}: Reference): unknown {
+  function resolve(node: JSONSchema, {$ref, target, error, isLazy}: Reference): unknown {
     if (results.has(node)) {
       return results.get(node)
     }
-    if (error && !isRefused) {
+    if (error && !isLazy) {
       throw error
     }
     results.set(node, node) // (while this is going on)
-    if (isRefused) {
-      node.$ref = $ref // the parser says so if it is used
+    if (error) {
+      node.$ref = $ref
+      Object.defineProperty(node, Unresolved, {value: error, enumerable: false}) // the parser throws it if it is used
       return node
     }
     const next = linkOf(target!.node)
@@ -766,7 +789,8 @@ export function inlineReferences(
     for (const [key, node] of Object.entries(isObject(definitions) ? definitions! : {})) {
       const reference = linkOf(node)
       const file = reference && !isBroken(reference) && resolve(node as JSONSchema, reference)
-      if (file && !merged.has(file) && paths.get(file)?.includes('#') === false) {
+      const path = !file || merged.has(file) ? '#' : (paths.get(file) ?? '#')
+      if (!path.includes('#') || !leadsToDefinition(path)) {
         setNew(aliases, file, `#/${keyword}/${encodeSegment(key)}`)
       }
     }
@@ -809,6 +833,11 @@ function missing({$ref, resource}: Reference): string {
 /** Whether a `$ref` is one that `linkReferences` found, rather than a piece of data */
 export function isLinked($ref: unknown): boolean {
   return typeof $ref === 'string' && $ref.startsWith(PREFIX)
+}
+
+/** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
+function looksLikeSchema(value: JSONSchema): boolean {
+  return Object.keys(value).some(_ => _ !== 'id' && _ !== '$id' && (hasOwn(KEYWORDS, _) || _ === '$ref'))
 }
 
 function isContainer(value: unknown): value is JSONSchema & object {

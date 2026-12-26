@@ -19,6 +19,7 @@ import type {Options} from './'
 import {
   CONTAINER_KEYWORDS,
   JSON_DATA_KEYWORDS,
+  KEYWORDS,
   NOT_SCANNED_FOR_DEFINITIONS,
   SCHEMA_MAP_KEYWORDS,
   SUBSCHEMA_KEYWORDS,
@@ -537,6 +538,19 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
  */
 export class UserError extends Error {}
+
+/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
+export function leadsToDefinition($ref: string): boolean {
+  const pointer = $ref.split('#')[1] ?? ''
+  if (pointer === '' || pointer === '/') {
+    return true // (a whole file)
+  }
+  const [group, key] = pointer.split('/').slice(-2).map(decodeSegment)
+  return (
+    key !== undefined &&
+    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
+  )
+}
 
 /** A `$ref` that leads nowhere, or to a file that can't be read. `file` is the one at fault, unless that is the schema being compiled */
 export class RefError extends UserError {

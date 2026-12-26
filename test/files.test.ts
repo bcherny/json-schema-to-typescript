@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'url'
 import {afterAll, describe, expect, test} from 'bun:test'
 import {createServer, IncomingMessage, ServerResponse} from 'http'
 import {AddressInfo} from 'net'
@@ -21,6 +22,9 @@ async function serve(answer: (request: IncomingMessage, response: ServerResponse
 
 /** (the servers here are local) */
 const local = {safeUrlResolver: false}
+
+const compiled = (schema: object, $refOptions: RefOptions) =>
+  compile(schema as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false, $refOptions})
 
 suite('download', () => {
   test('refuses what is in a private network, however it is written', async () => {
@@ -110,6 +114,18 @@ suite('download', () => {
     }
   })
 
+  test('a schema from elsewhere cannot lead to local files', async () => {
+    const secret = __filename
+    for (const $ref of [pathToFileURL(secret).href, pathToFileURL(secret).href.replace('file', 'FILE'), 'root.json']) {
+      const url = await serve((_, response) => response.end(JSON.stringify({properties: {x: {$ref}}})))
+      const externalReferenceResolution = $ref === 'root.json' ? ('root' as const) : undefined
+      const $refOptions = {resolve: {http: local}, dereference: {externalReferenceResolution}}
+      await expect(compiled({properties: {a: {$ref: url}}}, $refOptions)).rejects.toThrow(
+        'to a local file, as it is in http',
+      )
+    }
+  })
+
   test('refuses to unpack over and over', async () => {
     const url = await serve((_, response) =>
       response.writeHead(200, {'content-encoding': Array(6).fill('gzip').join()}).end('x'),
@@ -149,8 +165,6 @@ suite('resolvers and parsers', () => {
     expect(output).toContain('n?: string;')
   })
 
-  const compiled = (schema: object, $refOptions: RefOptions) =>
-    compile(schema as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false, $refOptions})
   const properties = {a: {$ref: 'db://a'}}
   const Text = {title: 'Text', type: 'string'}
 

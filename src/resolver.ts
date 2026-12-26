@@ -122,7 +122,7 @@ export async function dereference(
     schema,
     toLocation(set?.file ?? (/^(https?|file):/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
-    $refOptions.resolve?.external !== false,
+    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
   )

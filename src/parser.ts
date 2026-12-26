@@ -22,6 +22,7 @@ import {
   NamedByKey,
   Origin,
   Referenced,
+  Unresolved,
   WrittenIn,
   Types,
   isBoolean,
@@ -534,12 +535,13 @@ function parseNonLiteral(
       // in an actual type. There's no TypeScript equivalent for that (it's like
       // `type Bar = Bar`), so surface a targeted error instead of the generic
       // one below.
+      if (schema[Unresolved]) {
+        throw schema[Unresolved]
+      }
       throw new ReferenceError(
         `Failed to resolve $ref "${schema.$ref}"` +
           (schema[DefinitionKey] ? ` in definition "${schema[DefinitionKey]}"` : '') +
-          (options.$refOptions.resolve?.external === false && !schema.$ref!.startsWith('#')
-            ? ': it leads to another file, and $refOptions.resolve.external is off.'
-            : '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.'),
+          '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.',
       )
     case 'STRING': {
       const ast = {

@@ -15,7 +15,7 @@ import {
 } from './types/JSONSchema'
 import {
   formatTypeOf,
-  hasOwn,
+  leadsToDefinition,
   hasType,
   isPlainObject,
   isSchemaLike,
@@ -26,12 +26,11 @@ import {
   traverse,
   unwrapType,
 } from './utils'
-import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
-import {decodeSegment} from './pointer'
 import {DereferencedPaths} from './resolver'
 
 type Rule = (
@@ -405,19 +404,6 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
     dereferencedPaths.delete(schema)
   }
 })
-
-/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
-function leadsToDefinition($ref: string): boolean {
-  const pointer = $ref.split('#')[1] ?? ''
-  if (pointer === '' || pointer === '/') {
-    return true // (a whole file)
-  }
-  const [group, key] = pointer.split('/').slice(-2).map(decodeSegment)
-  return (
-    key !== undefined &&
-    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
-  )
-}
 
 rules.set('Note minItems and maxItems', schema => {
   if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {

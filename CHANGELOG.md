@@ -39,7 +39,6 @@ To upgrade:
 
 - **Lodash is no longer installed with it,** which saves 2.2 MB. If your own code imports `lodash` but `package.json` doesn't list it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
 - **The `cwd` option must be a string.** `null` and a repeated `--cwd` used to be turned into a path that doesn't exist. Pass one path, or leave it out ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
-
 - **json-schema-ref-parser is no longer installed with it.** We now read files and follow `$ref`s ourselves, which fixes the bugs below. If you use `$refOptions` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
   - `resolve`, `parse`, `dereference.circular`, `dereference.externalReferenceResolution` and `dereference.maxDepth` work as before. See [the options](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#refs-to-other-files).
   - The others are gone, and are an error: `continueOnError`, and `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`. Remove them.

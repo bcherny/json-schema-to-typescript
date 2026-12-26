@@ -821,6 +821,8 @@ suite('found in review', () => {
     const $refOptions = {resolve: {external: false}}
     expect(await compiled({properties, definitions: {U: {$ref: 'x.json'}}}, {$refOptions})).toContain('  a?: Foo;')
     await expect(compiled({$ref: 'x.json'}, {$refOptions})).rejects.toThrow('external is off')
+    const off = {$refOptions: {resolve: false}} as unknown as Partial<Options>
+    await expect(compiled({properties: {a: {$ref: 'x.json'}}}, off)).rejects.toThrow('external is off')
   })
 
   // OpenAPI's `components` come first in some documents and last in others
@@ -872,5 +874,24 @@ suite('found in review', () => {
     const output = await compiled({$ref: '#/definitions/A', definitions}, {unreachableDefinitions: true})
     expect(output).toContain('export interface B {\n  outer?: string;\n}')
     expect(output).not.toMatch(/inner.*\n.*outer|outer.*\n.*inner/)
+  })
+
+  test('names that lead nowhere only matter where they are used', async () => {
+    const definitions = {Old: {$ref: '#gone'}}
+    const a = {type: 'string', not: {$ref: '#gone'}}
+    expect(await compiled({properties: {a}, definitions})).toContain('  a?: string;')
+    await expect(compiled({properties: {a: {$ref: '#gone'}}})).rejects.toThrow('$ref "#gone": nothing has that name')
+  })
+
+  test('data with an id is no schema', () =>
+    withFiles({'common.json': {title: 'Common', ...object()}}, async cwd => {
+      const schema = {properties: {b: {$ref: 'common.json'}}, 'x-uses': [{id: 'common.json', version: 2}]}
+      expect(await compiled(schema, {cwd})).toContain('  b?: Common;')
+    }))
+
+  test('a definition that leads to a part of another keeps its name', async () => {
+    const Rules = {additionalProperties: object({a: {type: 'string'}}), type: 'object'}
+    const definitions = {Rule: {$ref: '#/definitions/Rules/additionalProperties'}, Rules}
+    expect(await compiled({properties: {x: {$ref: '#/definitions/Rule'}}, definitions})).toContain('  x?: Rule;')
   })
 })
