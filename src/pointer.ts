@@ -141,7 +141,7 @@ const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/
 const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
 
 /** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
-function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
+export function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
   const path: string[] = []
   let node: any = root
   const step = (segment: string) => {

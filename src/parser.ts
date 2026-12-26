@@ -13,7 +13,7 @@ import {
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
   DefinitionKey,
-  ExternalName,
+  ExternalOrigin,
   Intersection,
   Shared,
   Source,
@@ -264,7 +264,6 @@ export function nameAnonymousRecursiveTypes(
         if (!path.slice(index).some(hasStandaloneName)) {
           const target = pickEnd(node, path[path.length - 1])
           target.standaloneName = generateName(refNames.get(target) ?? target.keyName ?? closestName(path), usedNames)
-          target.isExternal = isDeclaredExternally(target)
           named = true
         }
         return
@@ -420,10 +419,8 @@ function parseAsTypeWithCache(
   if (schema[Source]) {
     ast.source = schema[Source]
   }
-  if (schema[ExternalName] !== undefined) {
-    const {name, definitionKey} = schema[ExternalName]
-    ast.externalName = options.customName?.(schema, definitionKey) || name
-    ast.isExternal = isDeclaredExternally(ast)
+  if (schema[ExternalOrigin] !== undefined) {
+    ast.externalOrigin = schema[ExternalOrigin]
   }
   return ast
 }
@@ -436,15 +433,6 @@ function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined):
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
   const {title, $id} = schema[Intersection] ?? schema
   return keyName ?? title ?? $id ?? schema[DefinitionKey]
-}
-
-/**
- * Whether the other file that a type is from, if it is, has it under the name it got here. It hasn't
- * if the name comes from a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}`
- * names an `enum` there `Bg`), or had to be numbered.
- */
-function isDeclaredExternally({externalName, standaloneName}: AST): boolean {
-  return externalName !== undefined && standaloneName === toSafeString(externalName)
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {

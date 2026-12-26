@@ -44,7 +44,8 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **`declareExternallyReferenced: false` leaves out only types from other files.** It left out almost every type, even ones from the same file, so the output referred to names that nothing declared. If you set this option ([#311](https://github.com/bcherny/json-schema-to-typescript/issues/311), [#930](https://github.com/bcherny/json-schema-to-typescript/issues/930)):
   - Types from the same file are now declared. If you declared or imported them yourself, for example in `bannerComment`, remove those lines.
-  - Enums from other files are no longer declared. Import them, as you do with the other types from those files.
+  - Enums from other files are no longer declared. Import them, as you do with the other types from those files. If nothing in the other file uses the type, compile that file with `unreachableDefinitions: true`, or its output won't have the type.
+  - A type from another file is declared if compiling that file never gives a type of that name. That is so for schemas in OpenAPI's `components.schemas`, and for one that is called `Color1` there because the file has two called `Color`.
 
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 

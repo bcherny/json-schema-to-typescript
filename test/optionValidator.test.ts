@@ -26,6 +26,13 @@ suite('default options', () => {
     )
   })
 
+  test('$refOptions can be inherited', async () => {
+    const read = () => '{"title": "Person", "type": "object"}'
+    const $refOptions = Object.create({resolve: {db: {order: 1, canRead: /^db:/, read}}})
+    const output = await compile({properties: {a: {$ref: 'db://person'}}}, 'A', {$refOptions})
+    expect(output).toContain('a?: Person')
+  })
+
   test('changing an option while a schema compiles does not affect it', async () => {
     const formatTypes: Record<string, string> = {}
     const output = compile({type: 'object', properties: {a: {type: 'string', format: 'date'}}}, 'A', {formatTypes})
@@ -33,12 +40,14 @@ suite('default options', () => {
     expect(await output).toContain('a?: string')
 
     const schema = {properties: {a: {$ref: 'Schema.yaml'}, b: {const: {$ref: 'Schema.yaml'}}}} as any
-    const $refOptions: any = {dereference: {}}
-    const options = {cwd: join(__dirname, 'resources'), $refOptions}
-    const expected = await compile(schema, 'A', options)
-    const actual = compile(schema, 'A', options)
-    $refOptions.dereference.externalReferenceResolution = 'root'
-    expect(await actual).toBe(expected)
+    for (const declareExternallyReferenced of [true, false]) {
+      const $refOptions: any = {dereference: {}}
+      const options = {cwd: join(__dirname, 'resources'), declareExternallyReferenced, $refOptions}
+      const expected = await compile(schema, 'A', options)
+      const actual = compile(schema, 'A', options)
+      $refOptions.dereference.externalReferenceResolution = 'root'
+      expect(await actual).toBe(expected)
+    }
   })
 })
 
