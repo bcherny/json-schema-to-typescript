@@ -44,7 +44,7 @@ Neither score can reach zero. TypeScript can't express rules like "a number belo
 
 These are counts, so fixing one value and breaking another in the same group shows no change. Use `--report` to see each value.
 
-Groups that rely on `$id`-relative, `$anchor`, URN or metaschema references show as `"crash"`, because the resolver doesn't support them.
+Nothing is downloaded for a `$ref`. The suite's own remote schemas come with it, and the metaschemas are in [metaschemas/](metaschemas), copied from [json-schema-spec](https://github.com/json-schema-org/json-schema-spec). We look for the file of a `$ref` next to the schema and not next to its `$id`, so a schema with an `$id` on the suite's server is compiled as if it were there (with `cwd`).
 
 The suite tests one keyword at a time, at the top of a schema. To cover nesting, [mutate.js](mutate.js) adds 1,000 combinations, such as a suite schema inside `properties` or `anyOf`. They are the same on every run.
 
