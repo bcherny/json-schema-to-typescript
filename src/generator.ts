@@ -791,9 +791,7 @@ function generateIndexSignatureType(
     : memberASTs.some(isUnknown)
       ? 'unknown'
       : acceptsAnything
-        ? options.unknownAny
-          ? 'unknown'
-          : 'any'
+        ? 'any'
         : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top
