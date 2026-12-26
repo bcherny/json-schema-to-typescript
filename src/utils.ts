@@ -6,7 +6,13 @@ import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
 import type {Options} from './'
-import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
+import {
+  CONTAINER_KEYWORDS,
+  JSON_DATA_KEYWORDS,
+  NOT_SCANNED_FOR_DEFINITIONS,
+  SCHEMA_MAP_KEYWORDS,
+  SUBSCHEMA_KEYWORDS,
+} from './keywords'
 
 /**
  * lodash's `isPlainObject`, with a quick answer for what a schema is made of. The walks over a
@@ -168,6 +174,7 @@ export function eachSchemaNode(
   seen = new Set<unknown>(),
   parent?: any,
   key?: string,
+  isMap = false,
 ): void {
   if (!schema || typeof schema !== 'object') {
     return
@@ -188,13 +195,13 @@ export function eachSchemaNode(
 
   for (const childKey of Object.keys(schema)) {
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
-    // underneath is not schema vocabulary
-    if (JSON_DATA_KEYWORDS.has(childKey)) {
+    // underneath is not schema vocabulary (but in a map, `const` is the name of a schema)
+    if (!isMap && JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
     const child = (schema as any)[childKey]
     if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey)
+      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && SCHEMA_MAP_KEYWORDS.has(childKey))
     }
   }
 }
@@ -286,6 +293,16 @@ const nextCounters = memoize<Set<string>, [], Map<string, number>>(() => new Map
  * `Boolean`), which are left as the schema author wrote them.
  */
 const RESERVED_TYPE_NAMES = new Set(['Array', 'Map', 'Object', 'Promise', 'RegExp', 'Set', 'Symbol'])
+
+/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
+export function testPattern(pattern: string, key: string): boolean {
+  for (const flags of ['u', '']) {
+    try {
+      return new RegExp(pattern, flags).test(key)
+    } catch {}
+  }
+  return false
+}
 
 export function generateName(from: string, usedNames: Set<string>) {
   let name = toSafeString(from)

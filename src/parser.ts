@@ -27,6 +27,7 @@ import {
   narrowType,
   rootNameFromFile,
   toSafeString,
+  testPattern,
 } from './utils'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
@@ -1030,16 +1031,6 @@ function valueType(
   return {ast: options.unknownAny ? T_UNKNOWN : T_ANY}
 }
 
-/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
-function testPattern(pattern: string, key: string): boolean {
-  for (const flags of ['u', '']) {
-    try {
-      return new RegExp(pattern, flags).test(key)
-    } catch {}
-  }
-  return false
-}
-
 /**
  * True for a schema that says nothing but which keys are `required` (draft 4+ style) -- give or
  * take annotations, and the `type: 'object'` that is implied anyway (along with the boolean
@@ -1283,6 +1274,7 @@ function parseSchema(
   usedNames: UsedNames,
   parentSchemaName: string | undefined,
 ): TInterfaceParam[] {
+  const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = map(schema.properties, (value, key: string) => ({
     ast: parse(value, options, key, processed, usedNames),
     isIndexSignature: false,
@@ -1292,7 +1284,7 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
-    isIndexExempt: !Object.keys(schema.patternProperties ?? {}).some(pattern => testPattern(pattern, key)),
+    siblingPatterns,
     keyName: key,
   }))
 

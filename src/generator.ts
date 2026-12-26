@@ -22,7 +22,7 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import {malformedKeyword} from './resolver'
-import {log, toSafeString} from './utils'
+import {log, testPattern, toSafeString} from './utils'
 
 /**
  * Hooks for compiling a set of files into a set of modules (`imports` mode): the linker
@@ -771,7 +771,10 @@ function generateIndexSignatureType(
       // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
       // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
-      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
+      acceptsAnything ||=
+        params.includes(sibling) &&
+        sibling.siblingPatterns !== undefined &&
+        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
       continue
     }
     if (!sibling.isRequired) {
