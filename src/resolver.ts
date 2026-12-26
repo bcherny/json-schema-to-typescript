@@ -2,7 +2,7 @@ import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
-import {Document, inlineReferences, linkReferences, toLocation} from './references'
+import {Document, InlineOptions, inlineReferences, linkReferences, toLocation} from './references'
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -14,14 +14,12 @@ import {
   LinkedJSONSchema,
   ListsToJudge,
   SchemaSource,
-  Origin,
   Source,
-  WrittenIn,
   markShared,
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, hasOwn, isPlainObject, justName, log, RefError, toSafeString} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -74,20 +72,22 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const wholeDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
+  /** The `$ref`s that led to something, as they were written, for errors */
+  const writtenRefs = new Map<unknown, string>()
+  const onInline: InlineOptions['onInline'] = ({$ref, path, alias, value}, holder, key) => {
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
     // array included. Only objects can be WeakMap keys, and only objects are named after the
     // path they were referenced by.
-    if (schema !== null && typeof schema === 'object') {
-      const other = dereferencedPaths.get(schema)
-      dereferencedPaths.set(schema, other === undefined ? $ref : closerRef(schema, $ref, other))
-      if (isWholeDocumentRef($ref)) {
-        wholeDocuments.add(schema)
+    if (value !== null && typeof value === 'object') {
+      dereferencedPaths.set(value, alias ?? path)
+      if (isWholeDocumentRef(path)) {
+        wholeDocuments.add(value)
       }
     }
-    if (!isSchema(schema) && holder && key !== undefined) {
-      nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
+    writtenRefs.set(value, $ref)
+    if (!isSchema(value)) {
+      nonSchemaTargets.push({$ref, holder, key, value}) // fine or not depending on where it sits: see below
     }
   }
   let prepareSource = <T>(document: T, _location: string): T => document
@@ -145,7 +145,7 @@ export async function dereference(
     documents.map(_ => _.root),
     links,
     {
-      onInline: ($ref, value, holder, key) => onDereference($ref, value as JSONSchema, holder, key),
+      onInline,
       isCircularAllowed: circular !== false,
       maxDepth,
       tooDeep,
@@ -173,7 +173,7 @@ export async function dereference(
   tagExternalDefinitions(wholeDocuments, dereferencedSchema)
   origins.settle()
   if (documents.some(({root}) => hasListsToJudge(root))) {
-    rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
+    rejectNonSchemaLists(dereferencedSchema, writtenRefs)
   }
   return {
     dereferencedPaths,
@@ -218,26 +218,6 @@ function tagDocuments(
       externalTags.tagExternal(document.root, document.root === schema ? set!.externalKey! : fileKey(document.location))
     }
   }
-}
-
-/**
- * Which of two `$ref`s a schema is called after, whatever their order: the one to the schema itself, rather than one
- * to another `$ref` to it
- */
-function closerRef(schema: LinkedJSONSchema, a: string, b: string): string {
-  const rankOf = ($ref: string) => {
-    const name = justName($ref)
-    return !toSafeString(name)
-      ? 4
-      : name === schema[Origin]?.key
-        ? 0
-        : !/\/properties\/[^/]+$/.test($ref)
-          ? 1
-          : name === schema[WrittenIn]?.key
-            ? 2
-            : 3
-  }
-  return (rankOf(a) - rankOf(b) || (justName(a) < justName(b) ? -1 : 1)) < 0 ? a : b
 }
 
 /**
@@ -453,7 +433,7 @@ function fileBehind($ref: string, value: unknown, files: Record<string, unknown>
  * that led to no schema at all, a string or `null`, is reported by `rejectNonSchemaTargets`
  * before this runs; a `$ref` at a member of a list written in place is judged where it sits.)
  */
-function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedPaths): void {
+function rejectNonSchemaLists(root: JSONSchema, writtenRefs: Map<unknown, string>): void {
   const visited = new Set<object>()
   const trail: string[] = [] // the keys from the root to the node being visited
   function visit(schema: unknown): void {
@@ -473,10 +453,10 @@ function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedP
       }
       if (holds === 'schemaArray') {
         // A list written in place is judged member by member downstream: only its shape is checked here
-        const $ref = isObjectLike(held) ? dereferencedPaths.get(held as JSONSchema) : undefined
+        const $ref = writtenRefs.get(held)
         if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
           const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
-          const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, dereferencedPaths) : undefined
+          const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, writtenRefs) : undefined
           throw new ReferenceError(
             wrapped
               ? `${where}: $ref "${wrapped.$ref}" leads to one, but the keywords beside it${wrapped.beside} make an object of it ` +
@@ -525,10 +505,10 @@ function hasListsToJudge(document: unknown): boolean {
  */
 function standInWithSiblings(
   held: JSONSchema,
-  dereferencedPaths: DereferencedPaths,
+  writtenRefs: Map<unknown, string>,
 ): {$ref: string; beside: string} | undefined {
   const list = Array.isArray(held.allOf) && Array.isArray(held.allOf[0]) ? held.allOf[0] : undefined
-  const $ref = list && dereferencedPaths.get(list)
+  const $ref = list && writtenRefs.get(list)
   if ($ref === undefined) {
     return undefined
   }

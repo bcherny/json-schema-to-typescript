@@ -1,4 +1,4 @@
-import {isPlainObject} from './utils'
+import {isPlainObject} from './objects'
 
 /**
  * The value a `#/...` pointer leads to in `document`: what `resolveRootRef` merges into the root
@@ -22,6 +22,15 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
 /** The key that a segment of a JSON Pointer in a `$ref` stands for */
 export function decodeSegment(segment: string): string {
   return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
+}
+
+export function encodeSegment(key: string): string {
+  const segment = key.replace(/~/g, '~0').replace(/\//g, '~1')
+  try {
+    return encodeURIComponent(segment)
+  } catch {
+    return segment // (half a surrogate pair)
+  }
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may

@@ -2,7 +2,7 @@ import {pathToFileURL} from 'url'
 import {isDeepStrictEqual} from 'util'
 import {toPath} from './files'
 import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SCHEMA_LIST_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {decodeSegment, locationOf, splitRef} from './pointer'
+import {decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
 import {hasOwn, isPlainObject, RefError, toSafeString} from './utils'
 
@@ -70,7 +70,7 @@ interface Reference {
 
 interface Target {
   node: unknown
-  /** A path to it, which gives it a name */
+  /** The `$ref` that leads straight to where it is written, whatever led there. Its end is a name for the type */
   path: string
 }
 
@@ -319,16 +319,16 @@ export async function linkReferences(
     const {document} = target
     if (fragment === '' || fragment === '/') {
       const node = !file && isWithin(from, target.node) ? document.root : target.node
-      return {node, path: node === document.root ? $ref : nameOf(document, node)}
+      return {node, path: pathOf(document, node)}
     }
     if (isName(fragment)) {
       const node = target.anchors.get(fragment) ?? document.anchors.get(fragment)
-      return node && {node, path: nameOf(document, node)}
+      return node && {node, path: pathOf(document, node)}
     }
     for (const {node} of new Set([target, document.resources[0]])) {
       const found = walk(node, target, fragment.slice(1).split('/').map(decodeSegment), hops)
       if (found) {
-        return {node: found.node, path: $ref}
+        return {node: found.node, path: pathOf(resourceOf.get(found.node as object)?.document ?? document, found.node)}
       }
     }
     return undefined
@@ -387,18 +387,10 @@ export async function linkReferences(
     return keys
   }
 
-  /** A reference by path, which is what names the type if nothing else does */
-  function nameOf(document: Document, node: unknown): string {
-    const path = pathTo(node)
-    return document === main ? `#${path}` : path ? `${document.location}#${path}` : document.location
-  }
-
-  function pathTo(node: unknown): string {
-    return isContainer(node)
-      ? (pointerOf(node) ?? [])
-          .map(key => `/${encodeURIComponent(key.replace(/~/g, '~0').replace(/\//g, '~1'))}`)
-          .join('')
-      : ''
+  function pathOf(document: Document, node: unknown): string {
+    const keys = (isContainer(node) && pointerOf(node)) || []
+    const pointer = keys.map(_ => `/${encodeSegment(_)}`).join('')
+    return document === main ? `#${pointer}` : `${document.location}${pointer && `#${pointer}`}`
   }
 
   function link(node: JSONSchema, reference: Reference): void {
@@ -441,7 +433,7 @@ export async function linkReferences(
     if (node !== target.node || candidates.length > 1) {
       resource.document.isContextual = true
     }
-    return candidates.length === 1 ? {node, path: nameOf(document, node)} : undefined
+    return candidates.length === 1 ? {node, path: pathOf(document, node)} : undefined
   }
 
   /** Whether one can get from a document to another by references */
@@ -519,9 +511,9 @@ export async function linkReferences(
   return {links, documents: [...new Set(documents.values())], pointerOf}
 }
 
-interface InlineOptions {
+export interface InlineOptions {
   /** Is told of everything that took the place of a reference */
-  onInline: ($ref: string, value: unknown, holder: object, key: string) => void
+  onInline: (target: {$ref: string; path: string; alias?: string; value: unknown}, holder: object, key: string) => void
   isCircularAllowed: boolean
   maxDepth: number
   tooDeep: (maxDepth: number, path: string) => Error
@@ -538,9 +530,13 @@ export function inlineReferences(
   {onInline, isCircularAllowed, maxDepth, tooDeep}: InlineOptions,
 ): unknown {
   const results = new Map<object, unknown>()
-  /** The references that became a schema of their own, by that */
-  const merged = new Map<unknown, object>()
-  const named = new Set<unknown>()
+  /** The references that became a schema of their own, by that, and what they led to */
+  const merged = new Map<unknown, {node: object; base: unknown}>()
+  /** Where the targets of references are */
+  const paths = new Map<unknown, string>()
+  links.forEach(({target}) => target && paths.set(target.node, target.path))
+  /** Where `root` has another file as a definition of its own, which names it better than what the file is called */
+  const aliases = new Map<unknown, string>()
   /** What the root is another name for, and the root */
   const standIns = new Map<unknown, unknown>()
   const visited = new Set<unknown>()
@@ -593,8 +589,14 @@ export function inlineReferences(
     }
     copySource(node, result)
     results.set(node, result)
-    merged.set(result, node)
+    merged.set(result, {node, base})
     return result
+  }
+
+  /** A schema that adjusts another goes by its own name if others refer to it, or else by the other's */
+  function pathTo(result: unknown): string {
+    const {node, base} = merged.get(result) ?? {node: result}
+    return paths.get(node) ?? pathTo(base)
   }
 
   function visit(node: unknown): void {
@@ -619,14 +621,7 @@ export function inlineReferences(
         node[key] = result
       }
       if (reference && result !== value) {
-        // A schema that adjusts another goes by its own name if it has one, not the other's
-        const isOwn = merged.get(result) === value
-        if (!isOwn || !named.has(result)) {
-          onInline(reference.target!.path, result, node, key)
-        }
-        if (!isOwn) {
-          named.add(result)
-        }
+        onInline({$ref: reference.$ref, path: pathTo(result), alias: aliases.get(result), value: result}, node, key)
       }
       trail.pop()
     }
@@ -647,6 +642,16 @@ export function inlineReferences(
   const result = reference ? resolve(root as JSONSchema, reference) : root
   if (reference && result === root) {
     throw new RefError(`Failed to resolve $ref "${reference.$ref}": it leads to nothing but itself.`)
+  }
+  for (const keyword of ['definitions', '$defs'] as const) {
+    const definitions = isPlainObject(root) ? (root as JSONSchema)[keyword] : undefined
+    for (const [key, node] of Object.entries(isPlainObject(definitions) ? definitions! : {})) {
+      const reference = linkOf(node)
+      const file = reference && resolve(node as JSONSchema, reference)
+      if (file && !merged.has(file) && paths.get(file)?.includes('#') === false) {
+        setNew(aliases, file, `#/${keyword}/${encodeSegment(key)}`)
+      }
+    }
   }
   visit(result)
   return result

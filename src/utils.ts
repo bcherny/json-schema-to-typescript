@@ -1,6 +1,7 @@
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
+import {decodeSegment} from './pointer'
 import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {
@@ -238,9 +239,9 @@ function isSchemaMap(key: string, value: object, parent: object): boolean {
 export function justName(filename = ''): string {
   const hashIndex = filename.indexOf('#')
   if (hashIndex !== -1) {
-    return basename(filename.slice(hashIndex + 1))
+    return decodeSegment(basename(filename.slice(hashIndex + 1)))
   }
-  return stripExtension(basename(filename.replace(/\?.*$/, '')))
+  return stripExtension(decodeSegment(basename(filename.replace(/\?.*$/, ''))))
 }
 
 /**
