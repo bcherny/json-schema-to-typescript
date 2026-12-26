@@ -190,3 +190,60 @@ suite('options and references by name', () => {
     expect(await compiled({properties: {a: {$ref: 'defs.json#/$defs/A'}}}, {$refOptions})).toContain('  b?: B;')
   })
 })
+
+// https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.2
+suite('a $ref in the value of a const is no reference', () => {
+  const $defs = {a: {$anchor: 'a', title: 'A', type: 'string'}}
+  const literal = async (value: unknown, more: object = {}) =>
+    (await compiled({properties: {v: {const: value}, a: {$ref: '#a'}}, $defs: {...$defs, ...more}}))
+      .replace(/\s+/g, ' ')
+      .match(/ v\?: (.*?);? a\?: A;/)?.[1]
+
+  test('by name, by path, or dynamic', async () => {
+    expect(await literal({$ref: '#a'})).toBe('{$ref: "#a"}')
+    expect(await literal({$ref: '#/$defs/a'})).toBe('{$ref: "#/$defs/a"}')
+    expect(await literal({$dynamicRef: '#a'})).toBe('{$dynamicRef: "#a"}')
+  })
+
+  test('in a schema that only a name leads to, or that is under a custom keyword', async () => {
+    for (const value of [{$ref: '#a'}, {$ref: '#/$defs/a'}, {$dynamicRef: '#a'}]) {
+      const [[key, ref]] = Object.entries(value)
+      const schema = {
+        properties: {n: {$ref: '#named'}, c: {$ref: '#/custom/c'}, a: {$ref: '#a'}},
+        custom: {c: {title: 'C', type: 'object', properties: {k: {const: value}}}},
+        $defs: {...$defs, named: {$anchor: 'named', title: 'N', type: 'object', properties: {k: {const: value}}}},
+      }
+      const output = await compiled(schema)
+      expect(output.split(`  k?: {${key}: "${ref}"};`)).toHaveLength(3)
+      expect(output).toContain('  a?: A;')
+    }
+  })
+
+  test('in a file that a name leads to', () =>
+    withFiles(
+      {
+        'f.json': {
+          $defs: {
+            n: {
+              $anchor: 'n',
+              title: 'N',
+              type: 'object',
+              properties: {k: {const: {$ref: '#/$defs/x'}}, x: {$ref: '#x'}},
+            },
+            x: {$anchor: 'x', title: 'X', type: 'string'},
+          },
+        },
+      },
+      async cwd => {
+        const output = await compiled({properties: {n: {$ref: 'f.json#n'}}}, {cwd})
+        expect(output).toContain('  k?: {$ref: "#/$defs/x"};')
+        expect(output).toContain('  x?: X;')
+      },
+    ))
+
+  test('but it is one in a schema that is kept under examples', async () => {
+    const examples = [{title: 'E', type: 'object', properties: {a: {$ref: '#a'}, p: {$ref: '#/$defs/a'}}}]
+    const output = await compiled({properties: {e: {$ref: '#/examples/0'}}, examples, $defs})
+    expect(output).toContain('  a?: A;\n  p?: A;\n')
+  })
+})

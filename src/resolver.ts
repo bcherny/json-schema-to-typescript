@@ -10,10 +10,20 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {cloneDeep, isObjectLike} from 'lodash'
-import {DEFAULT_MAX_DEPTH, fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
 import {ExternalTags} from './externalTypes'
+import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
+import {DEFAULT_MAX_DEPTH, LoadedDocument, fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {connectReferences, isTargetsRef, pathFromRoot, ROOT, settleReferences, withTargets} from './references'
+import {
+  connectReferences,
+  isTargetsRef,
+  pathFromRoot,
+  referencesIn,
+  ROOT,
+  settledReferences,
+  settleReferences,
+  withTargets,
+} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -115,6 +125,8 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
+  // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
+  let hasHiddenRefs = !set && hideLiteralRefs([{root: schema}], referencesIn(schema))
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
@@ -129,6 +141,9 @@ export async function dereference(
     }
     if (nonSchemaTargets.length) {
       rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
+    }
+    if (hasHiddenRefs) {
+      restoreLiteralRefs([schema])
     }
   } else {
     const parser = new $RefParser()
@@ -151,6 +166,7 @@ export async function dereference(
         dereference: {...$refOptions.dereference, onDereference},
       },
     ])
+    let loaded: LoadedDocument[] = []
     try {
       // = parser.dereference(path, schema, options), with the documents' `$id`s out of the way while it
       // reads them in (which is when it decides what their `$ref`s are relative to) and back before it
@@ -160,9 +176,15 @@ export async function dereference(
       } finally {
         documents.restore()
       }
-      const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
+      loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
       followMoves(loaded)
       settled = settleReferences(loaded, set, $refOptions.dereference)
+      hasHiddenRefs =
+        hideLiteralRefs(
+          loaded,
+          settledReferences(settled),
+          $refOptions.dereference?.externalReferenceResolution === 'root',
+        ) || hasHiddenRefs
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -192,18 +214,23 @@ export async function dereference(
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
+      dereferencedSchema = parser.schema as JSONSchema
+      if (settled && isSchema(dereferencedSchema)) {
+        const callbacks = {
+          onDereference,
+          onCopy,
+          rejectRoot: ($ref: string, target: unknown) =>
+            rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
+        }
+        rebound = connectReferences(dereferencedSchema, settled, callbacks, $refOptions.dereference).rebound
+      }
     } catch (error) {
       throw tooDeepFromRefParser(error) ?? error
-    }
-    dereferencedSchema = parser.schema as JSONSchema
-    if (settled && isSchema(dereferencedSchema)) {
-      const callbacks = {
-        onDereference,
-        onCopy,
-        rejectRoot: ($ref: string, target: unknown) =>
-          rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
+    } finally {
+      if (hasHiddenRefs) {
+        // (all of them, because the objects may be the caller's: a `resolve` plugin can return any)
+        restoreLiteralRefs([parser.schema, ...loaded.map(_ => _.root)])
       }
-      rebound = connectReferences(dereferencedSchema, settled, callbacks, $refOptions.dereference).rebound
     }
     if (isCompiled) {
       externalTags.settle(dereferencedSchema, rebound)

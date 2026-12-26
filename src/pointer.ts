@@ -16,14 +16,14 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
       if (!isPlainObject(node) && !Array.isArray(node)) {
         return undefined
       }
-      const key = keyOf(segment)
+      const key = decodeSegment(segment)
       return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
     }, document)
 }
 
 /** The key that a segment of a pointer stands for */
-export function keyOf(segment: string): string {
-  return safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+export function decodeSegment(segment: string): string {
+  return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
@@ -56,6 +56,13 @@ const moves = new WeakMap<object, Move>()
 
 export function markMoved(schema: JSONSchema, move: Move): void {
   moves.set(schema, move)
+}
+
+const writtenRefs = new WeakMap<object, string>()
+
+/** The `$ref` as it is in the document, if `followMoves` rewrote it (which it also does in data that only looks like a reference) */
+export function writtenRef(node: {$ref: string}): string {
+  return writtenRefs.get(node) ?? node.$ref
 }
 
 /** A document, and the path or URL the ref-parser knows it by when there may be others */
@@ -116,6 +123,7 @@ export function followMoves(documents: LoadedDocument[]): void {
         const $refs = Array.from({length: members}, (_, i) => ({$ref: `${file}#${followed}/${i + 1}`}))
         holder[keys[keys.length - 1]] = $refs
       } else if (followed !== pointer) {
+        writtenRefs.set(node, writtenRef(node as {$ref: string}))
         node.$ref = `${file}#${followed}`
       }
     }
@@ -173,7 +181,12 @@ export function splitRef($ref: string): [file: string, fragment: string] {
 /** One spelling for a file or URL, given by a path the ref-parser uses or by a reference from there */
 export function locationOf(reference: string, from?: string): string {
   try {
-    return new URL(from === undefined ? toUrl(reference) : reference, from === undefined ? undefined : toUrl(from)).href
+    const {href} = new URL(
+      from === undefined ? toUrl(reference) : reference,
+      from === undefined ? undefined : toUrl(from),
+    )
+    // (the ref-parser makes `c:/x` of `C:/x` when it resolves something against it)
+    return href.replace(/^(file:\/\/\/)([a-z]:)/, (_, scheme, drive) => scheme + drive.toUpperCase())
   } catch {
     return reference
   }

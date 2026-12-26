@@ -2,7 +2,15 @@ import type {ParserOptions} from '@apidevtools/json-schema-ref-parser'
 import {cloneDeep, escapeRegExp, groupBy, isEqual, isEqualWith, last, omit, once} from 'lodash'
 import {basename} from 'path'
 import {JSON_DATA_KEYWORDS, REFERENCE, SCHEMA_HOLDING_KEYWORDS, TAG, TYPE_RELEVANT_KEYWORDS, TYPED} from './keywords'
-import {DEFAULT_MAX_DEPTH, fileKey, inDocumentPointerValue, keyOf, locationOf, splitRef, tooDeep} from './pointer'
+import {
+  DEFAULT_MAX_DEPTH,
+  decodeSegment,
+  fileKey,
+  inDocumentPointerValue,
+  locationOf,
+  splitRef,
+  tooDeep,
+} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
 import {deepMerge, isPlainObject, Merged} from './utils'
 
@@ -211,6 +219,47 @@ export function findReferences(root: JSONSchema | unknown[]): void {
       document.targets.set($ref, {...reference, node: $dynamicRef === undefined ? {$recursiveRef} : {$dynamicRef}})
     }
     node[node.$ref === undefined ? '$ref' : REFERENCE] = $ref
+  }
+}
+
+/** For who comes by one of these references while it is an id */
+export interface References {
+  /** Where it leads; for a dynamic one, everywhere that it may */
+  leadingTo(id: string): Array<{node: unknown; path?: string}>
+  /** The keyword that it took the place of */
+  written(id: string): JSONSchema
+}
+
+/** The references that step 1 found in a document */
+export function referencesIn(root: unknown): References {
+  const document = documents.get(root as object)
+  return {
+    leadingTo(id) {
+      const target = document?.targets.get(id)
+      if (!target || 'document' in target) {
+        return target ? [target].map(({node}) => ({node})) : []
+      }
+      const {$dynamicRef} = target.node
+      const name = typeof $dynamicRef === 'string' ? splitRef($dynamicRef)[1] : undefined
+      return target.resource.document.resources
+        .flatMap(_ => (name === undefined ? _.place : (_.anchors.get(name) ?? [])))
+        .map(({node}) => ({node}))
+    },
+    written(id) {
+      const target = document?.targets.get(id)
+      return target && !('document' in target) ? target.node : {$ref: document?.texts.get(id)}
+    },
+  }
+}
+
+/** The references in all documents, after step 3 */
+export function settledReferences(settled: Settled | undefined): References {
+  return {
+    leadingTo(id) {
+      const place = settled?.places.get(id)
+      return place ? [{node: place.node, path: place.document.path}] : []
+    },
+    written: id => settled?.unsettled.get(id) ?? {$ref: settled?.texts.get(id)},
   }
 }
 
@@ -1237,6 +1286,14 @@ function readDocument(root: JSONSchema | unknown[]): Document {
   }
   addResource(whole)
   visitSchema(top, whole, true)
+  // What is data is a schema after all if a pointer leads to it, as some do with `examples`. (`refs` grows as it goes)
+  for (const {node} of refs) {
+    const $ref = (node as JSONSchema).$ref!
+    const place = $ref.startsWith('#/') ? walk(document.resourceOf.get(node) ?? whole, $ref.slice(1)) : undefined
+    if (place && !seen.has(place.node)) {
+      visitSchema(place, whole, true)
+    }
+  }
 
   // Something shared by two resources is two things if a reference in it is relative to them
   for (const {place, outer, resource, known} of shared) {
@@ -1358,7 +1415,7 @@ function walk(
 ): Place | undefined {
   let current = place
   for (const segment of pointer.split('/').slice(1)) {
-    const key = keyOf(segment)
+    const key = decodeSegment(segment)
     // The references that led to one place: again to one of those is a loop, but not from further down the pointer
     const passed = new Set(within)
     while (!hasOwn(current.node, key)) {
