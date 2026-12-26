@@ -16,9 +16,14 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
       if (!isPlainObject(node) && !Array.isArray(node)) {
         return undefined
       }
-      const key = safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+      const key = decodeSegment(segment)
       return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
     }, document)
+}
+
+/** The key that a segment of a JSON Pointer in a `$ref` stands for */
+export function decodeSegment(segment: string): string {
+  return safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may

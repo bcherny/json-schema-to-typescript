@@ -1,7 +1,7 @@
 /**
  * `$ref`s back to the schema they are in, each with a `type` beside it, as Renovate's config schema has
- * them. They are all the one type: @apidevtools/json-schema-ref-parser 16.0.5 and later copy the whole
- * schema for each instead (`Config1`, `Config2`...), so package.json doesn't allow those versions.
+ * them. How many copies of the type this makes depends on the release of
+ * @apidevtools/json-schema-ref-parser: up to 16.0.4 it made none after a `$ref` with nothing beside it.
  */
 export const input = {
   title: 'Config',
