@@ -22,6 +22,7 @@ import {
   NamedByKey,
   Origin,
   Referenced,
+  WrittenIn,
   Types,
   isBoolean,
   isPrimitive,
@@ -1085,6 +1086,15 @@ function enumMemberNames(names: readonly string[]): string[] {
   })
 }
 
+/** Whether the schema of a property is written somewhere else, and this one has a `$ref` to it */
+function isReference(schema: NormalizedJSONSchema | boolean, properties: object, key: string): boolean {
+  if (isBoolean(schema) || schema[Referenced] === undefined) {
+    return false
+  }
+  const written = schema[WrittenIn]
+  return written?.properties !== properties || written.key !== key
+}
+
 /** What `parse` gets as the key of `additionalProperties` */
 const INDEX_SIGNATURE_KEY = '[k: string]'
 
@@ -1103,6 +1113,7 @@ function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
     [NamedByKey]: schema[NamedByKey],
     [Origin]: schema[Origin],
     [Referenced]: schema[Referenced],
+    [WrittenIn]: schema[WrittenIn],
   }
 }
 
@@ -1162,6 +1173,8 @@ function nameFor(
       definitionKey,
       title: typeof whole.title === 'string' ? whole.title : undefined,
       origin: whole[Origin],
+      isDefinitionCopy: whole[Referenced]?.isDefinition,
+      isProperty: whole[WrittenIn] !== undefined,
     },
   }
 }
@@ -1261,6 +1274,7 @@ function parseSchema(
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
     siblingPatterns,
+    isReference: isReference(value, schema.properties!, key),
     keyName: key,
   }))
 

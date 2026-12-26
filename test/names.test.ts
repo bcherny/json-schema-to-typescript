@@ -151,6 +151,37 @@ describe('names', () => {
     ])
   })
 
+  test('one more $ref to a type does not rename it', async () => {
+    const properties = {
+      home: address('street'),
+      server: address('host'),
+      z: {type: 'object', properties: {deep: address('d')}},
+    }
+    const names = ['Config', 'DeepAddress', 'HomeAddress', 'ServerAddress']
+    expect(await namesOf({properties})).toEqual(names)
+    const refs = {
+      backup: {$ref: '#/properties/home'},
+      copy: {$ref: '#/properties/server', description: 'Another one'},
+      a: {$ref: '#/properties/z/properties/deep'},
+      list: {type: 'array', items: {$ref: '#/properties/z/properties/deep'}},
+    }
+    expect(await namesOf({properties: {...properties, ...refs}})).toEqual(names)
+  })
+
+  test('a $ref to a string with its type beside it uses its name', async () => {
+    const schema = {
+      properties: {a: {$ref: '#/definitions/Id', type: 'string'}},
+      definitions: {Id: {title: 'User id', type: 'string'}},
+    }
+    expect(await namesOf(schema)).toEqual(['Config', 'UserId'])
+  })
+
+  test('customName can name a string after its title', async () => {
+    const schema = {properties: {u: {title: 'UserId', type: 'string'}}}
+    expect(await namesOf(schema)).toEqual(['Config'])
+    expect(await namesOf(schema, {customName: _ => _.title})).toEqual(['Config', 'UserId'])
+  })
+
   test('titles in any script are names (#279)', async () => {
     const properties = {a: {...object('x'), title: '住所'}, b: {...object('y'), title: '2024'}}
     expect(await namesOf({title: 'Настройки', properties})).toEqual(['Настройки', '住所'])
@@ -224,6 +255,9 @@ describe('names', () => {
     const schema: object = {type: 'object', properties: {q: thing()}, extends: thing()}
     const output = await compile(schema as JSONSchema, 'config')
     expect(output.match(/export type Thing\b/g)).toHaveLength(1)
+    const list = {type: 'array', minItems: 1, items: thing()}
+    const withTuple = await compile({type: 'object', properties: {q: thing(), list}} as object as JSONSchema, 'config')
+    expect(withTuple.match(/export type Thing\b/g)).toHaveLength(1)
   })
 
   test('a definition can be anything if nothing refers to it', async () => {
@@ -676,6 +710,16 @@ describe('names', () => {
       })
     })
 
+    test('customName can count on having no $ref left', async () => {
+      const files = {'b.json': {definitions: {B: {type: 'object', properties: {b: {$ref: '#/definitions/B'}}}}}}
+      await inFolder(files, async cwd => {
+        const customName = ({properties = {}}: JSONSchema) =>
+          Object.values(properties).some(_ => _.type!.includes('null')) ? 'Nullish' : undefined
+        const schema = {properties: {b: {$ref: 'b.json#/definitions/B'}}}
+        expect(await namesOf(schema, {cwd, customName, declareExternallyReferenced: false})).toEqual(['B', 'Config'])
+      })
+    })
+
     test('declareExternallyReferenced does not change what a file defines', async () => {
       const files = {
         'api.json': {
@@ -858,6 +902,16 @@ describe('names', () => {
         delete after.Extra
         after.Config = after.Config.filter(_ => !_.includes('extra?: Extra'))
         expect(after).toEqual(before)
+      }
+    })
+
+    test('adding a $ref to a type', async () => {
+      for (const seed of SEEDS) {
+        const schema = randomRoot(seed)
+        const edited = {...schema, properties: {a: {$ref: '#/properties/x/properties/b'}, ...schema.properties}}
+        // (it gives a type without a name one)
+        const added = (await namesOf(edited)).filter(_ => _ !== 'B')
+        expect((await namesOf(schema)).filter(_ => !added.includes(_))).toEqual([])
       }
     })
 

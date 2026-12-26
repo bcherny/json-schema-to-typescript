@@ -48,6 +48,11 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
         superTypes: ast.superTypes.map(_ => optimize(_, options, processed)),
       })
+    case 'TUPLE':
+      return Object.assign(ast, {
+        params: ast.params.map(_ => optimize(_, options, processed)),
+        spreadParam: ast.spreadParam && optimize(ast.spreadParam, options, processed),
+      })
     case 'INTERSECTION':
     case 'UNION':
       // Start with the leaves...

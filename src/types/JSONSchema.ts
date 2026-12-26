@@ -105,8 +105,11 @@ export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
   }
 }
 
-/** On a schema that a `$ref` led to (a copy of the target, if there was more beside it): whether its `$id` is from there */
+/** On a schema that a `$ref` led to (a copy of the target, if there was more beside it): whether its `$id` is from there, and whether it leads to a definition */
 export const Referenced = Symbol('Referenced')
+
+/** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
+export const WrittenIn = Symbol('WrittenIn')
 
 /** On a schema whose `$id` the normalizer made from the key of the property that it is in */
 export const NamedByKey = Symbol('NamedByKey')
@@ -132,7 +135,8 @@ export interface LinkedJSONSchema extends JSONSchema {
   [Shared]?: true
   [Source]?: SchemaSource
   [ExternalName]?: ExternalOrigin
-  [Referenced]?: {isId: boolean}
+  [Referenced]?: {isId: boolean; isDefinition: boolean}
+  [WrittenIn]?: {properties: object; key: string}
   [NamedByKey]?: true
   [Origin]?: SchemaOrigin
 

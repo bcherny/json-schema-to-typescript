@@ -123,7 +123,14 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
       const node = schema as Node
       const {definitionKey, name: wish} = names.get(node)!
       const isRef = typeof node.$ref === 'string' && !makesOwnType(node)
-      const name = isRef ? '' : typeName(customName?.(schema, definitionKey) || wish)
+      let custom: string | undefined
+      try {
+        custom = customName?.(schema, definitionKey)
+      } catch {
+        // It may not expect that there are still `$ref`s in here
+        names.get(node)!.isContested = true
+      }
+      const name = isRef ? '' : typeName(custom || wish)
       const isDefinition = holder?.isDefinition || schema === document
       if (!isDefinition && (keys.has(name) || !(unionMembers.has(node) || isLong(node)))) {
         // Its title may be no more than a comment, and a definition's key is not for others

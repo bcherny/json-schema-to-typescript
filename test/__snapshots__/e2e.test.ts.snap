@@ -100031,7 +100031,7 @@ export interface NodeTypes {
   /**
    * This level is used to set the durability of nodes of this type.
    */
-  durabilityLevel?: ("Bronze" | "Silver" | "Gold" | "Platinum") | string;
+  durabilityLevel?: "Bronze" | "Silver" | "Gold" | "Platinum" | string;
   vmInstanceCount: number | string;
   name: string;
   placementProperties?:
@@ -280932,24 +280932,24 @@ export type JSONStat20Schema =
       version: Version;
       href?: Href;
       label?: Label;
-      note?: Note;
+      note?: Strarray;
       link?: Link;
       updated?: Updated;
       source?: Source;
       error?: Error;
       extension?: Extension;
-      id: Note;
+      id: Strarray;
       size: number[];
       role?: {
-        time?: Note;
-        geo?: Note;
-        metric?: Note;
+        time?: Strarray;
+        geo?: Strarray;
+        metric?: Strarray;
       };
       dimension: {
         [k: string]: {
           href?: Href;
           label?: Label;
-          note?: Note;
+          note?: Strarray;
           link?: Link;
           extension?: Extension;
           category: Category;
@@ -280972,7 +280972,7 @@ export type JSONStat20Schema =
       version: Version;
       href?: Href;
       label?: Label;
-      note?: Note;
+      note?: Strarray;
       link?: Link;
       updated?: Updated;
       source?: Source;
@@ -280985,31 +280985,31 @@ export type JSONStat20Schema =
       version: Version;
       href?: Href;
       label?: Label;
-      note?: Note;
+      note?: Strarray;
       link: {
         item?: {
           type?: string;
           class?: "dataset" | "collection" | "dimension";
           href?: Href;
           label?: Label;
-          note?: Note;
+          note?: Strarray;
           link?: Link;
           updated?: Updated;
           source?: Source;
           extension?: Extension;
           category?: Category;
-          id?: Note;
+          id?: Strarray;
           size?: number[];
           role?: {
-            time?: Note;
-            geo?: Note;
-            metric?: Note;
+            time?: Strarray;
+            geo?: Strarray;
+            metric?: Strarray;
           };
           dimension?: {
             [k: string]: {
               href?: Href;
               label?: Label;
-              note?: Note;
+              note?: Strarray;
               link?: Link;
               extension?: Extension;
               category: Category;
@@ -281036,7 +281036,7 @@ export type JSONStat20Schema =
 export type Version = "2.0";
 export type Href = string;
 export type Label = string;
-export type Note = string[];
+export type Strarray = string[];
 export type Updated = string;
 export type Source = string;
 export type Error = unknown[];
@@ -281051,24 +281051,24 @@ export interface Link {
     class?: "dataset" | "collection" | "dimension";
     href?: Href;
     label?: Label;
-    note?: Note;
+    note?: Strarray;
     link?: Link;
     updated?: Updated;
     source?: Source;
     extension?: Extension;
     category?: Category;
-    id?: Note;
+    id?: Strarray;
     size?: number[];
     role?: {
-      time?: Note;
-      geo?: Note;
-      metric?: Note;
+      time?: Strarray;
+      geo?: Strarray;
+      metric?: Strarray;
     };
     dimension?: {
       [k: string]: {
         href?: Href;
         label?: Label;
-        note?: Note;
+        note?: Strarray;
         link?: Link;
         extension?: Extension;
         category: Category;
@@ -281092,7 +281092,7 @@ export interface Extension {
 }
 export interface Category {
   index?:
-    | Note
+    | Strarray
     | {
         [k: string]: number;
       };
@@ -281100,7 +281100,7 @@ export interface Category {
     [k: string]: string;
   };
   note?: {
-    [k: string]: Note;
+    [k: string]: Strarray;
   };
   unit?: {
     [k: string]: {
@@ -281114,7 +281114,7 @@ export interface Category {
     [k: string]: [] | [number] | [number, number];
   };
   child?: {
-    [k: string]: Note;
+    [k: string]: Strarray;
   };
 }
 "

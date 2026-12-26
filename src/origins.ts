@@ -1,5 +1,5 @@
 import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
-import {JSONSchema, Origin, SchemaOrigin} from './types/JSONSchema'
+import {JSONSchema, Origin, SchemaOrigin, WrittenIn} from './types/JSONSchema'
 import {isPlainObject} from './utils'
 
 const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(SCHEMA_HOLDING_KEYWORDS.map(([keyword]) => keyword))
@@ -88,7 +88,7 @@ function looksLikeSchema(value: object, known: Map<object, boolean>): boolean {
   return isSchema
 }
 
-/** Marks what is there to be referred to with its `Origin` */
+/** Marks what is there to be referred to with its `Origin`, and properties with where they are */
 export class Origins {
   private readonly definitions: [Holder, SchemaOrigin][] = []
 
@@ -99,6 +99,9 @@ export class Origins {
         const origin = {file, key: holder.key, within, groups: holder.groups}
         setOrigin(schema, origin)
         this.definitions.push([holder, origin])
+      } else if (holder) {
+        const value = {properties: holder.map, key: holder.key}
+        Object.defineProperty(schema, WrittenIn, {configurable: true, enumerable: false, value})
       } else if (schema === document && file !== undefined) {
         setOrigin(schema, {file, within})
       }

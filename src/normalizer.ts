@@ -398,7 +398,8 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   // own name instead of being treated as the opaque, unnamed override `tsType` calls for.
   const isNameable = isArrayType(schema) || isObjectType(schema)
   const isId = isNameable && !schema.$id && !typeName(schema.title) && !schema.tsType
-  Object.defineProperty(schema, Referenced, {configurable: true, enumerable: false, value: {isId}})
+  const isDefinition = /\/(definitions|\$defs|components\/\w+)\/[^/]+$/.test(dereferencedName)
+  Object.defineProperty(schema, Referenced, {configurable: true, enumerable: false, value: {isId, isDefinition}})
 
   // We'll infer from $id and title downstream
   // TODO: Normalize upstream

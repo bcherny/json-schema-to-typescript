@@ -36,6 +36,10 @@ export interface Naming {
   definitionKey?: string
   /** Where it is, if it is for others to refer to in another file */
   origin?: SchemaOrigin
+  /** Whether it is a definition, or that with something beside the `$ref` to it */
+  isDefinitionCopy?: boolean
+  /** Whether it is written as a property, whatever else refers to it */
+  isProperty?: boolean
 }
 
 const NO_NAME = 'NoName'
@@ -79,7 +83,8 @@ export function nameOf(
   ]
   const custom = options.customName?.(schema, definitionKey)
   // It may well return one of the others, which then is no more than that
-  const source = defaults.find(([, wish]) => wish === custom)?.[0] ?? 'customName'
+  // (but a title that it returns is to be a name, also for a `string`)
+  const source = defaults.find(([from, wish]) => wish === custom && from !== 'title')?.[0] ?? 'customName'
   for (const [from, wish] of [[source, custom] as const, ...defaults]) {
     const name = typeName(wish)
     if (name) {
@@ -238,7 +243,11 @@ function labelPlainTypes(root: AST, types: AST[]): void {
       ast !== root &&
       title !== undefined &&
       (ast.standaloneName === undefined ||
-        (source === 'title' && !isDefinition(ast) && labelable.has(ast) && isPlain(ast, labelable)))
+        (source === 'title' &&
+          !isDefinition(ast) &&
+          !ast.naming!.isDefinitionCopy &&
+          labelable.has(ast) &&
+          isPlain(ast, labelable)))
     )
   })
   for (const ast of labels) {
@@ -561,7 +570,7 @@ function describe(ast: AST): string {
       return JSON.stringify([
         type,
         standaloneName,
-        ast.params.filter(_ => !_.isUnreachableDefinition).map(({ast: _, ...rest}) => rest),
+        ast.params.filter(_ => !_.isUnreachableDefinition).map(({ast: _, isReference, ...rest}) => rest),
         ast.superTypes.length,
         ast.patternProperties?.map(_ => _.pattern),
       ])
@@ -597,6 +606,8 @@ interface Place {
   depth: number
   key?: string
   index: number
+  /** Whether only a `$ref` leads there from the root or a definition */
+  isByReference?: boolean
 }
 
 /** Types that are `used` are where they are used, whatever else is declared */
@@ -605,7 +616,9 @@ function findPlaces(root: AST, types: AST[], used: Set<AST>): Map<AST, Place> {
   const definitions = types.filter(_ => _ !== root && isDefinition(_))
   definitions.sort((a, b) => compareText(definitionId(a), definitionId(b)))
   const [first, last] = [true, false].map(_ => definitions.filter(ast => used.has(ast) === _))
-  addPlaces(places, [root, ...first], isUse)
+  // First where types are written, so that one more `$ref` to a type doesn't move it
+  addPlaces(places, [root, ...first], _ => isUse(_) && !isReference(_))
+  addPlaces(places, undefined, isUse)
   addPlaces(places, last, () => true)
   // (what is left is in a list of definitions, such as those of `patternProperties`)
   addPlaces(
@@ -621,8 +634,15 @@ function findPlaces(root: AST, types: AST[], used: Set<AST>): Map<AST, Place> {
   return places
 }
 
-function addPlaces(places: Map<AST, Place>, starts: AST[], isWay: (edge: Edge) => boolean): void {
-  let level: Place[] = starts.map((ast, i) => ({ast, depth: 0, index: places.size + i}))
+/** Whether the type is written somewhere else */
+function isReference({param, to}: Edge): boolean {
+  return param && !param.isIndexSignature ? param.isReference === true : to.naming?.isProperty === true
+}
+
+/** @param starts without this, it goes on from all `places` there are */
+function addPlaces(places: Map<AST, Place>, starts: AST[] | undefined, isWay: (edge: Edge) => boolean): void {
+  const isByReference = !starts
+  let level: Place[] = starts ? starts.map((ast, i) => ({ast, depth: 0, index: places.size + i})) : [...places.values()]
   level.forEach(_ => places.set(_.ast, _))
   // Level by level, so that the first place found for a type is the closest; of two as close, the first by name
   while (level.length) {
@@ -633,7 +653,7 @@ function addPlaces(places: Map<AST, Place>, starts: AST[], isWay: (edge: Edge) =
         if (places.has(ast) || !isWay(edge)) {
           continue
         }
-        const place: Place = {ast, parent, depth: parent.depth + 1, key, index}
+        const place: Place = {ast, parent, depth: parent.depth + 1, key, index, isByReference}
         const other = next.get(ast)
         if (!other || comparePlaces(place, other) < 0) {
           next.set(ast, place)
@@ -663,7 +683,12 @@ function compareText(a: string, b: string): number {
 
 /** By property names rather than their order, which is only for places that have the same ones */
 function comparePlaces(a: Place, b: Place): number {
-  return a.depth - b.depth || compareText(pathOf(a), pathOf(b)) || compareIndexes(a, b)
+  return (
+    Number(a.isByReference ?? false) - Number(b.isByReference ?? false) ||
+    a.depth - b.depth ||
+    compareText(pathOf(a), pathOf(b)) ||
+    compareIndexes(a, b)
+  )
 }
 
 function pathOf(place: Place): string {
