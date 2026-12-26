@@ -1,13 +1,13 @@
 import {describe, expect, test} from 'bun:test'
 import {JSONSchema} from '../src'
-import {link} from '../src/linker'
+import {LinkedJSONSchema} from '../src/types/JSONSchema'
 import {validate} from '../src/validator'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
 
 function errorsFor(schema: JSONSchema): string[] {
-  return validate(link(schema), 'test.json')
+  return validate(schema as LinkedJSONSchema, 'test.json')
 }
 
 suite('validator', () => {
