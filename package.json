@@ -1,12 +1,18 @@
 {
   "name": "json-schema-to-typescript",
-  "version": "16.0.0",
+  "version": "17.0.1",
   "description": "compile json schema to typescript typings",
   "main": "dist/src/index.js",
   "bin": {
     "json2ts": "dist/src/cli.js"
   },
   "typings": "dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "!dist/**/*.map",
+    "src",
+    "CHANGELOG.md"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },
@@ -50,7 +56,7 @@
   },
   "homepage": "https://github.com/bcherny/json-schema-to-typescript#readme",
   "dependencies": {
-    "@apidevtools/json-schema-ref-parser": "^16.0.1",
+    "@apidevtools/json-schema-ref-parser": "^16.0.2",
     "@types/json-schema": "^7.0.15",
     "@types/lodash": "^4.17.25",
     "js-yaml": "^5.4.1",
@@ -60,15 +66,13 @@
     "tinyglobby": "^0.2.17"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.0",
-    "@types/cli-color": "^2.0.6",
+    "@types/bun": "^1.4.1",
     "@types/minimist": "^1.2.5",
-    "@types/node": "^26.4.0",
-    "@typescript-eslint/eslint-plugin": "^8.68.0",
-    "@typescript-eslint/parser": "^8.68.0",
+    "@types/node": "^26.5.0",
+    "@typescript-eslint/eslint-plugin": "^8.69.0",
+    "@typescript-eslint/parser": "^8.69.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "cli-color": "^2.0.4",
-    "eslint": "^10.9.1",
+    "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.6",
     "rimraf": "^6.1.3",
