@@ -10,10 +10,8 @@ const load = name => require(join(PACKAGES, name))
 // ---------------------------------------------------------------- json-schema-to-typescript
 
 /** Only for the real schemas, which are all objects: the title names the root type */
-const ours =
-  options =>
-  ({schema}) =>
-    require(join(__dirname, '..', '..', 'dist', 'src')).compile({...schema, title: 'Root'}, 'Root', options)
+const ours = ({schema}) =>
+  require(join(__dirname, '..', '..', 'dist', 'src')).compile({...schema, title: 'Root'}, 'Root')
 
 // ---------------------------------------------------------------- quicktype
 
@@ -116,8 +114,7 @@ module.exports = {
   jsonSchemaToTsAllKeywords: jsonSchemaToTs('{parseNotKeyword: true; parseIfThenElseKeywords: true}'),
   openapiTypescript: openapiTypescript({}),
   openapiTypescriptOpen: openapiTypescript({additionalProperties: true}),
-  ours: ours({}),
-  oursUnformatted: ours({format: false}),
+  ours,
   quicktype,
   quicktypeSource,
   version,

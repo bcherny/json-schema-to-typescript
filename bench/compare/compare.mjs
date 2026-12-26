@@ -5,7 +5,7 @@
 //   node bench/compare/compare.mjs            (add `--report <dir>` to keep every result)
 
 import {execFileSync, spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {cpus, tmpdir} from 'node:os'
 import {basename, dirname, join, resolve} from 'node:path'
@@ -33,16 +33,21 @@ const ALL_DRAFTS = ['draft4', 'draft6', 'draft7', 'draft2019-09', 'draft2020-12'
 // With `onlyDraft7`, only the real schemas of that draft count.
 // `run` is a function in libraries.cjs, `speed` the one to time if that differs. `drafts` is what the library says it supports
 const COMPARED = [
-  {name: 'json-schema-to-typescript', run: 'ours', drafts: ALL_DRAFTS},
-  {name: 'json-schema-to-typescript, `format: false`', speed: 'oursUnformatted'},
-  {name: 'quicktype', run: 'quicktype', speed: 'quicktypeSource', drafts: ALL_DRAFTS},
-  {name: 'json-schema-to-ts', run: 'jsonSchemaToTs', drafts: ['draft7'], onlyDraft7: true},
+  {name: 'json-schema-to-typescript', package: null, run: 'ours', drafts: ALL_DRAFTS},
+  {name: 'quicktype', package: 'quicktype-core', run: 'quicktype', speed: 'quicktypeSource', drafts: ALL_DRAFTS},
+  {
+    name: 'json-schema-to-ts',
+    package: 'json-schema-to-ts',
+    run: 'jsonSchemaToTs',
+    drafts: ['draft7'],
+    onlyDraft7: true,
+  },
   {
     name: 'json-schema-to-ts, `parseNotKeyword` and `parseIfThenElseKeywords`',
     run: 'jsonSchemaToTsAllKeywords',
     drafts: ['draft7'],
   },
-  {name: 'openapi-typescript', run: 'openapiTypescript', drafts: ['draft2020-12']},
+  {name: 'openapi-typescript', package: 'openapi-typescript', run: 'openapiTypescript', drafts: ['draft2020-12']},
   {name: 'openapi-typescript, `additionalProperties`', run: 'openapiTypescriptOpen', drafts: ['draft2020-12']},
 ]
 
@@ -62,6 +67,7 @@ function main({report}) {
   console.log(`Node.js ${process.version}, TypeScript ${require('typescript').version}, ${cpus()[0].model}\n`)
 
   compliance(dir)
+  installSizes()
   realSchemas(dir)
 }
 
@@ -83,7 +89,7 @@ function install() {
 // ---------------------------------------------------------------- the official test suite
 
 function compliance(dir) {
-  const results = COMPARED.filter(l => l.run).map(l => {
+  const results = COMPARED.map(l => {
     const file = join(dir, `${l.run}.json`)
     rmSync(file, {force: true}) // from an earlier run
     const args = ['test/conformance/run.js', '--filter', 'draft', '--report', file]
@@ -169,6 +175,42 @@ function impliesAnotherType(schema, value) {
   )
 }
 
+// ---------------------------------------------------------------- install size
+
+/** What `npm install` of each library alone adds to node_modules, without TypeScript, which its users have already */
+function installSizes() {
+  console.log('### Install size\n\n| | packages | size |\n|-|-|-|')
+  const npm = (args, cwd) =>
+    execFileSync('npm', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+      shell: process.platform === 'win32',
+    })
+  for (const l of COMPARED.filter(l => 'package' in l)) {
+    const dir = mkdtempSync(join(tmpdir(), 'jstt-size-'))
+    try {
+      const spec = l.package
+        ? `${l.package}@${VERSIONS[l.package]}`
+        : `./${npm(['pack', '--silent', '--ignore-scripts', '--pack-destination', dir], ROOT).trim()}`
+      writeFileSync(join(dir, 'package.json'), '{"private": true}')
+      npm(['install', '--silent', '--ignore-scripts', '--no-audit', '--no-fund', spec], dir)
+      const modules = join(dir, 'node_modules')
+      rmSync(join(modules, 'typescript'), {recursive: true, force: true})
+      const files = readdirSync(modules, {recursive: true, withFileTypes: true}).filter(f => f.isFile())
+      const bytes = files.reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0)
+      // node_modules/foo/package.json or node_modules/@scope/foo/package.json, also when nested
+      const packages = files.filter(
+        f => f.name === 'package.json' && /[\\/]node_modules[\\/](@[^\\/]+[\\/])?[^\\/]+$/.test(f.parentPath),
+      )
+      console.log(`| ${l.name} | ${packages.length} | ${(bytes / 1e6).toFixed(1)} MB |`)
+    } finally {
+      rmSync(dir, {recursive: true, force: true})
+    }
+  }
+  console.log()
+}
+
 // ---------------------------------------------------------------- real schemas
 
 /** The published schemas that this repo tests with, without those that are only a set of definitions */
@@ -185,21 +227,17 @@ function schemaFiles() {
 }
 
 function realSchemas(dir) {
-  const timed = COMPARED.filter(l => l.speed || (l.run && !l.name.includes(',')))
+  const timed = COMPARED.filter(l => 'package' in l)
   const runs = new Map(timed.map(l => [l, []]))
   for (let i = 0; i < SPEED_RUNS; i++) {
     for (const [l, results] of runs) {
-      const {status, stdout, stderr} = spawnSync(
-        process.execPath,
-        [SELF, '--worker', l.speed ?? l.run, l.run ?? l.speed],
-        {
-          cwd: ROOT,
-          encoding: 'utf8',
-          maxBuffer: 1 << 28,
-        },
-      )
+      const {status, stdout, stderr} = spawnSync(process.execPath, [SELF, '--worker', l.speed ?? l.run, l.run], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        maxBuffer: 1 << 28,
+      })
       if (status) throw new Error(`${l.name}: ${stderr}`)
-      results.push(JSON.parse(stdout.split('\n').find(line => line.startsWith('['))))
+      results.push(JSON.parse(stdout.split('\n').find(line => line.startsWith('{"memory"'))))
     }
   }
   writeFileSync(
@@ -208,23 +246,23 @@ function realSchemas(dir) {
   )
 
   // A library that gives up on a schema is done sooner, so the times are for the schemas that all of them type
-  const failed = new Set([...runs.values()].flatMap(([rows]) => rows.filter(r => r.problem).map(r => r.schema)))
+  const failed = new Set([...runs.values()].flatMap(([{rows}]) => rows.filter(r => r.problem).map(r => r.schema)))
   const median = numbers => numbers.sort((a, b) => a - b)[Math.floor(numbers.length / 2)]
-  const total = (rows, key) => rows.filter(r => !failed.has(r.schema)).reduce((sum, r) => sum + r[key], 0)
+  const total = ({rows}, key) => rows.filter(r => !failed.has(r.schema)).reduce((sum, r) => sum + r[key], 0)
   const seconds = ms => `${(ms / 1000).toFixed(1)} s`
   console.log(`### ${schemaFiles().length} real schemas\n`)
   console.log(
-    `| | schemas typed | generate ${schemaFiles().length - failed.size} | type-check ${schemaFiles().length - failed.size} |\n|-|-|-|-|`,
+    `| | schemas typed | generate ${schemaFiles().length - failed.size} | type-check ${schemaFiles().length - failed.size} | memory |\n|-|-|-|-|-|`,
   )
   for (const [l, results] of runs) {
-    const supported = results[0].filter(r => !l.onlyDraft7 || r.draft7)
+    const supported = results[0].rows.filter(r => !l.onlyDraft7 || r.draft7)
     const typed = `${supported.filter(r => !r.problem).length} of ${supported.length}`
     console.log(
-      `| ${l.name} | ${typed} | ${seconds(median(results.map(r => total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} |`,
+      `| ${l.name} | ${typed} | ${seconds(median(results.map(r => total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} | ${Math.round(median(results.map(r => r.memory)))} MB |`,
     )
   }
   console.log('\nNot typed:\n')
-  for (const [l, [rows]] of runs)
+  for (const [l, [{rows}]] of runs)
     for (const r of rows)
       if (r.problem && (!l.onlyDraft7 || r.draft7)) console.log(`- ${l.name}, ${r.schema}: ${r.problem}`)
 }
@@ -234,33 +272,36 @@ function realSchemas(dir) {
  * `withRoot` is the function whose output is sure to export `Root`, if that takes more work than `library` does.
  */
 async function worker(library, withRoot) {
-  const ts = require('typescript')
-  const check = typeChecker(ts)
-  check('export type Root = 1') // reads TypeScript's own files, which is not to be timed
-  const rows = []
+  const generated = []
   for (const file of schemaFiles()) {
     const schema = JSON.parse(readFileSync(file, 'utf8'))
-    const draft7 = /draft-07/.test(schema.$schema)
-    const row = {schema: basename(file, '.json'), draft7, generate: 0, check: 0}
-    rows.push(row)
-    let source
+    const row = {schema: basename(file, '.json'), draft7: /draft-07/.test(schema.$schema), generate: 0, check: 0}
     const started = performance.now()
+    let source
     try {
       source = await libraries[library]({schema})
     } catch (e) {
       row.problem = e.message.split('\n')[0].slice(0, 200)
-      continue
-    } finally {
-      row.generate = performance.now() - started
     }
-    const generated = performance.now()
-    row.problem = check(source)
-    if (withRoot !== library && row.problem === NO_ROOT) row.problem = undefined
-    row.check = performance.now() - generated
-    if (withRoot !== library) row.problem ??= check(await libraries[withRoot]({schema}))
-    else if (row.problem === NO_ROOT) throw new Error(`${library}, ${row.schema}: ${NO_ROOT}`)
+    row.generate = performance.now() - started
+    generated.push({schema, row, source})
   }
-  console.log(JSON.stringify(rows))
+  // The most that the process has used so far, before TypeScript is loaded to check the types
+  let memory = process.resourceUsage().maxRSS / 1024
+
+  const check = typeChecker(require('typescript'))
+  check('export type Root = 1') // reads TypeScript's own files, which is not to be timed
+  for (const {schema, row, source} of generated) {
+    if (row.problem) continue
+    const started = performance.now()
+    row.problem = check(source)
+    row.check = performance.now() - started
+    if (row.problem === NO_ROOT && withRoot !== library) row.problem = check(await libraries[withRoot]({schema}))
+    if (row.problem === NO_ROOT) throw new Error(`${library}, ${row.schema}: ${NO_ROOT}`)
+  }
+  // json-schema-to-ts does its work while TypeScript checks
+  if (library.startsWith('jsonSchemaToTs')) memory = process.resourceUsage().maxRSS / 1024
+  console.log(JSON.stringify({memory, rows: generated.map(g => g.row)}))
   process.exit(0)
 }
 
