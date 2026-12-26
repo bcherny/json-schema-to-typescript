@@ -194,17 +194,20 @@ export async function linkReferences(
     } else if (kind === 'unknown') {
       const {$anchor, $dynamicAnchor, $id = resource.draft.hasLegacyId ? node.id : undefined} = node
       const [file, name] = splitRef(typeof $id === 'string' ? $id : '')
-      for (const anchor of [name, $anchor, $dynamicAnchor]) {
-        if (typeof anchor === 'string' && isName(anchor)) {
-          setNew(resource.document.anchors, anchor, node)
-        }
-      }
       const uri = file && resolveUri(file, resource.uri)
       if (uri) {
         setNew(resource.document.unknownIds, uri, node)
         const outer = resource
         resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map()}
         candidates.set(node, {resource, outer})
+      }
+      for (const anchor of [name, $anchor, $dynamicAnchor]) {
+        if (typeof anchor === 'string' && isName(anchor)) {
+          setNew(resource.document.anchors, anchor, node)
+          if (candidates.has(resource.node as object)) {
+            setNew(resource.anchors, anchor, node)
+          }
+        }
       }
     }
     resourceOf.set(node, resource)
@@ -220,9 +223,7 @@ export async function linkReferences(
         visit(known.target.node, resourceOf.get(known.target.node as object) ?? resource, kind)
       }
     } else if (typeof node.$ref === 'string') {
-      const reference = {$ref: node.$ref, resource, kind}
-      referenceAt.set(node, reference)
-      refs.push({node, reference})
+      addReference(node, resource, kind)
     }
     if (kind === 'schema' && (typeof node.$dynamicRef === 'string' || typeof node.$recursiveRef === 'string')) {
       dynamicRefs.push({node, resource})
@@ -241,11 +242,17 @@ export async function linkReferences(
         visit(value, resource, 'schema')
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
-      } else if (key === 'enum' && typeof value.$ref === 'string') {
-        // in place of the list
-        refs.push({node: value, reference: {$ref: value.$ref, resource, kind: 'data'}})
+      } else if (key === 'enum' && typeof value.$ref === 'string' && !referenceAt.has(value)) {
+        addReference(value, resource, 'data') // in place of the list
       }
     }
+  }
+
+  function addReference(node: JSONSchema, resource: Resource, kind: Kind): Reference {
+    const reference = {$ref: node.$ref!, resource, kind}
+    referenceAt.set(node, reference)
+    refs.push({node, reference})
+    return reference
   }
 
   function readNames(schema: JSONSchema, outer: Resource): Resource {
@@ -381,7 +388,12 @@ export async function linkReferences(
    */
   function isWithin(node: unknown, outer: unknown): boolean {
     let at = node as object | undefined
+    const passed = new Set<object>()
     while (at && at !== outer) {
+      if (passed.has(at)) {
+        return false
+      }
+      passed.add(at)
       const [holder, key] = holders.get(at) ?? []
       at = Array.isArray(holder) || SCHEMA_LIST_KEYWORDS.has(key!) ? holder : undefined
     }
@@ -409,8 +421,9 @@ export async function linkReferences(
         const path = JSON.stringify(rest)
         if (!results.has(path)) {
           results.set(path, undefined)
-          const reference = links.get(node.$ref)
-          const next = follow(reference?.$ref ?? node.$ref, reference?.resource ?? resource, node, passed)
+          // (one that was taken for data is new, and the file that it leads to may have to be read first)
+          const reference = referenceAt.get(node) ?? addReference(node as JSONSchema, resource, 'unknown')
+          const next = follow(reference.$ref, reference.resource, node, passed)
           results.set(path, next && walk(next.node, resource, rest, passed))
         }
         return results.get(path)
@@ -442,12 +455,14 @@ export async function linkReferences(
     return document === main ? `#${pointer}` : `${document.location}${pointer && `#${pointer}`}`
   }
 
+  /** Only once all are followed: until then, what a node says is still needed */
   function link(node: JSONSchema, reference: Reference): void {
     // (names have done their job, and don't make another type of it)
     delete node.$anchor
     delete node.$dynamicAnchor
     const id = `${PREFIX}${links.size}`
     links.set(id, reference)
+    referenceAt.set(node, reference)
     node.$ref = id
   }
 
@@ -494,13 +509,17 @@ export async function linkReferences(
     return from === to || [...(ledTo.get(from) ?? [])].some(_ => !passed.has(_) && leadsTo(_, to, passed))
   }
 
-  let linked = 0
-  async function linkAll(): Promise<void> {
+  let followed = 0
+  async function followAll(): Promise<void> {
     // (`refs` grows, as what a reference leads to is a schema, even among data)
-    for (; linked < refs.length; linked++) {
-      const {node, reference} = refs[linked]
+    for (; followed < refs.length; followed++) {
+      const {node, reference} = refs[followed]
       const {$ref, resource, kind} = reference
       reference.target = follow($ref, resource, node)
+      while (!reference.target && started[0] < refs.length) {
+        await load()
+        reference.target = follow($ref, resource, node)
+      }
       if (reference.target) {
         const {node: target} = reference.target
         if (isContainer(target) && kind !== 'data') {
@@ -523,7 +542,6 @@ export async function linkReferences(
         const path = source === undefined ? undefined : toPath(source)
         reference.error = new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
       }
-      link(node, reference)
     }
   }
 
@@ -532,13 +550,14 @@ export async function linkReferences(
   const isMain = (other: unknown, at: string) =>
     locationOf('.', at) === locationOf('.', location) && isDeepStrictEqual(other, root)
   await load()
-  await linkAll()
+  await followAll()
   if (dynamicRefs.length && set) {
     const missing = set.filter(_ => !documents.has(_) && _ !== location)
     await Promise.all(missing.map(async _ => addDocument(await read(_), _)))
     await load()
-    await linkAll()
+    await followAll()
   }
+  refs.forEach(({node, reference}) => link(node, reference))
   const ledTo = new Map<Document, Set<Document>>()
   const lead = ({document}: Resource, target?: Target) => {
     const to = target && resourceOf.get(target.node as object)?.document
@@ -669,8 +688,11 @@ export function inlineReferences(
       return own
     }
     const result: Record<string, unknown> = {}
+    // (definitions of one name in two schemas have nothing to do with each other)
+    const isShallow = key === 'definitions' || key === '$defs'
     for (const key of new Set([...Object.keys(base), ...Object.keys(own)])) {
-      define(result, key, !hasOwn(own, key) ? base[key] : hasOwn(base, key) ? combine(own[key], base, key) : own[key])
+      const isInBoth = hasOwn(own, key) && hasOwn(base, key) && !isShallow
+      define(result, key, isInBoth ? combine(own[key], base, key) : hasOwn(own, key) ? own[key] : base[key])
       if (!hasOwn(own, key) && inlined.get(base)?.has(key)) {
         noteInlined(result, key)
       }

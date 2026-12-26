@@ -822,4 +822,55 @@ suite('found in review', () => {
     expect(await compiled({properties, definitions: {U: {$ref: 'x.json'}}}, {$refOptions})).toContain('  a?: Foo;')
     await expect(compiled({$ref: 'x.json'}, {$refOptions})).rejects.toThrow('external is off')
   })
+
+  // OpenAPI's `components` come first in some documents and last in others
+  test('schemas under custom keywords mean the same before and after what refers to them', async () => {
+    const ref = (name: string) => ({$ref: `#/components/schemas/${name}`})
+    const T = {$dynamicAnchor: 'T'}
+    const animal = (name: string) => ({
+      ...{$id: name, title: name, ...object({v: {$ref: '#item'}})},
+      $defs: {item: {$anchor: 'item', title: `${name}Item`, ...object()}},
+    })
+    const schemas = {
+      Size: {enum: {$ref: '#/components/values'}},
+      Cat: animal('Cat'),
+      Dog: animal('Dog'),
+      Pages: {$id: 'pages', ...object({i: {items: {$dynamicRef: '#T'}}}), $defs: {T: {...T, type: 'null'}}},
+      Cats: {$id: 'cats', $ref: 'pages', $defs: {T: {...T, ...ref('Cat')}}},
+    }
+    const components = {values: ['s', 'm'], schemas}
+    const properties = Object.fromEntries(Object.keys(schemas).map(_ => [_, ref(_)]))
+    const first = await compiled({components, properties})
+    expect(first).toBe(await compiled({properties, components}))
+    for (const line of ['  Size?: "s" | "m";', '  v?: CatItem;', '  v?: DogItem;', '  i?: unknown[];']) {
+      expect(first).toContain(line)
+    }
+  })
+
+  test('a path through a $ref to another file, among what looks like data', () =>
+    withFiles({'o.json': {$ref: 'p.json'}, 'p.json': object({b: {enum: ['q']}})}, async cwd => {
+      const schema = {'x-r': {default: {$ref: 'o.json'}}, properties: {a: {$ref: '#/x-r/default/properties/b'}}}
+      expect(await compiled(schema, {cwd})).toContain('  a?: "q";')
+    }))
+
+  test('a definition that is called like a keyword', async () => {
+    const properties = {pet: object({kind: {$ref: '#/$defs/format', additionalProperties: false}})}
+    expect(await declared({properties, $defs: {format: object({x: {type: 'string'}})}})).toContain('Format')
+  })
+
+  test('a schema that contains itself in its anyOf', async () => {
+    const schema: Record<string, unknown> = {$id: 'root', title: 'M', ...object()}
+    schema.anyOf = [schema, {$ref: 'other'}]
+    schema.$defs = {o: {$id: 'other', title: 'Other', ...object()}}
+    expect(await declared(schema)).toContain('Other')
+  })
+
+  test('definitions of one name in the root and in what it leads to', async () => {
+    const B = object({inner: {type: 'number'}})
+    const A = {...object({b: {$ref: '#/definitions/B'}, i: {$ref: '#/definitions/A/definitions/B'}}), definitions: {B}}
+    const definitions = {A, B: object({outer: {type: 'string'}})}
+    const output = await compiled({$ref: '#/definitions/A', definitions}, {unreachableDefinitions: true})
+    expect(output).toContain('export interface B {\n  outer?: string;\n}')
+    expect(output).not.toMatch(/inner.*\n.*outer|outer.*\n.*inner/)
+  })
 })

@@ -31,6 +31,7 @@ import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
+import {decodeSegment} from './pointer'
 import {DereferencedPaths} from './resolver'
 
 type Rule = (
@@ -411,7 +412,7 @@ function leadsToDefinition($ref: string): boolean {
   if (pointer === '' || pointer === '/') {
     return true // (a whole file)
   }
-  const [group, key] = pointer.split('/').slice(-2)
+  const [group, key] = pointer.split('/').slice(-2).map(decodeSegment)
   return (
     key !== undefined &&
     (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
