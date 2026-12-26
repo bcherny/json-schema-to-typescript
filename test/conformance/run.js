@@ -488,7 +488,6 @@ function worker(suite) {
   }
   const harnessOptions = {
     bannerComment: '',
-    format: false,
     customName: schema => (isRoot(schema) ? 'Root' : undefined),
     cwd: join(suite, 'remotes') + '/',
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},

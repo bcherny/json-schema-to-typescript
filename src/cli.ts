@@ -2,9 +2,9 @@
 
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
+import {createRequire} from 'module'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, join, resolve, dirname, relative, posix} from 'path'
-import {resolveConfig} from 'prettier'
 import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
 import {isPlainObject} from './objects'
 import {pathTransform, error, parseFileAsJSONSchema, RefError, stripExtension, UserError} from './utils'
@@ -33,7 +33,6 @@ main(
       'additionalProperties',
       'declareExternallyReferenced',
       'enableConstEnums',
-      'format',
       'ignoreMinAndMaxItems',
       'imports',
       'inferStringEnumKeysFromValues',
@@ -360,11 +359,25 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
 /**
  * The Prettier config that applies to the file being written (so `overrides` keyed to *.ts /
  * *.d.ts apply and ones keyed to *.json do not), under any explicit --style flags. The output is
- * always TypeScript, so a configured `parser` is not taken over.
+ * read by the Prettier that is installed there, since a config can be in many formats, or a package. No Prettier, no
+ * config.
  */
 async function styleFor(outputPath: string, argv: Partial<Options>): Promise<Options['style']> {
-  const {parser, ...prettierConfig} = (await resolveConfig(resolve(process.cwd(), outputPath))) ?? {}
-  return {...prettierConfig, ...argv.style}
+  const path = resolve(process.cwd(), outputPath)
+  return {...(await loadPrettier(path)?.resolveConfig(path)), ...argv.style}
+}
+
+type Prettier = {resolveConfig(path: string): Promise<Options['style'] | null>}
+
+/** The Prettier that a file at `path` can import, if any */
+function loadPrettier(path: string): Prettier | undefined {
+  const projectRequire = createRequire(path)
+  try {
+    projectRequire.resolve('prettier')
+  } catch {
+    return undefined
+  }
+  return projectRequire('prettier')
 }
 
 function getPaths(path: string, paths: string[] = []) {
@@ -413,9 +426,6 @@ Boolean values can be set to false using the 'no-' prefix.
       Prepend enums with 'const'?
   --inferStringEnumKeysFromValues
       Create enums from JSON enums instead of union types
-  --format
-      Format the output with Prettier? --no-format is two to three times
-      faster and lighter on large schemas, and still readable.
   --formatTypes.FORMAT=TYPE
       Emit TYPE for strings with the given format (eg.
       --formatTypes.date-time=Date). Repeat for each format.
@@ -436,7 +446,10 @@ Boolean values can be set to false using the 'no-' prefix.
   --removeOptionalIfDefaultExists
       Remove the optional modifier when a property has a default value
   --style.XXX=YYY
-      Prettier configuration
+      How to lay out the output. XXX is one of these Prettier options:
+      bracketSpacing, endOfLine, printWidth, quoteProps, semi, singleQuote,
+      tabWidth, trailingComma, useTabs. By default, these come from the
+      Prettier config for OUT_FILE, if Prettier is installed there.
   --$refOptions.XXX=YYY
       How to resolve $refs, eg.
       '--$refOptions.dereference.externalReferenceResolution=root'. Quote it for your shell.

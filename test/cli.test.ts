@@ -1,8 +1,19 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
-import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
-import {availableParallelism} from 'os'
-import {resolve, posix} from 'path'
+import {ExecException, exec, execFileSync} from 'child_process'
+import {
+  readFileSync,
+  unlinkSync,
+  readdirSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs'
+import {availableParallelism, tmpdir} from 'os'
+import {join, resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
 import {hasOnly} from './e2eCases'
 
@@ -237,7 +248,7 @@ suite('CLI', () => {
   )
 
   // https://github.com/bcherny/json-schema-to-typescript/issues/199: an explicit `false` for a
-  // style flag has to reach Prettier as a boolean, however it is spelled
+  // style flag has to become a boolean, however it is spelled
   for (const flag of ['--no-style.singleQuote', '--style.singleQuote false', '--style.singleQuote=false']) {
     cliTest(
       `file in (-i), style boolean with explicit false value (${flag}), pipe out`,
@@ -339,6 +350,34 @@ suite('CLI', () => {
     'node dist/src/cli.js -i ./test/resources/prettier-overrides/Enum.json',
     ({stdout}) => expect(stdout).toContain("  fstype?: 'ext3' | 'ext4' | 'btrfs'\n"),
   )
+
+  // The config is read by the Prettier that is installed where the output goes, if any
+  for (const [installed, line] of [
+    [false, '  fstype?: "ext3" | "ext4" | "btrfs";\n'],
+    [true, "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
+  ] as const) {
+    test(`Prettier config, ${installed ? "read by the project's own Prettier" : 'without Prettier'}`, () => {
+      const project = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        writeFileSync(join(project, '.prettierrc'), '{"semi": false}')
+        if (installed) {
+          const prettier = join(project, 'node_modules/prettier')
+          mkdirSync(prettier, {recursive: true})
+          writeFileSync(
+            join(prettier, 'index.js'),
+            'exports.resolveConfig = async path => path.endsWith(".d.ts") && {singleQuote: true, useTabs: true}',
+          )
+        }
+        const output = join(project, 'Enum.d.ts')
+        execFileSync('node', [CLI, '-i', resolve('test/resources/Enum.json'), '-o', output], {
+          env: {...process.env, NODE_PATH: ''}, // (where a global Prettier can be)
+        })
+        expect(readFileSync(output, 'utf-8')).toContain(line)
+      } finally {
+        rmSync(project, {recursive: true})
+      }
+    })
+  }
 
   cliTest(
     'pipe in, Prettier config from the working directory, pipe out',
@@ -486,12 +525,12 @@ suite('CLI', () => {
   // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
   cliFailTest(
     'unknown flags are a one-line usage error naming each as it was typed, without its value',
-    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-fromat --no-format=true --unknownAny.x=1 -x --token secret',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-formt --no-format --unknownAny.x=1 -x --token secret',
     ({code, stdout, stderr}) => {
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toBe(
-        'error: Unknown option: --unknown-any, --no-fromat, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+        'error: Unknown option: --unknown-any, --no-formt, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
       )
     },
   )
@@ -499,7 +538,7 @@ suite('CLI', () => {
   // Every option in --help, in each spelling that the CLI takes
   cliTest(
     'no known flag is taken for an unknown one',
-    `node ${CLI} -i ReferencedType.json --no-additionalProperties --bannerComment "// hi" --cwd=. --declarationStyle type --declareExternallyReferenced --no-enableConstEnums --inferStringEnumKeysFromValues=false --ignoreMinAndMaxItems --format --formatTypes.date-time=Date --no-imports --maxItems -1 --readonly --readonlyKeyword --removeOptionalIfDefaultExists --strictIndexSignatures --style.singleQuote --no-style.semi ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote} --undefinedOptionalProperties --unknownAny --unreachableDefinitions`,
+    `node ${CLI} -i ReferencedType.json --no-additionalProperties --bannerComment "// hi" --cwd=. --declarationStyle type --declareExternallyReferenced --no-enableConstEnums --inferStringEnumKeysFromValues=false --ignoreMinAndMaxItems --formatTypes.date-time=Date --no-imports --maxItems -1 --readonly --readonlyKeyword --removeOptionalIfDefaultExists --strictIndexSignatures --style.singleQuote --no-style.semi ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote} --undefinedOptionalProperties --unknownAny --unreachableDefinitions`,
     ({stderr}) => expect(stderr).toBe(''),
     undefined,
     STDIN_CWD,

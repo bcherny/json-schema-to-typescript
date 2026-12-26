@@ -1,7 +1,7 @@
-// The layout of unformatted (`format: false`) output: members indented by depth and ended with
-// `;`, a union too long for its line written a member per line, and parentheses only where an
-// array, union or intersection needs them around a member. One property per context in which a
-// type can be embedded; the `typecheck` twin of this case proves the result parses.
+// The layout of the output: members indented by depth, a union too long for its line written a member
+// per line, and parentheses only where an array, union or intersection needs them around a member.
+// One property per context in which a type can be embedded. test/layout.test.ts checks that Prettier
+// agrees with it.
 export const input = {
   title: 'Layout',
   description: 'First line.\n\nAfter a blank line.',
@@ -197,8 +197,4 @@ for (let i = 1; i <= 6; i++) {
     type: 'object',
     properties: {[`m${i}`]: {type: 'string'}},
   }
-}
-
-export const options = {
-  format: false,
 }

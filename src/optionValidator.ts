@@ -1,5 +1,6 @@
 import {Options} from '.'
 import type {RefOptions} from './files'
+import type {Style} from './layout'
 import {isPlainObject} from './objects'
 import {UserError} from './utils'
 
@@ -34,8 +35,46 @@ function validateRefOptions({dereference, ...rest}: Partial<RefOptions>): void {
   }
 }
 
-export function validateOptions({$refOptions, cwd, declarationStyle, formatTypes, maxItems}: Partial<Options>): void {
+const isBoolean = (_: unknown) => typeof _ === 'boolean'
+const isWholeNumber = (_: unknown) => Number.isInteger(_) && Number(_) >= 0
+const oneOf = (values: string[]) =>
+  [`one of ${values.join(', ')}`, (_: unknown) => values.includes(_ as string)] as const
+
+/** What each setting has to be */
+const STYLE: Record<keyof Style, readonly [string, (value: unknown) => boolean]> = {
+  bracketSpacing: ['a boolean', isBoolean],
+  endOfLine: oneOf(['auto', 'cr', 'crlf', 'lf']),
+  printWidth: ['a whole number', _ => isWholeNumber(_) || _ === Infinity],
+  quoteProps: oneOf(['as-needed', 'consistent', 'preserve']),
+  semi: ['a boolean', isBoolean],
+  singleQuote: ['a boolean', isBoolean],
+  tabWidth: ['a whole number', isWholeNumber],
+  trailingComma: oneOf(['all', 'es5', 'none']),
+  useTabs: ['a boolean', isBoolean],
+}
+
+/** (Other settings are fine: a project's whole Prettier config can go in here, and the rest of it does nothing) */
+function validateStyle(style: Partial<Style>): void {
+  for (const key of Object.keys(STYLE) as (keyof Style)[]) {
+    const [expected, isValid] = STYLE[key]
+    if (style[key] !== undefined && !isValid(style[key])) {
+      throw new UserError(
+        `Expected options.style.${key} to be ${expected}, but was given ${JSON.stringify(style[key])}.`,
+      )
+    }
+  }
+}
+
+export function validateOptions({
+  $refOptions,
+  cwd,
+  declarationStyle,
+  formatTypes,
+  maxItems,
+  style,
+}: Partial<Options>): void {
   validateRefOptions($refOptions ?? {})
+  validateStyle(style ?? {})
   // (the CLI hands over an array for a repeated flag)
   if (cwd !== undefined && typeof cwd !== 'string') {
     throw new UserError(`Expected options.cwd to be the path of a directory, but was given ${JSON.stringify(cwd)}.`)

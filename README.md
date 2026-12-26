@@ -87,12 +87,12 @@ To run it without installing, use `npx --package=json-schema-to-typescript json2
 Every [option](#options) except `customName` is also a flag. Prefix a boolean with `no-` to turn it off, and use dots for nested options:
 
 ```sh
-npx json2ts -i foo.json -o foo.d.ts --unreachableDefinitions --no-format
+npx json2ts -i foo.json -o foo.d.ts --unreachableDefinitions --no-additionalProperties
 npx json2ts -i foo.json -o foo.d.ts --style.singleQuote --no-style.semi
 npx json2ts -i foo.json -o foo.d.ts '--$refOptions.dereference.externalReferenceResolution=root'
 ```
 
-The CLI formats its output with the [Prettier config](https://prettier.io/docs/configuration) closest to the output file. `--style.*` flags override it. `json2ts --help` lists the flags.
+If [Prettier](https://prettier.io) is installed in your project, the CLI follows the [Prettier config](https://prettier.io/docs/configuration) closest to the output file. `--style.*` flags override it. `json2ts --help` lists the flags.
 
 #### Compiling a directory of schemas that reference each other (experimental)
 
@@ -177,7 +177,6 @@ All options are optional.
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Declare objects as `interface B extends A {…}` or as `type B = A & {…}` |
 | declareExternallyReferenced | boolean | `true` | Declare every type the schema uses. With `false`, types from other files are left out, and you provide them, for example by importing them in `bannerComment`. Compile those files with `unreachableDefinitions: true`, so that their output has every type |
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
-| format | boolean | `true` | Format the output with [Prettier](https://prettier.io/). `false` is [much faster on large schemas](#json-schema-to-typescript-is-slow-or-runs-out-of-memory-on-my-giant-file-what-can-i-do), and still readable |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). With `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`), a `date-time` string becomes `Date`. Formats you don't list stay `string`; `tsType`, `enum` and `const` win over this option. Import your own types with `bannerComment` |
 | ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples. A schema that is already a tuple (`items: [A, B]`) keeps its `minItems` |
 | inferStringEnumKeysFromValues | boolean | `false` | Turn string `enum`s into TypeScript enums whose keys are their values, instead of unions |
@@ -186,7 +185,7 @@ All options are optional.
 | readonlyKeyword | boolean | `false` | Make properties, arrays and tuples `readonly` where the schema says [`readOnly: true`](https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3) |
 | removeOptionalIfDefaultExists | boolean | `false` | Make properties that have a `default` required |
 | strictIndexSignatures | boolean | `false` | Add `\| undefined` to index signatures |
-| style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | [Prettier options](https://prettier.io/docs/options) |
+| style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | How to lay out the output. These [Prettier options](https://prettier.io/docs/options) work as they do there, and so do `endOfLine` and `quoteProps`. Others have no effect |
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |
@@ -336,7 +335,11 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 
 ### JSON-Schema-to-TypeScript is slow, or runs out of memory, on my giant file. What can I do?
 
-Turn off formatting, with `--no-format` in the CLI or `format: false` in code. Prettier takes most of the time on large schemas. Without it, an 8.6 MB output took 3.7 s instead of 8.3 s, in half the memory. The result is still indented and readable, just not wrapped to a line width.
+Arrays with `maxItems` can make a lot of output: one with `maxItems: 20` becomes a union of 21 tuples. Lower [`maxItems`](#options), or set `ignoreMinAndMaxItems`. If memory is the problem, give Node.js more:
+
+```sh
+NODE_OPTIONS=--max-old-space-size=8192 npx json2ts -i foo.json -o foo.d.ts --maxItems 5
+```
 
 ### Why is my localhost `$ref` refused?
 

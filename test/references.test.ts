@@ -735,7 +735,6 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       const file = {order: 1, canRead: true, read: () => JSON.stringify({...beside, $defs: definitions})}
       const start = performance.now()
       await compile({properties: {a: {$ref: 'big.json#d1'}}} as JSONSchema, 'Root', {
-        format: false,
         $refOptions: {resolve: {file}},
       })
       expect(performance.now() - start).toBeLessThan(4000)
@@ -790,7 +789,7 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       ...Object.fromEntries(names.map(_ => [_, variant(_)])),
     }
     const start = performance.now()
-    await compile({$ref: '#any', definitions} as JSONSchema, 'Root', {format: false})
+    await compile({$ref: '#any', definitions} as JSONSchema, 'Root')
     expect(performance.now() - start).toBeLessThan(3000) // (0.2 s, or 5 s and more if it is looked through for every one)
   })
 })
