@@ -41,7 +41,7 @@ export interface AbstractAST {
   source?: SchemaSource
   /** The name another file gives this type, if it is from there: see `ExternalName` */
   externalName?: string
-  /** Whether that other file declares this type under the name it has here, so that this one doesn't have to */
+  /** Whether that is also its `standaloneName`, so that this file doesn't have to declare it */
   isExternal?: boolean
 }
 

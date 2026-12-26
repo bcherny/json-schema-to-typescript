@@ -82,13 +82,18 @@ export interface SchemaSource {
 
 /**
  * On a schema that comes from a file other than those being compiled, only with
- * `declareExternallyReferenced: false`: the key it has in that file, or for a whole file the name
- * its type would get. See ./externalTypes
+ * `declareExternallyReferenced: false`: the name its type has in that file (empty if none). See
+ * ./externalTypes
  */
 export const ExternalName = Symbol('ExternalName')
 export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
   if (from[ExternalName] !== undefined) {
-    Object.defineProperty(to, ExternalName, {enumerable: false, value: from[ExternalName], writable: false})
+    Object.defineProperty(to, ExternalName, {
+      configurable: true,
+      enumerable: false,
+      value: from[ExternalName],
+      writable: false,
+    })
   }
 }
 

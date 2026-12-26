@@ -67,14 +67,16 @@ test('leaves out a type of another file however the `$ref` to it is written', as
     'person.json': person,
     'alias.json': {$schema: 'http://json-schema.org/draft-07/schema#', $ref: 'person.json'},
   }
-  const properties = {
-    a: {$ref: 'person.json'},
-    b: {type: 'object', $ref: 'person.json'},
-    c: {$ref: 'alias.json'},
-    d: {$ref: 'person.json', nullable: true},
+  for (const a of [
+    {$ref: 'person.json'},
+    {type: 'object', $ref: 'person.json'},
+    {$ref: 'alias.json'},
+    {$ref: 'person.json', nullable: true, description: 'Someone'},
+  ]) {
+    expect(await declaredWith(files, {properties: {a}})).toEqual([])
+    const $refOptions = {dereference: {cloneReferences: true}}
+    expect(await declaredWith(files, {properties: {a}}, {$refOptions})).toEqual([])
   }
-  expect(await declaredWith(files, {properties})).toEqual([])
-  expect(await declaredWith(files, {properties}, {$refOptions: {dereference: {cloneReferences: true}}})).toEqual([])
 })
 
 test('leaves out a type of another file that a compiler phase replaces', async () => {
@@ -112,6 +114,22 @@ test('declares a type of another file under a name that only this file gives it'
   const Currency = {$ref: 'types.json#/definitions/Code'}
   const properties = {currency: {$ref: '#/definitions/Currency'}}
   expect(await declaredWith(files, {properties, definitions: {Currency}})).toEqual(['Currency'])
+  // an object is named after the `$ref` that led to it, which is this file's
+  const Buyer = {$ref: 'untitled.json'}
+  const untitled = {type: 'object', properties: {name: {type: 'string'}}}
+  const buyer = {$ref: '#/definitions/Buyer'}
+  expect(await declaredWith({'untitled.json': untitled}, {definitions: {Buyer}, properties: {buyer}})).toEqual([
+    'Buyer',
+  ])
+  // printed inline there
+  const address = {$ref: 'ext.json#/properties/address'}
+  expect(await declaredWith({'ext.json': {properties: {address: untitled}}}, {properties: {address}})).toEqual([
+    'Address',
+  ])
+  // numbered here
+  const twoPeople = {'a.json': person, 'b.json': {...person, required: ['name']}}
+  const people = {a: {$ref: 'a.json'}, b: {$ref: 'b.json'}}
+  expect(await declaredWith(twoPeople, {properties: people})).toEqual(['Person1'])
   // the same name in both files
   const code = {$ref: '#/definitions/Code'}
   expect(await declaredWith(files, {properties: {code}, definitions: {Code: Currency}})).toEqual([])
@@ -126,4 +144,19 @@ test('tells files with the same name and another extension apart', async () => {
   } finally {
     rmSync(dir, {recursive: true})
   }
+})
+
+test('declares what this file makes of a type of another file', async () => {
+  const files = {'person.json': person}
+  const type = ['object', 'null']
+  expect(await declaredWith(files, {properties: {owner: {$ref: 'person.json', type}}})).toEqual(['Person'])
+  const additionalProperties = {title: 'Extra', type: 'string'}
+  const dictionary = {title: 'Dictionary', type: 'object', additionalProperties: {type: 'string'}}
+  const properties = {a: {$ref: 'dictionary.json', additionalProperties}}
+  expect(await declaredWith({'dictionary.json': dictionary}, {properties})).toEqual(['Dictionary', 'Extra'])
+})
+
+test('works without a name', async () => {
+  // @ts-expect-error for JavaScript callers
+  expect(declaredIn(await compile({title: 'X', type: 'string'}, undefined, options))).toEqual(['X'])
 })

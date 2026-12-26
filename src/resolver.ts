@@ -11,7 +11,7 @@ import {
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
-import {settleExternalTags, tagExternalSchemas, tagOwnVariants} from './externalTypes'
+import {ExternalTags} from './externalTypes'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
@@ -114,6 +114,7 @@ export async function dereference(
   } else {
     const parser = new $RefParser()
     const documents = new IdScopeMask()
+    const externalTags = new ExternalTags()
     const {path, options} = jsonSchemaParserNormalizeArgs<JSONSchema, $RefOptions>([
       set?.file ?? cwd,
       schema,
@@ -150,12 +151,17 @@ export async function dereference(
         joinBooleanTarget(schema, rootTarget)
       }
       if (isCompiled) {
-        for (const {path: file, value} of Object.values(parser.$refs._$refs)) {
-          if (value !== schema && !isCompiled(fileKey(file!))) {
-            tagExternalSchemas(value, fileKey(file!))
+        for (const {path, value} of Object.values(parser.$refs._$refs)) {
+          const file = fileKey(path!)
+          // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
+          const isSelf =
+            value === schema || (schema.$id !== undefined && (value as JSONSchema | null)?.$id === schema.$id)
+          if (isSelf || isCompiled(file)) {
+            externalTags.markOwn(value)
+          } else {
+            externalTags.tagExternal(value, file)
           }
         }
-        tagOwnVariants(schema)
       }
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
@@ -166,7 +172,7 @@ export async function dereference(
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (isCompiled) {
-      settleExternalTags(dereferencedSchema)
+      externalTags.settle(dereferencedSchema)
     }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)

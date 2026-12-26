@@ -99,7 +99,9 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
-    copyExternalName(member, copy)
+    if (schema[ExternalName] !== undefined) {
+      copyExternalName(member, copy) // (narrowed by its own file, not by this one)
+    }
     made.add(copy)
     return copy
   }
@@ -566,13 +568,9 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
-    // (named by its title, or `enumName`: the other file, if it is from one, only has the latter if it is its key there)
-    if (
-      inner.title ||
-      toSafeString(enumName ?? '') === toSafeString((schema[ExternalName] as string | undefined) ?? '')
-    ) {
-      copyExternalName(schema, inner)
-    }
+    // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
+    copyExternalName(schema, inner)
+    delete schema[ExternalName]
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {

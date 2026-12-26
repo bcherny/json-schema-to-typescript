@@ -253,12 +253,12 @@ export function compile(
   return compileDocument(schema, name, options, name)
 }
 
-/** @param file the path `schema` was read from, or its name, which the CLI makes the path */
+/** @param file the path `schema` was read from, or its name, which the CLI makes the path (JavaScript callers can leave it out) */
 async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
   options: Partial<Options>,
-  file: string,
+  file: string | undefined,
 ): Promise<string> {
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
@@ -271,7 +271,12 @@ async function compileDocument(
     hasCustomTypes,
     options: _options,
     time,
-  } = await compileToAST(_schema, name, options, [resolve(file)])
+  } = await compileToAST(
+    _schema,
+    name,
+    options,
+    file === undefined ? [] : [resolve(file), resolve(options.cwd ?? '', file)],
+  )
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {

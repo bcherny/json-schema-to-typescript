@@ -260,9 +260,8 @@ export function nameAnonymousRecursiveTypes(
       if (index > -1) {
         if (!path.slice(index).some(hasStandaloneName)) {
           const target = pickEnd(node, path[path.length - 1])
-          const name = refNames.get(target) ?? target.keyName ?? closestName(path)
-          target.standaloneName = generateName(name, usedNames)
-          target.isExternal = isSameName(name, target.externalName)
+          target.standaloneName = generateName(refNames.get(target) ?? target.keyName ?? closestName(path), usedNames)
+          target.isExternal = isDeclaredExternally(target)
           named = true
         }
         return
@@ -398,28 +397,20 @@ function parseAsTypeWithCache(
     ast.source = schema[Source]
   }
   if (schema[ExternalName] !== undefined) {
-    ast.externalName = schema[ExternalName]
-    ast.isExternal = isNamedExternally(schema, keyName, options)
+    const name = schema[ExternalName]
+    ast.externalName = options.customName?.(schema, name) || name
+    ast.isExternal = isDeclaredExternally(ast)
   }
   return ast
 }
 
 /**
- * Whether the other file that `schema` is from gives its type the same name as this one: always,
- * if the schema says it, and otherwise if it is under the same key there. A name that comes from
- * a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}` names an
- * `enum` there `Bg`) is known here only.
+ * Whether the other file that a type is from, if it is, has it under the name it got here. It hasn't
+ * if the name comes from a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}`
+ * names an `enum` there `Bg`), or had to be numbered.
  */
-function isNamedExternally(schema: NormalizedJSONSchema, keyName: string | undefined, options: Options): boolean {
-  if (nameOf(schema, undefined, options)) {
-    return true
-  }
-  const key = schema[DefinitionKey] ?? keyName
-  return key !== undefined && isSameName(key, schema[ExternalName])
-}
-
-function isSameName(name: string, externalName: string | undefined): boolean {
-  return externalName !== undefined && toSafeString(name) === toSafeString(externalName)
+function isDeclaredExternally({externalName, standaloneName}: AST): boolean {
+  return externalName !== undefined && standaloneName === toSafeString(externalName)
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {
