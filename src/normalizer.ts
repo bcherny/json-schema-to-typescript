@@ -1,4 +1,5 @@
 import {
+  ClosedByOption,
   DefinitionKey,
   isBoolean,
   isPrimitive,
@@ -6,6 +7,7 @@ import {
   markShared,
   NormalizedJSONSchema,
   Shared,
+  Source,
 } from './types/JSONSchema'
 import {
   formatTypeOf,
@@ -23,6 +25,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
+import {isEmpty} from 'lodash'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -195,7 +198,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   constrain(schema, 'oneOf', seen)
 })
 
-/** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
+/** An `anyOf`/`oneOf`/`extends` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
 rules.set('Add empty `required` property if none is defined', schema => {
@@ -278,9 +281,17 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-rules.set('Default additionalProperties', (schema, _, options) => {
+rules.set('Default additionalProperties', (schema, _, options, _key, parent, dereferencedPaths) => {
   if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
     schema.additionalProperties = options.additionalProperties
+    // Only for a base that nothing else uses, or that would accept anything there. And not with `imports`,
+    // where each file has to decide this alike but can't see what the others use
+    const bases = parent?.extends as LinkedJSONSchema | SharedMembers | undefined
+    const isBase = bases === schema || (Array.isArray(bases) && bases.includes(schema))
+    const isUsedElsewhere = bases?.[Shared] || schema[Shared] || schema[Source] || dereferencedPaths.has(schema)
+    if (isBase && !isEmpty(parent!.properties) && !isUsedElsewhere) {
+      Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
+    }
   }
 })
 

@@ -195,6 +195,9 @@ export const CONTAINER_KEYWORDS = keywordsWhere(
   ({holds}, name) => holds === 'schemaArray' || holds === 'schemaMap' || LEGACY.containers.has(name),
 )
 
+/** Keywords that hold a map from names to schemas (`properties`, `$defs`): the keys in it aren't keywords */
+export const SCHEMA_MAP_KEYWORDS = keywordsWhere(({holds}) => holds === 'schemaMap')
+
 /** Keywords that hold a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`), and nothing else */
 export const SCHEMA_LIST_KEYWORDS = keywordsWhere(({holds}) => holds === 'schemaArray')
 

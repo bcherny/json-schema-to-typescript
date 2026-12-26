@@ -62,6 +62,12 @@ export function markShared(node: object): void {
   Object.defineProperty(node, Shared, {enumerable: false, value: true, writable: false})
 }
 /**
+ * Set on a schema that one with properties `extends`, if its `additionalProperties` come from the option of that name.
+ * The schema itself doesn't rule out the properties that the other one adds.
+ */
+export const ClosedByOption = Symbol('ClosedByOption')
+
+/**
  * Set on a document (the schema being compiled, or a file loaded for it) in which a keyword
  * that holds a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`) holds a `$ref`
  * standing in for the whole list, or no schema at all (`true`, `null`, a string), as the
@@ -84,6 +90,7 @@ export interface SchemaSource {
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
+  [ClosedByOption]?: true
   [Source]?: SchemaSource
 
   additionalItems?: boolean | LinkedJSONSchema
