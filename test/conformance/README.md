@@ -48,6 +48,26 @@ Nothing is downloaded for a `$ref`. The suite's own remote schemas come with it,
 
 The suite tests one keyword at a time, at the top of a schema. To cover nesting, [mutate.js](mutate.js) adds 1,000 combinations, such as a suite schema inside `properties` or `anyOf`. They are the same on every run.
 
+## What it runs
+
+| Id | Schemas | Values |
+|---|---|---|
+| `draft7/*.json` | the suite's required tests, drafts 4 to 2020-12 | the suite's |
+| `draft7/optional/*.json` | the optional tests about references: `OPTIONAL` in [run.js](run.js) | the suite's |
+| `draft7/mutation/*` | combinations of the required tests | the suite's |
+| `metaschemas/*` | each draft's [metaschema](metaschemas), the schema for schemas | every schema in the suite. With the default options only, because checking them is slow |
+| `documents/*` | the [Arazzo](https://github.com/OAI/Arazzo-Specification) and [AsyncAPI](https://github.com/asyncapi/spec) schemas | each project's [example documents](documents) |
+| `options/*` | [options.json](options.json) | our own |
+
+To update `metaschemas/` and `documents/`, change the commits in [update-fixtures.js](update-fixtures.js) and run it.
+
+Left out:
+
+- **Optional tests that types can't express:** `format`, regular expressions, `content`, `dependencies`, and numbers that JavaScript rounds.
+- **The suite's `v1` folder:** the draft isn't final, and 364 of its 412 groups are copies of 2020-12's.
+- **Draft 3:** it's from 2010, and we support draft 4 and later.
+- **OpenAPI and Overlay documents:** their 3.0 to 3.2 and 1.0 to 1.1 schemas accept every valid example already. The [corpus](../corpus/README.md) compiles OpenAPI 3.0's.
+
 ## Options
 
 An option can produce wrong types from a schema that is fine by default. So the run repeats under each option set in [variants.js](variants.js): every option that changes types, and a few combinations.

@@ -12,9 +12,10 @@ Version 18 names types so that editing a schema doesn't rename unrelated ones, a
 
 To upgrade:
 
-1. Run your build, and fix the schemas and flags that it now reports. See "New errors" and "The command line".
-2. Delete the old output, generate it again and read the diff.
-3. Fix imports of types that were renamed. See "Type names".
+1. If you use `$refOptions`, check it against "The package" below.
+2. Run your build, and fix the schemas, flags and options that it now reports. See "New errors" and "The command line".
+3. Delete the old output, generate it again and read the diff.
+4. Fix imports of types that were renamed. See "Type names".
 
 ### Breaking: the command line
 

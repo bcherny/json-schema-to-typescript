@@ -319,9 +319,9 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `readOnly` | supported | with the `readonlyKeyword` option, as a `readonly` modifier; ignored by default | [#131](https://github.com/bcherny/json-schema-to-typescript/issues/131) |
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
-| `$defs` | supported | same as `definitions` (using both in one schema errors) | |
+| `$defs` | supported | same as `definitions`, also in one schema | |
 | `$anchor` | supported | `$ref: "#name"` and `$ref: "file.json#name"` lead to it | |
-| `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, `Foo1` | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
+| `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, named after its property | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
 | `$recursiveRef` / `$recursiveAnchor` | partial | as `$dynamicRef` | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
 | `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
