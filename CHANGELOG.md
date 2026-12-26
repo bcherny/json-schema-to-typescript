@@ -56,6 +56,25 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 ## Unreleased
 
 - **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **`const` values keep their exact type.** A `const` allows one value, but keys in it such as `$ref` or `extends` were read as part of the schema ([#873](https://github.com/bcherny/json-schema-to-typescript/issues/873) by @lprnmns, [#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)):
+
+  ```ts
+  // {"const": {"$ref": "#/$defs/Name"}}
+  Name                    // before: the type that it seems to refer to
+  {$ref: "#/$defs/Name"}  // after
+  ```
+
+- **Schemas under other keys, as in OpenAPI's `components.schemas`, get no made-up properties.** One with a property called `properties` could also get a `required` and an `additionalProperties` that it doesn't have ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
+- **`unknownAny: false` no longer rejects valid data.** For a property without a type, next to `additionalProperties` with one, the index signature now allows any value too. TypeScript checks every property against it ([#933](https://github.com/bcherny/json-schema-to-typescript/issues/933)):
+
+  ```ts
+  // {"properties": {"a": {}}, "additionalProperties": {"type": "boolean"}}
+  {a?: any; [k: string]: boolean} // before: {a: 1} is an error
+  {a?: any; [k: string]: any}     // after
+  ```
+
+- **Comments on generated types are clearer.** Those on `patternProperties` no longer say that a type is "referenced by `undefined`". And `@minItems` and `@maxItems` are left out where a tuple such as `[string, string]` already shows them ([#161](https://github.com/bcherny/json-schema-to-typescript/issues/161), [#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#841](https://github.com/bcherny/json-schema-to-typescript/issues/841) by @terminalchai, [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
+- **`extends` with a single schema** (`"extends": {…}`) **treats it like any other schema.** Its arrays with `minItems` and `maxItems` become tuples. And if it has no properties and says `"additionalProperties": false`, only `{}` fits the type that extends it, as the schema says. That was ignored before ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934), [#937](https://github.com/bcherny/json-schema-to-typescript/issues/937), [#940](https://github.com/bcherny/json-schema-to-typescript/issues/940)).
 
 ## 17.0.1
 
