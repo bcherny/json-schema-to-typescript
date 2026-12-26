@@ -955,6 +955,37 @@ suite('found in review', () => {
     })
   })
 
+  test('a $ref in place of a map or a list, that cannot be followed', async () => {
+    const off = {$refOptions: {resolve: {external: false}}}
+    for (const keyword of ['enum', 'patternProperties', 'properties', 'required', 'type']) {
+      const holding = ($ref: string) => ({[keyword]: {$ref}})
+      const file = holding('x.json#/part')
+      await expect(compiled({properties: {a: file}}, off)).rejects.toThrow('follow $ref "x.json#/part" to another file')
+      await expect(compiled(holding('#nope'))).rejects.toThrow('Failed to resolve $ref "#nope"')
+      // (nobody asks what these say)
+      expect(await compiled({properties: {a: {tsType: 'A', ...file}}, $defs: {b: file}}, off)).toContain('  a?: A;')
+    }
+  })
+
+  test('such a $ref for what is required of a union or an intersection', async () => {
+    const members = [object({a: {type: 'string'}}), object({b: {type: 'string'}})]
+    for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
+      const schema = {[keyword]: members, required: {$ref: '#nope'}}
+      await expect(compiled(schema)).rejects.toThrow('Failed to resolve $ref "#nope"')
+      await expect(compiled({...schema, type: 'object'})).rejects.toThrow('Failed to resolve $ref "#nope"')
+    }
+  })
+
+  test('such a $ref where it has no effect', async () => {
+    const options = {$refOptions: {resolve: {external: false}}, unreachableDefinitions: true}
+    const $ref = 'x.json'
+    const list = {type: 'array', items: {type: 'string'}, required: {$ref}}
+    expect(await compiled({properties: {a: list}}, options)).toContain('  a?: string[];')
+    // a group of definitions, that nobody refers to as a whole
+    const $defs = {common: {type: {$ref}, name: {type: 'string'}}}
+    expect(await compiled({properties: {a: {$ref: '#/$defs/common/name'}}, $defs}, options)).toMatch(/ {2}a\?: \w+;/)
+  })
+
   test('a cwd with a scheme of your own, and a file name with a ~', async () => {
     const db = {order: 1, canRead: /^db:/, read: ({url}: {url: string}) => ({const: url})}
     const $refOptions = {resolve: {db}}
