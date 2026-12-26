@@ -19,6 +19,20 @@ export const input = {
       properties: {age: {type: 'number'}},
       unevaluatedProperties: {type: 'number'},
     },
+    // the patterns' type isn't one for `name`
+    typedWithPatterns: {
+      $ref: '#/$defs/user',
+      patternProperties: {'^x-': {type: 'number'}},
+      unevaluatedProperties: {type: 'number'},
+    },
+    // open, whatever the option says
+    typedObject: {
+      $ref: '#/$defs/user',
+      type: 'object',
+      allOf: [{$ref: '#/$defs/dated'}],
+      unevaluatedProperties: {type: 'number'},
+    },
+    open: {$ref: '#/$defs/user', properties: {age: {type: 'number'}}, unevaluatedProperties: true},
     // its own properties are closed
     closedWithProperties: {
       $ref: '#/$defs/user',
