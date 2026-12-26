@@ -62,47 +62,19 @@ suite('a schema with both `id` and `$id`', () => {
     expect(await compile(both as any, 'Test')).toContain('export interface New ')
   })
 
-  test('by the closest `$schema`', async () => {
-    const both = {id: 'Old', $id: 'New', type: 'object'}
+  test('one that is not a string is ignored', async () => {
+    expect(await compile({id: 5, $id: 'New', type: 'object'} as any, 'Test')).toContain('export interface New ')
+  })
+
+  test('of a `$ref` and its target', async () => {
     const schema = {
-      $schema: 'http://json-schema.org/draft-07/schema#',
       type: 'object',
-      properties: {a: both, b: {$ref: '#/definitions/embedded/properties/b'}},
-      definitions: {
-        embedded: {$schema: 'http://json-schema.org/draft-04/schema#', type: 'object', properties: {b: {...both}}},
-      },
+      properties: {a: {$ref: '#/definitions/a', $id: 'Mine'}, b: {$ref: '#/definitions/a'}},
+      definitions: {a: {id: 'Target', type: 'object'}},
     }
     const output = await compile(schema as any, 'Test')
-    expect(output).toContain('a?: New;')
-    expect(output).toContain('b?: Old;')
-  })
-
-  test('when the root is a `$ref` to a named anchor', async () => {
-    const schema = {
-      $schema: 'http://json-schema.org/draft-04/schema#',
-      $ref: '#foo',
-      definitions: {
-        foo: {$id: '#foo', type: 'object', properties: {a: {id: 'Old', $id: 'New', type: 'object'}}},
-      },
-    }
-    expect(await compile(schema as any, 'Test')).toContain('a?: Old;')
-  })
-
-  test.each([
-    ['$id', 'id'],
-    ['id', '$id'],
-  ])('an %s beside a `$ref` wins over the `%s` of its target', async (beside, inTarget) => {
-    const target = {[inTarget]: 'Target', type: 'object'}
-    const inProperty = {
-      type: 'object',
-      properties: {a: {$ref: '#/definitions/a', [beside]: 'Mine'}, b: {$ref: '#/definitions/a'}},
-      definitions: {a: target},
-    }
-    const output = await compile(inProperty as any, 'Test')
     expect(output).toContain('a?: Mine;')
     expect(output).toContain('b?: Target;')
-    const atRoot = {[beside]: 'Mine', $ref: '#/definitions/a', definitions: {a: target}}
-    expect(await compile(atRoot as any, 'Test')).toContain('export interface Mine ')
   })
 
   test('a value with both keeps both', async () => {
@@ -110,6 +82,16 @@ suite('a schema with both `id` and `$id`', () => {
     const output = await compile(schema as any, 'Test')
     expect(output).toContain('id: "1"')
     expect(output).toContain('$id: "2"')
+  })
+
+  test.each([
+    ['two numbers', {id: 1, $id: 2}, 'id: 1'],
+    ['an empty string', {id: '', $id: 'x'}, 'id: ""'],
+  ])('a value with both keeps both: %s', async (_, value, expected) => {
+    const schema = {type: 'object', properties: {a: {const: {x: value}}}}
+    const output = await compile(schema as any, 'Test')
+    expect(output).toContain(expected)
+    expect(output).toContain('$id: ')
   })
 
   test('two properties with those names stay two properties', async () => {

@@ -8,6 +8,7 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {
+  eachSchemaNode,
   formatTypeOf,
   hasType,
   isPlainObject,
@@ -24,7 +25,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {hasBothIds} from './drafts'
+import {idKeyword} from './drafts'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -308,23 +309,32 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, dereferencedPaths, rootSchema) => {
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, _paths, rootSchema) => {
   if (!isSchemaLike(schema, parent)) {
     return
   }
-  if (hasBothIds(schema)) {
-    if (schema !== rootSchema && !dereferencedPaths.has(schema)) {
-      return // the value of a `const`, say (see `removeUnusedIds`)
-    }
-    // One is from beside a `$ref`, the other from its target. The former comes first, and wins as any keyword does
-    const [name] = Object.keys(schema).filter(_ => _ === 'id' || _ === '$id')
-    schema.$id = schema[name]
-    delete schema.id
-  } else if (schema.id && !isPlainObject(schema.$id)) {
-    schema.$id = schema.id
-    delete schema.id
+  if (typeof schema.const === 'object') {
+    eachSchemaNode(schema.const, _ => constData.add(_))
   }
+  const {id, $id} = schema
+  if (!id) {
+    return
+  }
+  if ($id && id !== $id) {
+    if (constData.has(schema) || (isPlainObject(id) && isPlainObject($id))) {
+      return // not keywords, but two keys of a value, or of a map of properties
+    }
+    const isIdUnused = typeof id !== 'string' || idKeyword(schema.$schema ?? rootSchema.$schema) === '$id'
+    if (typeof $id === 'string' && isIdUnused) {
+      delete schema.id
+      return
+    }
+  }
+  schema.$id = id
+  delete schema.id
 })
+// What is in the value of a `const`, which the walk takes for definitions
+const constData = new WeakSet<object>()
 
 rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, parent, dereferencedPaths, rootSchema) => {
   if (!isSchemaLike(schema, parent)) {

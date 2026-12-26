@@ -1,6 +1,5 @@
 import {isEmpty} from 'lodash'
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
-import {hasBothIds, removeUnusedIds} from './drafts'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
@@ -313,20 +312,13 @@ export function prenormalizeDocument<T>(document: T): T {
     // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --
     // or a property that happens to be named like one, hence both walks. The rules are
     // idempotent, and see the subschemas they create.
-    let isNamedTwice = false
-    const apply = (schema: JSONSchema) => {
-      rules.forEach(rule => rule(schema, document as JSONSchema))
-      isNamedTwice ||= hasBothIds(schema)
-    }
+    const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
     for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
       // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
       // values in a file of their own. In an actual schema it's an error, which later phases raise.)
       traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]))
     }
     eachSchemaNode(document, apply)
-    if (isNamedTwice) {
-      removeUnusedIds(document)
-    }
     followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
   }
