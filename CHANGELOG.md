@@ -149,7 +149,7 @@ Names used to depend on the order in which types are found, so a new property co
   + {monday?: number; tuesday?: number}
   ```
 
-- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#PR](https://github.com/bcherny/json-schema-to-typescript/issues/PR)).
+- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
 
 ### Not breaking
 
