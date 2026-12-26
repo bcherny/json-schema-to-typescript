@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'util'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import type {DereferencedPaths} from './resolver'
-import {unescapeSegment} from './pointer'
+import {decodeSegment} from './pointer'
 import {JSONSchema} from './types/JSONSchema'
 import {hasOwn, isPlainObject, justName, setOwn} from './utils'
 
@@ -57,7 +57,7 @@ export function mergeDefinitions(root: JSONSchema, dereferencedPaths: Dereferenc
       setOwn(merged, key + n, definition)
       // An object or array is named after the path it was referenced by, not after its key
       const path = isObject(definition) ? dereferencedPaths.get(definition as JSONSchema) : undefined
-      if (path !== undefined && unescapeSegment(justName(path)) === key) {
+      if (path !== undefined && decodeSegment(justName(path)) === key) {
         const name = names.get(definition) ?? key + n
         dereferencedPaths.set(definition as JSONSchema, `#/$defs/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`)
       }
