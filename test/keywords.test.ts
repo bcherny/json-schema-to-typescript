@@ -89,6 +89,7 @@ suite('keywords', () => {
         'additionalProperties',
         'unevaluatedProperties',
         'unevaluatedItems',
+        'dependentRequired',
         'propertyNames',
         'definitions',
         'properties',
@@ -194,6 +195,7 @@ suite('keywords', () => {
         'type',
         'unevaluatedProperties',
         'unevaluatedItems',
+        'dependentRequired',
         'propertyNames',
       ].sort(),
     )
@@ -254,6 +256,7 @@ suite('keywords', () => {
         'type',
         'unevaluatedProperties',
         'unevaluatedItems',
+        'dependentRequired',
         'propertyNames',
         'uniqueItems',
       ].sort(),
