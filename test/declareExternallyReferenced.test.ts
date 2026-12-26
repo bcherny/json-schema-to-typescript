@@ -1,7 +1,8 @@
 import {expect, test} from 'bun:test'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
-import {join} from 'path'
+import {join, relative} from 'path'
+import {pathToFileURL} from 'url'
 import {compile, compileFiles, compileFromFile, Options} from '../src'
 
 const cwd = 'test/resources/ExternallyReferenced'
@@ -44,13 +45,18 @@ test('compileFiles still imports what another file of the set declares', async (
 })
 
 /** `properties` compiled in a folder with `files`, and what the output declares besides the root */
-async function declaredWith(files: Record<string, unknown>, schema: object, more: Partial<Options> = {}) {
+async function declaredWith(
+  files: Record<string, unknown>,
+  schema: object,
+  more: Partial<Options> = {},
+  root: object = {title: 'Root', type: 'object', additionalProperties: false},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
   try {
     for (const [name, content] of Object.entries(files)) {
       writeFileSync(join(dir, name), JSON.stringify(content))
     }
-    const output = await compile({title: 'Root', type: 'object', additionalProperties: false, ...schema}, 'root', {
+    const output = await compile({...root, ...schema}, 'root', {
       ...options,
       cwd: dir,
       ...more,
@@ -199,4 +205,303 @@ test('recognizes itself by the URL in its `$id`, and in a folder with `#` in its
   } finally {
     rmSync(dir, {recursive: true})
   }
+})
+
+const colors = (value: string) => ({title: 'Color', enum: [value], tsEnumNames: [value.toUpperCase()]})
+
+test('declares a type that the other file has under another name', async () => {
+  // the second `Color` is `Color1` there
+  const two = {'ext.json': {properties: {a: colors('r'), b: colors('g')}}}
+  expect(await declaredWith(two, {properties: {a: {$ref: 'ext.json#/properties/a'}}})).toEqual([])
+  expect(await declaredWith(two, {properties: {b: {$ref: 'ext.json#/properties/b'}}})).toEqual(['Color'])
+  // `Buyer` is `Person` there, after the last `$ref` that led to it
+  const {title: _, ...untitled} = person
+  const alias = {
+    'customer.json': {
+      type: 'object',
+      properties: {buyer: {$ref: '#/definitions/Buyer'}},
+      definitions: {Buyer: {$ref: '#/definitions/Person'}, Person: untitled},
+    },
+  }
+  const definition = (name: string) => ({properties: {x: {$ref: `customer.json#/definitions/${name}`}}})
+  expect(await declaredWith(alias, definition('Buyer'))).toEqual(['Buyer'])
+  expect(await declaredWith(alias, definition('Person'))).toEqual([])
+  // both files name it after the escaped `$ref`
+  const x = {$ref: '#/definitions/Postal%20Address'}
+  const escaped = {'types.json': {properties: {x}, definitions: {'Postal Address': untitled}}}
+  expect(await declaredWith(escaped, {properties: {x: {$ref: `types.json${x.$ref}`}}})).toEqual([])
+})
+
+test('declares a type of another file that compiling that file never declares', async () => {
+  const openapi = {'openapi.json': {components: {schemas: {Color: colors('r')}}}}
+  const color = {$ref: 'openapi.json#/components/schemas/Color'}
+  expect(await declaredWith(openapi, {properties: {color}})).toEqual(['Color'])
+  // a list is no schema
+  const mixins = {'mixins.json': [{title: 'Named', type: 'object', properties: {color: colors('r')}}]}
+  expect(await declaredWith(mixins, {allOf: {$ref: 'mixins.json'}})).toEqual(['Color', 'Named'])
+})
+
+test('declares the definitions beside a `$ref` to another file', async () => {
+  const address = (name: string) => ({Address: {type: 'object', properties: {[name]: {type: 'string'}}}})
+  const base = {'base.json': {title: 'Base', type: 'object', definitions: address('street')}}
+  const schema = {$ref: 'base.json', definitions: address('zip')}
+  expect(await declaredWith(base, schema, {unreachableDefinitions: true}, {})).toEqual(['Address', 'Base'])
+})
+
+test('tells the file being compiled from one with the same `$id`', async () => {
+  const $id = 'http://example.com/example.json'
+  const files = {'person.json': {$id, ...person}}
+  expect(await declaredWith(files, {$id, properties: {a: {$ref: 'person.json'}}})).toEqual([])
+})
+
+test('recognizes itself by a name with a dot in it', async () => {
+  const definitions = {Item: {type: 'object', properties: {sku: {type: 'string'}}}} as const
+  const files = {'order.schema.json': {definitions}}
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    writeFileSync(join(dir, 'order.schema.json'), JSON.stringify(files['order.schema.json']))
+    const schema = {title: 'Order', properties: {item: {$ref: 'order.schema.json#/definitions/Item'}}, definitions}
+    expect(declaredIn(await compile(schema, 'order.schema', {...options, cwd: dir}))).toEqual(['Item', 'Order'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('leaves the objects of a `resolve` plugin without a trace', async () => {
+  const customer = {title: 'Customer', type: 'object', properties: {name: {type: 'string'}}, definitions: {S: person}}
+  const file = {order: 1, canRead: true, read: () => customer as unknown as string}
+  const read = (definition: string) => {
+    const schema = {title: 'Order', properties: {a: {$ref: `customer.json#/definitions/${definition}`}}}
+    return compile(schema, 'order', {...options, $refOptions: {resolve: {file}}})
+  }
+  expect(declaredIn(await read('S'))).toEqual(['Order'])
+  await expect(read('Missing')).rejects.toThrow()
+  expect(JSON.stringify(customer)).not.toContain('json-schema-to-typescript')
+})
+
+test('takes what `resolve` and `parse` plugins return', async () => {
+  const link = (title: string, $ref: string) => ({title, type: 'object', properties: {a: {$ref}}})
+  const documents: Record<string, unknown> = {
+    'x.json': {...link('X', 'z.json'), allOf: {$ref: 'list.json'}},
+    'y.json': link('Y', 'z.json'),
+    'z.json': person,
+    'list.json': [{title: 'Listed', type: 'object', properties: {b: {type: 'string'}}}],
+  }
+  const schema = {title: 'Root', properties: {x: {$ref: 'x.json'}, y: {$ref: 'y.json'}, z: {$ref: 'z.json'}}} as const
+  // the same objects each time, which are not to be changed for the next one
+  for (const order of [1, undefined]) {
+    const read = ({url}: {url: string}) => structuredClone(documents)[url.split('/').pop()!] as string
+    const objects = new Map<string, unknown>()
+    const mine = {
+      order,
+      canRead: true,
+      read: (file: {url: string}) =>
+        (objects.get(file.url) ?? objects.set(file.url, read(file)).get(file.url)) as string,
+    }
+    const $refOptions = {resolve: {file: false, mine}} as Options['$refOptions']
+    expect(declaredIn(await compile(schema, 'root', {...options, $refOptions}))).toEqual(['Root'])
+  }
+  const parse = (file: {data: unknown}, callback: (error: null, data: unknown) => void) => {
+    callback(null, JSON.parse(String(file.data)))
+  }
+  const $refOptions = {parse: {mine: {order: 1, canParse: true, parse}}} as unknown as Options['$refOptions']
+  expect(await declaredWith({'person.json': person}, {properties: {a: {$ref: 'person.json'}}}, {$refOptions})).toEqual(
+    [],
+  )
+})
+
+test('takes inherited options', async () => {
+  const inherited = Object.create({...options, cwd})
+  const output = await compile({title: 'Root', properties: {a: {$ref: 'customer.json'}}}, 'root', inherited)
+  expect(declaredIn(output)).toEqual(['Root'])
+})
+
+test('leaves out a type of another file that has a malformed definition', async () => {
+  const properties = {owner: {$ref: '#/definitions/Person'}}
+  const files = {'types.json': {properties, definitions: {Person: person, Unused: {description: 12}}}}
+  const a = {$ref: 'types.json#/definitions/Person'}
+  for (const unreachableDefinitions of [false, true]) {
+    expect(await declaredWith(files, {properties: {a}}, {unreachableDefinitions})).toEqual([])
+  }
+})
+
+test('leaves out a type of a file that is referred to in two ways, or has an odd name', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    writeFileSync(join(dir, 'person.json'), JSON.stringify(person))
+    writeFileSync(join(dir, 'a%20b.json'), JSON.stringify({...person, title: 'Odd'}))
+    const url = `${pathToFileURL(dir)}/person.json`
+    const properties = {a: {$ref: 'person.json'}, b: {$ref: url}, c: {$ref: 'a%2520b.json'}}
+    const output = await compile({title: 'Root', properties}, 'root', {...options, cwd: dir})
+    expect(declaredIn(output).filter(_ => _ !== 'Person1')).toEqual(['Root'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('leaves out a type of another file in the definitions beside a `$ref`', async () => {
+  const files = {'base.json': {title: 'Base', type: 'object'}, 'person.json': person}
+  const schema = {$ref: 'base.json', definitions: {Owner: {type: 'object', $ref: 'person.json'}}}
+  expect(await declaredWith(files, schema, {unreachableDefinitions: true}, {})).toEqual(['Base'])
+})
+
+test('recognizes itself by its contents, and by a relative `$id`', async () => {
+  const item = {type: 'object', properties: {sku: {type: 'string'}}} as const
+  const refers = {properties: {item: {$ref: 'order.json#/definitions/Item'}}, definitions: {Item: item}}
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    for (const $id of [
+      'https://example.com/order.json',
+      'https://example.com/order',
+      'urn:example:order',
+      'Order',
+      'order.json',
+    ]) {
+      const schema = {$id, title: 'Order', ...refers}
+      const description = $id === 'order.json' ? 'Changed since' : undefined
+      writeFileSync(join(dir, 'order.json'), JSON.stringify({...schema, description}))
+      for (const changed of [{}, {description: 'Changed here'}]) {
+        const output = await compile({...schema, ...changed}, 'other', {...options, cwd: relative(process.cwd(), dir)})
+        expect(declaredIn(output)).toEqual(['Item', 'Order'])
+      }
+    }
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('sees that another file has changed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    const schema = {title: 'Root', properties: {a: {$ref: 'types.json#/properties/a'}}}
+    for (const b of [undefined, {...colors('g')}]) {
+      const properties = {...(b && {b}), a: colors('r')} // (`a` is `Color1` if it comes after another one)
+      writeFileSync(join(dir, 'types.json'), JSON.stringify({properties}))
+      const output = await compile(schema, 'root', {...options, cwd: dir})
+      expect(declaredIn(output)).toEqual(b ? ['Color', 'Root'] : ['Root'])
+    }
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('declares a type that its own file only has through a third file', async () => {
+  const thing = {$ref: 'b.json#/components/Thing'}
+  const files = {
+    'b.json': {title: 'B', properties: {c: {$ref: 'c.json'}}, components: {Thing: {...person, title: 'Thing'}}},
+    'c.json': {title: 'C', properties: {thing}},
+  }
+  expect(await declaredWith(files, {properties: {thing}})).toEqual(['Thing'])
+})
+
+test('compiles only the files whose types it reaches', async () => {
+  const read: string[] = []
+  const next = (file: string) => ({title: file.toUpperCase(), type: 'object', properties: {next: {$ref: file}}})
+  const files = {'a.json': next('b.json'), 'b.json': next('c.json'), 'c.json': person}
+  const customName = (schema: {title?: string}) => {
+    read.push(schema.title ?? '')
+    return undefined
+  }
+  await declaredWith(files, {properties: {a: {$ref: 'a.json'}}}, {customName})
+  const all = read.length
+  expect(all).toBeGreaterThan(0)
+  expect(read.filter(_ => _ === 'Person').length).toBe(2)
+})
+
+test('a function that returns something else in the next compile is asked again', async () => {
+  const files = {'person.json': {...person, title: 'Person'}}
+  let prefix = ''
+  const customName = ({title}: {title?: string}) => title && prefix + title
+  for (prefix of ['A', 'B']) {
+    expect(await declaredWith(files, {properties: {a: {$ref: 'person.json'}}}, {customName})).toEqual([prefix + 'Root'])
+  }
+})
+
+test('leaves out a type that its own file declares for a copy of it', async () => {
+  const X = {type: 'object', properties: {n: {type: 'string'}}}
+  const $ref = '#/definitions/X'
+  const files = {
+    'typed.json': {title: 'E', properties: {a: {type: 'object', $ref}}, definitions: {X}},
+    'copy.json': {$ref, definitions: {X: {title: 'X', ...X}}},
+    'titled.json': {title: 'X', $id: 'http://example.com/x', $ref, definitions: {X}},
+    'long.json': {$ref, maxProperties: 9, 'x-by': 'me', definitions: {X: {title: 'X', ...X}}},
+    'chain.json': {$ref, definitions: {X: {type: 'object', $ref: '#/definitions/Y'}, Y: {title: 'X', ...X}}},
+    'own.json': {$ref, definitions: {X: {title: 'X', $ref: '#/definitions/Y', properties: {m: {}}}, Y: X}},
+  }
+  for (const file of Object.keys(files)) {
+    expect([file, await declaredWith(files, {properties: {x: {$ref: file + $ref}}})]).toEqual([file, []])
+  }
+})
+
+test('declares a type made of a type of another file, or that has another type there', async () => {
+  const definitions = {X: {...person, title: 'X'}, Owner: {type: ['object', 'null'], $ref: 'person.json'}}
+  const files = {
+    'person.json': person,
+    'types.json': {title: 'Types', definitions},
+    'nullable.json': {type: ['object', 'null'], $ref: '#/definitions/X', definitions},
+  }
+  const tags = {title: 'Tags', type: 'array', items: {type: 'string'}}
+  const readOnly = {type: 'array', readOnly: true, $ref: '#/definitions/Tags'}
+  Object.assign(files, {'tags.json': {title: 'T', properties: {a: readOnly}, definitions: {Tags: tags}}})
+  const t = {$ref: 'tags.json#/definitions/Tags'}
+  expect(await declaredWith(files, {properties: {t}}, {readonlyKeyword: true})).toEqual(['Tags'])
+  const a = {$ref: 'types.json#/definitions/Owner', additionalProperties: false}
+  expect(await declaredWith(files, {properties: {a}})).toEqual(['Person'])
+  expect(await declaredWith(files, {properties: {x: {$ref: 'nullable.json#/definitions/X'}}})).toEqual(['X'])
+})
+
+test('tells apart the two named types that one schema can give', async () => {
+  const properties = {note: {type: 'string'}}
+  const contact = {type: 'object', properties, anyOf: [{required: ['email']}, {required: ['phone']}]}
+  const files = {'types.json': {title: 'T', properties: {c: {$ref: '#/definitions/contact'}}, definitions: {contact}}}
+  const own = {title: 'Contact', type: 'object', properties: {id: {type: 'number'}}}
+  const theirs = {$ref: 'types.json#/definitions/contact'}
+  const declared = await declaredWith(files, {properties: {own, theirs}})
+  expect(declared).toContain('Contact1')
+})
+
+test('leaves out a type that the root of another file is, where a `$ref` beside it gets moved', async () => {
+  const Owner = {title: 'Owner', type: 'object', properties: {n: {type: 'string'}}}
+  const $ref = '#/definitions/Dog/properties/owner'
+  const definitions = {Animal: person, Dog: {$ref: '#/definitions/Animal', properties: {owner: Owner}}}
+  const files = {'types.json': {$ref, definitions}}
+  expect(await declaredWith(files, {properties: {o: {$ref: 'types.json' + $ref}}})).toEqual([])
+})
+
+test('leaves out a type that another file makes of one from a third file', async () => {
+  const Home = {type: 'object', $ref: 'address.json'}
+  const files = {
+    'address.json': {type: 'object', properties: {city: {type: 'string'}}},
+    'person.json': {title: 'Person', properties: {home: {$ref: '#/definitions/Home'}}, definitions: {Home}},
+  }
+  expect(await declaredWith(files, {properties: {home: {$ref: 'person.json#/definitions/Home'}}})).toEqual([])
+})
+
+test('a file whose path is known is not another one with its `$id`', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    const v1 = {
+      $id: 'Order',
+      properties: {item: {$ref: '#/definitions/Item'}},
+      definitions: {Item: {...person, title: 'Item'}},
+    }
+    const v2 = {$id: 'Order', properties: {old: {$ref: '../v1/order.json#/definitions/Item'}}}
+    for (const [name, schema] of Object.entries({v1, v2})) {
+      mkdirSync(join(dir, name))
+      writeFileSync(join(dir, name, 'order.json'), JSON.stringify(schema))
+    }
+    expect(declaredIn(await compileFromFile(join(dir, 'v2/order.json'), options))).toEqual(['Order'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+})
+
+test('knows which of two definitions called the same another file declares, with `definitions` and `$defs`', async () => {
+  const number = {type: 'object', properties: {n: {type: 'number'}}}
+  const text = {type: 'object', properties: {s: {type: 'string'}}}
+  const properties = {x: {$ref: '#/definitions/a'}, y: {$ref: '#/$defs/a'}}
+  const files = {'b.json': {title: 'B', properties, definitions: {a: number}, $defs: {a: text}}}
+  const b = {$ref: 'b.json'}
+  expect(await declaredWith(files, {properties: {b}})).toEqual([])
+  expect(await declaredWith(files, {properties: {b, c: {$ref: 'b.json#/$defs/a'}}})).toEqual([])
 })

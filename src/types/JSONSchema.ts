@@ -90,21 +90,23 @@ export interface SchemaSource {
 
 /**
  * On a schema that comes from a file other than those being compiled, only with
- * `declareExternallyReferenced: false`: the name its type has in that file (empty if none). See
- * ./externalTypes
+ * `declareExternallyReferenced: false`: where it is from. See ./externalTypes
  */
-export const ExternalName = Symbol('ExternalName')
-export interface ExternalOrigin {
-  name: string
-  /** Its key, if it is one of that file's `definitions` or `$defs` */
-  definitionKey?: string
+export const ExternalOrigin = Symbol('ExternalOrigin')
+export interface JSONSchemaOrigin {
+  file: string
+  pointer: string
+  /** The types that compiling `file` on its own declares for it, as `nameEntry` gives them */
+  names: Set<string>
+  /** Where the type is from that this one is a copy of, if it is a `$ref` that only repeats the target's `type` */
+  copyOf?: JSONSchemaOrigin
 }
-export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
-  if (from[ExternalName] !== undefined) {
-    Object.defineProperty(to, ExternalName, {
+export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void {
+  if (from[ExternalOrigin] !== undefined) {
+    Object.defineProperty(to, ExternalOrigin, {
       configurable: true,
       enumerable: false,
-      value: from[ExternalName],
+      value: from[ExternalOrigin],
       writable: false,
     })
   }
@@ -115,7 +117,7 @@ export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
-  [ExternalName]?: ExternalOrigin
+  [ExternalOrigin]?: JSONSchemaOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema
