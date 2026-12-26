@@ -167,6 +167,14 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
     return
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref')
+  if (
+    String(schema.$id).startsWith('#') &&
+    siblings.length > 1 &&
+    !siblings.some(key => key !== '$id' && asksForOwnType(schema, key))
+  ) {
+    delete schema.$id // draft 7's `$anchor`
+    siblings.splice(siblings.indexOf('$id'), 1)
+  }
   if (!siblings.length || siblings.some(key => asksForOwnType(schema, key))) {
     return
   }

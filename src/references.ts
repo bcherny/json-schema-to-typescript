@@ -1,11 +1,10 @@
-import {JSONParserError} from '@apidevtools/json-schema-ref-parser'
-import {sep} from 'path'
-import {fileURLToPath, pathToFileURL} from 'url'
+import {pathToFileURL} from 'url'
 import {isDeepStrictEqual} from 'util'
+import {toPath} from './files'
 import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SCHEMA_LIST_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {decodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
-import {hasOwn, isPlainObject, toSafeString} from './utils'
+import {hasOwn, isPlainObject, RefError, toSafeString} from './utils'
 
 /*
  * Every `$ref` goes through here, in two steps, with the prenormalizer in between:
@@ -50,6 +49,10 @@ export interface Document {
   byUri: Map<string, Resource>
   /** Those of all its resources */
   anchors: Map<string, object>
+  /** What has an `$id` under an unknown keyword, such as OpenAPI's `components`: a schema if a reference leads there */
+  unknownIds: Map<string, object>
+  /** Whether a type in it depends on the document being compiled, by a `$dynamicRef` */
+  isContextual: boolean
 }
 
 /** What is expected somewhere: a schema (or a list of them), a map of them, or anything, under an unknown keyword */
@@ -124,7 +127,15 @@ export async function linkReferences(
   const dynamicRefs: Array<{node: JSONSchema; resource: Resource}> = []
 
   function addDocument(root: unknown, location: string): Document {
-    const document: Document = {root, location, resources: [], byUri: new Map(), anchors: new Map()}
+    const document: Document = {
+      root,
+      location,
+      resources: [],
+      byUri: new Map(),
+      anchors: new Map(),
+      unknownIds: new Map(),
+      isContextual: false,
+    }
     documents.set(location, document)
     const {$schema, definitions, $defs} = (isPlainObject(root) ? root : {}) as JSONSchema
     // (without a `$schema`, by the spelling)
@@ -155,12 +166,20 @@ export async function linkReferences(
     if (kind === 'schema' && isPlainObject(node)) {
       resource = readNames(node as JSONSchema, resource)
     } else if (kind === 'unknown' && typeof (node.$anchor ?? node.$id) === 'string') {
-      const name = node.$anchor ?? splitRef(node.$id!)[1]
-      if (isName(name as string)) {
-        setNew(resource.document.anchors, name as string, node)
+      const [file, id] = splitRef(typeof node.$id === 'string' ? node.$id : '')
+      const name = (node.$anchor ?? id) as string
+      if (isName(name)) {
+        setNew(resource.document.anchors, name, node)
+      } else if (file) {
+        setNew(resource.document.unknownIds, resolveUri(file, resource.uri)!, node)
       }
     }
     resourceOf.set(node, resource)
+    const {$dynamicRef} = node
+    if (typeof $dynamicRef === 'string' && !isName(splitRef($dynamicRef)[1]) && node.$ref === undefined) {
+      node.$ref = $dynamicRef // (there is nothing dynamic about a path)
+      delete node.$dynamicRef
+    }
     if (isNew && typeof node.$ref === 'string') {
       refs.push({node, reference: {$ref: node.$ref, resource, kind}})
     }
@@ -216,12 +235,22 @@ export async function linkReferences(
     return resource
   }
 
-  /** Where the document is that a reference leads to, unless that is the one it is in */
-  function locationOfFile($ref: string, {document, uri}: Resource, from: unknown): string | undefined {
-    const [file] = splitRef($ref)
-    const embedded = document.byUri.get(resolveUri(file, uri)!)
+  /** The schema with an `$id` in the same document that a reference leads to */
+  function embeddedIn({document, uri}: Resource, file: string, from: unknown): Resource | undefined {
+    const id = resolveUri(file, uri)!
+    const node = document.unknownIds.get(id)
+    if (node && !document.byUri.has(id)) {
+      visit(node, resourceOf.get(node)!, 'schema')
+    }
+    const embedded = document.byUri.get(id)
     // (`{$id: "address.json", $ref: "address.json"}` is not itself)
-    return !file || (embedded && embedded.node !== from) ? undefined : locationOf(file, base ?? document.location)
+    return embedded && !isWithin(from, embedded.node) ? embedded : undefined
+  }
+
+  /** Where the document is that a reference leads to, unless that is the one it is in */
+  function locationOfFile($ref: string, resource: Resource, from: unknown): string | undefined {
+    const [file] = splitRef($ref)
+    return !file || embeddedIn(resource, file, from) ? undefined : locationOf(file, base ?? resource.document.location)
   }
 
   /** Reads what the references found so far lead to, all at once, and then what those lead to */
@@ -267,14 +296,14 @@ export async function linkReferences(
       location !== undefined
         ? documents.get(location)?.resources[0]
         : file
-          ? resource.document.byUri.get(resolveUri(file, resource.uri)!)
+          ? embeddedIn(resource, file, from)
           : resource
     if (!target || hops > 100) {
       return undefined
     }
     const {document} = target
     if (fragment === '' || fragment === '/') {
-      const node = isWithin(from, target.node) ? document.root : target.node
+      const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: node === document.root ? $ref : nameOf(document, node)}
     }
     if (isName(fragment)) {
@@ -407,9 +436,9 @@ export async function linkReferences(
     } else {
       const {location} = resource.document
       const file = splitRef($ref)[0]
-      const source = file ? locationOf(file, base ?? location) : resource.document === main ? '' : location
-      // (with forward slashes on every OS, as in the ref-parser's own errors)
-      reference.error = new JSONParserError(missing(reference), source && toPath(source).split(sep).join('/'))
+      const source = file ? locationOf(file, base ?? location) : resource.document === main ? undefined : location
+      const path = source === undefined ? undefined : toPath(source)
+      reference.error = new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
     }
     link(node, reference)
   }
@@ -435,7 +464,6 @@ export async function linkReferences(
 interface InlineOptions {
   /** Is told of everything that took the place of a reference */
   onInline: ($ref: string, value: unknown, holder: object, key: string) => void
-  onCircular?: (path: string) => void
   isCircularAllowed: boolean
   maxDepth: number
   tooDeep: (maxDepth: number, path: string) => Error
@@ -449,7 +477,7 @@ export function inlineReferences(
   root: unknown,
   roots: unknown[],
   links: Links,
-  {onInline, onCircular, isCircularAllowed, maxDepth, tooDeep}: InlineOptions,
+  {onInline, isCircularAllowed, maxDepth, tooDeep}: InlineOptions,
 ): unknown {
   const results = new Map<object, unknown>()
   /** The references that became a schema of their own, by that */
@@ -500,7 +528,10 @@ export function inlineReferences(
     const base = value as JSONSchema
     for (const key of Object.keys(base)) {
       if (!hasOwn(result, key)) {
-        define(result, key, base[key])
+        // (a `tsType` is not what the target's name is for)
+        if (node.tsType === undefined || !NAMES.has(key)) {
+          define(result, key, base[key])
+        }
       } else if ([result[key], base[key]].every(_ => isPlainObject(_) && !linkOf(_))) {
         define(result, key, {...(base[key] as object), ...(result[key] as object)})
       }
@@ -525,11 +556,8 @@ export function inlineReferences(
       const reference = linkOf(value)
       const resolved = reference ? resolve(value as JSONSchema, reference) : value
       const result = standIns.get(resolved) ?? resolved
-      if (parents.has(result)) {
-        onCircular?.(`#/${trail.join('/')}`)
-        if (!isCircularAllowed) {
-          throw new ReferenceError(`Circular $ref pointer found at #/${trail.join('/')}`)
-        }
+      if (!isCircularAllowed && parents.has(result)) {
+        throw new RefError(`Circular $ref at #/${trail.join('/')}, and $refOptions.dereference.circular is off`)
       }
       visit(result)
       if (result !== value) {
@@ -562,9 +590,14 @@ export function inlineReferences(
   }
   const reference = linkOf(root)
   const result = reference ? resolve(root as JSONSchema, reference) : root
+  if (reference && result === root) {
+    throw new RefError(`Failed to resolve $ref "${reference.$ref}": it leads to nothing but itself.`)
+  }
   visit(result)
   return result
 }
+
+const NAMES = new Set(['$id', 'id', 'title'])
 
 /**
  * Whether a root and the schema that its `$ref` leads to are one type: they have the same name, and the root adds
@@ -585,7 +618,6 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
   )
 }
 
-/** In the words of the ref-parser */
 function missing({$ref, resource}: Reference): string {
   const [file, fragment] = splitRef($ref)
   const keys = fragment.split('/').slice(1).map(decodeSegment)
@@ -641,11 +673,6 @@ function resolveUri(uri: string, base: string): string | undefined {
     } catch {} // (nothing is relative to a URN)
   }
   return undefined
-}
-
-/** A file's path as people write it, or a URL */
-export function toPath(location: string): string {
-  return location.startsWith('file:') ? fileURLToPath(location) : location
 }
 
 /** The URL of a file, or of what is one */

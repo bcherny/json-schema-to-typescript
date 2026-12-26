@@ -1,15 +1,8 @@
-import {
-  $RefParser,
-  FileInfo,
-  ParserOptions as $RefOptions,
-  Plugin,
-  ResolverOptions,
-  getJsonSchemaRefParserDefaultOptions,
-} from '@apidevtools/json-schema-ref-parser'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
+import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
-import {Document, inlineReferences, linkReferences, toLocation, toPath} from './references'
+import {Document, inlineReferences, linkReferences, toLocation} from './references'
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -28,7 +21,7 @@ import {
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, hasOwn, isPlainObject, justName, log, toSafeString} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, justName, log, RefError, toSafeString} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -56,7 +49,7 @@ export interface CompiledFiles {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: $RefOptions},
+  {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * registered with the ref-parser under its own path rather than under `cwd` -- so a `$ref`
@@ -105,70 +98,35 @@ export async function dereference(
     stampSource(schema, set.externalKey ?? fileKey(set.file))
     const files = new Map([...set.files].map(([file, contents]) => [keyOf(file), contents]))
     // Serves the files of the set from memory, ahead of every other resolver (copies, as they may be objects)
-    const inMemory: ResolverOptions = {
+    const inMemory: Resolver = {
       order: Number.MIN_SAFE_INTEGER,
       canRead: ({url}) => files.has(fileKey(url)),
-      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))) as string,
+      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
     }
     resolve = {...resolve, set: inMemory}
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
-  const failures: unknown[] = []
 
-  /** Reads and parses one file, with the caller's resolvers and parsers */
+  /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string, written: string): Promise<unknown> {
     if ($refOptions.resolve?.external === false) {
-      throw new ReferenceError(`Failed to resolve $ref "${written}": $refOptions.resolve.external is off.`)
+      throw new RefError(`Unable to follow $ref "${written}" to another file: $refOptions.resolve.external is off`)
     }
-    let parsed: {document: unknown; file: FileInfo} | undefined
-    try {
-      await new $RefParser().parse(toPath(location), undefined, {
-        ...$refOptions,
-        resolve,
-        parse: observedParsers($refOptions.parse, (document, file) => {
-          parsed = {document, file}
-        }),
-        continueOnError: false,
-      } as $RefOptions)
-    } catch (error) {
-      // (which is up to where it is used)
-      if (!parsed || !(error instanceof SyntaxError) || !error.message.endsWith('is not a valid JSON Schema')) {
-        if ($refOptions.continueOnError) {
-          failures.push(error)
-          return true
-        }
-        throw error
-      }
-    }
-    // (a copy, because it may be a plugin's own object)
-    const document: unknown = cloneDeepPlain(parsed!.document)
+    const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
     if (compiledFiles && document !== undefined) {
-      const {data, url} = parsed!.file as FileInfo & {data: unknown}
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
-    return prepareSource(document, location)
+    // (a copy, because it may be a plugin's own object)
+    return prepareSource(cloneDeepPlain(document), location)
   }
 
-  const {
-    circular = true,
-    externalReferenceResolution,
-    maxDepth = DEFAULT_MAX_DEPTH,
-    onCircular,
-  } = $refOptions.dereference ?? {}
+  const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const {links, documents, pointerOf} = await linkReferences(
     schema,
     toLocation(set?.file ?? (/^https?:/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
   )
-  if (failures.length) {
-    const {length} = failures
-    const reasons = failures.map(_ => (_ instanceof Error ? _.message : String(_)))
-    throw new ReferenceError(
-      `${length} error${length > 1 ? 's' : ''} occurred while reading '${toPath(documents[0].location)}':\n${reasons.join('\n')}`,
-    )
-  }
-
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
     prenormalizeDocument(root)
@@ -187,7 +145,6 @@ export async function dereference(
     links,
     {
       onInline: ($ref, value, holder, key) => onDereference($ref, value as JSONSchema, holder, key),
-      onCircular,
       isCircularAllowed: circular !== false,
       maxDepth,
       tooDeep,
@@ -629,45 +586,6 @@ function tagExternalDefinitions(documents: Set<JSONSchema>, rootSchema: JSONSche
 }
 
 /**
- * Returns the parsers in effect (the ref-parser's defaults overlaid with the caller's
- * `$refOptions.parse`), with each reporting what it made of a file: the ref-parser itself only
- * hands that out if it is an object.
- */
-function observedParsers(configured: $RefOptions['parse'] = {}, onParsed: OnParsed): $RefOptions['parse'] {
-  const defaults = getJsonSchemaRefParserDefaultOptions().parse
-  const parsers: $RefOptions['parse'] = {...defaults, ...configured}
-  for (const [name, options] of Object.entries(parsers)) {
-    const plugin = typeof options === 'object' ? {...(defaults[name] as Plugin | undefined), ...options} : undefined
-    const parse = plugin?.parse
-    if (typeof parse !== 'function') {
-      continue // disabled (`false`), or left entirely to the defaults (`true`)
-    }
-    parsers[name] = {
-      ...plugin,
-      // A parser may return its result (or a promise of it), or hand it to `callback`. (Not
-      // `parse.call`: the ref-parser passes a third argument the `Plugin` type leaves out.)
-      parse(this: Plugin, file: FileInfo, callback?: ParserCallback, ...rest: unknown[]) {
-        const report = (document: unknown) => {
-          onParsed(document, file)
-          return document
-        }
-        const tap: ParserCallback | undefined =
-          callback && ((error, data) => callback(error, error ? data : report(data)))
-        const result: unknown = Reflect.apply(parse, this, [file, tap, ...rest])
-        if (result === undefined && callback) {
-          return result
-        }
-        return isThenable(result) ? result.then(report) : report(result)
-      },
-    }
-  }
-  return parsers
-}
-
-type ParserCallback = (error: Error | null, data: any) => any
-type OnParsed = (document: unknown, file: FileInfo) => void
-
-/**
  * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
  * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
  */
@@ -717,8 +635,4 @@ function tooDeep(maxDepth: number, path: string): ReferenceError {
       'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
       'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
   )
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return typeof (value as PromiseLike<unknown>)?.then === 'function'
 }

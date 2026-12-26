@@ -1,0 +1,186 @@
+import {readFile} from 'fs/promises'
+import {fileURLToPath} from 'url'
+import {download, DownloadOptions} from './download'
+import {hasOwn, parseYAML, RefError} from './utils'
+
+/*
+ * Reads and parses the files and URLs that `$ref`s lead to. Users can add their own ways to do either, or change
+ * or switch off the ones here.
+ */
+
+/** Options for `$ref`s */
+export interface RefOptions {
+  resolve?: {
+    /** Whether to follow `$ref`s to other files and URLs at all; `false` makes them an error */
+    external?: boolean
+    /** Reads files */
+    file?: boolean | Partial<Resolver>
+    /** Downloads HTTP and HTTPS URLs */
+    http?: boolean | (Partial<Resolver> & DownloadOptions)
+    /** Your own, by any name */
+    [name: string]: boolean | (Partial<Resolver> & DownloadOptions) | undefined
+  }
+  parse?: {
+    json?: boolean | Partial<Parser>
+    yaml?: boolean | Partial<Parser>
+    /** For a `description`, say: a schema can't be one */
+    text?: boolean | Partial<Parser>
+    /** Your own, by any name */
+    [name: string]: boolean | Partial<Parser> | undefined
+  }
+  dereference?: {
+    /** Whether a schema may lead back to itself; `false` makes that an error */
+    circular?: boolean
+    /** What `$ref`s to files are relative to: the file that they are in, or the working directory (`root`) */
+    externalReferenceResolution?: 'relative' | 'root'
+    /** How deep schemas may nest once `$ref`s are resolved. 500 by default */
+    maxDepth?: number
+  }
+}
+
+export interface FileInfo {
+  /** A URL, or the path of a file with special characters encoded as in a URL */
+  url: string
+  /** In lower case, with its dot; empty if there is none */
+  extension: string
+}
+
+/** The files that it is for: those with one of some extensions, those whose `url` matches, or what a function says */
+type Matcher<File> = boolean | string | string[] | RegExp | ((file: File) => boolean)
+
+/** A way to read files. Of those that can read one, the lowest `order` goes first, and the next if it fails */
+export interface Resolver {
+  order?: number
+  canRead: Matcher<FileInfo>
+  /** Returns the text of the file, its bytes, or what is in it as an object */
+  read: string | object | ((file: FileInfo) => unknown)
+}
+
+/** A way to parse files, chosen like a `Resolver` (among all of them if none says that it can) */
+export interface Parser {
+  order?: number
+  canParse: Matcher<FileInfo & {data: unknown}>
+  /** Returns what is in the file */
+  parse: object | ((file: FileInfo & {data: unknown}) => unknown)
+}
+
+/** A file's path as people write it, or a URL */
+export function toPath(location: string): string {
+  return location.startsWith('file:') ? fileURLToPath(location) : location
+}
+
+const RESOLVERS: Record<string, Resolver> = {
+  file: {
+    order: 100,
+    canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
+    read: ({url}) => readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
+  },
+  http: {
+    order: 200,
+    canRead: /^https?:/i,
+    read(this: DownloadOptions, {url}: FileInfo) {
+      return download(url, this)
+    },
+  },
+}
+
+const PARSERS: Record<string, Parser> = {
+  json: {
+    order: 100,
+    canParse: '.json',
+    parse: ({data}) => parseText(data, text => JSON.parse(text)),
+  },
+  yaml: {
+    order: 200,
+    canParse: ['.yaml', '.yml', '.json'], // (JSON with a comma too many is still YAML)
+    parse: ({data}) => parseText(data, parseYAML),
+  },
+  text: {
+    order: 300,
+    canParse: ['.txt', '.md', '.html', '.htm', '.xml', '.js', '.css', '.svg'],
+    parse: ({data}) => (Buffer.isBuffer(data) ? data.toString() : data),
+  },
+}
+
+/** An empty file is `undefined`; data that isn't text is what a resolver parsed itself */
+function parseText(data: unknown, parse: (text: string) => unknown): unknown {
+  const text = (Buffer.isBuffer(data) ? data.toString() : data) as string
+  return typeof text !== 'string' ? text : text.trim() ? parse(text.replace(/^\uFEFF/, '')) : undefined
+}
+
+/** @param location a URL */
+export async function readDocument(
+  location: string,
+  {resolve, parse}: RefOptions,
+): Promise<{url: string; data: unknown; document: unknown}> {
+  // (on Windows, `C:/x` or `//server/x`)
+  const url = location.replace(/^file:(?:\/\/\/(?=[a-z]:)|\/\/(?=\/))?/i, '')
+  const file: FileInfo = {url, extension: /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''}
+  const path = toPath(location)
+
+  const resolvers = inUse(RESOLVERS, resolve).filter(_ => matches(_, _.canRead, file))
+  if (!resolvers.length) {
+    throw new RefError(`Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`)
+  }
+  const data = await firstOf(resolvers, _ => call(_, _.read, file)).catch(error => {
+    throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error)
+  })
+
+  const parsers = inUse(PARSERS, parse)
+  const suitable = parsers.filter(_ => matches(_, _.canParse, {...file, data}))
+  const document = await firstOf(suitable.length ? suitable : parsers, _ => call(_, _.parse, {...file, data})).catch(
+    error => {
+      throw new RefError(`Unable to parse "${path}", which a $ref leads to: ${messageOf(error)}`, path, error)
+    },
+  )
+  return {url, data, document}
+}
+
+/** The built-in plugins as the options have them, and the user's own */
+function inUse<T extends {order?: number}>(
+  builtIn: Record<string, T>,
+  options: Record<string, boolean | Partial<T> | undefined> = {},
+): T[] {
+  const plugins: T[] = []
+  for (const name of new Set([...Object.keys(builtIn), ...Object.keys(options)])) {
+    const option = options[name]
+    const given = typeof option === 'object' ? (option as T) : undefined
+    if (option !== false && hasOwn(builtIn, name)) {
+      plugins.push({...builtIn[name], ...given})
+    } else if (given) {
+      plugins.push(given)
+    }
+  }
+  return plugins.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || 0)
+}
+
+function matches<F extends FileInfo>(plugin: unknown, matcher: Matcher<F> | undefined, file: F): boolean {
+  return typeof matcher === 'function'
+    ? matcher.call(plugin, file)
+    : matcher instanceof RegExp
+      ? file.url.search(matcher) >= 0
+      : typeof matcher === 'boolean' || matcher === undefined
+        ? matcher === true
+        : matcher.includes(file.extension) && (typeof matcher !== 'string' || matcher === file.extension)
+}
+
+function call<F>(plugin: unknown, action: unknown, file: F): unknown {
+  return typeof action === 'function' ? action.call(plugin, file) : action
+}
+
+/** What the first of `plugins` that doesn't fail gives */
+async function firstOf<T>(plugins: T[], run: (plugin: T) => unknown): Promise<unknown> {
+  let failure: unknown = new Error('nothing can')
+  for (const plugin of plugins) {
+    try {
+      return await run(plugin)
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw failure
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

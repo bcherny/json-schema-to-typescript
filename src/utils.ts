@@ -3,7 +3,17 @@ import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, Normaliz
 import {isPlainObject} from './objects'
 import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
-import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
+import {
+  binaryTag,
+  CORE_SCHEMA,
+  load as loadYaml,
+  loadAll,
+  mergeTag,
+  omapTag,
+  pairsTag,
+  setTag,
+  timestampTag,
+} from 'js-yaml'
 import type {Options} from './'
 import {
   CONTAINER_KEYWORDS,
@@ -526,6 +536,31 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
  */
 export class UserError extends Error {}
+
+/** A `$ref` that leads nowhere, or to a file that can't be read. `file` is the one at fault, unless that is the schema being compiled */
+export class RefError extends UserError {
+  constructor(
+    message: string,
+    readonly file?: string,
+    readonly cause?: unknown,
+  ) {
+    super(message)
+  }
+}
+
+/** Undefined if there is nothing in it */
+export function parseYAML(text: string): unknown {
+  try {
+    return loadYaml(text, {schema: JS_YAML_4_SCHEMA})
+  } catch (e) {
+    try {
+      if (!loadAll(text, {schema: JS_YAML_4_SCHEMA}).length) {
+        return undefined // (only comments)
+      }
+    } catch {}
+    throw e
+  }
+}
 
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {

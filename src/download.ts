@@ -1,0 +1,159 @@
+import {lookup} from 'dns/promises'
+import {request as httpRequest, IncomingMessage} from 'http'
+import {request as httpsRequest} from 'https'
+import {BlockList} from 'net'
+import {pipeline} from 'stream/promises'
+import {createBrotliDecompress, createGunzip} from 'zlib'
+
+export interface DownloadOptions {
+  /** Sent along, but not to another site that the first one redirects to */
+  headers?: ConstructorParameters<typeof Headers>[0] | null
+  /** In bytes, once unpacked. 50 MB by default */
+  maxContentLength?: number
+  /** How many to follow. 5 by default */
+  redirects?: number
+  /** Whether to refuse addresses in private networks. A schema can come from anywhere, and should not get to read those */
+  safeUrlResolver?: boolean
+  /** In milliseconds, for all of it. 60,000 by default; 0 for none */
+  timeout?: number
+}
+
+/** The contents of a URL */
+export async function download(
+  url: string,
+  {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
+): Promise<Buffer> {
+  const signal = timeout ? AbortSignal.timeout(timeout) : undefined
+  let from = new URL(url)
+  let sent = {...Object.fromEntries(new Headers(headers ?? undefined))}
+  for (let hops = 0; ; hops++) {
+    const response = await get(from, sent, safeUrlResolver, signal)
+    const {statusCode: status = 0} = response
+    if (status >= 200 && status < 300) {
+      return unpack(response, maxContentLength, signal)
+    }
+    response.destroy()
+    const {location} = response.headers
+    if (status < 300 || status >= 400 || !location) {
+      throw new Error(`HTTP status ${status}`)
+    }
+    if (hops >= redirects) {
+      throw new Error(`more than ${redirects} redirects`)
+    }
+    const to = new URL(location, from)
+    if (to.origin !== from.origin) {
+      sent = {} // they may hold a token
+    }
+    from = to
+  }
+}
+
+async function get(
+  url: URL,
+  headers: Record<string, string>,
+  isSafe: boolean,
+  signal?: AbortSignal,
+): Promise<IncomingMessage> {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${url.href} is not an HTTP URL`)
+  }
+  const addresses = isSafe ? await publicAddressesOf(url) : undefined
+  return new Promise((resolve, reject) => {
+    const request = url.protocol === 'https:' ? httpsRequest : httpRequest
+    request(
+      url,
+      {
+        agent: false,
+        headers: {accept: '*/*', 'user-agent': 'json-schema-to-typescript', ...headers, 'accept-encoding': 'gzip, br'},
+        // Connects to the addresses that were checked. The name could stand for others by now
+        lookup:
+          addresses &&
+          ((_, {all}, callback) =>
+            all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family)),
+        signal,
+      },
+      resolve,
+    )
+      .on('error', reject)
+      .on('close', () => reject(new Error('the connection was closed'))) // (no matter if there was a response)
+      .end()
+  })
+}
+
+async function unpack(response: IncomingMessage, maxLength: number, signal?: AbortSignal): Promise<Buffer> {
+  const encoding = response.headers['content-encoding']?.toLowerCase() ?? 'identity'
+  const chunks: Buffer[] = []
+  let length = 0
+  async function collect(source: AsyncIterable<Buffer>) {
+    for await (const chunk of source) {
+      length += chunk.length
+      if (length > maxLength) {
+        throw new Error(`larger than ${maxLength} bytes (see $refOptions.resolve.http.maxContentLength)`)
+      }
+      chunks.push(chunk)
+    }
+  }
+  if (encoding === 'identity') {
+    await pipeline(response, collect, {signal})
+  } else if (encoding === 'gzip' || encoding === 'x-gzip' || encoding === 'br') {
+    await pipeline(response, encoding === 'br' ? createBrotliDecompress() : createGunzip(), collect, {signal})
+  } else {
+    response.destroy()
+    throw new Error(`unknown content-encoding "${encoding}"`)
+  }
+  return Buffer.concat(chunks)
+}
+
+////////////////////////////////////////////     what is public
+
+/** The names that private networks use */
+const PRIVATE_NAME = /(^|\.)(localhost|local|internal|intranet|corp|home|lan)$/
+
+/** Of databases, remote shells and the like, and those that internal sites use */
+const PRIVATE_PORTS = new Set(
+  '22 23 25 53 135 139 445 993 995 1433 1521 3306 3389 5432 5900 6379 8080 8443 9200 27017'.split(' '),
+)
+
+/** https://www.iana.org/assignments/iana-ipv4-special-registry and iana-ipv6-special-registry */
+const PRIVATE_ADDRESSES = new BlockList()
+for (const [address, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 3],
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(address, prefix) // (and `::ffff:127.0.0.1`)
+  PRIVATE_ADDRESSES.addSubnet(`64:ff9b::${address}`, 96 + prefix, 'ipv6') // as IPv6-only networks write it
+}
+for (const [address, prefix] of [
+  ['::', 96],
+  ['64:ff9b:1::', 48],
+  ['2002::', 16],
+  ['fc00::', 7],
+  ['fe80::', 9],
+  ['ff00::', 8],
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(address, prefix, 'ipv6')
+}
+
+async function publicAddressesOf(url: URL): Promise<Array<{address: string; family: number}>> {
+  const name = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  if (!PRIVATE_NAME.test(name) && !PRIVATE_PORTS.has(url.port)) {
+    const addresses = await lookup(name, {all: true})
+    if (
+      addresses.length &&
+      !addresses.some(_ => PRIVATE_ADDRESSES.check(_.address, _.family === 6 ? 'ipv6' : 'ipv4'))
+    ) {
+      return addresses
+    }
+  }
+  throw new Error(
+    `${url.host} is in a private network. If you trust your schemas, set $refOptions.resolve.http.safeUrlResolver to false`,
+  )
+}

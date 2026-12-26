@@ -4,7 +4,6 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
-import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
@@ -12,6 +11,7 @@ import {forgetGeneratedTypes, generate} from './generator'
 import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
+import type {RefOptions} from './files'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {
@@ -41,11 +41,9 @@ export type {EnumJSONSchema, JSONSchema, NamedEnumJSONSchema, CustomTypeJSONSche
 
 export interface Options {
   /**
-   * [$RefParser](https://github.com/APIDevTools/json-schema-ref-parser) Options, used when resolving `$ref`s.
-   * `dereference.maxDepth` (default 500) bounds how deep dereferencing may nest before it is reported as a
-   * `$ref` cycle; raise it for schemas that genuinely nest or chain `$ref`s deeper than that.
+   * How to resolve `$ref`s: how files and URLs are read and parsed, and what `$ref`s are relative to.
    */
-  $refOptions: $RefOptions
+  $refOptions: RefOptions
   /**
    * Default value for additionalProperties, when it is not explicitly set.
    */
@@ -326,12 +324,12 @@ function withDefaults(options: Partial<Options>): Options {
 }
 
 /** (each part, such as `dereference`, is copied too) */
-function copyRefOptions($refOptions: $RefOptions = {}): $RefOptions {
+function copyRefOptions($refOptions: RefOptions = {}): RefOptions {
   const copy: Record<string, unknown> = withoutUndefined($refOptions)
   for (const key in copy) {
     copy[key] = isPlainObject(copy[key]) ? withoutUndefined(copy[key] as object) : copy[key]
   }
-  return copy as $RefOptions
+  return copy as RefOptions
 }
 
 function withoutUndefined<T extends object>(options: T): Partial<T> {
@@ -610,3 +608,4 @@ function optionsKey(options: Options): string | undefined {
 export class ValidationError extends Error {}
 
 export {UserError} from './utils'
+export type {FileInfo, Parser, RefOptions, Resolver} from './files'
