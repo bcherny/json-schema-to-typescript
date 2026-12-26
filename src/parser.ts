@@ -12,7 +12,16 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
-import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
+import {
+  ClosedByOption,
+  DefinitionKey,
+  Intersection,
+  Shared,
+  Source,
+  Types,
+  isBoolean,
+  isPrimitive,
+} from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {DereferencedPaths, malformedKeyword} from './resolver'
 import {
@@ -27,6 +36,7 @@ import {
   narrowType,
   rootNameFromFile,
   toSafeString,
+  testPattern,
 } from './utils'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
@@ -879,7 +889,7 @@ function parseRequired(
           {...options, unreachableDefinitions: false},
           processed,
           usedNames,
-          standaloneName ?? '',
+          standaloneName,
         ),
       ),
     ]
@@ -1028,16 +1038,6 @@ function valueType(
     }
   }
   return {ast: options.unknownAny ? T_UNKNOWN : T_ANY}
-}
-
-/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
-function testPattern(pattern: string, key: string): boolean {
-  for (const flags of ['u', '']) {
-    try {
-      return new RegExp(pattern, flags).test(key)
-    } catch {}
-  }
-  return false
 }
 
 /**
@@ -1224,7 +1224,11 @@ function newInterface(
   keyNameFromDefinition?: string,
 ): TInterface {
   const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)!
-  const params = parseSchema(schema, scope, options, processed, usedNames, name)
+  // The object part of an intersection has no name of its own, but the intersection (parsed first) may have
+  const intersectionName = schema[Intersection]
+    ? processed.get(schema[Intersection])?.get('ALL_OF')?.standaloneName
+    : undefined
+  const params = parseSchema(schema, scope, options, processed, usedNames, name ?? intersectionName)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed, usedNames) as TNamedInterface,
@@ -1240,8 +1244,12 @@ function newInterface(
     // `Record<string, never>` desugars to. Unreachable definitions (with the
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
+    // Not for a base that only the option closed: nothing with a property could extend it.
     params:
-      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
+      params.every(_ => _.isUnreachableDefinition) &&
+      superTypes.length === 0 &&
+      schema.additionalProperties === false &&
+      !schema[ClosedByOption]
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     standaloneName: name,
@@ -1277,8 +1285,9 @@ function parseSchema(
   options: Options,
   processed: Processed,
   usedNames: UsedNames,
-  parentSchemaName: string,
+  parentSchemaName: string | undefined,
 ): TInterfaceParam[] {
+  const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = map(schema.properties, (value, key: string) => ({
     ast: parse(value, options, key, processed, usedNames),
     isIndexSignature: false,
@@ -1288,15 +1297,15 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
-    isIndexExempt: !Object.keys(schema.patternProperties ?? {}).some(pattern => testPattern(pattern, key)),
+    siblingPatterns,
     keyName: key,
   }))
 
   // rendered through the index signature (below), not as params of their own
   const patternProperties: TInterfaceParam[] = map(schema.patternProperties, (value, key: string) => {
     const ast = parse(value, options, key, processed, usedNames)
-    const comment = `This interface was referenced by \`${parentSchemaName}\`'s JSON-Schema definition
-via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
+    const parent = parentSchemaName === undefined ? ' ' : ` by \`${parentSchemaName}\`'s JSON-Schema definition\n`
+    const comment = `This interface was referenced${parent}via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
     ast.comment = ast.comment ? `${ast.comment}\n\n${comment}` : comment
     return {
       ast,
