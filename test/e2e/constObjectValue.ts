@@ -18,5 +18,4 @@ export const input = {
 }
 
 export const options = {
-  format: false,
 }

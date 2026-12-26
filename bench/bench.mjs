@@ -2,10 +2,10 @@
 // Compile-time and memory benchmark for compile(). See bench/README.md.
 //
 //   node bench/bench.mjs            (or: bun bench/bench.mjs)
-//   node bench/bench.mjs --format false --runs 3 --only fhir,k8s
+//   node bench/bench.mjs --runs 3 --only fhir,k8s
 //   node bench/bench.mjs --json out.json --profile cpu
 //
-// Each schema x format runs in a fresh child process (so heap numbers don't bleed between cases):
+// Each schema runs in a fresh child process (so heap numbers don't bleed between cases):
 // one untimed warm-up compile, then `--runs` timed compiles. The child reports every run's
 // wall-clock time, the largest V8 heap it saw, and the kernel's peak RSS for the process.
 
@@ -28,7 +28,7 @@ const isBun = Boolean(process.versions.bun)
 
 // The fixed benchmark set: the repo's heaviest e2e fixtures plus a few vendored real-world schemas
 // (sources and licences in bench/fixtures/README.md). `options` are compile() options on top of the
-// case's own; `format` is overridden per run.
+// case's own.
 const CASES = [
   {name: 'fhir', e2e: 'realWorld.fhir.ts'},
   {name: 'azure', e2e: 'realWorld.azureDeploymentTemplate.ts'}, // ~60 remote $refs, served from test/__fixtures__
@@ -53,7 +53,6 @@ async function main(opts) {
   if (!existsSync(libraryPath(opts.src))) {
     throw new Error(`${libraryPath(opts.src)} not found: run \`bun run build:server\` first (or pass --src under bun)`)
   }
-  const formats = opts.format === 'both' ? [false, true] : [String(opts.format) === 'true']
   const only = opts.only ? String(opts.only).split(',') : null
   const cases = CASES.filter(c => !only || only.includes(c.name))
   const profileDir = opts.profile ? join(HERE, 'profiles') : null
@@ -76,15 +75,10 @@ async function main(opts) {
     for (const c of cases) {
       writeFileSync(join(caseDir, `${c.name}.json`), JSON.stringify(loadCase(c)))
     }
-    for (const format of formats) {
-      for (const c of cases) {
-        results.push(runCase(c, format, opts, caseDir, profileDir))
-      }
-      printTable(
-        format,
-        results.filter(_ => _.format === format),
-      )
+    for (const c of cases) {
+      results.push(runCase(c, opts, caseDir, profileDir))
     }
+    printTable(results)
   } finally {
     rmSync(caseDir, {recursive: true, force: true})
   }
@@ -100,38 +94,19 @@ async function main(opts) {
   }
 }
 
-/** One case × format setting in a fresh child process; returns the child's result line, parsed */
-function runCase(c, format, opts, caseDir, profileDir) {
+/** One case in a fresh child process; returns the child's result line, parsed */
+function runCase(c, opts, caseDir, profileDir) {
   const execArgs = []
   if (!isBun) {
     execArgs.push('--expose-gc', '--max-old-space-size=4096')
     if (opts.profile === 'cpu') {
-      execArgs.push(
-        '--cpu-prof',
-        '--cpu-prof-dir',
-        profileDir,
-        '--cpu-prof-name',
-        `${c.name}.format-${format}.cpuprofile`,
-      )
+      execArgs.push('--cpu-prof', '--cpu-prof-dir', profileDir, '--cpu-prof-name', `${c.name}.cpuprofile`)
     }
     if (opts.profile === 'heap') {
-      execArgs.push(
-        '--heap-prof',
-        '--heap-prof-dir',
-        profileDir,
-        '--heap-prof-name',
-        `${c.name}.format-${format}.heapprofile`,
-      )
+      execArgs.push('--heap-prof', '--heap-prof-dir', profileDir, '--heap-prof-name', `${c.name}.heapprofile`)
     }
   }
-  const childArgs = [
-    '--child',
-    join(caseDir, `${c.name}.json`),
-    '--format',
-    String(format),
-    '--runs',
-    String(opts.runs),
-  ]
+  const childArgs = ['--child', join(caseDir, `${c.name}.json`), '--runs', String(opts.runs)]
   const r = spawnSync(process.execPath, [...execArgs, SELF, ...(opts.src ? ['--src'] : []), ...childArgs], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -141,7 +116,7 @@ function runCase(c, format, opts, caseDir, profileDir) {
   const line = r.stdout.split('\n').find(_ => _.startsWith('{"name"'))
   if (r.status !== 0 || !line) {
     console.error(r.stdout, r.stderr)
-    throw new Error(`case ${c.name} (format: ${format}) failed`)
+    throw new Error(`case ${c.name} failed`)
   }
   return JSON.parse(line)
 }
@@ -151,7 +126,6 @@ async function child(opts) {
   const {name, schema, options} = JSON.parse(readFileSync(opts.child, 'utf8'))
   const compileOptions = {
     ...options,
-    format: String(opts.format) === 'true',
     $refOptions: {resolve: {http: fixturesResolver}},
   }
   const gc = globalThis.gc ?? (globalThis.Bun ? () => globalThis.Bun.gc(true) : () => {})
@@ -174,7 +148,6 @@ async function child(opts) {
   console.log(
     JSON.stringify({
       name,
-      format: compileOptions.format,
       schemaBytes: JSON.stringify(schema).length,
       outputBytes: output.length,
       outputMd5: createHash('md5').update(output).digest('hex'),
@@ -232,7 +205,7 @@ function childEnv() {
   return env
 }
 
-function printTable(format, rows) {
+function printTable(rows) {
   const header = ['case', 'schema KB', 'output KB', 'median ms', 'min ms', 'peak heap MB', 'max RSS MB', 'output md5']
   const body = rows.map(r => [
     r.name,
@@ -254,7 +227,6 @@ function printTable(format, rows) {
     Math.max(...rows.map(_ => _.maxRssMB)),
     '',
   ])
-  console.log(`format: ${format}`)
   console.log(markdownTable([header, ...body]))
   console.log()
 }
@@ -294,10 +266,10 @@ function kb(bytes) {
 }
 
 const opts = minimist(process.argv.slice(2), {
-  string: ['format', 'only', 'json', 'profile', 'child', 'runs'],
+  string: ['only', 'json', 'profile', 'child', 'runs'],
   boolean: ['src', 'help'],
   alias: {h: 'help'},
-  default: {format: 'both', runs: 5},
+  default: {runs: 5},
   unknown: flag => {
     throw new Error(`unknown flag ${flag}`)
   },
