@@ -10,7 +10,7 @@ node bench/compare/compare.mjs --report results    # also save every result, val
 
 The first run installs the other libraries in `node_modules/.cache/compare`, so they don't become dependencies. Their versions are at the top of [compare.mjs](compare.mjs), and how each is called is in [libraries.cjs](libraries.cjs).
 
-If a number looks unfair to a library, please [open an issue](https://github.com/bcherny/json-schema-to-typescript/issues).
+The latest numbers are in [results.md](results.md). If a number looks unfair to a library, please [open an issue](https://github.com/bcherny/json-schema-to-typescript/issues).
 
 ## What is compared
 
