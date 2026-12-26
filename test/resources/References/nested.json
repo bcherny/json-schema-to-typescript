@@ -1,0 +1,26 @@
+{
+  "$defs": {
+    "First": {
+      "$id": "first",
+      "$defs": {
+        "i": {
+          "$anchor": "item",
+          "const": 3
+        }
+      }
+    },
+    "Outer": {
+      "$ref": "address.json",
+      "additionalProperties": {
+        "$ref": "definitionNamedInner.json",
+        "additionalProperties": false,
+        "$defs": {
+          "inner": {
+            "$anchor": "item",
+            "const": 1
+          }
+        }
+      }
+    }
+  }
+}

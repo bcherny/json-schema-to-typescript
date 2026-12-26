@@ -1,0 +1,11 @@
+{
+  "$defs": {
+    "Address": {
+      "$anchor": "address",
+      "title": "Address",
+      "type": "object",
+      "properties": {"city": {"type": "string"}},
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,15 +1,15 @@
 import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {decodeSegment, followPointer, inDocumentPointerValue} from './pointer'
-import {prenormalizeDocument} from './prenormalizer'
+import {decodeSegment, inDocumentPointerValue} from './pointer'
+import type {PointerOf} from './references'
 import {AST, ASTWithStandaloneName} from './types/AST'
-import {cloneDeepPlain, isPlainObject} from './utils'
+import {isPlainObject} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
  * but not declared. Once `$ref`s are replaced by their targets, nothing tells those apart, so each
- * object of the other files is tagged first. The tag is an ordinary key, because the ref-parser
+ * object of the other files is tagged first. The tag is an ordinary key, because `inlineReferences`
  * merges a `$ref` that has siblings with its target into a new object, and only ordinary keys
  * survive that. Afterwards it becomes a symbol, out of the way of everything that looks at a
  * schema's keys.
@@ -38,16 +38,19 @@ export class ExternalTags {
   /** By file and pointer, because a file is loaded twice if it is referred to in two ways */
   private readonly names = new Map<string, Set<string>>()
 
+  /** @param pointerOf where an object was in its document, before anything moved */
+  constructor(private readonly pointerOf: PointerOf) {}
+
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
     eachObject(document, (node, path) => {
       const isRef = typeof node.$ref === 'string'
-      // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
-      // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
+      // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (A lone
+      // one stays alone.)
       const isOwn = !isRef || makesOwnType(node)
       if (isOwn || node.type !== undefined) {
         const tag = String(this.origins.size)
-        const pointer = JSON.stringify(path)
+        const pointer = JSON.stringify(this.pointerOf(node) ?? path)
         const names = this.names.get(file + pointer) ?? new Set<string>()
         this.names.set(file + pointer, names)
         const origin = {file, pointer, names}
@@ -139,7 +142,6 @@ export function rootTargetPointers(document: unknown): string[] {
   const pointers: string[] = []
   const seen = new Set<unknown>()
   let node = document
-  let prenormalized: unknown
   while (isPlainObject(node) && !seen.has(node)) {
     seen.add(node)
     const {$ref, type} = node as Node
@@ -153,10 +155,7 @@ export function rootTargetPointers(document: unknown): string[] {
       break
     }
     node = target
-    // (where the prenormalizer leaves it, which is when it gets its tag)
-    prenormalized ??= prenormalizeDocument(cloneDeepPlain(document))
-    const {followed} = followPointer(prenormalized, ($ref as string).slice(1))
-    pointers.push(JSON.stringify(followed.slice(1).split('/').map(decodeSegment)))
+    pointers.push(JSON.stringify(($ref as string).slice(2).split('/').map(decodeSegment)))
   }
   return pointers
 }

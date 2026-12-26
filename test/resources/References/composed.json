@@ -1,0 +1,10 @@
+{
+  "title": "L",
+  "$defs": {
+    "D": {
+      "$ref": "address.json",
+      "properties": {"property": {"$anchor": "property", "type": "boolean"}},
+      "$defs": {"inner": {"$anchor": "inner", "title": "Inner", "type": "number"}}
+    }
+  }
+}

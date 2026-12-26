@@ -22,6 +22,7 @@ import {
   NamedByKey,
   Origin,
   Referenced,
+  Unresolved,
   WrittenIn,
   Types,
   isBoolean,
@@ -534,6 +535,9 @@ function parseNonLiteral(
       // in an actual type. There's no TypeScript equivalent for that (it's like
       // `type Bar = Bar`), so surface a targeted error instead of the generic
       // one below.
+      if (schema[Unresolved]) {
+        throw schema[Unresolved]
+      }
       throw new ReferenceError(
         `Failed to resolve $ref "${schema.$ref}"` +
           (schema[DefinitionKey] ? ` in definition "${schema[DefinitionKey]}"` : '') +

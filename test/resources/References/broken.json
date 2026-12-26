@@ -1,0 +1,19 @@
+{
+  "definitions": {
+    "Good": {
+      "title": "Good",
+      "type": "string"
+    },
+    "Bad": {
+      "$id": "#bad",
+      "$ref": "#/definitions/missing"
+    },
+    "User": {
+      "properties": {
+        "b": {
+          "$ref": "#bad"
+        }
+      }
+    }
+  }
+}

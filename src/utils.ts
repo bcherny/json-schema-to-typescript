@@ -1,13 +1,25 @@
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
+import {decodeSegment} from './pointer'
 import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
-import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
+import {
+  binaryTag,
+  CORE_SCHEMA,
+  load as loadYaml,
+  loadAll,
+  mergeTag,
+  omapTag,
+  pairsTag,
+  setTag,
+  timestampTag,
+} from 'js-yaml'
 import type {Options} from './'
 import {
   CONTAINER_KEYWORDS,
   JSON_DATA_KEYWORDS,
+  KEYWORDS,
   NOT_SCANNED_FOR_DEFINITIONS,
   SCHEMA_MAP_KEYWORDS,
   SUBSCHEMA_KEYWORDS,
@@ -160,7 +172,7 @@ export function traverse(
  * too) and per occurrence:
  *
  * the same node object can be reachable from more than one parent/key (eg. two
- * schemas sharing a `$ref` node via a YAML alias, or a node the ref-parser already
+ * schemas sharing a `$ref` node via a YAML alias, or one that dereferencing already
  * folded into a cycle), so `visit` runs for every occurrence. Only the recursion
  * into a node's children is guarded against repeating -- via `seen` -- to keep
  * cycles from looping forever.
@@ -228,9 +240,9 @@ function isSchemaMap(key: string, value: object, parent: object): boolean {
 export function justName(filename = ''): string {
   const hashIndex = filename.indexOf('#')
   if (hashIndex !== -1) {
-    return basename(filename.slice(hashIndex + 1))
+    return decodeSegment(basename(filename.slice(hashIndex + 1)))
   }
-  return stripExtension(basename(filename.replace(/\?.*$/, '')))
+  return stripExtension(decodeSegment(basename(filename.replace(/\?.*$/, ''))))
 }
 
 /**
@@ -526,6 +538,47 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
  */
 export class UserError extends Error {}
+
+/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
+export function leadsToDefinition($ref: string): boolean {
+  const pointer = $ref.split('#')[1] ?? ''
+  if (pointer === '' || pointer === '/') {
+    return true // (a whole file)
+  }
+  const [group, key] = pointer.split('/').slice(-2).map(decodeSegment)
+  return (
+    key !== undefined &&
+    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
+  )
+}
+
+/** A `$ref` that leads nowhere, or to a file that can't be read. `file` is the one at fault, unless that is the schema being compiled */
+export class RefError extends UserError {
+  constructor(
+    message: string,
+    readonly file?: string,
+    readonly cause?: unknown,
+  ) {
+    super(message)
+  }
+}
+
+/** Undefined if there is nothing in it. Dates are strings, as in JSON, unless it needs one of js-yaml@4's other tags */
+export function parseYAML(text: string): unknown {
+  try {
+    return loadYaml(text, {schema: CORE_SCHEMA.withTags(mergeTag)})
+  } catch {}
+  try {
+    return loadYaml(text, {schema: JS_YAML_4_SCHEMA})
+  } catch (e) {
+    try {
+      if (!loadAll(text, {schema: JS_YAML_4_SCHEMA}).length) {
+        return undefined // (only comments)
+      }
+    } catch {}
+    throw e
+  }
+}
 
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {

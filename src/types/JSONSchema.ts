@@ -115,6 +115,9 @@ export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void
 /** On a schema that a `$ref` led to (a copy of the target, if there was more beside it): whether its `$id` is from there, and whether it leads to a definition */
 export const Referenced = Symbol('Referenced')
 
+/** On a `$ref` that leads nowhere, or to what may not be read: the error, if it is used */
+export const Unresolved = Symbol('Unresolved')
+
 /** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
 export const WrittenIn = Symbol('WrittenIn')
 
@@ -142,6 +145,7 @@ export interface LinkedJSONSchema extends JSONSchema {
   [Shared]?: true
   [Source]?: SchemaSource
   [ExternalOrigin]?: JSONSchemaOrigin
+  [Unresolved]?: Error
   [Referenced]?: {isId: boolean; isDefinition: boolean}
   [WrittenIn]?: {properties: object; key: string}
   [NamedByKey]?: true

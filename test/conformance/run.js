@@ -419,7 +419,14 @@ function worker(suite) {
   const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
   const {normalize} = normalizer
   const {Intersection} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
+  // `customName` gets a copy of such a root, in one piece again: one with all that both halves have.
   const roots = new Set()
+  let halves = []
+  const isRoot = schema =>
+    roots.has(schema) ||
+    (halves.length > 0 &&
+      halves[1].$id === schema.$id &&
+      Object.keys(halves[0]).every(key => schema[key] === halves[0][key]))
   normalizer.normalize = (root, ...rest) => {
     roots.add(root)
     const normalized = normalize(root, ...rest)
@@ -427,24 +434,28 @@ function worker(suite) {
       roots.clear()
       roots.add(normalized[Intersection])
     }
+    halves = normalized[Intersection] ? [normalized, normalized[Intersection]] : []
     return normalized
   }
   const check = typeChecker(ts)
 
-  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.
+  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory.
+  // Validators know the metaschemas; we are given them. Nothing else is served.
   const remotes = {
     order: 1,
     canRead: /^https?:\/\//i,
     read({url}) {
       const m = url.match(/^https?:\/\/localhost:1234\/([^#]*)/)
       if (m) return readFileSync(join(suite, 'remotes', decodeURIComponent(m[1])))
+      const metaschema = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/)
+      if (metaschema) return readFileSync(join(__dirname, 'metaschemas', `${metaschema[2] ?? metaschema[1]}.json`))
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
   const harnessOptions = {
     bannerComment: '',
     format: false,
-    customName: schema => (roots.has(schema) ? 'Root' : undefined),
+    customName: schema => (isRoot(schema) ? 'Root' : undefined),
     cwd: join(suite, 'remotes') + '/',
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
@@ -465,7 +476,10 @@ function worker(suite) {
       let output
       try {
         roots.clear()
-        output = await compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+        // We resolve `$ref`s to files against where a schema is, not against its `$id`: say that it is there
+        const id = g.schema.$id ?? g.schema.id
+        const cwd = /^http:\/\/localhost:1234\//.test(id) ? new URL('.', id).href : harnessOptions.cwd
+        output = await compile(g.schema, 'Root', {...harnessOptions, cwd, ...VARIANTS[g.variant]})
       } catch (e) {
         row.state = 'crash'
         row.detail = {

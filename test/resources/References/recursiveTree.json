@@ -1,0 +1,6 @@
+{
+  "title": "Tree",
+  "$recursiveAnchor": true,
+  "type": "object",
+  "properties": {"children": {"type": "array", "items": {"$recursiveRef": "#"}}}
+}

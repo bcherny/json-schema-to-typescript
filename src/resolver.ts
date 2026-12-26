@@ -1,20 +1,10 @@
-import {
-  $RefParser,
-  FileInfo,
-  JSONParserErrorGroup,
-  ParserOptions as $RefOptions,
-  Plugin,
-  ResolverOptions,
-  dereferenceInternal,
-  getJsonSchemaRefParserDefaultOptions,
-  jsonSchemaParserNormalizeArgs,
-} from '@apidevtools/json-schema-ref-parser'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
-import {LoadedDocument, followMoves, inDocumentPointerValue, locationOf, splitRef} from './pointer'
+import {readDocument, RefOptions, Resolver} from './files'
+import {locationOf, splitRef} from './pointer'
+import {Document, InlineOptions, inlineReferences, linkReferences, toLocation} from './references'
 import {isObjectLike} from './objects'
-import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
+import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {Origins, withoutCommonFolder} from './origins'
 import {
@@ -24,14 +14,12 @@ import {
   LinkedJSONSchema,
   ListsToJudge,
   SchemaSource,
-  Origin,
   Source,
-  WrittenIn,
   markShared,
 } from './types/JSONSchema'
-import {basename} from 'path'
+import {basename, resolve as pathResolve} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, eachSchemaNode, hasOwn, isPlainObject, justName, log, toSafeString} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -59,10 +47,10 @@ export interface CompiledFiles {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: $RefOptions},
+  {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
-   * registered with the ref-parser under its own path rather than under `cwd` -- so a `$ref`
+   * known under its own path rather than under `cwd` -- so a `$ref`
    * in another file that leads back to this one resolves to this very object instead of a
    * second copy -- the other files of the set are served from memory rather than read again,
    * and every node of every document gets stamped with the file and JSON Pointer it was read
@@ -80,230 +68,151 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
+  const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const wholeDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
+  /** The `$ref`s that led to something, as they were written, for errors */
+  const writtenRefs = new Map<unknown, string>()
+  const onInline: InlineOptions['onInline'] = ({$ref, path, alias, value}, holder, key) => {
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
     // array included. Only objects can be WeakMap keys, and only objects are named after the
     // path they were referenced by.
-    if (schema !== null && typeof schema === 'object') {
-      const other = dereferencedPaths.get(schema)
-      dereferencedPaths.set(schema, other === undefined ? $ref : closerRef(schema, $ref, other))
-      if (isWholeDocumentRef($ref)) {
-        wholeDocuments.add(schema)
+    if (value !== null && typeof value === 'object') {
+      dereferencedPaths.set(value, alias ?? path)
+      if (isWholeDocumentRef(path)) {
+        wholeDocuments.add(value)
       }
     }
-    if (!isSchema(schema) && holder && key !== undefined) {
-      nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
+    writtenRefs.set(value, $ref)
+    if (!isSchema(value)) {
+      nonSchemaTargets.push({$ref, holder, key, value}) // fine or not depending on where it sits: see below
     }
   }
-  let prepare: Prepare = prenormalizeDocument
-  let judgeLists = hasListsToJudge(schema)
-  const definitionKeywords = new Set(schema[DefinitionKeywords])
+  let prepareSource: <T>(document: T, location: string) => T = _ => _
   let resolve = $refOptions.resolve
   if (set) {
     const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
+    prepareSource = (document, location) => stampSource(document, fileKey(location))
     stampSource(schema, set.externalKey ?? fileKey(set.file))
-    prepare = (document, file) => stampSource(prenormalizeDocument(document), fileKey(file.url))
     const files = new Map([...set.files].map(([file, contents]) => [keyOf(file), contents]))
     // Serves the files of the set from memory, ahead of every other resolver (copies, as they may be objects)
-    const inMemory: ResolverOptions = {
+    const inMemory: Resolver = {
       order: Number.MIN_SAFE_INTEGER,
       canRead: ({url}) => files.has(fileKey(url)),
-      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))) as string,
+      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
     }
     resolve = {...resolve, set: inMemory}
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
-  if (compiledFiles) {
-    const inner = prepare
-    prepare = (document, file) => {
-      // (copies, because both may be a plugin's own objects, and be changed below)
-      // (a parser with a callback may return nothing, after the call with the document)
-      if (document !== undefined) {
-        const contents: unknown = cloneDeepPlain(file.data)
-        files.set(fileKey(file.url), {path: file.url, contents, document: cloneDeepPlain(document)})
-      }
-      return inner(document, file)
+
+  /** Reads and parses one file, with the user's resolvers and parsers */
+  async function read(location: string): Promise<unknown> {
+    const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
+    if (compiledFiles && document !== undefined) {
+      files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
+    // (a copy, because it may be a plugin's own object)
+    return prepareSource(cloneDeepPlain(document), location)
   }
-  // `resolve` and `parse` settings only concern other files; any other option can change what
-  // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under
-  // its own path, for the other members' `$ref`s to find.
-  const optionsConcernOtherFiles = Object.keys($refOptions).every(_ => _ === 'resolve' || _ === 'parse')
-  // The root's own `$ref` into this document was resolved by `prenormalizeDocument` if it led to a
-  // schema. One that leads to a keyword's value instead (`#/definitions/unit/default`) is judged
-  // here, before either route: the ref-parser (16 on) follows the root's `$ref` while walking that
-  // very pointer's tokens, and so reports the pointer as missing when it is not.
-  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
-    const target = inDocumentPointerValue(schema, schema.$ref)
-    if (target !== undefined && !isSchema(target)) {
-      rejectNonSchemaTargets(schema, target, [], () => ({}))
-    }
+
+  const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
+  const {links, documents, pointerOf} = await linkReferences(
+    schema,
+    toLocation(set?.file ?? (/^(https?|file):/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
+    read,
+    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
+    externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
+    set && [...set.files.keys()].map(toLocation),
+  )
+  const externalTags = new ExternalTags(pointerOf)
+  for (const {root} of documents) {
+    prenormalizeDocument(root)
   }
   const origins = new Origins()
+  const others = documents.filter(_ => _.root !== schema)
+  const names = withoutCommonFolder(others.map(_ => fileKey(_.location)))
   origins.mark(schema)
-  // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
-  // (by the same route as when it is compiled on its own, which has a say in the names of the types)
-  const isAlone = set?.externalKey !== undefined || !set
-  let hasHiddenRefs = isAlone && hideLiteralRefs([{root: schema}])
-  const targets = optionsConcernOtherFiles && isAlone ? inDocumentTargets(schema) : undefined
-  const externalTags = new ExternalTags()
-  let dereferencedSchema = schema
-  if (targets) {
-    if (set?.externalKey !== undefined) {
-      externalTags.tagExternal(schema, set.externalKey)
-    }
-    dereferenceInDocument(schema, targets, onDereference)
-    if (set?.externalKey !== undefined) {
-      externalTags.settle(schema)
-      ExternalTags.remove([schema])
-    }
-    if (nonSchemaTargets.length) {
-      rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
-    }
-    if (hasHiddenRefs) {
-      restoreLiteralRefs([schema])
-    }
-  } else {
-    const parser = new $RefParser()
-    const documents = new IdScopeMask()
-    const {path, options} = jsonSchemaParserNormalizeArgs<JSONSchema, $RefOptions>([
-      set?.file ?? cwd,
-      schema,
-      {
-        ...$refOptions,
-        mutateInputSchema: true, // `schema` is this module's own copy already
-        resolve,
-        parse: prenormalizingParsers($refOptions.parse, (document, file) => {
-          const prepared = prepare(document, file)
-          judgeLists = judgeLists || hasListsToJudge(prepared)
-          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
-          return documents.hide(prepared)
-        }),
-        dereference: {...$refOptions.dereference, onDereference},
-      },
-    ])
-    let loaded: LoadedDocument[] = []
-    try {
-      // = parser.dereference(path, schema, options), with the documents' `$id`s out of the way while it
-      // reads them in (which is when it decides what their `$ref`s are relative to) and back before it
-      // inlines anything (so every copy it makes of a `$ref` target is whole)
-      try {
-        await parser.resolve(path, documents.hide(schema), options)
-      } finally {
-        documents.restore()
-      }
-      loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
-      followMoves(loaded)
-      hasHiddenRefs =
-        hideLiteralRefs(loaded, options.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
-      // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
-      // `definitions` a pointer into this document leads through) the ref-parser merges its target
-      // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
-      const rootTarget = typeof schema.$ref === 'string' ? rootRefTarget(parser, schema.$ref, options) : undefined
-      if (Array.isArray(rootTarget)) {
-        rejectNonSchemaTargets(schema, rootTarget, [], () => parser.$refs.values() as object)
-      } else if (typeof rootTarget === 'boolean') {
-        // The ref-parser would put the boolean in place of the root, and its title and definitions with it
-        joinBooleanTarget(schema, rootTarget)
-      }
-      const others = loaded.filter(_ => _.root !== schema)
-      const names = withoutCommonFolder(others.map(_ => fileKey(_.path!)))
-      others.forEach((_, i) => origins.mark(_.root, names[i]))
-      if (compiledFiles) {
-        const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
-        // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
-        const id = idOf(schema)
-        const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
-        // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
-        // `order.json`; the same `$id` alone may be a copied one)
-        const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
-        const hasOwnId = ({root, path}: LoadedDocument) =>
-          (!compiledFiles.areKnown || /^https?:/i.test(path!)) &&
-          ownLocation !== undefined &&
-          idOf(root) === id &&
-          nameOf(ownLocation) === nameOf(locationOf(path!))
-        const own = loaded.filter(
-          _ =>
-            _.root === schema ||
-            compiledKeys.has(fileKey(_.path!)) ||
-            locationOf(_.path!) === ownLocation ||
-            hasOwnId(_) ||
-            isDeepStrictEqual(_.root, schema),
-        )
-        for (const document of loaded) {
-          if (set?.externalKey === undefined && own.includes(document)) {
-            externalTags.markOwn(document.root)
-          } else {
-            externalTags.tagExternal(
-              document.root,
-              document.root === schema ? set!.externalKey! : fileKey(document.path!),
-            )
-          }
-        }
-      }
-      dereferenceInternal(parser, options)
-      if (JSONParserErrorGroup.getParserErrors(parser).length) {
-        throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
-      }
-      if (compiledFiles) {
-        externalTags.settle(parser.schema)
-      }
-    } catch (error) {
-      throw tooDeepFromRefParser(error) ?? error
-    } finally {
-      if (compiledFiles) {
-        ExternalTags.remove([parser.schema, ...loaded.map(_ => _.root)])
-      }
-      if (hasHiddenRefs) {
-        // (all of them, because the objects may be the caller's: a `resolve` plugin can return any)
-        restoreLiteralRefs([parser.schema, ...loaded.map(_ => _.root)])
-      }
-    }
-    dereferencedSchema = parser.schema as JSONSchema
-    if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
-      // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
-      rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
+  others.forEach((_, i) => origins.mark(_.root, names[i]))
+  if (compiledFiles) {
+    tagDocuments(schema, documents, externalTags, compiledFiles, set)
+  }
+  const dereferencedSchema = inlineReferences(
+    schema,
+    documents.map(_ => _.root),
+    links,
+    {
+      onInline,
+      isCircularAllowed: circular !== false,
+      areOthersLeftOut: compiledFiles !== undefined,
+      maxDepth,
+      tooDeep,
+    },
+  ) as JSONSchema
+  if (compiledFiles) {
+    externalTags.settle(dereferencedSchema)
+    ExternalTags.remove([dereferencedSchema])
+  }
+  if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
+    rejectNonSchemaTargets(rootRef, dereferencedSchema, nonSchemaTargets, () =>
+      Object.fromEntries(documents.slice(1).map(_ => [fileKey(_.location), _.root])),
+    )
+  }
+  if (documents.some(({root}) => (root as JSONSchema | undefined)?.[DefinitionKeywords]?.size)) {
+    const keywords = new Set(documents.flatMap(({root}) => [...((root as JSONSchema)?.[DefinitionKeywords] ?? [])]))
+    if (keywords.size === 2) {
+      mergeDefinitions(dereferencedSchema, dereferencedPaths)
     }
   }
-  if (definitionKeywords.size === 2) {
-    mergeDefinitions(resolveNamedAnchors(dereferencedSchema), dereferencedPaths)
-  }
-  if (!targets) {
-    tagExternalDefinitions(wholeDocuments, dereferencedSchema)
-  }
+  tagExternalDefinitions(wholeDocuments, dereferencedSchema)
   origins.settle()
-  if (judgeLists) {
-    rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
+  if (documents.some(({root}) => hasListsToJudge(root))) {
+    rejectNonSchemaLists(dereferencedSchema, writtenRefs)
   }
   return {
     dereferencedPaths,
-    dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
+    dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
   }
 }
 
-/**
- * Which of two `$ref`s a schema is called after, whatever their order: the one to the schema itself, rather than one
- * to another `$ref` to it
- */
-function closerRef(schema: LinkedJSONSchema, a: string, b: string): string {
-  const rankOf = ($ref: string) => {
-    const name = justName($ref)
-    return !toSafeString(name)
-      ? 4
-      : name === schema[Origin]?.key
-        ? 0
-        : !/\/properties\/[^/]+$/.test($ref)
-          ? 1
-          : name === schema[WrittenIn]?.key
-            ? 2
-            : 3
+/** Tells the files being compiled from the others */
+function tagDocuments(
+  schema: JSONSchema,
+  documents: Document[],
+  externalTags: ExternalTags,
+  compiledFiles: CompiledFiles,
+  set?: SchemaSet,
+): void {
+  const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
+  // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
+  const id = idOf(schema)
+  const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], documents[0].location) : undefined
+  // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
+  // `order.json`; the same `$id` alone may be a copied one)
+  const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
+  const hasOwnId = ({root, location}: Document) =>
+    (!compiledFiles.areKnown || /^https?:/i.test(location)) &&
+    ownLocation !== undefined &&
+    idOf(root) === id &&
+    nameOf(ownLocation) === nameOf(location)
+  const own = documents.filter(
+    _ =>
+      _.root === schema ||
+      _.isContextual ||
+      compiledKeys.has(fileKey(_.location)) ||
+      _.location === ownLocation ||
+      hasOwnId(_) ||
+      isDeepStrictEqual(_.root, schema),
+  )
+  for (const document of documents) {
+    if (set?.externalKey === undefined && own.includes(document)) {
+      externalTags.markOwn(document.root)
+    } else {
+      externalTags.tagExternal(document.root, document.root === schema ? set!.externalKey! : fileKey(document.location))
+    }
   }
-  return (rankOf(a) - rankOf(b) || (justName(a) < justName(b) ? -1 : 1)) < 0 ? a : b
 }
 
 /**
@@ -334,57 +243,6 @@ export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
   }
   visit(schema, null)
   return schema as LinkedJSONSchema
-}
-
-/*
- * A `$ref` here resolves against the file it is written in, and `$id`/`id` name types. The ref-parser
- * (from 16 on) instead treats a document that declares an `$id`, a draft `$schema` or `openapi: 3.1` as
- * a JSON Schema resource: its relative `$ref`s resolve against the `$id`, and a `#/…` pointer below a
- * nested `$id` against that sub-schema -- so a schema compiled from disk would fetch its neighbours
- * from wherever its `$id` points, and a pointer to the root's definitions from inside a named
- * sub-schema would no longer resolve. It decides that once per document, from the document's root, as
- * each is read in; so each root goes to it without those keywords and gets them back, in place, once
- * every document has been read.
- */
-
-const ID_SCOPE_KEYWORDS = ['$schema', '$id', 'openapi']
-
-export class IdScopeMask {
-  private readonly restorers: Array<() => void> = []
-
-  hide<T>(document: T): T {
-    if (!isPlainObject(document)) {
-      return document
-    }
-    const root = document as Record<string, unknown>
-    const keys = Object.keys(root)
-    const hidden = new Map<string, unknown>()
-    for (const key of ID_SCOPE_KEYWORDS) {
-      if (hasOwn(root, key)) {
-        hidden.set(key, root[key])
-        delete root[key]
-      }
-    }
-    if (hidden.size) {
-      this.restorers.push(() => {
-        // back where they were, not behind the others: keyword order is visiting order downstream
-        const current = {...root}
-        for (const key of keys) {
-          delete root[key]
-          if (hidden.has(key)) {
-            root[key] = hidden.get(key)
-          } else if (hasOwn(current, key)) {
-            root[key] = current[key]
-          }
-        }
-      })
-    }
-    return document
-  }
-
-  restore(): void {
-    this.restorers.forEach(restore => restore())
-  }
 }
 
 /** A document's `$id`, which was `id` until draft 6 */
@@ -424,20 +282,6 @@ function isSchema(value: unknown): boolean {
 /** An array whose every item is a schema */
 function isSchemaList(value: unknown): boolean {
   return Array.isArray(value) && value.every(isSchema)
-}
-
-/**
- * What the root's own `$ref` leads to, once every document is read, as far as the ref-parser can
- * tell without dereferencing: undefined when it cannot (a pointer it finds missing, which its own
- * error reports once it dereferences -- so this lookup's failure is not to be collected as one
- * more error under `continueOnError`).
- */
-function rootRefTarget(parser: $RefParser, $ref: string, options: $RefOptions): unknown {
-  try {
-    return parser.$refs.get($ref, {...options, continueOnError: false})
-  } catch {
-    return undefined
-  }
 }
 
 /**
@@ -584,7 +428,7 @@ function fileBehind($ref: string, value: unknown, files: Record<string, unknown>
  * that led to no schema at all, a string or `null`, is reported by `rejectNonSchemaTargets`
  * before this runs; a `$ref` at a member of a list written in place is judged where it sits.)
  */
-function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedPaths): void {
+function rejectNonSchemaLists(root: JSONSchema, writtenRefs: Map<unknown, string>): void {
   const visited = new Set<object>()
   const trail: string[] = [] // the keys from the root to the node being visited
   function visit(schema: unknown): void {
@@ -604,10 +448,10 @@ function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedP
       }
       if (holds === 'schemaArray') {
         // A list written in place is judged member by member downstream: only its shape is checked here
-        const $ref = isObjectLike(held) ? dereferencedPaths.get(held as JSONSchema) : undefined
+        const $ref = writtenRefs.get(held)
         if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
           const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
-          const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, dereferencedPaths) : undefined
+          const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, writtenRefs) : undefined
           throw new ReferenceError(
             wrapped
               ? `${where}: $ref "${wrapped.$ref}" leads to one, but the keywords beside it${wrapped.beside} make an object of it ` +
@@ -656,10 +500,10 @@ function hasListsToJudge(document: unknown): boolean {
  */
 function standInWithSiblings(
   held: JSONSchema,
-  dereferencedPaths: DereferencedPaths,
+  writtenRefs: Map<unknown, string>,
 ): {$ref: string; beside: string} | undefined {
   const list = Array.isArray(held.allOf) && Array.isArray(held.allOf[0]) ? held.allOf[0] : undefined
-  const $ref = list && dereferencedPaths.get(list)
+  const $ref = list && writtenRefs.get(list)
   if ($ref === undefined) {
     return undefined
   }
@@ -719,41 +563,8 @@ function tagExternalDefinitions(documents: Set<JSONSchema>, rootSchema: JSONSche
 }
 
 /**
- * Returns the parsers in effect (the ref-parser's defaults overlaid with the caller's
- * `$refOptions.parse`) with each `parse` wrapped, so that every file loaded through a `$ref`
- * gets the same pre-dereference rewrites as the schema being compiled, before its own
- * `$ref`s are resolved.
- */
-function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: Prepare): $RefOptions['parse'] {
-  const defaults = getJsonSchemaRefParserDefaultOptions().parse
-  const parsers: $RefOptions['parse'] = {...defaults, ...configured}
-  for (const [name, options] of Object.entries(parsers)) {
-    const plugin = typeof options === 'object' ? {...(defaults[name] as Plugin | undefined), ...options} : undefined
-    const parse = plugin?.parse
-    if (typeof parse !== 'function') {
-      continue // disabled (`false`), or left entirely to the defaults (`true`)
-    }
-    parsers[name] = {
-      ...plugin,
-      // A parser may return its result (or a promise of it), or hand it to `callback`. (Not
-      // `parse.call`: the ref-parser passes a third argument the `Plugin` type leaves out.)
-      parse(this: Plugin, file: FileInfo, callback?: ParserCallback, ...rest: unknown[]) {
-        const tap: ParserCallback | undefined = callback && ((error, data) => callback(error, prepare(data, file)))
-        const result: unknown = Reflect.apply(parse, this, [file, tap, ...rest])
-        return isThenable(result) ? result.then(_ => prepare(_, file)) : prepare(result, file)
-      },
-    }
-  }
-  return parsers
-}
-
-type ParserCallback = (error: Error | null, data: any) => any
-/** What is done to each parsed document before the ref-parser gets it back */
-type Prepare = <T>(document: T, file: FileInfo) => T
-
-/**
- * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
- * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
+ * One spelling per file, whichever way it was addressed: `readDocument` gives an encoded,
+ * forward-slashed path (or a URL), the CLI hands us a filesystem path.
  */
 export function fileKey(urlOrPath: string): string {
   let key = urlOrPath.replace(/^file:\/\//i, '')
@@ -792,273 +603,12 @@ function stampSource<T>(document: T, file: string): T {
   return document
 }
 
-/*
- * The ref-parser cannot see one kind of cycle: a `$ref` with sibling keywords that points back at
- * its own container, when that container was itself entered through such a `$ref`. It merges the
- * target into a fresh object on every visit, so its "seen this object" checks never fire and it
- * nests without end (`#/a/b/b/b/…`). What stops it is the bound it keeps on nesting depth
- * (`dereference.maxDepth`, 500 unless the caller says otherwise; real schemas stay under 100) --
- * reported here with the likelier cause spelled out, and kept by `dereferenceInDocument`, which
- * copies the ref-parser's bookkeeping and so its blind spot, by the same count.
- */
-
 const DEFAULT_MAX_DEPTH = 500
-
-/**
- * The ref-parser's "Maximum dereference depth (N) exceeded at #/…" (nesting, counted from the root) with the
- * likelier cause spelled out; not its namesake for a chain of N `$ref`s, which names a file instead
- */
-function tooDeepFromRefParser(error: unknown): ReferenceError | undefined {
-  const match =
-    error instanceof RangeError && /^Maximum dereference depth \((\d+)\) exceeded at (#.*?)\. This /.exec(error.message)
-  return match ? tooDeep(Number(match[1]), match[2]) : undefined
-}
 
 function tooDeep(maxDepth: number, path: string): ReferenceError {
   const levels = path.split('/') // root (`#`) first
   return new ReferenceError(
     `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
-      'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
-      'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
+      'if your schema really nests this deep, raise $refOptions.dereference.maxDepth.',
   )
-}
-
-/*
- * Most schemas reference nothing outside themselves: every `$ref` is a JSON Pointer into the same
- * document. For those, $RefParser's generality (URLs and files, parsers, pointers that lead through
- * other `$ref`s) is all cost -- about a fifth of compile time on a large schema, most of it URL and
- * pointer string handling. `dereferenceInDocument` does what $RefParser does for that case alone, with
- * the same result; `inDocumentTargets` decides, conservatively, whether a document is that case, and
- * everything else goes to $RefParser. (test/resolver.test.ts compares the two.)
- */
-
-type Ref = {$ref: string; [sibling: string]: unknown}
-
-/** What $RefParser treats as a reference (anything else with a `$ref` key is an ordinary object) */
-function isRef(value: unknown): value is Ref {
-  return isObjectLike(value) && typeof (value as Ref).$ref === 'string' && (value as Ref).$ref !== ''
-}
-
-/**
- * `#/...` made of characters that neither URL resolution nor pointer decoding would rewrite (so no
- * `%`, `\`, whitespace, quotes or non-ASCII: pointers with those are left to $RefParser)
- */
-const PLAIN_POINTER = /^#\/(?:(?!["%<>\\`])[\x21-\x7e])*$/
-
-/**
- * The target of every distinct `$ref` in the document, provided all of them are plain pointers to an
- * object in the document that resolve without meeting another `$ref` on the way or at the end (the
- * cases where $RefParser does more than look up a path). Undefined if any is anything else: a URL
- * or file, `#`, a named anchor, a pointer through or onto a `$ref`, a missing target.
- */
-export function inDocumentTargets(root: JSONSchema): Map<string, object> | undefined {
-  if (!isPlainObject(root) || '$ref' in root) {
-    return undefined
-  }
-  const targets = new Map<string, object>()
-  const visited = new Set<unknown>()
-  /** False as soon as it meets a `$ref` that rules the document out */
-  function scan(node: any): boolean {
-    if (!isObjectLike(node) || visited.has(node)) {
-      return true
-    }
-    if (ArrayBuffer.isView(node)) {
-      return false // binary data, which $RefParser doesn't look into: rare, leave the document to it
-    }
-    visited.add(node)
-    if (isRef(node) && !targets.has(node.$ref)) {
-      const target = PLAIN_POINTER.test(node.$ref) && pointerTarget(root, node.$ref)
-      if (!target) {
-        return false
-      }
-      targets.set(node.$ref, target)
-    }
-    return Object.values(node).every(scan) // instance data too, like $RefParser
-  }
-  return scan(root) ? targets : undefined
-}
-
-function isObjectWithoutRef(value: unknown): boolean {
-  return isObjectLike(value) && !('$ref' in (value as object))
-}
-
-function pointerTarget(root: JSONSchema, pointer: string): object | undefined {
-  let node: any = root
-  for (const token of pointer.slice(2).split('/')) {
-    const key = token.replace(/~1/g, '/').replace(/~0/g, '~')
-    if (!isObjectWithoutRef(node) || !hasOwn(node, key)) {
-      return undefined
-    }
-    node = node[key]
-  }
-  return isObjectWithoutRef(node) ? node : undefined
-}
-
-/**
- * Replaces every `{$ref}` in the document with its target (from `targets`), in place, as $RefParser's
- * dereference step would: a `$ref` with sibling keywords becomes a new object, the siblings laid over the
- * target; each replacement is reported to `onDereference`. The bookkeeping is $RefParser's too -- which
- * objects are done, which are on the path from the root, a cache per pointer that is bypassed while its
- * target is on that path -- because it decides which objects get shared and which copied. The report
- * says where the replacement sits, as $RefParser's does.
- */
-export function dereferenceInDocument(
-  root: JSONSchema,
-  targets: Map<string, object>,
-  onDereference: ($ref: string, schema: JSONSchema, holder: object, key: string) => void,
-): void {
-  type Resolution = {value: object; circular: boolean}
-  const visited = new Set<unknown>()
-  const parents = new Set<unknown>() // the objects on the path from the root to here
-  const cache = new Map<string, Resolution>()
-  const trail: string[] = [] // the keys from the root to here ($RefParser's `pathFromRoot`)
-
-  /** Dereferences everything under `node`; true if something in there refers back to an ancestor */
-  function crawl(node: any): boolean {
-    if (!isObjectLike(node) || visited.has(node)) {
-      return false
-    }
-    visited.add(node)
-    parents.add(node)
-    let circular = false
-    for (const key of Object.keys(node)) {
-      if (trail.push(key) > DEFAULT_MAX_DEPTH) {
-        throw tooDeep(DEFAULT_MAX_DEPTH, `#/${trail.join('/')}`)
-      }
-      const value = node[key]
-      if (isRef(value)) {
-        const resolution = resolve(value)
-        node[key] = resolution.value
-        onDereference(value.$ref, resolution.value, node, key)
-        circular = resolution.circular || circular
-      } else {
-        circular = parents.has(value) || crawl(value) || circular
-      }
-      trail.pop()
-    }
-    parents.delete(node)
-    return circular
-  }
-
-  function resolve(ref: Ref): Resolution {
-    const extended = Object.keys(ref).length > 1 // sibling keywords next to the `$ref`
-    const cached = cache.get(ref.$ref)
-    if (cached && (!extended || cached.circular)) {
-      return cached // (sic) siblings and all, when the target turned out circular
-    }
-    const target = targets.get(ref.$ref)!
-    const value = extended ? extend(ref, target as Record<string, unknown>) : target
-    const resolution = {value, circular: parents.has(target) || crawl(value)}
-    if (!extended) {
-      cache.set(ref.$ref, resolution)
-    }
-    return resolution
-  }
-
-  crawl(root)
-}
-
-/**
- * A new object with the `$ref`'s sibling keywords, then the target's keywords they don't restate -- and
- * where both give an object for the same keyword, the two merged, the siblings' members winning
- * ($RefParser's `dereference.mergeKeys`, on by default)
- */
-function extend(ref: Ref, target: {[key: string]: unknown}): object {
-  const merged: Record<string, unknown> = {}
-  for (const key of Object.keys(ref)) {
-    if (key !== '$ref') {
-      merged[key] = ref[key]
-    }
-  }
-  for (const key of Object.keys(target)) {
-    if (!hasOwn(merged, key)) {
-      merged[key] = target[key]
-    } else if (isObjectLike(target[key]) && isObjectLike(merged[key])) {
-      merged[key] = deepMerge(target[key], merged[key] as object)
-    }
-  }
-  return merged
-}
-
-/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged */
-function deepMerge(target: unknown, source: object): object {
-  if (!isObjectLike(target)) {
-    return source
-  }
-  if (Array.isArray(source)) {
-    return [...source]
-  }
-  const base = target as Record<string, unknown>
-  const merged = {...base}
-  for (const key of Object.keys(source)) {
-    const value = (source as typeof merged)[key]
-    merged[key] = Array.isArray(value)
-      ? [...value]
-      : isObjectLike(value)
-        ? deepMerge(hasOwn(base, key) ? base[key] : undefined, value as object)
-        : value
-  }
-  return merged
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return typeof (value as PromiseLike<unknown>)?.then === 'function'
-}
-
-// A JSON Pointer fragment always starts with "#/" (or is exactly "#"); anything
-// else after the "#" is a draft-07 style plain-name anchor.
-function isAnchorRef($ref: string): boolean {
-  return $ref.startsWith('#') && $ref !== '#' && !$ref.startsWith('#/')
-}
-
-/**
- * @apidevtools/json-schema-ref-parser only resolves `$ref`s that are JSON Pointers
- * (`#/...`). It has no support for draft-07 style named anchors, where a subschema
- * declares `$id: "#name"` and other parts of the document reference it via
- * `$ref: "#name"` -- those `$ref`s are left completely untouched by the parser
- * (@see https://github.com/APIDevTools/json-schema-ref-parser/issues/97), and would
- * otherwise crash the parser downstream.
- *
- * Find every such anchor in the already-dereferenced schema, and rewrite any matching
- * `$ref` in place to point at the same schema node -- the same substitution the
- * ref-parser itself performs for an ordinary (possibly circular) JSON Pointer `$ref`,
- * which the rest of the pipeline already knows how to handle. Returns the (possibly
- * new) root schema, in case the root itself was a named-anchor `$ref`.
- */
-function resolveNamedAnchors(schema: JSONSchema): JSONSchema {
-  const anchors = new Map<string, JSONSchema>()
-  eachSchemaNode(schema, node => {
-    if (typeof node.$id === 'string' && isAnchorRef(node.$id) && !anchors.has(node.$id)) {
-      anchors.set(node.$id, node)
-    }
-  })
-  if (!anchors.size) {
-    return schema
-  }
-
-  // An anchor's own node can itself be an alias for another anchor
-  // (`$id: "#b", $ref: "#a"`); follow those chains up front so every map entry
-  // ends up pointing at a concrete (non-`$ref`) node.
-  function resolveChain($ref: string, seen = new Set<string>()): JSONSchema {
-    const node = anchors.get($ref)!
-    if (typeof node.$ref === 'string' && anchors.has(node.$ref) && !seen.has($ref)) {
-      return resolveChain(node.$ref, seen.add($ref))
-    }
-    return node
-  }
-  for (const name of anchors.keys()) {
-    anchors.set(name, resolveChain(name))
-  }
-
-  let resolvedRoot = schema
-  eachSchemaNode(schema, (node, replace) => {
-    if (typeof node.$ref === 'string' && anchors.has(node.$ref)) {
-      const target = anchors.get(node.$ref)!
-      if (node === schema) {
-        resolvedRoot = target
-      }
-      replace(target)
-    }
-  })
-  return resolvedRoot
 }
