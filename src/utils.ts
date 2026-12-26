@@ -93,22 +93,22 @@ export function traverse(
 
   // One look at the node's own keys (rather than a probe for every subschema keyword there is,
   // most of which any one node lacks) finds the subschema keywords it has, visited first in
-  // keyword-table order, and the keys that definitions may technically sit under, visited after
-  const subschemaKeywords: number[] = []
-  const otherKeys: string[] = []
-  for (const key of Object.keys(schema)) {
+  // keyword-table order, and whether there are keys that definitions may technically sit under,
+  // visited after. The keywords are a bit each, as a list for each node adds up in a large schema.
+  const keys = Object.keys(schema)
+  let subschemaKeywords = 0
+  let hasOtherKeys = false
+  for (const key of keys) {
     const order = KEYWORD_ORDER.get(key)
     if (order === undefined) {
-      otherKeys.push(key)
+      hasOtherKeys = true
     } else if (order >= 0) {
-      subschemaKeywords.push(order)
+      subschemaKeywords |= 1 << order
     }
   }
 
-  if (subschemaKeywords.length > 1) {
-    subschemaKeywords.sort((a, b) => a - b)
-  }
-  for (const i of subschemaKeywords) {
+  for (; subschemaKeywords; subschemaKeywords &= subschemaKeywords - 1) {
+    const i = 31 - Math.clz32(subschemaKeywords & -subschemaKeywords) // (the lowest bit)
     const [keyword, holds] = SUBSCHEMA_KEYWORDS[i]
     const child = schema[keyword]
     if (!child) {
@@ -148,9 +148,9 @@ export function traverse(
     traverseArray(intersection.allOf, schema, callback, processed, scan)
   }
 
-  for (const key of otherKeys) {
+  for (const key of hasOtherKeys ? keys : []) {
     const child = schema[key]
-    if (!child || typeof child !== 'object') {
+    if (!child || typeof child !== 'object' || KEYWORD_ORDER.has(key)) {
       continue
     }
     if (key === 'extends' && !Array.isArray(child)) {
@@ -292,6 +292,22 @@ function upperCase(string: string): string {
  * Accented Latin ones become basic ones (`Café` => `Cafe`).
  */
 export function toSafeString(string: string): string {
+  let name = safeStrings.get(string)
+  if (name === undefined) {
+    name = makeSafe(string)
+    if (safeStrings.size >= MAX_SAFE_STRINGS) {
+      safeStrings.clear()
+    }
+    safeStrings.set(string, name)
+  }
+  return name
+}
+
+/** What `toSafeString` returned: a schema has the same few names in it many times over */
+const safeStrings = new Map<string, string>()
+const MAX_SAFE_STRINGS = 10_000
+
+function makeSafe(string: string): string {
   const name =
     // one form for `é`, whether it was typed as one character or two; then without its accent
     deburr(String(string ?? '').normalize('NFC'))
