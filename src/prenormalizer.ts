@@ -139,6 +139,17 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
       delete schema[key]
     }
   }
+  // `unevaluatedProperties` counts the properties of all members, so it isn't one member's index signature, which would
+  // hold for the others' too: `A & {[k: string]: never}`. It can only close what that member declares itself
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-11.3
+  const isClosing =
+    assertions.unevaluatedProperties === false &&
+    ('properties' in assertions || 'required' in assertions) &&
+    !('patternProperties' in assertions)
+  if ('unevaluatedProperties' in assertions && !isClosing) {
+    schema.unevaluatedProperties = assertions.unevaluatedProperties
+    delete assertions.unevaluatedProperties
+  }
   if (Object.keys(assertions).length) {
     members.push(assertions)
   }
