@@ -38,6 +38,7 @@ jobs:
         cd "$RUNNER_TEMP/fresh/node_modules"
         for package in [!@]* @*/*; do
           rm -rf "$GITHUB_WORKSPACE/node_modules/$package"
+          mkdir -p "$GITHUB_WORKSPACE/node_modules/$(dirname "$package")"
           cp -R "$package" "$GITHUB_WORKSPACE/node_modules/$package"
         done
     - name: Build
