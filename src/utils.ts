@@ -24,12 +24,11 @@ function traverseObjectKeys(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
-  scan: boolean,
 ) {
   for (const k of Object.keys(obj)) {
     const child = obj[k]
     if (child && typeof child === 'object' && !Array.isArray(child)) {
-      traverse(child, callback, processed, k, parent, scan)
+      traverse(child, callback, processed, k, parent)
     }
   }
 }
@@ -39,9 +38,8 @@ function traverseArray(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
-  scan: boolean,
 ) {
-  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent, scan))
+  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent))
 }
 
 /**
@@ -56,19 +54,12 @@ const KEYWORD_ORDER = new Map<string, number>([
   ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
 ])
 
-/**
- * Visits a schema and its subschemas: what is under the keywords that hold those.
- *
- * Schemas can technically sit under any other key too (OpenAPI's `components`), and are found through the
- * `$ref`s that lead to them. For before those are resolved, `scan` looks for them under every other key.
- */
 export function traverse(
   schema: LinkedJSONSchema,
   callback: TraverseCallback,
   processed = new Set<LinkedJSONSchema>(),
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
-  scan = false,
 ): void {
   // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
   const {size} = processed
@@ -103,47 +94,42 @@ export function traverse(
     }
     switch (holds) {
       case 'schema':
-        traverse(child, callback, processed, null, schema, scan)
+        traverse(child, callback, processed, null, schema)
         break
       case 'schemaOrBoolean':
         if (typeof child === 'object') {
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaOrSchemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed, scan)
+          traverseArray(child, schema, callback, processed)
         } else {
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed, scan)
+          traverseArray(child, schema, callback, processed)
         } else if (typeof child === 'object') {
           // a `$ref` standing in for the whole list, until dereferenced (the resolver judges what it led to)
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaMap':
-        traverseObjectKeys(child, schema, callback, processed, scan)
+        traverseObjectKeys(child, schema, callback, processed)
         break
     }
   }
   const intersection = (schema as NormalizedJSONSchema)[Intersection]
   if (intersection && Array.isArray(intersection.allOf)) {
-    traverseArray(intersection.allOf, schema, callback, processed, scan)
+    traverseArray(intersection.allOf, schema, callback, processed)
   }
 
   for (const key of otherKeys) {
     const child = schema[key]
-    if (!child || typeof child !== 'object') {
-      continue
-    }
-    if (key === 'extends' && !Array.isArray(child)) {
-      traverse(child, callback, processed, null, schema, scan)
-    } else if (key === 'extends' || scan) {
-      traverseObjectKeys(child, child, callback, processed, scan)
+    if (child && typeof child === 'object') {
+      traverseObjectKeys(child, child, callback, processed)
     }
   }
 }
@@ -431,6 +417,18 @@ export function admitsType(schema: JSONSchema | boolean, bound: TypeKeyword, see
   return (['anyOf', 'oneOf'] as const).every(
     key => schema[key]?.some(member => admitsType(member, bound, seen)) ?? true,
   )
+}
+
+export function hasOwn(object: unknown, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key)
+}
+
+// Schema keys are attacker/document-controlled and may include names like
+// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
+// chain's setters, so a `__proto__` key would reassign obj's actual prototype
+// instead of setting a data property. Define the property directly instead.
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
 }
 
 /**
