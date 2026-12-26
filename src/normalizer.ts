@@ -23,6 +23,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
+import {idKeyword} from './drafts'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -306,14 +307,18 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, fileName, _options, _key, parent) => {
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, _paths, rootSchema) => {
   if (!isSchemaLike(schema, parent)) {
     return
   }
-  if (schema.id && schema.$id && schema.id !== schema.$id) {
-    throw ReferenceError(
-      `Schema must define either id or $id, not both. Given id=${schema.id}, $id=${schema.$id} in ${fileName}`,
-    )
+  if (schema.id && schema.$id) {
+    if (typeof schema.id !== 'string' || typeof schema.$id !== 'string') {
+      return // two properties of those names, in a map of them
+    }
+    if (idKeyword(schema.$schema ?? rootSchema.$schema) === '$id') {
+      delete schema.id
+      return
+    }
   }
   if (schema.id) {
     schema.$id = schema.id

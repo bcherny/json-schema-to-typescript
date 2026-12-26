@@ -26,3 +26,49 @@ suite('compile() accepts schemas from any supported JSON Schema draft', () => {
     expect(await compile(schema, 'Test')).toContain('export type Test = number')
   })
 })
+
+// Draft 6 renamed `id` to `$id`. In a schema with both, only its own draft's spelling is a keyword
+suite('a schema with both `id` and `$id`', () => {
+  const nameIn = async ($schema?: string) => {
+    const schema = {
+      ...($schema && {$schema}),
+      type: 'object',
+      properties: {a: {id: 'Old', $id: 'New', type: 'object'}},
+    }
+    return (await compile(schema as any, 'Test')).match(/a\?: (\w+)/)![1]
+  }
+
+  test.each([
+    // https://json-schema.org/draft-04/json-schema-core#rfc.section.7.2
+    ['http://json-schema.org/draft-03/schema#', 'Old'],
+    ['http://json-schema.org/draft-04/schema#', 'Old'],
+    // https://json-schema.org/draft-07/json-schema-core#rfc.section.8.2
+    ['http://json-schema.org/draft-06/schema#', 'New'],
+    ['http://json-schema.org/draft-07/schema#', 'New'],
+    // https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
+    ['https://json-schema.org/draft/2019-09/schema', 'New'],
+    ['https://json-schema.org/draft/2020-12/schema', 'New'],
+    [undefined, 'New'],
+  ])('$schema %s: named %s', async ($schema, name) => {
+    expect(await nameIn($schema)).toBe(name)
+  })
+
+  test('by the `$schema` of the root', async () => {
+    const both = {id: 'Old', $id: 'New', type: 'object'}
+    expect(await compile({$schema: 'http://json-schema.org/draft-04/schema#', ...both} as any, 'Test')).toContain(
+      'export interface Old ',
+    )
+    expect(await compile(both as any, 'Test')).toContain('export interface New ')
+  })
+
+  test('two properties with those names stay two properties', async () => {
+    const schema = {
+      type: 'object',
+      properties: {a: {$ref: '#/components/A'}},
+      components: {A: {type: 'object', properties: {id: {type: 'string'}, $id: {type: 'number'}}}},
+    }
+    const output = await compile(schema as any, 'Test')
+    expect(output).toContain('id?: string')
+    expect(output).toContain('$id?: number')
+  })
+})
