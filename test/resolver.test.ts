@@ -20,6 +20,17 @@ const CORNER_CASES: Record<string, {input: JSONSchema}> = {
       },
     },
   },
+  // a sibling next to a `$ref` whose (cached) target refers to itself: a copy with the sibling, not the target
+  'sibling next to a circular target': {
+    input: {
+      definitions: {node: {type: 'object', properties: {next: {$ref: '#/definitions/node'}}}},
+      properties: {
+        plain: {$ref: '#/definitions/node'},
+        closed: {$ref: '#/definitions/node', additionalProperties: false},
+        closedToo: {$ref: '#/definitions/node', additionalProperties: false},
+      },
+    },
+  },
   // `$id` names a type here, and never rebases the pointers below it -- which $RefParser (16+) would do,
   // and then not find `definitions`, in a document whose root declares a draft `$schema` or an `$id`
   'pointer from under a nested $id': {

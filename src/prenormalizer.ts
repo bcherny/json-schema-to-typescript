@@ -95,7 +95,8 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * schemars, the OpenAPI 3.1 meta-schema and hand-written 2020-12 schemas spell "an A, plus
  * these" (the drafts before said to ignore such siblings, which this tool never did).
  *
- * So when a sibling adds members to the type (`EXTENDING_KEYWORDS`), the reference and what the
+ * So when a sibling adds members to the type (`EXTENDING_KEYWORDS`, or a schema for
+ * `additionalProperties`, which gives it an index signature), the reference and what the
  * schema asserts beside it (`VALIDATION_KEYWORDS`: the `type: 'object'` that goes with the
  * `properties`, `unevaluatedProperties`...) become two members of an `allOf`, emitted as
  * `A & {...}`, and the target keeps its one name; a sibling `allOf` joins it rather than nest.
@@ -105,7 +106,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * included: `resolveRootRef` merges the same way. With `tsType`/`tsEnumNames`, which dictate
  * the emitted type whatever else the schema says, there is nothing to compose: the copy stays.
  * It also stays for siblings that only restate or adjust what the target says (`type` alone,
- * `enum`, `const`, `additionalProperties`, `minItems`, `format`...): `"a" | "b"`, a closed
+ * `enum`, `const`, `additionalProperties: false`, `minItems`, `format`...): `"a" | "b"`, a closed
  * `Foo` or a tuple reads better than an intersection saying the same. An empty `properties`,
  * `patternProperties` or `required` extends nothing (and `required: []`, merged into the copy,
  * made every property of the target optional): those are dropped.
@@ -124,7 +125,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref' && !isRequiredFlag(schema, key))
-  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key))) {
+  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key)) && !isPlainObject(schema.additionalProperties)) {
     return
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
@@ -146,6 +147,73 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   schema.allOf = members
   markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
 })
+
+/**
+ * A `type` next to a `$ref` that repeats the target's: `{type: "object", $ref: "#"}`, as Renovate's schema
+ * spells every setting of its own type. Left there, it would ask for a copy of the target, under a name of
+ * its own, for each such reference. Dropped, it leaves annotations at most, for the next rule.
+ *
+ * One that only adds `null` to it, as in Heroku's schema, says the same as `nullable: true`: `Foo | null`.
+ * (By the specification it adds nothing, because `$ref` asserts the target alongside its siblings. But
+ * whoever writes `{type: ["string", "null"], $ref: "#/…"}` means that the value can be null.) Any other
+ * `type` stays.
+ *
+ * Only for a target in this document: the others aren't read yet.
+ */
+rules.set('Drop a `type` next to a `$ref` that repeats the type of its target', (schema, document) => {
+  if (typeof schema.$ref !== 'string' || schema === document) {
+    return
+  }
+  if (repeatsType(schema.type, schema.$ref, document)) {
+    delete schema.type
+  } else if (Array.isArray(schema.type) && schema.type.includes('null') && !('tsType' in schema)) {
+    const type = schema.type.filter(_ => _ !== 'null')
+    if (repeatsType(type, schema.$ref, document)) {
+      delete schema.type
+      const target = pointerTarget(document, schema.$ref) as JSONSchema
+      if (schema.description === undefined && target.description !== undefined) {
+        schema.description = target.description // (which a union with the target wouldn't print)
+      }
+      schema.nullable = true
+      normalizeNullable(schema)
+    }
+  }
+})
+
+/**
+ * Whether `type` is the type of what `$ref` leads to. The target may have that from its own `$ref` or a
+ * member of its `allOf`, which makes the answer the same before and after the rules here have rewritten it.
+ */
+function repeatsType(type: JSONSchema['type'], $ref: string, document: JSONSchema): boolean {
+  if (type === undefined) {
+    return false
+  }
+  const wanted = new Set<unknown>([type].flat())
+  const visited = new Set<unknown>()
+  const hasWantedType = (target: unknown): boolean => {
+    if (!isPlainObject(target) || visited.has(target)) {
+      return false
+    }
+    visited.add(target)
+    const schema = target as JSONSchema
+    // (`properties` without a `type` make an object: see `typesOfSchema`)
+    const types = new Set<unknown>([schema.type ?? (schema.properties ? 'object' : [])].flat())
+    if (types.size && schema.nullable === true) {
+      types.add('null')
+    }
+    return (
+      (types.size === wanted.size && [...types].every(_ => wanted.has(_))) ||
+      (typeof schema.$ref === 'string' && hasWantedType(pointerTarget(document, schema.$ref))) ||
+      (Array.isArray(schema.allOf) && schema.allOf.some(hasWantedType))
+    )
+  }
+  return hasWantedType(pointerTarget(document, $ref))
+}
+
+/** What a `$ref` into this document leads to; undefined for one to another, or to a named anchor */
+function pointerTarget(document: JSONSchema, $ref: string): unknown {
+  return $ref === '#' ? document : $ref.startsWith('#/') ? inDocumentPointerValue(document, $ref) : undefined
+}
 
 /**
  * The same copy is made when the siblings are only annotations -- a new object per reference;

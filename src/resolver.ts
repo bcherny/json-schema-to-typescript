@@ -846,8 +846,8 @@ export function dereferenceInDocument(
   function resolve(ref: Ref): Resolution {
     const extended = Object.keys(ref).length > 1 // sibling keywords next to the `$ref`
     const cached = cache.get(ref.$ref)
-    if (cached && (!extended || cached.circular)) {
-      return cached // (sic) siblings and all, when the target turned out circular
+    if (cached && !extended) {
+      return cached
     }
     const target = targets.get(ref.$ref)!
     const value = extended ? extend(ref, target as Record<string, unknown>) : target
@@ -883,13 +883,13 @@ function extend(ref: Ref, target: {[key: string]: unknown}): object {
   return merged
 }
 
-/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged */
+/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged, nor merged into */
 function deepMerge(target: unknown, source: object): object {
   if (!isObjectLike(target)) {
     return source
   }
-  if (Array.isArray(source)) {
-    return [...source]
+  if (Array.isArray(source) || Array.isArray(target)) {
+    return Array.isArray(source) ? [...source] : {...source}
   }
   const base = target as Record<string, unknown>
   const merged = {...base}
