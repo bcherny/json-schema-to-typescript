@@ -89,7 +89,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
 }
 
 /** What the `$ref` leads to evaluates items too, so there is no telling here which are left: the array stays open */
-rules.set('Drop `unevaluatedItems` next to a `$ref`', schema => {
+refRules.set('Drop `unevaluatedItems` next to a `$ref`', schema => {
   if (isLinked(schema.$ref)) {
     delete schema.unevaluatedItems
   }
