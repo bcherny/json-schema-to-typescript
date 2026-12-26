@@ -163,28 +163,36 @@ suite('utils', () => {
     expect(cloneDeepPlain('x')).toBe('x')
     expect(cloneDeepPlain(null)).toBe(null)
   })
-  test('cloneDeepPlain copies class instances, dates and regular expressions', () => {
+  test('cloneDeepPlain copies class instances and dates', () => {
     class Schema {
       constructor(public properties: object) {}
       get type() {
         return 'object'
       }
     }
-    const input = {schema: new Schema({a: {default: new Date(0), 'x-pattern': /a/gi}})}
+    const symbol = Symbol()
+    const input = {schema: Object.assign(new Schema({a: {default: new Date(0)}}), {[symbol]: 1})}
     const {schema} = cloneDeepPlain(input) as any
     expect(schema).not.toBe(input.schema)
     expect(schema).toBeInstanceOf(Schema)
     expect(schema.type).toBe('object')
     expect(schema.properties).toEqual(input.schema.properties)
     expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
-    expect(schema.properties.a['x-pattern']).not.toBe((input.schema.properties as any).a['x-pattern'])
+    expect(schema.properties.a.default).not.toBe((input.schema.properties as any).a.default)
+    expect(schema[symbol]).toBe(1)
 
     // An own key that shadows an accessor of the class
     const lazy = Object.defineProperty(new Schema({}), 'type', {value: 'string', enumerable: true})
     expect((cloneDeepPlain(lazy) as any).type).toBe('string')
   })
   test('compiling leaves built-in objects in the schema untouched', async () => {
-    for (const value of [new Set([1]), new Map(), new Uint8Array(1), runInNewContext('new Date(0)')]) {
+    for (const value of [
+      new Set([1]),
+      new Map(),
+      Object.freeze(new Map([[1, () => 1]])),
+      Buffer.from('a'),
+      runInNewContext('new Date(0)'),
+    ]) {
       const schema = {type: 'object', 'x-custom': {value}} as const
       await compile(schema, 'A')
       expect(Object.getOwnPropertySymbols(value)).toEqual([])

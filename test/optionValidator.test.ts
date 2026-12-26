@@ -18,6 +18,13 @@ suite('default options', () => {
     expect(await compile(schema, 'A', {style: undefined})).toBe(await compile(schema, 'A'))
   })
 
+  test('an option that the object inherits counts as given', async () => {
+    const options = {additionalProperties: false, style: {semi: false}}
+    expect(await compile({type: 'object'}, 'A', Object.create(options))).toBe(
+      await compile({type: 'object'}, 'A', options),
+    )
+  })
+
   test('changing an option while a schema compiles does not affect it', async () => {
     const formatTypes: Record<string, string> = {}
     const output = compile({type: 'object', properties: {a: {type: 'string', format: 'date'}}}, 'A', {formatTypes})

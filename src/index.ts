@@ -278,8 +278,15 @@ function withDefaults(options: Partial<Options>): Options {
   }
 }
 
-function withoutUndefined<T extends object>(options: T): T {
-  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as T
+function withoutUndefined<T extends object>(options: T): Partial<T> {
+  const given: Partial<T> = {}
+  // (inherited options count: a caller may derive one set from another with `Object.create`)
+  for (const key in options) {
+    if (options[key] !== undefined) {
+      given[key] = options[key]
+    }
+  }
+  return given
 }
 
 /**
