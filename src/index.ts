@@ -6,13 +6,14 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
-import {dirname, resolve} from 'path'
+import {dirname, extname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
+import {fileKey} from './pointer'
 import {dereference, describeValue, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
@@ -58,7 +59,8 @@ export interface Options {
    */
   declarationStyle: 'interface' | 'type'
   /**
-   * Declare external schemas referenced via `$ref`?
+   * Declare the types that come from other files, through a `$ref`? If not, the output refers to
+   * them all the same, and you provide them.
    */
   declareExternallyReferenced: boolean
   /**
@@ -83,6 +85,7 @@ export interface Options {
   formatTypes: Record<string, string>
   /**
    * Ignore maxItems and minItems for `array` types, preventing tuples being generated.
+   * A schema that is already a tuple (`items: [A, B]`) keeps its minItems.
    */
   ignoreMinAndMaxItems: boolean
   /**
@@ -168,7 +171,7 @@ export const DEFAULT_OPTIONS: Options = {
 
 export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
   const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compile(schema, stripExtension(filename), {cwd: dirname(filename), ...options})
+  return compileDocument(schema, stripExtension(filename), {cwd: dirname(filename), ...options}, filename)
 }
 
 /**
@@ -210,7 +213,13 @@ export async function compileFiles(
         unreachableDefinitions,
         hasCustomTypes,
         options: full,
-      } = await compileToAST(schema, name, {...options, cwd: dirname(file), unreachableDefinitions: true}, set)
+      } = await compileToAST(
+        schema,
+        name,
+        {...options, cwd: dirname(file), unreachableDefinitions: true},
+        [...contents.keys()],
+        set,
+      )
       return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
     }),
   )
@@ -238,10 +247,29 @@ function readSchemaFile(filename: string): string {
   }
 }
 
-export async function compile(
+export function compile(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
   options: Partial<Options> = {},
+): Promise<string> {
+  return compileDocument(schema, name, options, name)
+}
+
+/** Where a schema called `file` may have been read from: that path, or without an extension one of the usual ones */
+function pathsFor(file: string | undefined, cwd = ''): string[] {
+  if (file === undefined) {
+    return [] // (JavaScript callers can leave the name out)
+  }
+  const names = extname(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+}
+
+/** @param file the path `schema` was read from, or its name, which the CLI makes the path */
+async function compileDocument(
+  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
+  name: string,
+  options: Partial<Options>,
+  file: string | undefined,
 ): Promise<string> {
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
@@ -254,7 +282,7 @@ export async function compile(
     hasCustomTypes,
     options: _options,
     time,
-  } = await compileToAST(_schema, name, options)
+  } = await compileToAST(_schema, name, options, pathsFor(file, options.cwd))
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -270,12 +298,14 @@ export async function compile(
 
 /**
  * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
- * is passed only when compiling a set of files together: see `compileFiles`.
+ * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
+ * the absolute paths of the files that a type can be in without being external.
  */
 async function compileToAST(
   schema: JSONSchema4,
   name: string,
   options: Partial<Options>,
+  compiledFiles: string[],
   set?: SchemaSet,
 ): Promise<{
   ast: AST
@@ -308,7 +338,13 @@ async function compileToAST(
   prenormalize(schema)
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
-  const {dereferencedPaths, dereferencedSchema} = await dereference(schema, _options, set)
+  const compiledKeys = new Set(compiledFiles.map(fileKey))
+  const {dereferencedPaths, dereferencedSchema} = await dereference(
+    schema,
+    _options,
+    set,
+    _options.declareExternallyReferenced ? undefined : file => compiledKeys.has(file),
+  )
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')

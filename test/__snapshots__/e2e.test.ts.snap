@@ -49936,8 +49936,8 @@ export interface RuleOptions {
   deprecatedMember?:
     | "current"
     /**
-     * @deprecated
      * Use "current" instead.
+     * @deprecated
      */
     | "legacy";
   /**
@@ -51345,7 +51345,53 @@ exports[`deprecated.ts 1`] = `
 
 /**
  * @deprecated
+ */
+export type Nickname = string;
+/**
+ * comment on a type alias
+ * @deprecated
+ */
+export type Honorific = string;
+/**
+ * @deprecated
+ */
+export type Contact = Contact1 &
+  /**
+   * @deprecated
+   */
+  {
+    note?: string;
+  };
+/**
+ * @deprecated
+ */
+export type Contact1 =
+  | {
+      email: unknown;
+      [k: string]: unknown;
+    }
+  | {
+      phone: unknown;
+      [k: string]: unknown;
+    };
+/**
+ * @deprecated
+ */
+export type Tree = string | Tree[];
+/**
+ * @deprecated
+ */
+export type Pet = Animal &
+  /**
+   * @deprecated
+   */
+  {
+    name?: string;
+  };
+
+/**
  * comment
+ * @deprecated
  */
 export interface ExampleSchema {
   /**
@@ -51353,8 +51399,8 @@ export interface ExampleSchema {
    */
   firstName: string;
   /**
-   * @deprecated
    * Hi, my name's Doechii, this will be in a  comment
+   * @deprecated
    */
   middleName?: string;
   /**
@@ -51362,6 +51408,54 @@ export interface ExampleSchema {
    */
   lastName?: string;
   description?: string;
+  nickname?: Nickname;
+  title?: Honorific;
+  contact?: Contact;
+  /**
+   * @deprecated
+   * Where to look.
+   * Used to resolve @import declarations.
+   */
+  paths?: string;
+  /**
+   * @deprecated
+   * Use {@link Foo
+   */
+  link?: string;
+  /**
+   * @deprecated Use \`link\` instead.
+   */
+  reason?: string;
+  /**
+   * Use \`tree\` instead.
+   *
+   * @minItems 1
+   * @deprecated
+   */
+  list?: [string, ...string[]];
+  tree?: Tree;
+  pets?: Pet;
+  size?: (string & Size) | number;
+  branch?:
+    | ({
+        b?: string;
+      } & /**
+       * @deprecated
+       */
+      {
+        a?: string;
+      })
+    | string;
+}
+export interface Animal {
+  legs?: number;
+}
+
+/**
+ * @deprecated
+ */
+export const enum Size {
+  Small = "s"
 }
 "
 `;
@@ -388668,8 +388762,8 @@ export interface RefWithSiblingKeywords {
    */
   total: Money;
   /**
-   * @deprecated
    * Tax component
+   * @deprecated
    */
   tax?: Money;
   net?: Money;
@@ -389440,7 +389534,8 @@ export interface ArrayMaxMinItems {
     /**
      * @minItems 2
      */
-    withMinItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength?:
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      */
@@ -389448,21 +389543,25 @@ export interface ArrayMaxMinItems {
     /**
      * @maxItems 2
      */
-    withMaxItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItemsLessThanItemLength?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @maxItems 8
      */
-    withMaxItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItemsGreaterThanItemLength?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 4
      * @maxItems 8
      */
-    withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?:
+      [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 2
      * @maxItems 4
      */
-    withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?:
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      * @maxItems 10
@@ -389471,16 +389570,17 @@ export interface ArrayMaxMinItems {
     /**
      * @maxItems 0
      */
-    withMaxItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItems0?: [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 0
      */
-    withMinItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItems0?: [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 0
      * @maxItems 0
      */
-    withMinMaxItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinMaxItems0?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
   };
 }
 "
@@ -392914,8 +393014,8 @@ export interface HerokuPlatformAPIKey {
    */
   created_at?: string;
   /**
-   * @deprecated
    * deprecated. Please refer to 'comment' instead
+   * @deprecated
    */
   email?: string;
   /**
@@ -394861,14 +394961,14 @@ export type Person = {
     name: string;
   };
   /**
-   * @deprecated
    * Use \`firstName\` instead.
+   * @deprecated
    */
   nickname?: string;
 };
 /**
- * @deprecated
  * A named nested object: its own type alias.
+ * @deprecated
  */
 export type Address = {
   street?: string;
@@ -396719,6 +396819,73 @@ export const enum RolesItems1 {
 }
 export const enum ColorsItems {
   B = "b"
+}
+"
+`;
+
+exports[`options.declareExternallyReferenced.sameFile.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+/**
+ * Name of the template
+ */
+export type Template = string;
+export type Reviewers = Person[];
+
+export interface Package {
+  template: Template;
+  configuration?: Configuration;
+  author?: Person;
+  reviewers?: Reviewers;
+}
+export interface Configuration {
+  [k: string]: unknown;
+}
+export interface Person {
+  manager?: Person;
+}
+"
+`;
+
+exports[`options.unknownAny.untypedProperty.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type OnlyRequires = {
+  a?: any;
+  [k: string]: any;
+} & {
+  a: any;
+  [k: string]: boolean;
+};
+
+export interface UntypedProperty {
+  a?: any;
+  b?: string;
+  [k: string]: any;
+}
+export interface MatchesPattern {
+  "x-a"?: any;
+  /**
+   * This interface was referenced by \`MatchesPattern\`'s JSON-Schema definition
+   * via the \`patternProperty\` "^x-".
+   */
+  [k: string]: string;
+}
+export interface Inherits extends Base {
+  [k: string]: boolean;
+}
+export interface Base {
+  a?: any;
 }
 "
 `;

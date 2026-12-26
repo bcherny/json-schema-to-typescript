@@ -1,0 +1,129 @@
+import {isEqual} from 'lodash'
+import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
+import {TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {REFERENCE} from './references'
+import {isPlainObject, rootNameFromFile} from './utils'
+
+/*
+ * With `declareExternallyReferenced: false`, the types that come from other files are referred to
+ * but not declared. Once `$ref`s are replaced by their targets, nothing tells those apart, so each
+ * object of the other files is tagged first. The tag is an ordinary key, because the ref-parser
+ * merges a `$ref` that has siblings with its target into a new object, and only ordinary keys
+ * survive that. Afterwards it becomes a symbol, out of the way of everything that looks at a
+ * schema's keys.
+ *
+ * A type is only left out if the other file has the same one under the same name (see `parser.ts`).
+ * When in doubt it is declared: at worst that clashes with an import, which TypeScript points out
+ * and which is easily removed, whereas a missing type may exist nowhere.
+ */
+
+export const TAG = '\0json-schema-to-typescript:external'
+/** On a `$ref` in a document being compiled that has a `type` beside it */
+export const TYPED = '\0json-schema-to-typescript:typed'
+
+type Node = Record<string, unknown>
+
+export class ExternalTags {
+  /** By tag: the name of an object's type in its own file, and its `type` there (unless its `$ref` has a say in it) */
+  private readonly origins = new Map<string, ExternalOrigin & {type?: unknown}>()
+
+  /** Tags every object in `document`, a file that was loaded for those being compiled */
+  tagExternal(document: unknown, file: string): void {
+    eachObject(document, (node, path) => {
+      const isRef = isReference(node)
+      // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
+      // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
+      if (!isRef || makesOwnType(node) || node.type !== undefined) {
+        const tag = String(this.origins.size)
+        this.origins.set(tag, {...nameInFile(node, path, file), ...(isRef ? {} : {type: node.type})})
+        node[TAG] = tag
+      }
+    })
+  }
+
+  /**
+   * In a document being compiled, marks each `$ref` whose siblings make a type of their own out of
+   * the target, and all that is written in those siblings. A `type` beside it only does if it isn't
+   * the target's (`{type: 'object', $ref: 'person.json'}`), which `settle` can tell.
+   */
+  markOwn(document: unknown): void {
+    eachObject(document, node => {
+      if (isReference(node) && makesOwnType(node)) {
+        eachObject(node, _ => {
+          if (!isReference(_) || Object.keys(_).length > 1) {
+            _[TAG] = ''
+          }
+        })
+      } else if (isReference(node) && node.type !== undefined) {
+        node[TYPED] = true
+      }
+    })
+  }
+
+  /** Turns the tags in the dereferenced schema into `ExternalName`s */
+  settle(schema: unknown): void {
+    eachObject(schema, node => {
+      const origin = this.origins.get(node[TAG] as string)
+      const isTyped = node[TYPED] === true
+      delete node[TAG]
+      delete node[TYPED]
+      if (origin && ('type' in origin ? isEqual(origin.type, node.type) : !isTyped)) {
+        Object.defineProperty(node, ExternalName, {
+          configurable: true,
+          enumerable: false,
+          value: {name: origin.name, definitionKey: origin.definitionKey},
+          writable: false,
+        })
+      }
+    })
+  }
+}
+
+/** Whether it is a `$ref`, also one that isn't for the ref-parser to resolve */
+function isReference(node: Node): boolean {
+  return typeof node.$ref === 'string' || REFERENCE in node
+}
+
+/** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */
+function makesOwnType(node: Node): boolean {
+  return Object.keys(node).some(_ => _ === 'title' || (_ !== 'type' && TYPE_RELEVANT_KEYWORDS.has(_)))
+}
+
+/** What compiling `file` on its own calls the type of `node`, which is at `path` in it; empty if it has no name there */
+function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
+  const [container, key] = path.slice(-2)
+  const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined
+  const {title, $id, id} = node as JSONSchema
+  const written = [title, $id, id].find(_ => typeof _ === 'string' && _ !== '')
+  if (written !== undefined) {
+    return {name: written, definitionKey}
+  }
+  if (path.length === 0) {
+    return {name: rootNameFromFile(file)}
+  }
+  // (a TypeScript enum is also named after its property)
+  const isNamed = definitionKey !== undefined || (container === 'properties' && 'tsEnumNames' in node)
+  return {name: isNamed ? key : '', definitionKey}
+}
+
+/** Calls `visit` once with each object in `document`, and the keys that first led to it */
+function eachObject(document: unknown, visit: (node: Node, path: string[]) => void): void {
+  const seen = new Set<unknown>()
+  const path: string[] = []
+  function go(value: unknown): void {
+    if (typeof value !== 'object' || value === null || seen.has(value)) {
+      return
+    }
+    seen.add(value)
+    const entries = Object.entries(value)
+    if (isPlainObject(value)) {
+      visit(value as Node, path)
+    }
+    for (const [key, child] of entries) {
+      path.push(key)
+      go(child)
+      path.pop()
+    }
+  }
+  go(document)
+}

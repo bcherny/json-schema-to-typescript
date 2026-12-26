@@ -24,6 +24,9 @@ import {
 import {malformedKeyword} from './resolver'
 import {log, toSafeString} from './utils'
 
+/** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
+const MAX_TUPLE_REPETITION = 100_000
+
 /**
  * Hooks for compiling a set of files into a set of modules (`imports` mode): the linker
  * decides which named types this file imports rather than declares, and hears about
@@ -85,8 +88,8 @@ type Declarations = {enums: string[]; interfaces: string[]; types: string[]}
  * Appends the declarations for every named type reachable from `ast` (itself included) to
  * `declarations`: enums and interfaces as such, everything else as a type alias. An array's
  * alias follows the declarations found in its items; any other declaration precedes the ones
- * found beneath it. A type another module declares (`imports` mode) is skipped, with all that
- * is beneath it.
+ * found beneath it. A type declared elsewhere (see `isDeclaredElsewhere`) is skipped, with all
+ * that is beneath it.
  */
 function collectDeclarations(
   ast: AST,
@@ -95,7 +98,7 @@ function collectDeclarations(
   processed: Set<AST>,
   declarations: Declarations,
 ): void {
-  if (processed.has(ast) || isImported(ast, scope)) {
+  if (processed.has(ast) || isDeclaredElsewhere(ast, scope)) {
     return
   }
   processed.add(ast)
@@ -103,7 +106,7 @@ function collectDeclarations(
   switch (ast.type) {
     case 'ARRAY':
       collectDeclarations(ast.params, options, scope, processed, declarations)
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
       return
@@ -111,12 +114,12 @@ function collectDeclarations(
       declarations.enums.push(declared(ast, scope, generateStandaloneEnum(ast, options)))
       return
     case 'INTERFACE':
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.interfaces.push(declared(ast, scope, generateStandaloneInterface(ast, options)))
       }
       break
     default:
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
   }
@@ -137,34 +140,22 @@ function childASTs(ast: AST): AST[] {
   }
 }
 
-/**
- * Should we emit a standalone declaration for this AST node? The root type is always
- * declared, as are unreachable definitions (when `unreachableDefinitions` is on). Everything
- * else is reachable via a `$ref`, so it's only declared when `declareExternallyReferenced` is on.
- */
-function shouldDeclare(ast: AST, options: Options, scope: Scope): ast is ASTWithStandaloneName {
-  return (
-    hasStandaloneName(ast) &&
-    (ast.standaloneName === scope.rootASTName ||
-      options.declareExternallyReferenced ||
-      ast.isUnreachableDefinition === true)
-  )
-}
-
 /** A declaration on its way out: its `anchored` line breaks made plain ones, the linker (if any) told */
 function declared(ast: ASTWithStandaloneName, scope: Scope, declaration: string): string {
   scope.linker?.declared?.(ast)
   return declaration.includes('\r') ? declaration.replace(/\r(?!\n)/g, '\n') : declaration
 }
 
-/** In `imports` mode: a named type that another module declares (the root type never is) */
-function isImported(ast: AST, scope: Scope): boolean {
-  return (
-    scope.linker !== undefined &&
-    hasStandaloneName(ast) &&
-    ast.standaloneName !== scope.rootASTName &&
-    scope.linker.imports(ast)
-  )
+/**
+ * A named type that this output refers to but does not declare: one that another module declares
+ * (`imports` mode), or one from another file with `declareExternallyReferenced: false`, which the
+ * user provides. The root type is always declared.
+ */
+function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
+  if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
+    return false
+  }
+  return ast.isExternal === true || scope.linker?.imports(ast) === true
 }
 
 export const generateType = memoize(generateRawType)
@@ -236,16 +227,19 @@ function generateRawType(ast: AST, options: Options): string {
           spreadParam = options.unknownAny ? T_UNKNOWN : T_ANY
         }
 
+        // `type` with a `[]` or `?` to go after it: in parentheses, unless it plainly needs none (a
+        // `tsType` can say anything, on its own or at the end of a `T[]`)
+        function grouped(param: AST, type: string): string {
+          const atomic =
+            TYPE_REFERENCE.test(type) ||
+            isStringLiteral(type) ||
+            (param.type === 'INTERFACE' && !bareSetOperations.has(param))
+          return atomic ? type : param.type === 'CUSTOM_TYPE' ? operand(param, type) : parenthesize(type)
+        }
+
         function addSpreadParam(params: string[]): string[] {
           if (spreadParam) {
-            // the rest type keeps the parentheses it has always had here unless it plainly needs
-            // none: a `tsType` can say anything, on its own or at the end of a `T[]`
-            const rest = generateType(spreadParam, options)
-            const atomic =
-              TYPE_REFERENCE.test(rest) ||
-              isStringLiteral(rest) ||
-              (spreadParam.type === 'INTERFACE' && !bareSetOperations.has(spreadParam))
-            params.push('...' + (atomic ? rest : parenthesize(rest)) + '[]')
+            params.push('...' + grouped(spreadParam, generateType(spreadParam, options)) + '[]')
           }
           return params
         }
@@ -255,8 +249,9 @@ function generateRawType(ast: AST, options: Options): string {
         }
 
         // a union on lines of its own goes in parentheses, as prettier puts it
-        const paramsList = astParams.map(param => {
-          const type = generateType(param, options)
+        const types = astParams.map(param => generateType(param, options))
+        const paramsList = types.map((type, i) => {
+          const param = astParams[i]
           return type.includes('\n') && bareSetOperations.has(param) ? parenthesize(type) : type
         })
 
@@ -272,7 +267,19 @@ function generateRawType(ast: AST, options: Options): string {
         // union of tuples
         type B = [string] | [string, string] | [string, string, string]
         const b: B = ['a', undefined, 'c'] // TS error
+
+        The union repeats each item once per tuple that has it, and tuples of tuples multiply: 30
+        tuples of 30 numbers took 4 MB. So a union that would repeat too much uses the operator. (One
+        for a `maxItems` doesn't: the option of that name says how long it may get.)
         */
+          const repetition = paramsList.reduce(
+            (total, type, i) => total + type.length * (paramsList.length - 1 - Math.max(i, minItems - 1)),
+            0,
+          )
+          if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {
+            const items = paramsList.map((type, i) => (i < minItems ? type : grouped(astParams[i], types[i]) + '?'))
+            return paramsToString(addSpreadParam(items))
+          }
 
           const cumulativeParamsList: string[] = paramsList.slice(0, minItems)
           const typesToUnion: string[] = []
@@ -765,9 +772,13 @@ function generateIndexSignatureType(
 
   addMember(indexSignature.ast)
   let needsUndefined = options.strictIndexSignatures
+  let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type
+      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
+      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+      // which the schema doesn't
+      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
       continue
     }
     if (!sibling.isRequired) {
@@ -782,7 +793,13 @@ function generateIndexSignatureType(
   // `unknown` absorbs every other member; so does an `any` among the index
   // signature's own members that the optimizer did not already collapse (a
   // `tsType: 'any'` patternProperty, say)
-  const top = memberASTs.some(isAny) ? 'any' : memberASTs.some(isUnknown) ? 'unknown' : undefined
+  const top = memberASTs.some(isAny)
+    ? 'any'
+    : memberASTs.some(isUnknown)
+      ? 'unknown'
+      : acceptsAnything
+        ? 'any'
+        : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top
   }
@@ -929,22 +946,18 @@ function commentOf(ast: ASTWithComment): string | undefined {
 }
 
 function generateComment(comment?: string, deprecated?: boolean): string {
-  const commentLines = ['/**']
-  if (deprecated) {
-    commentLines.push(' * @deprecated')
+  // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
+  // comment (the parts a description is put together from are not all escaped by the time they get here)
+  const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
+  // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
+  if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
+    // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
+    // link or code sample in the description could swallow it there: then it goes first, where nothing can.
+    // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
+    const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
+    lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, '@deprecated')
   }
-  if (typeof comment !== 'undefined') {
-    // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
-    // comment (the parts a description is put together from are not all escaped by the time they get here)
-    commentLines.push(
-      ...comment
-        .replace(/\*\//g, '* /')
-        .split(/\r\n|\r|\n/)
-        .map(_ => (_ === '' ? ' *' : ' * ' + _)),
-    )
-  }
-  commentLines.push(' */')
-  return commentLines.join('\n')
+  return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {
@@ -1019,7 +1032,7 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): string {
   const commented = withItemsComment(ast)
   return (
-    (hasComment(commented) ? generateComment(commentOf(commented)) + '\n' : '') +
+    (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
     typed(`export type ${toSafeString(ast.standaloneName)} =`, generateType(omitStandaloneName(ast), options))
   )
 }

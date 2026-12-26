@@ -11,6 +11,7 @@ import {
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
 import {fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
+import {ExternalTags} from './externalTypes'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {connectReferences, isTargetsRef, settleReferences, withTargets} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -50,6 +51,11 @@ export async function dereference(
    * from (its `Source`) before any `$ref` is inlined.
    */
   set?: SchemaSet,
+  /**
+   * Only with `declareExternallyReferenced: false`: whether a file is one of those being compiled.
+   * The schemas of all others get the name they have there (their `ExternalName`).
+   */
+  isCompiled?: (file: string) => boolean,
 ): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: LinkedJSONSchema}> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
@@ -126,6 +132,7 @@ export async function dereference(
     const parser = new $RefParser()
     const documents = new IdScopeMask()
     let settled: ReturnType<typeof settleReferences>
+    const externalTags = new ExternalTags()
     const {path, options} = jsonSchemaParserNormalizeArgs<JSONSchema, $RefOptions>([
       set?.file ?? cwd,
       schema,
@@ -163,10 +170,22 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
+      if (isCompiled) {
+        for (const {path, value} of Object.values(parser.$refs._$refs)) {
+          const file = fileKey(path!)
+          // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
+          const isSelf = value === schema || (idOf(schema) !== undefined && idOf(value) === idOf(schema))
+          if (isSelf || isCompiled(file)) {
+            externalTags.markOwn(value)
+          } else {
+            externalTags.tagExternal(value, file)
+          }
+        }
+      }
       whole = settled && withTargets(schema, settled)
       parser.schema = whole ?? parser.schema
       dereferenceInternal(parser, options)
-      parser.schema = whole?.root ?? parser.schema
+      parser.schema = whole ? whole.root : parser.schema
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
@@ -178,6 +197,9 @@ export async function dereference(
       connectReferences(dereferencedSchema, settled, onDereference, onCopy, ($ref, target) =>
         rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
       )
+    }
+    if (isCompiled) {
+      externalTags.settle(dereferencedSchema)
     }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
@@ -270,6 +292,11 @@ export class IdScopeMask {
   restore(): void {
     this.restorers.forEach(restore => restore())
   }
+}
+
+/** A document's `$id`, which was `id` until draft 6 */
+function idOf(document: unknown): string | undefined {
+  return isPlainObject(document) ? ((document as JSONSchema).$id ?? (document as JSONSchema).id) : undefined
 }
 
 /** `other.json`, `other.json#`, `http://x/y.json#/`: a $ref to a separate document as a whole */

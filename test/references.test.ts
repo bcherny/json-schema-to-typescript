@@ -88,9 +88,21 @@ suite('references to another file', () => {
     expect(await members({properties})).toEqual(['home?: Address;'])
   })
 
-  test('an anchor that several files have is the first one', async () => {
-    const properties = {a: {$ref: '#inner'}, b: {$ref: 'besideRootRef.json'}, c: {$ref: 'composed.json'}}
-    expect((await members({properties}))[0]).toBe('a?: Inner;')
+  test('an anchor that only an unrelated file has is reported', async () => {
+    const properties = {a: {$ref: '#inner'}, c: {$ref: 'composed.json'}}
+    await expect(members({properties})).rejects.toThrow('Failed to resolve $ref "#inner"')
+  })
+
+  test('a broken $ref in a part of a file that is not used', async () => {
+    const properties = {good: {$ref: 'broken.json#/definitions/Good'}}
+    expect(await members({properties})).toEqual(['good?: Good;'])
+    await expect(members({properties: {user: {$ref: 'broken.json#/definitions/User'}}})).rejects.toThrow('missing')
+  })
+
+  test('a file that is empty or null, for the whole schema', async () => {
+    const definitions = {x: {$id: '#x', type: 'string'}} as const
+    const schema = {$ref: 'null.json', definitions, properties: {x: {$ref: '#x'}}}
+    await expect(members(schema)).rejects.toThrow('not a JSON Schema')
   })
 
   test('an anchor below two $refs that each have a definition of that name', async () => {
@@ -619,16 +631,25 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       main: {$ref: '#person', definitions: {person}},
       byPath: {title: 'ByPath', properties: {b: {$ref: 'main.json#/definitions/person'}}},
       whole: {title: 'Whole', properties: {b: {$ref: 'main.json'}}},
+      more: {
+        title: 'More',
+        $ref: '#x',
+        minProperties: 1,
+        required: ['n'],
+        definitions: {x: {$id: '#x', type: 'object'}},
+      },
+      list: {title: 'List', properties: {m: {$ref: 'more.json'}}},
       own: {title: 'Own', properties: {a: {$ref: 'own.json#leaf'}}, $defs: {leaf: {$anchor: 'leaf', type: 'object'}}},
     }
     const cwd = mkdtempSync(join(tmpdir(), 'references-'))
     try {
       Object.entries(set).forEach(([name, schema]) => writeFileSync(join(cwd, `${name}.json`), JSON.stringify(schema)))
       const files = Object.keys(set).map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
-      const [main, byPath, whole, own] = await compileFiles(files, {cwd, bannerComment: ''})
+      const [main, byPath, whole, , list, own] = await compileFiles(files, {cwd, bannerComment: ''})
       expect(main).toBe('export interface Person {\n  friend?: Person;\n  [k: string]: unknown;\n}\n')
       expect(byPath).toContain('import type {Person} from "./main.js"')
       expect(whole).toContain('import type {Person} from "./main.js"')
+      expect(list).toContain('import type {More} from "./more.js"')
       expect(own).toContain('  a?: Leaf;')
       expect(await compileFromFile(join(cwd, 'whole.json'))).not.toContain('Person1')
     } finally {
@@ -654,6 +675,59 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       additionalProperties: {$ref: '#/$defs/D', additionalProperties: {$dynamicRef: '#d'}},
     }
     expect(await compiled({$defs: {D}, properties: {d: {$ref: '#/$defs/D'}}})).toContain('  d?: D;')
+  })
+
+  test('schemas that override their own additionalProperties, with an object for each $ref', async () => {
+    const compiledFromText = (schema: object) => compiled(JSON.parse(JSON.stringify(schema)))
+    const n = {$id: '#n', type: 'object', additionalProperties: {$ref: '#n', additionalProperties: {$ref: '#n'}}}
+    const output = await compiledFromText({properties: {a: {$ref: '#n'}}, definitions: {n}})
+    expect(output.match(/interface/g)).toHaveLength(2)
+
+    const D = {
+      $id: '#D',
+      title: 'D',
+      type: 'object',
+      additionalProperties: {
+        type: 'object',
+        additionalProperties: {$ref: '#/definitions/D', additionalProperties: {$ref: '#D'}},
+      },
+    }
+    const nested = await compiledFromText({properties: {d: {$ref: '#D'}}, definitions: {D}})
+    expect(nested.match(/interface/g)!.length).toBeLessThan(5)
+  })
+
+  test('a $ref in a recursive schema, where one that overrides it leads to the same one', async () => {
+    const s = {$id: '#s', type: 'string'}
+    const node = {
+      $id: '#node',
+      type: 'object',
+      additionalProperties: {$ref: '#/definitions/node', additionalProperties: {$ref: '#s'}},
+    }
+    const a = {$ref: '#node', additionalProperties: {$ref: '#node'}}
+    const output = await compiled({properties: {a, b: {$ref: '#node'}}, definitions: {s, node}})
+    expect(output).toContain('  b?: Node')
+    expect(output).not.toContain(': unknown;\n}\nexport interface Node')
+
+    const limited = {...node, additionalProperties: {$ref: '#/definitions/node', minProperties: 1}}
+    const described = {$ref: '#node', additionalProperties: {description: 'x'}}
+    const properties = {a: described, b: {$ref: '#node'}}
+    const interfaces = (await compiled({properties, definitions: {node: limited}})).split('export interface Node')
+    expect(interfaces.length).toBeGreaterThan(1)
+    interfaces.slice(1).forEach(_ => expect(_).toMatch(/\[k: string\]: Node/))
+  })
+
+  test('a tsType beside a $ref does not take the name of what it replaces', async () => {
+    const definitions = {n: {$id: '#n', title: 'N', type: 'object'}}
+    const output = await compiled({properties: {a: {$ref: '#n', tsType: 'Foo'}, b: {$ref: '#n'}}, definitions})
+    expect(output).toContain('  a?: Foo;\n  b?: N;\n')
+  })
+
+  test('an id is no keyword in a schema that has newer ones, with no $schema', async () => {
+    const a = {id: 'item.json', properties: {x: {$ref: '#/$defs/s'}}}
+    const $defs = {a, s: {title: 'Outer', type: 'string'}}
+    // (as draft 4's `id`, it would send the pointer to a `$defs` in `a`)
+    const own = {...a, $defs: {s: {title: 'Inner', type: 'string'}}}
+    expect(await compiled({properties: {a: {$ref: '#/$defs/a'}}, $defs: {...$defs, a: own}})).toContain('x?: Outer;')
   })
 
   test('an object that contains itself in a list, with a relative $id', async () => {

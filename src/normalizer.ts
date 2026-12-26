@@ -1,5 +1,7 @@
 import {
+  copyExternalName,
   DefinitionKey,
+  ExternalName,
   isBoolean,
   isPrimitive,
   LinkedJSONSchema,
@@ -97,6 +99,9 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
+    if (schema[ExternalName] !== undefined) {
+      copyExternalName(member, copy) // (narrowed by its own file, not by this one)
+    }
     made.add(copy)
     return copy
   }
@@ -377,7 +382,13 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
     return
   }
   if ('minItems' in schema && options.ignoreMinAndMaxItems) {
-    delete schema.minItems
+    // The option is there to keep bounds from turning arrays into tuples. A schema that is a tuple
+    // already keeps its lower bound, up to its own length: it says which items are always there.
+    if (Array.isArray(schema.items) && typeof schema.minItems === 'number') {
+      schema.minItems = Math.min(schema.minItems, schema.items.length)
+    } else {
+      delete schema.minItems
+    }
   }
   if ('maxItems' in schema && (options.ignoreMinAndMaxItems || options.maxItems === -1)) {
     delete schema.maxItems
@@ -385,7 +396,8 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
 })
 
 rules.set('Normalize schema.minItems', (schema, _fileName, options) => {
-  if (options.ignoreMinAndMaxItems) {
+  // A tuple needs a number even with `ignoreMinAndMaxItems`: without one, all its items are required
+  if (options.ignoreMinAndMaxItems && !Array.isArray(schema.items)) {
     return
   }
   // make sure we only add the props onto array types
@@ -563,6 +575,9 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
+    // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
+    copyExternalName(schema, inner)
+    delete schema[ExternalName]
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {

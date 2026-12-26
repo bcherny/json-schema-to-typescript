@@ -190,7 +190,7 @@ function toUrl(path: string): string {
 export function fileKey(urlOrPath: string): string {
   let key = urlOrPath.replace(/^file:\/\//i, '')
   try {
-    key = decodeURI(key)
+    key = decodeURI(key).replace(/%23/g, '#').replace(/%3F/gi, '?') // (which `decodeURI` leaves encoded)
   } catch {}
   key = key.replace(/\\/g, '/')
   // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
