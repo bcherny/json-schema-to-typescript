@@ -683,7 +683,9 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       C: {$id: '#C', $ref: '#D', description: 'Described'},
       D: {$id: '#D', type: 'object', properties: {y: {$ref: '#C'}}},
     }
-    expect(await compiled({$ref: '#B', definitions})).toContain('export interface C {\n  y?: C;\n}')
+    expect(await compiled({$ref: '#B', definitions})).toContain(
+      'export type C = D;\n\nexport interface D {\n  y?: C;\n}',
+    )
   })
 
   test('schemas that override their own additionalProperties, with an object for each $ref', async () => {
@@ -806,7 +808,8 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     }
     for (let i = 0; i < 100; i++) {
       const properties = {p: anySchema(2), q: anySchema(2)}
-      const $defs = Object.fromEntries(names.map((_, i) => [_, {$anchor: _, ...anySchema(3, i + 1)}]))
+      // (each with a description: by path, one that is only a `$ref` can give its name to what it leads to)
+      const $defs = Object.fromEntries(names.map((_, i) => [_, {$anchor: _, description: _, ...anySchema(3, i + 1)}]))
       const schema = JSON.stringify({properties, $defs})
       const output = (prefix: string) => compiled(JSON.parse(schema.replace(/(?<="\$ref":")/g, prefix)))
       expect({schema, output: await output('#')}).toEqual({schema, output: await output('#/$defs/')})

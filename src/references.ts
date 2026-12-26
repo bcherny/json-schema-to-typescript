@@ -12,7 +12,7 @@ import {
   tooDeep,
 } from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
-import {deepMerge, isPlainObject, Merged} from './utils'
+import {deepMerge, isPlainObject, Merged, toSafeString} from './utils'
 
 /*
  * The ref-parser resolves a `$ref` that is a JSON Pointer or names a file or URL. JSON Schema has more
@@ -194,6 +194,18 @@ export function findReferences(root: JSONSchema | unknown[]): void {
     document.texts.set(id, node.$ref!)
     node.$ref = id
   }
+  for (const {node} of [...document.refs, ...document.dynamicRefs]) {
+    if (node !== root) {
+      // What it is called to refer to it is known now, and has no say in its type
+      delete node.$anchor
+      delete node.$dynamicAnchor
+      for (const key of ['$id', 'id']) {
+        if (typeof node[key] === 'string' && node[key].startsWith('#')) {
+          delete node[key]
+        }
+      }
+    }
+  }
   for (const reference of document.dynamicRefs) {
     const {node} = reference
     const {$dynamicRef, $recursiveRef} = node
@@ -290,6 +302,11 @@ export interface Settled {
   compiled: Document | undefined
   /** What every id stands for; undefined where that can't be known, or is more than one thing */
   places: Map<string, Place | undefined>
+  /**
+   * The roots that the prenormalizer merged with a schema that has an `$id`, and that schema. A `#` in there
+   * leads to the schema, not the root
+   */
+  twins: Array<readonly [root: JSONSchema, target: JSONSchema]>
   /** The dynamic references that a document compiled by itself would settle differently, perhaps */
   rebinds: Set<string>
   /** The keywords of the dynamic references among those */
@@ -449,6 +466,11 @@ export function settleReferences(
   return {
     compiled,
     places,
+    twins: read.flatMap(({resources, rootTarget}) => {
+      const [{place}, ...embedded] = resources
+      const isEmbedded = embedded.some(_ => _.place.node === rootTarget?.node)
+      return isEmbedded ? [[place.node as JSONSchema, rootTarget!.node as JSONSchema] as const] : []
+    }),
     rebinds,
     unsettled,
     refs,
@@ -494,7 +516,7 @@ interface Callbacks {
  */
 export function connectReferences(
   root: JSONSchema,
-  {compiled, places, rebinds, unsettled, refs, texts, roots, targets, isAlone}: Settled,
+  {compiled, places, twins, rebinds, unsettled, refs, texts, roots, targets, isAlone}: Settled,
   {onDereference, onCopy, rejectRoot}: Callbacks,
   {maxDepth = DEFAULT_MAX_DEPTH, circular}: DereferenceOptions = {},
 ): {rebound: Set<unknown>} {
@@ -596,21 +618,22 @@ export function connectReferences(
     const isReference = isPlainObject(target) && (REFERENCE in (target as object) || results.has(target as object))
     const value = isReference ? settle(target as JSONSchema) : target
     // (`node` keeps the reference, for what it may be merged into before it is replaced itself)
-    const siblings = Object.keys(node).filter(
-      _ =>
-        !IGNORED.has(_) &&
-        (roots.has(node) ? hasSay(_) || NAMES.has(_) : !(_ === '$id' && String(node.$id).startsWith('#'))),
-    )
+    const siblings = Object.keys(node).filter(_ => !IGNORED.has(_))
     let result: unknown = value
     if (value === undefined) {
       delete node[REFERENCE]
       result = Object.assign(node, unsettled.get(id)) // anything; or what it says besides
+    } else if (isPlainObject(value) && roots.has(node)) {
+      // As in the output for that file itself, see `standsFor`
+      const isItsOwn = places.get(id)!.document.resources[0].place.node === node
+      if (isItsOwn ? !standsFor(node, value as JSONSchema) : siblings.some(_ => hasSay(_) || NAMES.has(_))) {
+        result = {...combine(node, value as JSONSchema)}
+        extended.add(node)
+        copySource(node, result as JSONSchema) // (for the files that import it)
+      }
     } else if (isPlainObject(value) && !siblings.every(_ => isEqual(node[_], (value as JSONSchema)[_]))) {
       result = combine(node, value as JSONSchema)
       extended.add(node)
-      if (roots.has(node)) {
-        copySource(node, result as JSONSchema) // (for the files that import it)
-      }
     }
     results.set(node, result)
     return result
@@ -737,10 +760,15 @@ export function connectReferences(
     }
   }
   // Or the prenormalizer did
-  const twin = compiled?.rootTarget?.node as JSONSchema | undefined
-  if (twin && twin !== root && !results.has(twin) && standsFor(root, twin)) {
-    standFor(twin)
-    rootTarget = twin
+  for (const [other, twin] of twins) {
+    if (!results.has(twin) && !results.has(other) && standsFor(other, twin)) {
+      if (other === compiled?.resources[0].place.node) {
+        standFor(twin)
+        rootTarget = twin
+      } else {
+        results.set(other, twin)
+      }
+    }
   }
   const seen = new Set<unknown>()
   const visit = (node: unknown) => {
@@ -768,9 +796,14 @@ export function connectReferences(
           rebound.add(holder)
         }
         holder[key] = id === undefined && !results.has(value) ? settleRest(value) : settle(value as JSONSchema)
-        const place = nameOf(id as string)
+        // (a copy goes by the name that is written, as the ref-parser's do)
+        const isCopy = extended.has(value)
+        const place = isCopy ? places.get(id as string) : nameOf(id as string)
         const isOwn = place && extended.has(place.node)
-        if (place && (isOwn || !(named.has(holder[key]) || hasOwn(place.node, '$ref')))) {
+        if (
+          place &&
+          (isOwn || (isCopy && !named.has(holder[key])) || !(named.has(holder[key]) || hasOwn(place.node, '$ref')))
+        ) {
           const {document, path} = place
           const file = document === compiled || document.path === undefined ? '' : document.path
           onDereference(path || !file ? `${file}#${path}` : file, holder[key] as JSONSchema, holder, key)
@@ -818,10 +851,17 @@ function rejectCircular(root: unknown): void {
   visit(root, '#')
 }
 
-/** Whether a root adds nothing to the schema that its `$ref` leads to, but perhaps an `$id` or a comment */
+/**
+ * Whether a root and the schema that its `$ref` leads to are one type: they have the same name, and the root adds
+ * nothing. (Otherwise there are two, as the definition is one that others may refer to by its own name)
+ */
 function standsFor(root: JSONSchema, target: JSONSchema): boolean {
-  const says = (key: string) => (key === 'title' ? target.title !== undefined : hasSay(key))
-  return Object.keys(root).every(_ => !says(_) || isEqual(root[_], target[_]))
+  const name = target.title ?? target.$id ?? target.id
+  return (
+    typeof name === 'string' &&
+    toSafeString(name) === toSafeString(String(root.title ?? target.title ?? root.$id ?? root.id ?? name)) &&
+    Object.keys(root).every(_ => !hasSay(_) || isEqual(root[_], target[_]))
+  )
 }
 
 /** Keywords that change what a type is called, or its comment, but not what it is */
@@ -1290,7 +1330,7 @@ function readDocument(root: JSONSchema | unknown[]): Document {
   for (const {node} of refs) {
     const $ref = (node as JSONSchema).$ref!
     const place = $ref.startsWith('#/') ? walk(document.resourceOf.get(node) ?? whole, $ref.slice(1)) : undefined
-    if (place && !seen.has(place.node)) {
+    if (place && !seen.get(place.node)) {
       visitSchema(place, whole, true)
     }
   }

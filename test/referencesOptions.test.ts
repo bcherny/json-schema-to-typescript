@@ -247,3 +247,71 @@ suite('a $ref in the value of a const is no reference', () => {
     expect(output).toContain('  a?: A;\n  p?: A;\n')
   })
 })
+
+suite('a root that is a $ref to one of its definitions', () => {
+  const foo = (...$id: Array<object>) => Object.assign({}, ...$id, object({n: {$ref: '#/definitions/Foo'}})) as object
+
+  test('leaves the definition its own name', async () => {
+    const schema = {$id: 'https://e.com/x', $ref: '#/definitions/Foo', definitions: {Foo: foo()}}
+    expect(await declared(schema)).toEqual(['HttpsEComX', 'Foo'])
+    const Foo = {$anchor: 'Foo', ...object({n: {$ref: '#Foo'}})}
+    expect(await declared({$id: 'https://e.com/x', $ref: '#Foo', $defs: {Foo}})).toEqual(['HttpsEComX', 'Foo'])
+  })
+
+  test('is what other files import, and so is the definition', () => {
+    const files = {
+      'path.json': {$id: 'https://e.com/path.json', $ref: '#/definitions/Foo', definitions: {Foo: foo()}},
+      'name.json': {$id: 'https://e.com/name.json', $ref: '#foo', definitions: {Foo: foo({$id: '#foo'})}},
+      'same.json': {$ref: '#/definitions/Foo', definitions: {Foo: {$id: 'Same', ...object({n: {$ref: '#'}})}}},
+      'user.json': {
+        title: 'User',
+        type: 'object',
+        properties: Object.fromEntries(
+          ['path', 'name', 'same'].flatMap(_ => [
+            [_, {$ref: `${_}.json`}],
+            [`${_}Foo`, {$ref: `${_}.json#/definitions/Foo`}],
+          ]),
+        ),
+      },
+    }
+    return withFiles(files, async cwd => {
+      const set = Object.keys(files).map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')}))
+      const outputs = await compileFiles(set, {cwd, bannerComment: ''})
+      const [path, name, same, user] = outputs.map(_ => [..._.matchAll(/^export interface (\w+)/gm)].map(_ => _[1]))
+      expect({path, name, same, user}).toEqual({
+        path: ['HttpsEComPathJson', 'Foo'],
+        name: ['HttpsEComNameJson', 'Foo'],
+        same: ['Same'],
+        user: ['User'],
+      })
+    })
+  })
+})
+
+suite('a definition that is another one by another name', () => {
+  test('is an alias of it, with an $anchor or an $id as well', async () => {
+    const e = {title: 'Entry', ...object({x: {type: 'string'}})}
+    const properties = {c: {$ref: '#c'}, e: {$ref: '#e'}}
+    const c = {$id: '#c', $ref: '#e', description: 'An alias'}
+    const output = await compiled({properties, definitions: {c, e: {$id: '#e', ...e}}})
+    expect(output).toContain('/**\n * An alias\n */\nexport type C = Entry;')
+    expect(output.match(/interface Entry/g)).toHaveLength(1)
+
+    for (const A of [
+      {$anchor: 'A', $ref: '#/$defs/E'},
+      {$dynamicAnchor: 'A', $ref: '#/$defs/E'},
+    ]) {
+      const q = {$ref: '#A', additionalProperties: false}
+      expect(await compiled({properties: {q}, $defs: {A, E: object()}}, {additionalProperties: true})).toMatch(
+        /interface \w+ \{\n {2}id\?: string;\n\}/,
+      )
+    }
+  })
+
+  test('is read as a schema under a key that is no keyword, if a pointer leads there', async () => {
+    const Foo = {$dynamicAnchor: 'n', title: 'Foo', $id: 'Foo', ...object({x: {$dynamicRef: '#n'}})}
+    const schema = {properties: {a: {$ref: '#/$defs/g/Foo'}, b: {$ref: 'Foo'}}, $defs: {g: {Foo}}}
+    expect(await declared(schema)).toEqual(['Root', 'Foo'])
+    expect(await compiled(schema)).toContain('  x?: Foo;')
+  })
+})
