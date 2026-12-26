@@ -282,22 +282,24 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
 }
 
 /**
- * The schemas that are in use other than as a base, for a schema that `extends` them to add properties. (In a
- * single `extends`, no matter what it adds.)
+ * The schemas that are in use only as a base. Those in a list of them don't count if what `extends` them adds no
+ * properties, or if they have definitions, which `unreachableDefinitions` only finds in an interface.
  */
-const notJustBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
-  const found = new Set<unknown>([rootSchema])
+const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const bases = new Set<unknown>()
+  const others = new Set<unknown>([rootSchema])
   traverse(rootSchema, schema => {
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
       const held: unknown = schema[keyword]
-      if (keyword === 'extends' && (!Array.isArray(held) || !isEmpty(schema.properties))) {
-        continue
-      }
+      const isBase =
+        keyword === 'extends' &&
+        (!Array.isArray(held) || (!isEmpty(schema.properties) && !held.some(_ => _?.definitions || _?.$defs)))
       const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
-      schemas.forEach(_ => found.add(_))
+      schemas.forEach(_ => (isBase ? bases : others).add(_))
     }
   })
-  return found
+  others.forEach(_ => bases.delete(_))
+  return bases
 })
 
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
@@ -306,8 +308,10 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
   }
   // Closed, a base without properties would be `{[k: string]: never}`, which rejects every property that
   // another schema adds to it. So one that is only a base becomes `object`.
-  const isEmptyObject = schema.type === 'object' && [schema.properties, schema.required, schema.extends].every(isEmpty)
-  if (options.additionalProperties === false && isEmptyObject && !notJustBases(rootSchema).has(schema)) {
+  const isEmptyObject =
+    (schema.type ?? 'object') === 'object' && [schema.properties, schema.required, schema.extends].every(isEmpty)
+  if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
+    schema.type = 'object'
     delete schema.properties
     delete schema.required
     return

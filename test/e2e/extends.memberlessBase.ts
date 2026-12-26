@@ -19,6 +19,7 @@ export const input = {
       extends: [{title: 'ListBase', type: 'object'}],
       properties: {a: {type: 'string'}},
     },
+    untyped: {title: 'Untyped', extends: {title: 'UntypedBase', properties: {}}, properties: {a: {type: 'string'}}},
     // (both hold the same base)
     held: {$ref: '#/definitions/Held'},
     heldTwice: {$ref: '#/definitions/Held', type: 'object'},
@@ -29,6 +30,11 @@ export const input = {
     },
     memberless: {title: 'Memberless', type: 'object', extends: [{title: 'MemberlessBase', type: 'object'}]},
     notABase: {title: 'NotABase', type: 'object'},
+    // (its first member is no base, though a copy of it is made)
+    copied: {
+      type: 'object',
+      anyOf: [{type: ['object', 'null']}, {type: 'object', properties: {a: {type: 'string'}}}],
+    },
     notJustABase: {$ref: '#/definitions/NotJustABase'},
     another: {
       title: 'Another',

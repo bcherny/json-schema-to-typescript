@@ -396618,16 +396618,25 @@ exports[`extends.memberlessBase.ts 1`] = `
 
 export type SingleBase = object;
 export type ListBase = object;
+export type UntypedBase = object;
 export type HeldBase = object;
 
 export interface Extending {
   single?: Single;
   list?: List;
+  untyped?: Untyped;
   held?: Held;
   heldTwice?: Held1;
   closed?: Closed;
   memberless?: Memberless;
   notABase?: NotABase;
+  copied?:
+    | {
+        [k: string]: never;
+      }
+    | {
+        a?: string;
+      };
   notJustABase?: NotJustABase;
   another?: Another;
 }
@@ -396635,6 +396644,9 @@ export type Single = SingleBase & {
   a?: string;
 };
 export type List = ListBase & {
+  a?: string;
+};
+export type Untyped = UntypedBase & {
   a?: string;
 };
 export type Held = HeldBase & {
