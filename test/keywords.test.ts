@@ -49,9 +49,16 @@ suite('keywords', () => {
     expect(SCHEMA_HOLDING_KEYWORDS).toEqual([...SUBSCHEMA_KEYWORDS, ['extends', 'schemaOrSchemaArray']])
   })
 
-  test("traverse's definitions scan skips the keys it always has (utils.ts's former BLACKLISTED_KEYS)", () => {
+  test("traverse's definitions scan skips every keyword but `extends` and `examples`", () => {
     expect([...NOT_SCANNED_FOR_DEFINITIONS].sort()).toEqual(
       [
+        '$comment',
+        'deprecated',
+        'readOnly',
+        'writeOnly',
+        'const',
+        'tsType',
+        'tsEnumNames',
         'id',
         '$defs',
         '$id',
@@ -96,7 +103,7 @@ suite('keywords', () => {
     )
   })
 
-  test("isSchemaLike's containers are the ones it always had (utils.ts's former JSON_SCHEMA_KEYWORDS)", () => {
+  test("isSchemaLike's containers: the keywords that hold a list or map of schemas, plus `enum` and `required`", () => {
     expect([...CONTAINER_KEYWORDS].sort()).toEqual(
       [
         '$defs',
@@ -105,7 +112,6 @@ suite('keywords', () => {
         'definitions',
         'dependencies',
         'enum',
-        'not',
         'oneOf',
         'patternProperties',
         'prefixItems',

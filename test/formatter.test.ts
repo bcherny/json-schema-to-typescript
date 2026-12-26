@@ -1,5 +1,6 @@
 import {describe, expect, test} from 'bun:test'
-import {DEFAULT_OPTIONS, Options} from '../src'
+import {execFileSync} from 'child_process'
+import {compile, DEFAULT_OPTIONS, Options} from '../src'
 import {format} from '../src/formatter'
 import {format as prettify} from 'prettier'
 import {hasOnly} from './e2eCases'
@@ -26,7 +27,7 @@ const PIECES = [
 ]
 
 function inOnePiece(pieces: string[], options: Options) {
-  return format(pieces, options, Infinity)
+  return format(pieces, options, {batchSize: Infinity})
 }
 
 suite('formatter', () => {
@@ -43,17 +44,72 @@ suite('formatter', () => {
     expect(await format(PIECES, {...DEFAULT_OPTIONS, format: false})).toBe(PIECES.join(''))
   })
 
+  test('format: false does not load prettier', () => {
+    // In a process of its own, since this one has prettier loaded. Prettier is looked for in both
+    // ways it can load: as CommonJS (`require.cache`) and as ESM, which that doesn't list but
+    // which loads `node:v8`.
+    const script = `
+      const prettierLoaded = () =>
+        Object.keys(require.cache).some(_ => /[\\\\/]prettier[\\\\/]/.test(_)) ||
+        process.moduleLoadList.includes('NativeModule v8')
+      const {compile} = require('./dist/src/index.js')
+      const loaded = []
+      compile({type: 'string'}, 'A', {format: false})
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => compile({type: 'string'}, 'A'))
+        .then(() => loaded.push(prettierLoaded()))
+        .then(() => console.log(JSON.stringify(loaded)))
+    `
+    // (the second one shows that the check can tell)
+    expect(JSON.parse(execFileSync('node', ['-e', script], {encoding: 'utf-8'}))).toEqual([false, true])
+  })
+
   test('formatting a large file in batches of declarations gives the same text as formatting it whole', async () => {
     const expected = await inOnePiece(PIECES, DEFAULT_OPTIONS)
     for (const batchSize of [1, 40, 120, 100_000]) {
-      expect(await format(PIECES, DEFAULT_OPTIONS, batchSize)).toBe(expected)
+      expect(await format(PIECES, DEFAULT_OPTIONS, {batchSize})).toBe(expected)
+    }
+  })
+
+  test('generated text formats the same through the faster parser as through the `typescript` one', async () => {
+    const pieces = [
+      ...PIECES,
+      '\nexport type J =\n  /** c1 */\n  | "a"[]\n  /** c2 */\n  | {\n      a: (A | B)[];\n    }',
+      '\nexport type K = [] | [readonly string[], ...("it\'s" | 1.5e+21)[]] & {[k: string]: never}',
+      '\nexport type L = string?', // no type, but the `typescript` parser lets it through: `babel-ts` does not
+    ]
+    for (const code of [pieces.slice(0, -1), pieces]) {
+      expect(await format(code, DEFAULT_OPTIONS, {hasCustomTypes: false})).toBe(
+        await prettify(code.join(''), {parser: 'typescript', filepath: 'schema.d.ts', ...DEFAULT_OPTIONS.style}),
+      )
+    }
+  })
+
+  test('user-supplied text that is not TypeScript is an error, also where the faster parser would let it through', async () => {
+    const schema = {type: 'object', properties: {a: {type: 'string', format: 'x'}}} as const
+    for (const text of ['{', '01', 'null.a', '"\\07"']) {
+      await expect(compile(schema, 'A', {formatTypes: {x: text}})).rejects.toThrow()
+      await expect(compile({...schema, properties: {a: {tsType: text}}}, 'A')).rejects.toThrow()
+      const banner = `/* a */ type B = ${text} /* b */`
+      await expect(compile(schema, 'A', {bannerComment: banner})).rejects.toThrow()
+    }
+  })
+
+  test('nothing in a schema can end a comment early', async () => {
+    const key = 'a*/b*/ y: 01; /* '
+    for (const schema of [
+      {type: 'object', patternProperties: {[key]: {type: 'string'}}},
+      {type: 'object', properties: {a: {type: 'array', minItems: '*/ y: 01; /*', items: {type: 'string'}}}},
+    ]) {
+      const output = await compile(schema as any, 'A')
+      expect(output.replace(/\/\*[^]*?\*\//g, '')).not.toContain('01')
     }
   })
 
   test('batches are joined with the configured line ending', async () => {
     for (const endOfLine of ['crlf', 'cr'] as const) {
       const options = {...DEFAULT_OPTIONS, style: {...DEFAULT_OPTIONS.style, endOfLine}}
-      expect(await format(PIECES, options, 1)).toBe(await inOnePiece(PIECES, options))
+      expect(await format(PIECES, options, {batchSize: 1})).toBe(await inOnePiece(PIECES, options))
     }
   })
 
@@ -63,7 +119,7 @@ suite('formatter', () => {
       // what prettier itself makes of the whole file (not `inOnePiece`, which takes the same code
       // path as the batched call and so could share its mistake)
       const whole = await prettify(PIECES.join(''), {parser: 'typescript', filepath: 'schema.d.ts', ...options.style})
-      expect(await format(PIECES, options, 1)).toBe(whole)
+      expect(await format(PIECES, options, {batchSize: 1})).toBe(whole)
     }
   })
 })
