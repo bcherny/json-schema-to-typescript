@@ -1,7 +1,7 @@
 import {isEmpty} from 'lodash'
-import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
+import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
@@ -256,6 +256,15 @@ rules.set('Mark a document in which a `$ref` or a non-schema stands in for a lis
 })
 const LIST_KEYWORDS = [...SCHEMA_LIST_KEYWORDS]
 
+rules.set('Note which of `definitions` and `$defs` a document has', (schema, document) => {
+  for (const keyword of ['definitions', '$defs'] as const) {
+    if (schema[keyword] !== undefined && !document[DefinitionKeywords]?.has(keyword)) {
+      const value = new Set([...(document[DefinitionKeywords] ?? []), keyword])
+      Object.defineProperty(document, DefinitionKeywords, {value, configurable: true})
+    }
+  }
+})
+
 /**
  * $RefParser can't correctly dereference a schema whose root is itself a
  * `$ref`: it leaves `$ref: "#"` behind on the root instead of resolving it,
@@ -329,14 +338,6 @@ export function joinBooleanTarget(root: JSONSchema, target: boolean): void {
   setOwn(root, 'allOf', [...(Array.isArray(root.allOf) ? root.allOf : []), target])
 }
 
-// Schema keys are attacker/document-controlled and may include names like
-// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
-// chain's setters, so a `__proto__` key would reassign obj's actual prototype
-// instead of setting a data property. Define the property directly instead.
-function setOwn(obj: object, key: string, value: unknown): void {
-  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
-}
-
 /**
  * Runs the rules over one document, then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
@@ -355,7 +356,7 @@ export function prenormalizeDocument<T>(document: T): T {
     for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
       // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
       // values in a file of their own. In an actual schema it's an error, which later phases raise.)
-      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]), null, null, true)
+      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]))
     }
     eachSchemaNode(document, apply)
     followMoves([{root: document}])

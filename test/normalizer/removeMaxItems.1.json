@@ -34,11 +34,12 @@
     "$id": "RemoveMaxItems",
     "properties": {
       "a": {
+        "description": "@minItems 5",
         "minItems": 5,
         "type": "array"
       },
       "b": {
-        "description": "@maxItems 50",
+        "description": "@minItems 5\n@maxItems 50",
         "minItems": 5,
         "type": "array"
       },
@@ -48,11 +49,13 @@
         "type": "array"
       },
       "d": {
+        "description": "@minItems 5\n@maxItems 15",
         "maxItems": 15,
         "minItems": 5,
         "type": "array"
       },
       "e": {
+        "description": "@maxItems 15",
         "maxItems": 15,
         "minItems": 0,
         "type": "array"
