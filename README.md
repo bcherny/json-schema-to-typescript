@@ -260,7 +260,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | boolean schemas (`true` / `false`) | supported | as a property, `items`, `additionalProperties`, inside `allOf` / `anyOf`, as a `$ref` target, and as the whole document (`export type File = unknown` / `never`, named after the file) | [#725](https://github.com/bcherny/json-schema-to-typescript/issues/725), [#496](https://github.com/bcherny/json-schema-to-typescript/issues/496) |
 | `$id` | supported | for naming, and `$ref: "#name"` to an `$id: "#name"` | |
 | `examples` | ignored | not copied into the JSDoc comment | [#237](https://github.com/bcherny/json-schema-to-typescript/issues/237) |
-| `propertyNames` | ignored | `enum` / `const` names would be expressible | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
+| `propertyNames` | partial | `enum` / `const` names become optional properties typed by `additionalProperties`; `pattern` is still ignored | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
 | **draft 7** | | | |
 | `if` / `then` / `else` | ignored | properties and `required` inside the branches contribute nothing | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
