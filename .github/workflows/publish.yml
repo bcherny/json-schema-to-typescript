@@ -57,19 +57,6 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "$name@$version is already on npm: nothing to publish."
         elif [ -z "$found" ] && { [ ! -s "$log" ] || grep -q E404 "$log"; }; then
-          if [[ "$version" == *-* ]]; then
-            # npm doesn't stop a prerelease that is lower than what people have already
-            for tag in latest next; do
-              current=$(npm view "$name" "dist-tags.$tag")
-              if [ -n "$current" ] && ! node -e '
-                const semver = require(require("path").join(process.argv[1], "npm/node_modules/semver"))
-                process.exit(semver.gt(process.argv[2], process.argv[3]) ? 0 : 1)
-              ' "$(npm root -g)" "$version" "$current"; then
-                echo "::error::$version is not higher than $current, npm's \`$tag\`. Nothing was published."
-                exit 1
-              fi
-            done
-          fi
           echo "published=false" >> "$GITHUB_OUTPUT"
           echo "$name@$version is not on npm yet: publishing it."
         else
@@ -167,7 +154,21 @@ jobs:
         # Only a prerelease names its tag. Without one npm uses `latest`, but refuses to for a
         # prerelease or a version lower than the highest stable one. `--tag latest` would skip that.
         tag=()
-        if [[ "$VERSION" == *-* ]]; then tag=(--tag next); fi
+        if [[ "$VERSION" == *-* ]]; then
+          tag=(--tag next)
+          # With a tag, npm accepts any version. So compare it with what people have already, and do that
+          # here: a re-run of this job doesn't repeat the `check` job, and a newer version may be out by then.
+          tags=$(curl -fsS --retry 3 https://registry.npmjs.org/-/package/json-schema-to-typescript/dist-tags)
+          node -e '
+            const [npm, version, tags] = process.argv.slice(1)
+            const semver = require(npm + "/npm/node_modules/semver")
+            const {latest, next} = JSON.parse(tags)
+            for (const current of [latest, next ?? latest]) {
+              if (!semver.gt(version, current)) throw Error(`${version} is not higher than ${current}, which is on npm`)
+            }
+          ' "$(npm root -g)" "$VERSION" "$tags" ||
+            { echo "::error::Could not make sure that $VERSION is higher than the versions on npm. Nothing was published."; exit 1; }
+        fi
         npm publish "$UNPACKED/package" --provenance --access public --ignore-scripts "${tag[@]}" || {
           echo "::error::npm publish failed. E404 means npm has no trusted publisher for bcherny/json-schema-to-typescript + publish.yml + the npm-publish environment (CONTRIBUTING.md → Releasing): register it on npmjs.com and re-run this job."
           exit 1
