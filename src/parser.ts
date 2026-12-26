@@ -181,9 +181,11 @@ export function parse(
     }
     const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside, schema)
     const {params} = ast as TIntersection
-    // `deprecated` is about the whole type, not only the members below. (Whether that gets a declaration to say it
-    // on is not settled yet: see `nameAnonymousRecursiveTypes`)
-    ast.deprecated = schema.deprecated
+    // `deprecated` is about the whole type, not only the members below. (Only on one with a name: elsewhere, the
+    // comment would keep the optimizer from seeing that two types are the same)
+    if (hasStandaloneName(ast)) {
+      ast.deprecated = schema.deprecated
+    }
     types.forEach(type => {
       params.push(parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope))
     })
@@ -1224,11 +1226,7 @@ function newInterface(
   keyNameFromDefinition?: string,
 ): TInterface {
   const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)!
-  // The object part of an intersection has no name of its own, but the intersection (parsed first) may have
-  const intersectionName = schema[Intersection]
-    ? processed.get(schema[Intersection])?.get('ALL_OF')?.standaloneName
-    : undefined
-  const params = parseSchema(schema, scope, options, processed, usedNames, name ?? intersectionName)
+  const params = parseSchema(schema, scope, options, processed, usedNames, name)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed, usedNames) as TNamedInterface,
@@ -1292,7 +1290,6 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
-    isIndexExempt: !Object.keys(schema.patternProperties ?? {}).some(pattern => testPattern(pattern, key)),
     keyName: key,
   }))
 
