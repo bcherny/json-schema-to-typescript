@@ -10,11 +10,13 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
+import {mergeDefinitions} from './definitions'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
+  DefinitionKeywords,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -22,7 +24,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
+import {eachSchemaNode, hasOwn, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -71,6 +73,7 @@ export async function dereference(
   }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
+  const definitionKeywords = new Set(schema[DefinitionKeywords])
   let resolve = $refOptions.resolve
   if (set) {
     stampSource(schema, fileKey(set.file))
@@ -118,6 +121,7 @@ export async function dereference(
         parse: prenormalizingParsers($refOptions.parse, (document, file) => {
           const prepared = prepare(document, file)
           judgeLists = judgeLists || hasListsToJudge(prepared)
+          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
           return documents.hide(prepared)
         }),
         dereference: {...$refOptions.dereference, onDereference},
@@ -155,6 +159,11 @@ export async function dereference(
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
+  }
+  if (definitionKeywords.size === 2) {
+    mergeDefinitions(resolveNamedAnchors(dereferencedSchema), dereferencedPaths)
+  }
+  if (!targets) {
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
   }
   if (judgeLists) {
@@ -858,10 +867,6 @@ function deepMerge(target: unknown, source: object): object {
         : value
   }
   return merged
-}
-
-function hasOwn(object: unknown, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key)
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {

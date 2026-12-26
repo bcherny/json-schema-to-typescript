@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
+
 ## 17.0.2
 
 Better comments in the generated code. The types stay the same.
