@@ -51417,6 +51417,15 @@ export interface ExampleSchema {
    * Used to resolve @import declarations.
    */
   paths?: string;
+  /**
+   * @deprecated
+   * Use {@link Foo
+   */
+  link?: string;
+  /**
+   * @deprecated Use \`link\` instead.
+   */
+  reason?: string;
   tree?: Tree;
   pets?: Pet;
   size?: (string & Size) | number;

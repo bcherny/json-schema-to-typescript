@@ -50,6 +50,10 @@ export const input = {
       deprecated: true,
       description: 'Where to look.\nUsed to resolve @import declarations.',
     },
+    // So would an unclosed link
+    link: {type: 'string', deprecated: true, description: 'Use {@link Foo'},
+    // Already says so, with a reason
+    reason: {type: 'string', deprecated: true, description: '@deprecated Use `link` instead.'},
     // Gets a name only because it refers to itself
     tree: {
       deprecated: true,

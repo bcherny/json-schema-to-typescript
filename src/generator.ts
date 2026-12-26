@@ -935,10 +935,10 @@ function generateComment(comment?: string, deprecated?: boolean): string {
   // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
   // comment (the parts a description is put together from are not all escaped by the time they get here)
   const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
-  if (deprecated) {
+  if (deprecated && !lines.some(_ => /(^|\s)@deprecated\b/.test(_))) {
     // Whatever follows a tag is read as the text of that tag: this one goes after the description, but before
-    // a tag in it (`@import`, say), which would swallow it
-    const firstTag = lines.findIndex(_ => BLOCK_TAG.test(_))
+    // anything in it that would swallow it: a tag (`@import`, say) or an unclosed `{@link`
+    const firstTag = lines.findIndex(_ => BLOCK_TAG.test(_) || /\{@\w[^}]*$/.test(_))
     lines.splice(firstTag === -1 ? lines.length : firstTag, 0, '@deprecated')
   }
   return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
