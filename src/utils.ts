@@ -6,13 +6,7 @@ import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
 import type {Options} from './'
-import {
-  CONTAINER_KEYWORDS,
-  JSON_DATA_KEYWORDS,
-  NOT_SCANNED_FOR_DEFINITIONS,
-  SCHEMA_MAP_KEYWORDS,
-  SUBSCHEMA_KEYWORDS,
-} from './keywords'
+import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
 
 /**
  * lodash's `isPlainObject`, with a quick answer for what a schema is made of. The walks over a
@@ -30,12 +24,11 @@ function traverseObjectKeys(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
-  scan: boolean,
 ) {
   for (const k of Object.keys(obj)) {
     const child = obj[k]
     if (child && typeof child === 'object' && !Array.isArray(child)) {
-      traverse(child, callback, processed, k, parent, scan)
+      traverse(child, callback, processed, k, parent)
     }
   }
 }
@@ -45,9 +38,8 @@ function traverseArray(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
-  scan: boolean,
 ) {
-  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent, scan))
+  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent))
 }
 
 /**
@@ -62,19 +54,12 @@ const KEYWORD_ORDER = new Map<string, number>([
   ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
 ])
 
-/**
- * Visits a schema and its subschemas: what is under the keywords that hold those.
- *
- * Schemas can technically sit under any other key too (OpenAPI's `components`), and are found through the
- * `$ref`s that lead to them. For before those are resolved, `scan` looks for them under every other key.
- */
 export function traverse(
   schema: LinkedJSONSchema,
   callback: TraverseCallback,
   processed = new Set<LinkedJSONSchema>(),
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
-  scan = false,
 ): void {
   // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
   const {size} = processed
@@ -109,49 +94,42 @@ export function traverse(
     }
     switch (holds) {
       case 'schema':
-        traverse(child, callback, processed, null, schema, scan)
+        traverse(child, callback, processed, null, schema)
         break
       case 'schemaOrBoolean':
         if (typeof child === 'object') {
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaOrSchemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed, scan)
+          traverseArray(child, schema, callback, processed)
         } else {
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed, scan)
+          traverseArray(child, schema, callback, processed)
         } else if (typeof child === 'object') {
           // a `$ref` standing in for the whole list, until dereferenced (the resolver judges what it led to)
-          traverse(child, callback, processed, null, schema, scan)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaMap':
-        traverseObjectKeys(child, schema, callback, processed, scan)
+        traverseObjectKeys(child, schema, callback, processed)
         break
     }
   }
   const intersection = (schema as NormalizedJSONSchema)[Intersection]
   if (intersection && Array.isArray(intersection.allOf)) {
-    traverseArray(intersection.allOf, schema, callback, processed, scan)
+    traverseArray(intersection.allOf, schema, callback, processed)
   }
 
   for (const key of otherKeys) {
     const child = schema[key]
-    if (!child || typeof child !== 'object') {
-      continue
-    }
-    if (key === 'extends' && !Array.isArray(child)) {
-      traverse(child, callback, processed, null, schema, scan)
-    } else if (key === 'extends') {
-      traverseObjectKeys(child, schema, callback, processed, scan)
-    } else if (scan) {
-      traverseObjectKeys(child, child, callback, processed, scan)
+    if (child && typeof child === 'object') {
+      traverseObjectKeys(child, child, callback, processed)
     }
   }
 }
@@ -176,7 +154,6 @@ export function eachSchemaNode(
   seen = new Set<unknown>(),
   parent?: any,
   key?: string,
-  isMap = false,
 ): void {
   if (!schema || typeof schema !== 'object') {
     return
@@ -197,29 +174,15 @@ export function eachSchemaNode(
 
   for (const childKey of Object.keys(schema)) {
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
-    // underneath is not schema vocabulary (but in a map, `const` is the name of a schema)
-    if (!isMap && JSON_DATA_KEYWORDS.has(childKey)) {
+    // underneath is not schema vocabulary
+    if (JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
     const child = (schema as any)[childKey]
     if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child, schema))
+      eachSchemaNode(child, visit, seen, schema, childKey)
     }
   }
-}
-
-/**
- * Tells a map of schemas from a schema that is itself called `properties` (under a key like OpenAPI's
- * `schemas`). `{properties: {const: {}}}` could be either, and counts as a map if there is a keyword of
- * another kind beside `properties`.
- */
-function isSchemaMap(key: string, value: object, parent: object): boolean {
-  return (
-    SCHEMA_MAP_KEYWORDS.has(key) &&
-    Object.values(value).every(member => typeof member === 'boolean' || isPlainObject(member)) &&
-    (Object.keys(value).some(name => !JSON_DATA_KEYWORDS.has(name)) ||
-      Object.keys(parent).some(sibling => KEYWORD_ORDER.has(sibling) && !SCHEMA_MAP_KEYWORDS.has(sibling)))
-  )
 }
 
 /**
@@ -309,16 +272,6 @@ const nextCounters = memoize<Set<string>, [], Map<string, number>>(() => new Map
  * `Boolean`), which are left as the schema author wrote them.
  */
 const RESERVED_TYPE_NAMES = new Set(['Array', 'Map', 'Object', 'Promise', 'RegExp', 'Set', 'Symbol'])
-
-/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
-export function testPattern(pattern: string, key: string): boolean {
-  for (const flags of ['u', '']) {
-    try {
-      return new RegExp(pattern, flags).test(key)
-    } catch {}
-  }
-  return false
-}
 
 export function generateName(from: string, usedNames: Set<string>) {
   let name = toSafeString(from)
