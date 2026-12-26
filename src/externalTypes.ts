@@ -116,14 +116,18 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
   }
   // If different types ask for one name, the file's root has it, else the definition with that key. Who else is to
   // have it, if anyone, may turn on what the file refers to (see ./names)
-  const referrers = new Set(files.map(_ => _.document).filter(refersToFile))
+  const referrers = new Set(files.map(_ => _.document).filter(_ => holdsRef(_, $ref => !$ref.startsWith('#'))))
   claims.forEach((byFile, name) =>
     byFile.forEach((nodes, document) => {
       const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
       const holders = nodes.includes(document as Node) ? [document as Node] : byKey
       const rivals = holders.length ? holders : referrers.has(document) ? [...byFile.values()].flat() : nodes
       const type = withoutAnnotations(rivals[0])
-      const isHolder = (node: Node) => node === rivals[0] || isDeepStrictEqual(withoutAnnotations(node), type)
+      // (a `$ref` in another file may lead elsewhere, even if it reads the same)
+      const [first] = [...byFile.values()].filter(_ => _.includes(rivals[0]))
+      const isHolder = (node: Node) =>
+        node === rivals[0] ||
+        (isDeepStrictEqual(withoutAnnotations(node), type) && (first.includes(node) || !holdsRef(node, () => true)))
       const isKnown = rivals.every(isHolder)
       nodes.filter(_ => !isKnown || !isHolder(_)).forEach(_ => (names.get(_)!.isContested = true))
     }),
@@ -131,10 +135,11 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
   return names
 }
 
-function refersToFile(document: unknown): boolean {
-  let isReferrer = false
-  eachObject(document, ({$ref}) => (isReferrer ||= typeof $ref === 'string' && !$ref.startsWith('#')))
-  return isReferrer
+/** Whether there is a `$ref` in `value` that is `like` that */
+function holdsRef(value: unknown, like: ($ref: string) => boolean): boolean {
+  let isFound = false
+  eachObject(value, ({$ref}) => (isFound ||= typeof $ref === 'string' && like($ref)))
+  return isFound
 }
 
 function withoutAnnotations({description, deprecated, ...rest}: Node): Node {

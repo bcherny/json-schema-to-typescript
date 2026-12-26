@@ -3,6 +3,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join} from 'path'
 import {compile, compileFiles, compileFromFile, JSONSchema, Options} from '../src'
+import {withoutCommonFolder} from '../src/origins'
 
 /** Each declaration of `schema`'s output, by name: its lines, in alphabetical order */
 async function typesOf(schema: object, options: Partial<Options> = {}): Promise<Record<string, string[]>> {
@@ -168,6 +169,17 @@ describe('names', () => {
     expect(await typesOf(schema, {unreachableDefinitions: true})).toMatchObject(types)
   })
 
+  test('so does declaring some that refer to a type with a title', async () => {
+    const definitions = {Id: {type: 'string', title: 'User id'}}
+    const id = {type: 'string', title: 'The id'}
+    const schema = {
+      properties: {a: {type: 'object', properties: {id}}},
+      definitions: {...definitions, Unused: {anyOf: [{$ref: '#/properties/a/properties/id'}, {type: 'number'}]}},
+    }
+    const before = await typesOf(schema)
+    expect(await typesOf(schema, {unreachableDefinitions: true})).toMatchObject(before)
+  })
+
   test('no type takes the name of a definition by its place', async () => {
     const schema = {
       definitions: {HomeAddress: object('zz')},
@@ -178,6 +190,33 @@ describe('names', () => {
     const types = await typesOf(schema, {unreachableDefinitions: true})
     expect(types.HomeAddress).toContain('  zz?: string;')
     expect(Object.keys(types)).toEqual(expect.arrayContaining(names))
+  })
+
+  test('nor by the key of its property', async () => {
+    const kind = {enum: ['a'], tsEnumNames: ['A']}
+    const schema = {properties: {kind}, definitions: {Kind: object('a')}}
+    for (const unreachableDefinitions of [false, true]) {
+      expect(await namesOf(schema, {unreachableDefinitions})).toContain('ConfigKind')
+      // (which is the same one here)
+      expect(await namesOf({...schema, definitions: {Kind: kind}}, {unreachableDefinitions})).toEqual([
+        'Config',
+        'Kind',
+      ])
+    }
+    // The key of a nullable property is no better
+    const nullable = {properties: {kind: {...kind, nullable: true}, other: object('b', {title: 'Kind'})}}
+    expect(await namesOf(nullable)).toEqual(['Config', 'ConfigKind', 'Kind'])
+  })
+
+  test('lists of definitions tell their types apart', async () => {
+    const schema = {
+      properties: {
+        a: {$ref: '#/components/schemas/Error'},
+        b: {$ref: '#/components/responses/Error'},
+      },
+      components: {schemas: {Error: object('a')}, responses: {Error: object('b')}},
+    }
+    expect(await namesOf(schema)).toEqual(['Config', 'ResponsesError', 'SchemasError'])
   })
 
   test('nested definitions make no other type of the one they are in', async () => {
@@ -212,6 +251,13 @@ describe('names', () => {
     expect(Object.keys(types).sort()).toEqual(['Latitude', 'Longitude'])
     expect(Config).toContain('  position?: [Latitude, Longitude];')
     expect(Config).toContain('   * Items: Size in cm')
+  })
+
+  test('a title stays a name if the comment on an array would not have it', async () => {
+    for (const more of [{deprecated: true}, {description: 'Use @other instead'}]) {
+      const items = {type: 'string', title: 'Tag', ...more}
+      expect(await namesOf({properties: {tags: {type: 'array', items}}})).toEqual(['Config', 'Tag'])
+    }
   })
 
   test('only what is deprecated in every place is a deprecated type', async () => {
@@ -312,7 +358,30 @@ describe('names', () => {
       })
     })
 
+    test('a definition keeps its name if it is a $ref to a file', async () => {
+      const files = {'a.json': {title: 'Address', ...object('a')}}
+      await inFolder(files, async cwd => {
+        const schema = {
+          definitions: {Address: {$ref: 'a.json'}, home: address('b')},
+          properties: {a: {$ref: '#/definitions/Address'}, b: {$ref: '#/definitions/home'}},
+        }
+        const types = await typesOf(schema, {cwd})
+        expect(Object.keys(types).sort()).toEqual(['Address', 'Config', 'Home'])
+        expect(types.Address.join()).toContain('a?: string')
+      })
+    })
+
+    test('what a definition without a name refers to is named after its key', async () => {
+      const holder = (property: string) => ({anyOf: [{type: 'null'}, address(property)]})
+      const files = {'a.json': {definitions: {404: holder('a')}}, 'b.json': {definitions: {404: holder('b')}}}
+      await inFolder(files, async cwd => {
+        const schema = {properties: {a: {$ref: 'a.json#/definitions/404'}, b: {$ref: 'b.json#/definitions/404'}}}
+        expect(await namesOf(schema, {cwd})).toEqual(['A_404Address', 'B_404Address', 'Config'])
+      })
+    })
+
     test('a type is only external under the name it has in its file', async () => {
+      const withZip = {title: 'Address', type: 'object', properties: {zip: {$ref: '#/definitions/Zip'}}}
       const files = {
         'other.json': {definitions: {addr: address('street'), Address: object('host')}},
         'two.json': {properties: {home: address('a'), server: address('b')}},
@@ -320,6 +389,12 @@ describe('names', () => {
           properties: {home: object('a', {'x-name': 'Addr'}), server: object('b', {'x-name': 'Addr'})},
         },
         'three.json': {properties: {home: address('a'), z: {$ref: 'other.json#/definitions/Address'}}},
+        // These two read the same, but not what they refer to
+        'four.json': {
+          properties: {home: withZip, five: {$ref: 'five.json'}},
+          definitions: {Zip: {type: 'object', properties: {code: {type: 'string'}}}},
+        },
+        'five.json': {properties: {home: withZip}, definitions: {Zip: {type: 'object'}}},
         'dog.json': {title: 'Dog', 'x-name': 'Hound', ...object('a'), allOf: [object('b')]},
       }
       await inFolder(files, async cwd => {
@@ -336,6 +411,7 @@ describe('names', () => {
         // `home` is `HomeAddr` or `HomeAddress` in these
         expect(await namesOfRef('named.json#/properties/home')).toEqual(['Addr', 'Config'])
         expect(await namesOfRef('three.json#/properties/home')).toEqual(['Address', 'Config'])
+        expect(await namesOfRef('four.json#/properties/home')).toEqual(['Address', 'Config'])
       })
     })
 
@@ -380,6 +456,16 @@ describe('names', () => {
         const names = await namesOf({properties}, {cwd})
         expect(names).toEqual(['CommonV1Address', 'CommonV1Home', 'CommonV2Address', 'CommonV2Home', 'Config'])
       })
+    })
+
+    test('a website is told apart by its name', () => {
+      expect(withoutCommonFolder(['https://a.example/v1/x.json', 'https://a.example/v1/y.json'])).toEqual([
+        'x.json',
+        'y.json',
+      ])
+      expect(
+        withoutCommonFolder(['https://a.example/v1/x.json', 'http://b.example/x.json', '/home/me/x.json']),
+      ).toEqual(['a.example/x.json', 'b.example/x.json', 'x.json'])
     })
 
     test('a file is called the same wherever it is referred to', async () => {

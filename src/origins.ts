@@ -9,12 +9,14 @@ interface Holder {
   map: Record<string, unknown>
   key: string
   isDefinition: boolean
+  groups: string[]
 }
 
 /**
  * Calls `visit` once with each schema in `document`. `within` has the keys of the properties and definitions
  * around it, outermost first; `holder` is there if it is one of those itself. Definitions are what is in
- * `definitions` and `$defs`, and in keywords that aren't JSON Schema's, such as `components: {schemas: …}`.
+ * `definitions` and `$defs`, and in keywords that aren't JSON Schema's, such as `components: {schemas: …}`
+ * (`groups` is `['components', 'schemas']` then).
  */
 export function eachSchema(
   document: unknown,
@@ -30,12 +32,13 @@ export function eachSchema(
     const inside = holder ? [...within, holder.key] : within
     for (const [keyword, value] of Object.entries(schema as JSONSchema)) {
       if (!Object.prototype.hasOwnProperty.call(KEYWORDS, keyword)) {
-        goUnknown({map: schema as Holder['map'], key: keyword, isDefinition: true}, inside, 2)
+        goUnknown({map: schema as Holder['map'], key: keyword, isDefinition: true, groups: []}, inside, 2)
       } else if (MAPS.has(keyword)) {
         const isDefinition = keyword === 'definitions' || keyword === '$defs'
+        const groups = isDefinition ? [keyword] : []
         if (isPlainObject(value)) {
           const map = value as Holder['map']
-          Object.keys(map).forEach(key => go(map[key], inside, {map, key, isDefinition}))
+          Object.keys(map).forEach(key => go(map[key], inside, {map, key, isDefinition, groups}))
         }
       } else if (SCHEMA_KEYWORDS.has(keyword)) {
         ;([] as unknown[]).concat(value).forEach(_ => go(_, inside))
@@ -52,7 +55,8 @@ export function eachSchema(
       go(value, within, holder)
     } else if (depth > 0) {
       const map = value as Holder['map']
-      Object.keys(map).forEach(key => goUnknown({map, key, isDefinition: true}, within, depth - 1))
+      const groups = [...holder.groups, holder.key]
+      Object.keys(map).forEach(key => goUnknown({map, key, isDefinition: true, groups}, within, depth - 1))
     }
   }
   go(document, [])
@@ -85,7 +89,7 @@ export class Origins {
   mark(document: unknown, file?: string): void {
     eachSchema(document, (schema, within, holder) => {
       if (holder?.isDefinition) {
-        const origin = {file, key: holder.key, within}
+        const origin = {file, key: holder.key, within, groups: holder.groups}
         setOrigin(schema, origin)
         this.definitions.push([holder, origin])
       } else if (schema === document && file !== undefined) {
@@ -110,8 +114,8 @@ function setOrigin(schema: object, origin: SchemaOrigin): void {
 }
 
 /**
- * `files` relative to the folder that all of them are in, so that no name depends on where that is. (Those of a
- * website are a group of their own.)
+ * `files` relative to the folder that all of them are in, so that no name depends on where that is. Those of a
+ * website have a folder of their own, called like the site if there are others.
  */
 export function withoutCommonFolder(files: string[]): string[] {
   const hostOf = (file: string) => /^\w+:\/\/[^/]*/.exec(file)?.[0]
@@ -122,9 +126,9 @@ export function withoutCommonFolder(files: string[]): string[] {
     const end = folders.findIndex((_, i) => _ !== others[i])
     common.set(hostOf(file), end === -1 ? folders : folders.slice(0, end))
   }
-  return files.map(_ =>
-    _.split('/')
-      .slice(common.get(hostOf(_))!.length)
-      .join('/'),
-  )
+  return files.map(file => {
+    const host = hostOf(file)
+    const path = file.split('/').slice(common.get(host)!.length)
+    return (host !== undefined && common.size > 1 ? [host.replace(/^.*\//, ''), ...path] : path).join('/')
+  })
 }

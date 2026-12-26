@@ -3,6 +3,8 @@ import {
   ClosedByOption,
   copyExternalName,
   DefinitionKey,
+  NamedByKey,
+  Origin,
   Referenced,
   ExternalName,
   isBoolean,
@@ -615,6 +617,9 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
+  if (inner.$id !== undefined && dereferencedName === undefined) {
+    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+  }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
@@ -720,6 +725,8 @@ export function normalize(
     const definition = $defs[key]
     if (!isPrimitive(definition) && !named.has(definition)) {
       Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value: key})
+      // (this file defines it, even as a `$ref` to another one)
+      Object.defineProperty(definition, Origin, {configurable: true, enumerable: false, value: {key, within: []}})
       named.add(definition)
     }
   }

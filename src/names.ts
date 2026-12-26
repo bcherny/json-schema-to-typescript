@@ -1,7 +1,7 @@
 import {Options} from '.'
-import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
-import {LinkedJSONSchema, Referenced, SchemaOrigin} from './types/JSONSchema'
-import {justName, toSafeString} from './utils'
+import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
+import {LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {hasTag, justName, toSafeString} from './utils'
 import {basename} from 'path'
 
 /*
@@ -40,6 +40,9 @@ export interface Naming {
 
 const NO_NAME = 'NoName'
 
+/** The names that definitions ask for, each with the `enum`s among them: see `describeEnum` */
+type ReservedNames = ReadonlyMap<string, ReadonlySet<string | undefined>>
+
 /**
  * Built-in type names a generated type must not take, or it shadows the global for the whole
  * file (`export type Symbol = string` -- #386). Such a name gets a number (`Symbol1`). Deliberately
@@ -70,8 +73,8 @@ export function nameOf(
 ): {name: string; source: NameSource} | undefined {
   const defaults: [NameSource, unknown][] = [
     ['title', schema.title],
-    // (the normalizer gives the target of a `$ref` an `$id` after it)
-    [schema[Referenced]?.isId ? '$ref' : '$id', schema.$id],
+    // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
+    [schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id', schema.$id],
     ['definition', definitionKey],
   ]
   const custom = options.customName?.(schema, definitionKey)
@@ -165,10 +168,11 @@ function reachableFrom(roots: AST[], next = membersOf): AST[] {
 /**
  * Gives every type that `root` and `definitions` lead to its final name, in place.
  *
- * @param reserved the names of all definitions of the document, used or not: no type is named after its place by one
+ * @param reserved the names of all definitions of the document, used or not: no type is named after its place, or
+ * after the key of a property, by one. (Except an `enum` that is the same as the definition: see `definitionNames`)
  * @returns `definitions`, those that turned out to be the same type as another replaced by it
  */
-export function assignNames(root: AST, definitions: AST[], reserved: Set<string>): AST[] {
+export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames): AST[] {
   const roots = [root, ...definitions]
   const found = reachableFrom(roots)
   nameUnusedDefinitions(root, found)
@@ -223,7 +227,10 @@ function nameUnusedDefinitions(root: AST, types: AST[]): void {
 ////////////////////////////////////////////     titles that are labels
 
 function labelPlainTypes(root: AST, types: AST[]): void {
-  const labelable = findLabelable(types)
+  // (whether a type is used by definitions that nothing refers to makes no difference to its name)
+  const used = findUsed(root)
+  const labelable = new Set([...findLabelable(types)].filter(_ => !used.has(_)))
+  findLabelable([...used]).forEach(_ => labelable.add(_))
   // (whether an array is plain turns on whether its items have a name, so that is settled for all of them first)
   const labels = types.filter(ast => {
     const {source, title} = ast.naming ?? {}
@@ -279,10 +286,16 @@ function findLabelable(types: AST[]): Set<AST> {
     types.filter(
       ast =>
         !elsewhere.has(ast) &&
+        (!inLists.has(ast) || isItemsComment(ast)) &&
         (inProperties.has(ast) || inLists.has(ast)) &&
         (inLists.get(ast) ?? []).every(list => isDefinition(list) || isInProperties(list)),
     ),
   )
+}
+
+/** Whether the title and comment of an array's items can be told in the comment of the array: see `getItemsComment` */
+function isItemsComment({comment, deprecated, naming}: AST): boolean {
+  return !deprecated && ![naming?.title, comment].some(_ => typeof _ === 'string' && hasTag(_))
 }
 
 /** Whether it is a property (or index signature) that is printed, with the comment of its type */
@@ -516,11 +529,7 @@ function describe(ast: AST): string {
     case 'LITERAL':
       return JSON.stringify([type, standaloneName, ast.params])
     case 'ENUM':
-      return JSON.stringify([
-        type,
-        standaloneName,
-        ast.params.map(_ => [_.keyName, (_.ast as {params?: unknown}).params]),
-      ])
+      return JSON.stringify([type, standaloneName, membersOfEnum(ast)])
     case 'INTERFACE':
       return JSON.stringify([
         type,
@@ -541,6 +550,15 @@ function describe(ast: AST): string {
     default:
       return `${type} ${standaloneName}`
   }
+}
+
+/** What the members of an `enum` are called, and what they are */
+export function describeEnum(members: [string, unknown][]): string {
+  return JSON.stringify(members)
+}
+
+function membersOfEnum(ast: TEnum): string {
+  return describeEnum(ast.params.map(_ => [_.keyName, (_.ast as {params?: unknown}).params]))
 }
 
 ////////////////////////////////////////////     places
@@ -609,7 +627,7 @@ function definitionId(ast: AST): string {
   const {definitionKey, origin} = ast.naming ?? {}
   return definitionKey !== undefined && origin?.file === undefined
     ? `0${definitionKey}`
-    : `1${[origin?.key, ...(origin?.within ?? []), origin?.file].join('\0')}`
+    : `1${[origin?.key, ...(origin?.within ?? []), origin?.file, ...(origin?.groups ?? [])].join('\0')}`
 }
 
 function compareText(a: string, b: string): number {
@@ -650,14 +668,16 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
 
 /**
  * What tells a definition apart from its namesakes: its key, what it is in, and the file it is from. The folders
- * count too, as in `v1/common.json` and `v2/common.json`: `CommonAddress`, `CommonV1Address`.
+ * count too, as in `v1/common.json` and `v2/common.json`: `CommonAddress`, `CommonV1Address`. Last is what lists
+ * it: `ResponsesError` for one in `components.responses`.
  */
 function ownNames(ast: AST): string[] {
   const {definitionKey, origin} = ast.naming ?? {}
   const key = typeName(isOwnDefinition(ast.naming ?? {}) ? definitionKey : origin?.key)
   const names = [key]
-  if (origin && hasStandaloneName(ast)) {
-    const addWith = (prefix: string) => names.push(joinNames(toSafeString(prefix), key || ast.standaloneName))
+  const own = key || ast.standaloneName || (origin?.key && typeName(`_${origin.key}`))
+  if (origin && own) {
+    const addWith = (prefix: string) => names.push(joinNames(toSafeString(prefix), own))
     let prefix = ''
     for (const holder of [...origin.within].reverse()) {
       prefix = `${holder} ${prefix}`
@@ -670,6 +690,11 @@ function ownNames(ast: AST): string[] {
         prefix = `${prefix} ${folder}`
         addWith(prefix)
       }
+    }
+    prefix = ''
+    for (const group of [...(origin.groups ?? [])].reverse()) {
+      prefix = `${group} ${prefix}`
+      addWith(prefix)
     }
   }
   return names.filter(Boolean)
@@ -701,6 +726,7 @@ interface Claim {
   rank: number
 }
 
+const BY_KEY = 6
 const BY_PLACE = 7
 
 function rankOf(ast: ASTWithStandaloneName, root: AST): number {
@@ -714,7 +740,7 @@ function rankOf(ast: ASTWithStandaloneName, root: AST): number {
   if (origin !== undefined) {
     return origin.file !== undefined ? 4 : typeName(origin.key) === ast.standaloneName ? 2 : 3
   }
-  return source === 'key' ? 6 : 5
+  return source === 'key' ? BY_KEY : 5
 }
 
 /** @param taken names that others have; those given here are added */
@@ -723,7 +749,7 @@ function settleClaims(
   types: ASTWithStandaloneName[],
   places: Map<AST, Place>,
   taken: Set<string>,
-  reserved: Set<string>,
+  reserved: ReservedNames,
 ): void {
   const claims = types.map((ast): Claim => {
     const place = places.get(ast)!
@@ -741,13 +767,16 @@ function settleClaims(
     open = []
     for (const [name, claimants] of claimed) {
       const isTaken = taken.has(name)
-      if (claimants.length > 1 || contested.has(name) || isTaken) {
+      // A definition may yet come to use, or be declared
+      const isAllowed = ({ast, at, rank}: Claim) =>
+        (at === 0 && rank !== BY_KEY) ||
+        !reserved.has(name) ||
+        typeName(ast.naming?.definitionKey) === name ||
+        (at === 0 && ast.type === 'ENUM' && reserved.get(name)!.has(membersOfEnum(ast)))
+      if (claimants.length > 1 || contested.has(name) || isTaken || !claimants.every(isAllowed)) {
         claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
       }
       const rank = (_: Claim) => (_.at === 0 ? _.rank : BY_PLACE)
-      // A definition may yet come to use, or be declared
-      const isAllowed = ({ast, at}: Claim) =>
-        at === 0 || !reserved.has(name) || typeName(ast.naming?.definitionKey) === name
       const best = Math.min(...claimants.filter(isAllowed).map(rank))
       const holders = claimants.filter(_ => isAllowed(_) && rank(_) === best)
       // Nothing tells them apart (`foo-bar` and `fooBar` in `definitions`, members of one union): one has it, the rest get a number

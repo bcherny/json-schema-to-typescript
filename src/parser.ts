@@ -1,7 +1,7 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
-import {nameOf, rootNameFromFile, typeName} from './names'
+import {describeEnum, nameOf, rootNameFromFile, typeName} from './names'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
 import {
   hasStandaloneName,
@@ -20,6 +20,7 @@ import {
   Intersection,
   Shared,
   Source,
+  NamedByKey,
   Origin,
   Referenced,
   Types,
@@ -238,14 +239,26 @@ export function parseUnreachableDefinitions(
   )
 }
 
-/** The names that the definitions of `rootSchema` ask for, and their keys as names, used or not */
-export function definitionNames(rootSchema: NormalizedJSONSchema | boolean, options: Options): Set<string> {
-  const names = isBoolean(rootSchema)
-    ? []
-    : Object.entries(rootSchema.$defs ?? {}).flatMap(([key, _]) =>
-        isBoolean(_) ? [key] : [key, nameOf(asWritten(_), key, options)?.name],
-      )
-  return new Set(names.map(typeName).filter(Boolean))
+/**
+ * The names that the definitions of `rootSchema` ask for, and their keys as names, used or not. With each, the
+ * `enum`s among those definitions, in the words of `describeEnum`
+ */
+export function definitionNames(
+  rootSchema: NormalizedJSONSchema | boolean,
+  options: Options,
+): Map<string, Set<string | undefined>> {
+  const names = new Map<string, Set<string | undefined>>()
+  for (const [key, schema] of Object.entries((!isBoolean(rootSchema) && rootSchema.$defs) || {})) {
+    const wishes = isBoolean(schema) ? [key] : [key, nameOf(asWritten(schema), key, options)?.name]
+    const members =
+      isBoolean(schema) || !schema[Types] || !isEnum(schema)
+        ? undefined
+        : describeEnum(enumMemberNames(schema.tsEnumNames!).map((name, i) => [name, schema.enum![i]]))
+    for (const name of new Set(wishes.map(typeName).filter(Boolean))) {
+      names.set(name, (names.get(name) ?? new Set()).add(members))
+    }
+  }
+  return names
 }
 
 /**
@@ -1083,7 +1096,13 @@ function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
   const {$id, allOf, description, name, title} = intersection
   const moved = {$id, allOf: allOf!.length ? allOf : undefined, description, name, title}
   const given = Object.fromEntries(Object.entries(moved).filter(([, value]) => value !== undefined))
-  return {...schema, ...given, [Origin]: schema[Origin], [Referenced]: schema[Referenced]}
+  return {
+    ...schema,
+    ...given,
+    [NamedByKey]: schema[NamedByKey],
+    [Origin]: schema[Origin],
+    [Referenced]: schema[Referenced],
+  }
 }
 
 /** Whether a schema becomes a TypeScript `enum`: only strings and numbers can be in one, `None = null` does not compile */

@@ -21,7 +21,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import {log, testPattern, toSafeString} from './utils'
+import {hasTag, log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -183,7 +183,7 @@ function generateRawType(ast: AST, options: Options): string {
     case 'BOOLEAN':
       return 'boolean'
     case 'INTERFACE':
-      return generateInterface(ast, options)
+      return ast.superTypes.length ? generateExtending(ast, options) : generateInterface(ast, options)
     case 'INTERSECTION':
       return generateSetOperation(ast, options)
     case 'LITERAL':
@@ -922,10 +922,8 @@ function getItemsComment(ast: AST): string | undefined {
   // that minItems/maxItems expanded). Distinct positional descriptions have no
   // agreed rendering and are left out, as before.
   const [comment] = comments
-  // TypeScript reads a JSDoc block tag (`@word` at line start or after whitespace)
-  // anywhere in a comment as a tag of the declaration the comment sits on, so a
-  // tagged item description (e.g. `@deprecated`) is not hoisted onto the array.
-  if (comments.size !== 1 || !comment || /(^|\s)@\w/.test(comment)) {
+  // A tagged item description (e.g. `@deprecated`) would tag the array.
+  if (comments.size !== 1 || !comment || hasTag(comment)) {
     return undefined
   }
   return 'Items: ' + comment
@@ -988,6 +986,17 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
   )
 }
 
+function intersectWithBases({superTypes}: TInterface, body: string, options: Options): string {
+  const bases = superTypes.map((base): Member => ({type: operandType(base, options)}))
+  return generateIntersection([...bases, {type: body}])
+}
+
+/** An interface with no name can't say `extends` */
+function generateExtending(ast: TInterface, options: Options): string {
+  bareSetOperations.add(ast)
+  return intersectWithBases(ast, generateInterface(ast, options), options)
+}
+
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): string {
   const name = toSafeString(ast.standaloneName)
   const body = generateInterface(ast, options)
@@ -996,11 +1005,7 @@ function generateStandaloneInterface(ast: TNamedInterface, options: Options): st
   // printed as an `interface … extends` clause when every base is something an interface may
   // extend, and as the intersection itself otherwise (or when type aliases were asked for)
   if (options.declarationStyle === 'type' || !ast.superTypes.every(_ => isExtendable(_))) {
-    const members = [...ast.superTypes, ast].map((_): Member => {
-      const type = _ === ast ? body : generateType(_, options)
-      return {type: bareSetOperations.has(_) ? parenthesize(type) : type}
-    })
-    return comment + `export type ${name} = ${generateIntersection(members)}`
+    return comment + `export type ${name} = ${intersectWithBases(ast, body, options)}`
   }
   const superTypes = ast.superTypes.map(superType => toSafeString(superType.standaloneName))
   return comment + `export interface ${name} ${superTypes.length > 0 ? `extends ${superTypes.join(', ')} ` : ''}${body}`

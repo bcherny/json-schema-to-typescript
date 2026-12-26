@@ -295,6 +295,11 @@ export function toSafeString(string: string): string {
   return name.replace(/^./u, first => first.toUpperCase())
 }
 
+/** Whether `comment` has a JSDoc tag: TypeScript reads one (`@word`) at the start of a line or after a space */
+export function hasTag(comment: string): boolean {
+  return /(^|\s)@\w/.test(comment)
+}
+
 /** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
 export function testPattern(pattern: string, key: string): boolean {
   for (const flags of ['u', '']) {
