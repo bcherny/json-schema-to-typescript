@@ -175,7 +175,7 @@ All options are optional.
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the type name for a schema, or `undefined` to use the default. `keyNameFromDefinition` is the schema's key under `definitions`, but it can be `undefined` even when there is one, so fall back to `schema.$id` or `schema.title`. For a TypeScript enum outside `definitions`, it is the property name |
 | cwd | string | `process.cwd()`, or the input file's directory | Directory that relative [`$ref`](https://json-schema.org/understanding-json-schema/structuring)s resolve from. For `compileFiles`: the directory that `filename` and `outputPath` are relative to |
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Declare objects as `interface B extends A {…}` or as `type B = A & {…}` |
-| declareExternallyReferenced | boolean | `true` | Declare every type the schema uses. With `false`, types from other files are left out, and you provide them, for example by importing them in `bannerComment` |
+| declareExternallyReferenced | boolean | `true` | Declare every type the schema uses. With `false`, types from other files are left out, and you provide them, for example by importing them in `bannerComment`. Compile those files with `unreachableDefinitions: true`, so that their output has every type |
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
 | format | boolean | `true` | Format the output with [Prettier](https://prettier.io/). `false` is [much faster on large schemas](#json-schema-to-typescript-is-slow-or-runs-out-of-memory-on-my-giant-file-what-can-i-do), and still readable |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). With `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`), a `date-time` string becomes `Date`. Formats you don't list stay `string`; `tsType`, `enum` and `const` win over this option. Import your own types with `bannerComment` |
@@ -216,7 +216,7 @@ All options are optional.
 A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`. The root type can also take the file's name. To choose names yourself, use [`customName`](#options).
 
 - **Same title, same type:** schemas that are identical share one type.
-- **Same title, different types:** they are named after the place they are in, not numbered, so that adding one doesn't change what the others are called. A definition keeps its name.
+- **Same title, different types:** each is named after the place it is in, not numbered, so that adding one doesn't change what the others are called. A definition keeps its name.
 
   ```json
   {

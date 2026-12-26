@@ -15,7 +15,7 @@ import {
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
   DefinitionKey,
-  ExternalName,
+  ExternalOrigin,
   Intersection,
   Shared,
   Source,
@@ -336,9 +336,8 @@ function parseAsTypeWithCache(
   if (schema[Source]) {
     ast.source = schema[Source]
   }
-  if (schema[ExternalName] !== undefined) {
-    const {name, definitionKey, isContested} = schema[ExternalName]
-    ast.externalName = isContested ? '' : options.customName?.(asWritten(owner ?? schema), definitionKey) || name
+  if (schema[ExternalOrigin] !== undefined) {
+    ast.externalOrigin = schema[ExternalOrigin]
   }
   return ast
 }
@@ -1153,12 +1152,7 @@ function nameFor(
           }
         : byKey(`${wish?.name ?? definitionKey} enum`)
     }
-    const isExtending = schema.extends?.length && (type === 'NAMED_SCHEMA' || type === 'UNNAMED_SCHEMA')
-    if (!isExtending) {
-      return {}
-    }
-    const holder = nameOf(asWritten(schema), definitionKey, options)?.name ?? keyName
-    return byKey(holder === undefined || holder === INDEX_SIGNATURE_KEY ? 'properties' : `${holder} properties`)
+    return {}
   }
 
   const whole = asWritten(owner ?? schema)

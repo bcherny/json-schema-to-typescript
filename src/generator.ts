@@ -1,4 +1,5 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
+import {isDeclaredInOrigin} from './externalTypes'
 import {isPlainObject} from './objects'
 import {memoize} from './memoize'
 import {DEFAULT_OPTIONS, Options} from './index'
@@ -7,6 +8,7 @@ import {
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
+  matchesAnything,
   membersOf,
   omitStandaloneName,
   T_ANY,
@@ -140,7 +142,9 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
     return false
   }
-  return ast.isExternal === true || scope.linker?.imports(ast) === true
+  // (if that file doesn't have it under the name it got here, it has to be declared: the name can come from a key
+  // in this file, or be numbered)
+  return isDeclaredInOrigin(ast) || scope.linker?.imports(ast) === true
 }
 
 export let generateType = memoize(generateRawType)
@@ -989,7 +993,13 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
 
 /** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
 function intersectWithBases(ast: TInterface, body: string, options: Options): string {
-  const bases = ast.superTypes.filter(_ => !isMadeOf(_, ast, options))
+  const bases = ast.superTypes.filter(
+    _ =>
+      !matchesAnything(_) &&
+      !isMadeOf(_, ast, options) &&
+      // (`never` for all other properties is to close the base, not what extends it)
+      (hasStandaloneName(ast) || !(_.type === 'INTERFACE' && isClosedEmptyObject(_))),
+  )
   if (!bases.length) {
     return body
   }

@@ -474,6 +474,18 @@ export function admitsType(schema: JSONSchema | boolean, bound: TypeKeyword, see
   )
 }
 
+export function hasOwn(object: unknown, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key)
+}
+
+// Schema keys are attacker/document-controlled and may include names like
+// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
+// chain's setters, so a `__proto__` key would reassign obj's actual prototype
+// instead of setting a data property. Define the property directly instead.
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
+}
+
 /**
  * Whether a node `traverse` visits is a schema: anything at a subschema keyword is, whatever its
  * key; what the definitions scan finds one level under some other key is unless it is one of that

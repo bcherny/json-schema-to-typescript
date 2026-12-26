@@ -1,6 +1,6 @@
 import {JSONSchema4Type} from 'json-schema'
 import type {Naming} from '../names'
-import type {SchemaSource} from './JSONSchema'
+import type {JSONSchemaOrigin, SchemaSource} from './JSONSchema'
 
 export type AST_TYPE = AST['type']
 
@@ -45,10 +45,10 @@ export interface AbstractAST {
   source?: SchemaSource
   /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
   mergedSources?: SchemaSource[]
-  /** The name another file gives this type, if it is from there: see `ExternalName` */
-  externalName?: string
-  /** Whether that is also its `standaloneName`, so that this file doesn't have to declare it */
-  isExternal?: boolean
+  /** Where the schema is from, if from another file: see `ExternalOrigin` */
+  externalOrigin?: JSONSchemaOrigin
+  /** The same for each type that this one stands for */
+  mergedOrigins?: (JSONSchemaOrigin | undefined)[]
 }
 
 export type ASTWithComment = AST & {comment: string}
@@ -256,4 +256,26 @@ export const T_UNKNOWN_ADDITIONAL_PROPERTIES: TUnknown & ASTWithName = {
 export const T_NEVER_ADDITIONAL_PROPERTIES: TNever & ASTWithName = {
   keyName: '[k: string]',
   type: 'NEVER',
+}
+
+/**
+ * `any`, `unknown`, or a set operation over nothing but those (which is printed as its member) --
+ * not one with no members at all, which the generator prints as an open object or `never`. A set
+ * operation can be its own member (`allOf: [{$ref: '#'}]`): one met again matches nothing more.
+ */
+export function matchesAnything(ast: AST, seen = new Set<AST>()): boolean {
+  switch (ast.type) {
+    case 'ANY':
+    case 'UNKNOWN':
+      return true
+    case 'INTERSECTION':
+    case 'UNION':
+      if (seen.has(ast)) {
+        return false
+      }
+      seen.add(ast)
+      return ast.params.length > 0 && ast.params.every(_ => matchesAnything(_, seen))
+    default:
+      return false
+  }
 }

@@ -5,6 +5,7 @@ import {
   hasComment,
   hasStandaloneName,
   isLiteralUnion,
+  matchesAnything,
   omitStandaloneName,
   T_ANY,
   T_UNKNOWN,
@@ -146,8 +147,10 @@ function drop(ast: TIntersection | TUnion, ...members: AST[]): void {
  * definition) whose set operation matches anything is still declared, as an alias
  */
 function collapsed(ast: AST, to: TAny | TUnknown): AST {
-  const {comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName} = ast
-  return {...to, comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName}
+  const {comment, deprecated, isUnreachableDefinition, keyName, standaloneName} = ast
+  const {externalOrigin, mergedOrigins, mergedSources, source} = ast
+  const from = {externalOrigin, mergedOrigins, mergedSources, source}
+  return {...to, ...from, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
 }
 
 const structuralTypes = new WeakMap<AST, string>()
@@ -181,26 +184,4 @@ function rendersFromOtherNodes(ast: AST): boolean {
     ast.type === 'INTERFACE' &&
     ast.params.some(_ => _.isIndexSignature && _.ast.type !== 'ANY' && _.ast.type !== 'UNKNOWN')
   )
-}
-
-/**
- * `any`, `unknown`, or a set operation over nothing but those (which is printed as its member) --
- * not one with no members at all, which the generator prints as an open object or `never`. A set
- * operation can be its own member (`allOf: [{$ref: '#'}]`): one met again matches nothing more.
- */
-function matchesAnything(ast: AST, seen = new Set<AST>()): boolean {
-  switch (ast.type) {
-    case 'ANY':
-    case 'UNKNOWN':
-      return true
-    case 'INTERSECTION':
-    case 'UNION':
-      if (seen.has(ast)) {
-        return false
-      }
-      seen.add(ast)
-      return ast.params.length > 0 && ast.params.every(_ => matchesAnything(_, seen))
-    default:
-      return false
-  }
 }

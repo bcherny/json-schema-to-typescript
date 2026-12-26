@@ -68,6 +68,32 @@ describe('names', () => {
     expect(types.Config).toContain('   * The other end')
   })
 
+  test('the same type under two names of the same title is one for each place', async () => {
+    const properties = {home: address('street'), server: address('host')}
+    const before = await typesOf({properties})
+    const billed = {$ref: '#/properties/home'}
+    const after = await typesOf({properties: {billing: address('street'), billed, ...properties}})
+    expect(Object.keys(after).sort()).toEqual(['BillingAddress', 'Config', 'HomeAddress', 'ServerAddress'])
+    expect(after.HomeAddress).toEqual(before.HomeAddress)
+    expect(after.Config).toContain('  billed?: HomeAddress;')
+  })
+
+  test('a $ref into another schema gives no name that a title asks for', async () => {
+    const properties = {x: object('b', {title: 'X', properties: {b: object('c')}}), other: object('d', {title: 'B'})}
+    const before = await typesOf({properties})
+    const after = await typesOf({properties: {a: {$ref: '#/properties/x/properties/b'}, ...properties}})
+    expect(before.B).toContain('  d?: string;')
+    expect(after.B).toEqual(before.B)
+  })
+
+  test('what is kept under a key of its own is a definition, whatever that is called', async () => {
+    const id = {title: 'Id', type: 'object', properties: {inline: {type: 'string'}}}
+    const properties = {a: {$ref: '#/types/Id'}, b: id}
+    const types = await typesOf({properties, types: {Id: object('own')}})
+    expect(types.Id).toContain('  own?: string;')
+    expect(Object.keys(types).sort()).toEqual(['BId', 'Config', 'Id'])
+  })
+
   test('the same recursive type is declared once', async () => {
     const tree = {title: 'Tree', properties: {children: {type: 'array', items: {$ref: '#/definitions/tree'}}}}
     const other = {title: 'Tree', properties: {children: {type: 'array', items: {$ref: '#/definitions/other'}}}}
@@ -447,7 +473,7 @@ describe('names', () => {
     const properties = {a: {$ref: '#/definitions/200'}, b: {$ref: '#/definitions/404'}}
     expect(await namesOf({definitions, properties})).toEqual(['Config'])
     const extending = {...object('x'), extends: object('b', {title: 'Base'}), allOf: [object('q', {title: 'Q'})]}
-    expect(await namesOf({anyOf: [extending, {type: 'string'}]})).toEqual(['Base', 'Config', 'Properties', 'Q'])
+    expect(await namesOf({anyOf: [extending, {type: 'string'}]})).toEqual(['Base', 'Config', 'Q'])
   })
 
   test('the title of a longer tsType is a name', async () => {

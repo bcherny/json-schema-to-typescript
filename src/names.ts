@@ -191,12 +191,6 @@ export function assignNames(root: AST, definitions: AST[], reserved: ReservedNam
   settleClaims(root, first, places, taken, reserved)
   settleClaims(root, last, places, taken, reserved)
   for (const type of types) {
-    // Another file may have it by another name, if this one has a better claim to that, or is a key in this file
-    if (type.externalName !== undefined) {
-      const name = typeName(type.externalName)
-      type.isExternal =
-        hasStandaloneName(type) && type.standaloneName === (RESERVED_TYPE_NAMES.has(name) ? `${name}1` : name)
-    }
     if (type.type === 'INTERFACE') {
       mentionPatterns(type, places)
     }
@@ -390,6 +384,27 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
   }
 
   const compared = compareTypes(types)
+  /**
+   * Types that are the same, but won't get the name they ask for: each is named after its place, so there is one for
+   * each place, or a new one would take the others' name. (What just has a `$ref` to one is no place of its own.)
+   */
+  const byPlace = (all: ASTWithStandaloneName[]): ASTWithStandaloneName[][] => {
+    if (all.some(_ => _ === root || isDefinition(_))) {
+      return [all]
+    }
+    const written = [
+      ...groupBy(
+        all.filter(_ => !places.get(_)!.isByReference),
+        _ => pathOf(places.get(_)!),
+      ).values(),
+    ]
+    const others = all.filter(_ => places.get(_)!.isByReference)
+    if (!written.length) {
+      return [others]
+    }
+    written.sort((a, b) => comparePlaces(places.get(a[0])!, places.get(b[0])!))
+    return [[...written[0], ...others], ...written.slice(1)]
+  }
   // (what is deprecated where no comment can say so has a declaration for that)
   const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}${compared(ast)}`
   const used = findUsed(root)
@@ -406,7 +421,7 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
     const sets = [...groupBy(group, sameAs).values()].flatMap(all =>
       winners.every(_ => all.includes(_))
         ? [all]
-        : [true, false].map(isUsed => all.filter(_ => used.has(_) === isUsed)),
+        : [...byPlace(all.filter(_ => used.has(_))), all.filter(_ => !used.has(_))],
     )
     for (const all of sets) {
       if (all.length < 2) {
@@ -421,10 +436,10 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
       const own = all.find(_ => _ !== kept && isOwnDefinition(_.naming ?? {}))
       if (own && !isOwnDefinition(kept.naming ?? {})) {
         kept.source = own.source
-        delete kept.externalName
       }
       keepDefinitions(kept, all)
       kept.mergedSources = sources
+      kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       all.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
       // Each may describe the property it is in, rather than the type
       if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
@@ -792,7 +807,7 @@ const BY_KEY = 6
 const BY_PLACE = 7
 
 function rankOf(ast: ASTWithStandaloneName, root: AST): number {
-  const {definitionKey, origin, source} = ast.naming ?? {}
+  const {definitionKey, isDefinitionCopy, origin, source} = ast.naming ?? {}
   if (ast === root) {
     return 0
   }
@@ -802,7 +817,7 @@ function rankOf(ast: ASTWithStandaloneName, root: AST): number {
   if (origin !== undefined) {
     return origin.file !== undefined ? 4 : typeName(origin.key) === ast.standaloneName ? 2 : 3
   }
-  return source === 'key' ? BY_KEY : 5
+  return source === 'key' || (source === '$ref' && !isDefinitionCopy) ? BY_KEY : 5
 }
 
 /** @param taken names that others have; those given here are added */
