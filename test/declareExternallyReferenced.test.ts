@@ -423,6 +423,9 @@ test('leaves out a type that its own file declares for a copy of it', async () =
   const files = {
     'typed.json': {title: 'E', properties: {a: {type: 'object', $ref}}, definitions: {X}},
     'copy.json': {$ref, definitions: {X: {title: 'X', ...X}}},
+    'long.json': {$ref, maxProperties: 9, 'x-by': 'me', definitions: {X: {title: 'X', ...X}}},
+    'chain.json': {$ref, definitions: {X: {type: 'object', $ref: '#/definitions/Y'}, Y: {title: 'X', ...X}}},
+    'own.json': {$ref, definitions: {X: {title: 'X', $ref: '#/definitions/Y', properties: {m: {}}}, Y: X}},
   }
   for (const file of Object.keys(files)) {
     expect([file, await declaredWith(files, {properties: {x: {$ref: file + $ref}}})]).toEqual([file, []])
@@ -436,6 +439,11 @@ test('declares a type made of a type of another file, or that has another type t
     'types.json': {title: 'Types', definitions},
     'nullable.json': {type: ['object', 'null'], $ref: '#/definitions/X', definitions},
   }
+  const tags = {title: 'Tags', type: 'array', items: {type: 'string'}}
+  const readOnly = {type: 'array', readOnly: true, $ref: '#/definitions/Tags'}
+  Object.assign(files, {'tags.json': {title: 'T', properties: {a: readOnly}, definitions: {Tags: tags}}})
+  const t = {$ref: 'tags.json#/definitions/Tags'}
+  expect(await declaredWith(files, {properties: {t}}, {readonlyKeyword: true})).toEqual(['Tags'])
   const a = {$ref: 'types.json#/definitions/Owner', additionalProperties: false}
   expect(await declaredWith(files, {properties: {a}})).toEqual(['Person'])
   expect(await declaredWith(files, {properties: {x: {$ref: 'nullable.json#/definitions/X'}}})).toEqual(['X'])
@@ -467,4 +475,14 @@ test('a file whose path is known is not another one with its `$id`', async () =>
   } finally {
     rmSync(dir, {recursive: true})
   }
+})
+
+test('knows which of two definitions called the same another file declares, with `definitions` and `$defs`', async () => {
+  const number = {type: 'object', properties: {n: {type: 'number'}}}
+  const text = {type: 'object', properties: {s: {type: 'string'}}}
+  const properties = {x: {$ref: '#/definitions/a'}, y: {$ref: '#/$defs/a'}}
+  const files = {'b.json': {title: 'B', properties, definitions: {a: number}, $defs: {a: text}}}
+  const b = {$ref: 'b.json'}
+  expect(await declaredWith(files, {properties: {b}})).toEqual([])
+  expect(await declaredWith(files, {properties: {b, c: {$ref: 'b.json#/$defs/a'}}})).toEqual([])
 })

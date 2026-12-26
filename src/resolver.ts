@@ -9,6 +9,7 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
+import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {LoadedDocument, followMoves, inDocumentPointerValue, locationOf, splitRef} from './pointer'
@@ -17,6 +18,7 @@ import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
+  DefinitionKeywords,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -26,7 +28,7 @@ import {
 } from './types/JSONSchema'
 import {basename} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, eachSchemaNode, isPlainObject, log} from './utils'
+import {cloneDeepPlain, eachSchemaNode, hasOwn, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -95,6 +97,7 @@ export async function dereference(
   }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
+  const definitionKeywords = new Set(schema[DefinitionKeywords])
   let resolve = $refOptions.resolve
   if (set) {
     const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
@@ -171,6 +174,7 @@ export async function dereference(
         parse: prenormalizingParsers($refOptions.parse, (document, file) => {
           const prepared = prepare(document, file)
           judgeLists = judgeLists || hasListsToJudge(prepared)
+          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
           return documents.hide(prepared)
         }),
         dereference: {...$refOptions.dereference, onDereference},
@@ -209,7 +213,7 @@ export async function dereference(
         // `order.json`; the same `$id` alone may be a copied one)
         const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
         const hasOwnId = ({root, path}: LoadedDocument) =>
-          !compiledFiles.areKnown &&
+          (!compiledFiles.areKnown || /^https?:/i.test(path!)) &&
           ownLocation !== undefined &&
           idOf(root) === id &&
           nameOf(ownLocation) === nameOf(locationOf(path!))
@@ -255,6 +259,11 @@ export async function dereference(
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
+  }
+  if (definitionKeywords.size === 2) {
+    mergeDefinitions(resolveNamedAnchors(dereferencedSchema), dereferencedPaths)
+  }
+  if (!targets) {
     tagExternalDefinitions(wholeDocuments, dereferencedSchema)
   }
   if (judgeLists) {
@@ -960,10 +969,6 @@ function deepMerge(target: unknown, source: object): object {
         : value
   }
   return merged
-}
-
-function hasOwn(object: unknown, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key)
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {

@@ -49,13 +49,6 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 
-### Not breaking
-
-- **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
-
-## Unreleased
-
-- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
 - **`const` values keep their exact type.** A `const` allows one value, but keys in it such as `$ref` or `extends` were read as part of the schema ([#873](https://github.com/bcherny/json-schema-to-typescript/issues/873) by @lprnmns, [#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)):
 
   ```ts
@@ -73,8 +66,23 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   {a?: any; [k: string]: any}     // after
   ```
 
-- **Comments on generated types are clearer.** Those on `patternProperties` no longer say that a type is "referenced by `undefined`". And `@minItems` and `@maxItems` are left out where a tuple such as `[string, string]` already shows them ([#161](https://github.com/bcherny/json-schema-to-typescript/issues/161), [#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#841](https://github.com/bcherny/json-schema-to-typescript/issues/841) by @terminalchai, [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 - **`extends` with a single schema** (`"extends": {…}`) **treats it like any other schema.** Its arrays with `minItems` and `maxItems` become tuples. And if it has no properties and says `"additionalProperties": false`, only `{}` fits the type that extends it, as the schema says. That was ignored before ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934), [#937](https://github.com/bcherny/json-schema-to-typescript/issues/937), [#940](https://github.com/bcherny/json-schema-to-typescript/issues/940)).
+- **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
+
+### Not breaking
+
+- **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+
+## Unreleased
+
+- **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
+
+## 17.0.2
+
+Better comments in the generated code. The types stay the same.
+
+- **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **Comments no longer mention `undefined`.** Types from `patternProperties` could say that they were "referenced by `undefined`", if the type they are in has no name ([#161](https://github.com/bcherny/json-schema-to-typescript/issues/161), [#841](https://github.com/bcherny/json-schema-to-typescript/issues/841) by @terminalchai, [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
 ## 17.0.1
 

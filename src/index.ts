@@ -1,4 +1,4 @@
-import {readFileSync, statSync} from 'fs'
+import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
@@ -28,7 +28,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {rootTargetPointer} from './externalTypes'
+import {rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
@@ -262,25 +262,24 @@ export function compile(
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
-  return compileDocument(schema, name, options, name)
+  return compileDocument(schema, name, options)
 }
 
-/** Where a schema called `file` may have been read from: that path, or without an extension one of the usual ones */
-function pathsFor(file: string | undefined, cwd = ''): CompiledFiles {
-  if (file === undefined) {
-    return {paths: [], areKnown: false} // (JavaScript callers can leave the name out)
+/** Where a schema called `name` may have been read from: that path, or without an extension one of the usual ones */
+function pathsFor(name: string | undefined, cwd = ''): string[] {
+  if (name === undefined) {
+    return [] // (JavaScript callers can leave the name out)
   }
-  const names = /\.(json|ya?ml)$/i.test(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
-  const paths = names.flatMap(_ => [resolve(_), resolve(cwd, _)])
-  return {paths, areKnown: paths.some(_ => statSync(_, {throwIfNoEntry: false})?.isFile())}
+  const names = /\.(json|ya?ml)$/i.test(name) ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
+  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
 }
 
-/** @param file the path `schema` was read from, or its name, which the CLI makes the path */
+/** @param file the path that `schema` was read from, if that is known */
 async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
   options: Partial<Options>,
-  file: string | undefined,
+  file?: string,
 ): Promise<string> {
   validateOptions(options)
 
@@ -289,13 +288,17 @@ async function compileDocument(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   const _schema = cloneDeepPlain(schema) as JSONSchema4
+  const compiledFiles =
+    file === undefined
+      ? {paths: pathsFor(name, options.cwd), areKnown: false}
+      : {paths: [resolve(file)], areKnown: true}
   const {
     ast,
     unreachableDefinitions,
     hasCustomTypes,
     options: _options,
     time,
-  } = await compileToAST(_schema, name, options, pathsFor(file, options.cwd))
+  } = await compileToAST(_schema, name, options, compiledFiles)
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -511,7 +514,7 @@ async function declaredTypes(
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared
   }
-  const rootTarget = rootTargetPointer(document)
+  const rootTargets = rootTargetPointers(document)
   // An unused definition that is malformed only gets in the way if all have to be declared
   for (const unreachableDefinitions of [true, false]) {
     const declared = new Map<string, Set<string>>()
@@ -532,7 +535,7 @@ async function declaredTypes(
           for (const origin of [externalOrigin, externalOrigin?.copyOf]) {
             if (origin?.file === key) {
               const {pointer} = origin
-              const pointers = pointer === '[]' && rootTarget !== undefined ? [pointer, rootTarget] : [pointer]
+              const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
               pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(standaloneName)))
             }
           }

@@ -113,36 +113,34 @@ export class ExternalTags {
   }
 }
 
-/** If a file's root is just a `$ref` to one of its own definitions: the `pointer` of that one */
-export function rootTargetPointer(document: unknown): string | undefined {
-  let node = document
-  let pointer: string | undefined
+/** If a file's root is just a `$ref` to one of its own definitions: the `pointer`s of that one and of those it leads to */
+export function rootTargetPointers(document: unknown): string[] {
+  const pointers: string[] = []
   const seen = new Set<unknown>()
-  while (isPlainObject(node) && typeof (node as Node).$ref === 'string' && !seen.has(node)) {
+  let node = document
+  while (isPlainObject(node) && !seen.has(node)) {
     seen.add(node)
-    const {$ref, type} = node as Node & {$ref: string}
-    const target = $ref.startsWith('#/') ? inDocumentPointerValue(document, $ref) : undefined
+    const {$ref, type} = node as Node
+    const target = typeof $ref === 'string' && $ref.startsWith('#/') && inDocumentPointerValue(document, $ref)
     if (
       !isPlainObject(target) ||
       !isMereCopy(node as Node) ||
       (type !== undefined && !isDeepStrictEqual(type, (target as Node).type))
     ) {
-      return undefined
+      break
     }
     node = target
-    pointer = JSON.stringify($ref.slice(2).split('/').map(decodeSegment))
+    pointers.push(JSON.stringify(($ref as string).slice(2).split('/').map(decodeSegment)))
   }
-  return pointer
+  return pointers
 }
 
-/** What can be beside a `$ref` without a chance that it changes the type */
-const HARMLESS_SIBLINGS = new Set(
-  '$ref $schema $comment type description deprecated examples default definitions $defs'.split(' '),
-)
-
+/** Whether the siblings of a `$ref` can't change the type at all, if a `type` among them is the target's */
 function isMereCopy(node: Node): boolean {
-  return Object.keys(node).every(_ => HARMLESS_SIBLINGS.has(_))
+  return !makesOwnType(node) && node.nullable !== true && !Object.keys(node).some(_ => MAY_CHANGE_TARGET.has(_))
 }
+/** (`readOnly` with the `readonlyKeyword` option; the others where the target has `unevaluatedProperties`) */
+const MAY_CHANGE_TARGET = new Set(['readOnly', 'if', 'then', 'else', 'not', 'dependencies', 'dependentSchemas'])
 
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */
 function makesOwnType(node: Node): boolean {
