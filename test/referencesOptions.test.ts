@@ -955,6 +955,24 @@ suite('found in review', () => {
     })
   })
 
+  test('a $ref in place of a map or a list, that cannot be followed', async () => {
+    const off = {$refOptions: {resolve: {external: false}}}
+    for (const keyword of ['enum', 'patternProperties', 'properties', 'required', 'type']) {
+      const holding = ($ref: string) => ({[keyword]: {$ref}})
+      const file = holding('x.json#/part')
+      await expect(compiled({properties: {a: file}}, off)).rejects.toThrow('follow $ref "x.json#/part" to another file')
+      await expect(compiled(holding('#nope'))).rejects.toThrow('Failed to resolve $ref "#nope"')
+      // (nobody asks what these say)
+      expect(await compiled({properties: {a: {tsType: 'A', ...file}}, $defs: {b: file}}, off)).toContain('  a?: A;')
+    }
+  })
+
+  test('a group of definitions, with one called type that cannot be followed', async () => {
+    const $defs = {common: {type: {$ref: 'x.json'}, name: {type: 'string'}}}
+    const options = {$refOptions: {resolve: {external: false}}, unreachableDefinitions: true}
+    expect(await compiled({properties: {a: {$ref: '#/$defs/common/name'}}, $defs}, options)).toContain('  a?: ')
+  })
+
   test('a cwd with a scheme of your own, and a file name with a ~', async () => {
     const db = {order: 1, canRead: /^db:/, read: ({url}: {url: string}) => ({const: url})}
     const $refOptions = {resolve: {db}}

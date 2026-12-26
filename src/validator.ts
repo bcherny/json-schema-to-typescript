@@ -1,5 +1,5 @@
 import {describeValue} from './resolver'
-import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
+import {JSONSchema, LinkedJSONSchema, Unresolved} from './types/JSONSchema'
 import {isPlainObject, traverse, TYPE_NAMES, UserError} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
@@ -108,6 +108,9 @@ const EXPECTED: ReadonlyArray<{
   },
 ]
 
+/** What doesn't hold a schema, so that nobody else would notice a `$ref` there that couldn't be followed */
+const HOLD_NO_SCHEMA = ['enum', 'patternProperties', 'properties', 'required', 'type'] as const
+
 /** Says where the mistake is as far as that is known where it is found: callers add the rest */
 export class MalformedKeywordError extends UserError {
   constructor(
@@ -140,6 +143,12 @@ export function checkKeywords(
   typeMayBeSchema = false,
 ): void {
   const isGroup = typeMayBeSchema && (isPlainObject(schema.type) || typeof schema.type === 'boolean')
+  for (const keyword of schema.tsType || isGroup ? [] : HOLD_NO_SCHEMA) {
+    const error = (schema[keyword] as LinkedJSONSchema | undefined)?.[Unresolved]
+    if (error) {
+      throw error
+    }
+  }
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
     if (!(keyword in schema)) {
       continue
