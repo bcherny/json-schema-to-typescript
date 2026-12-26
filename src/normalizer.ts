@@ -347,7 +347,7 @@ rules.set('Treat `unevaluatedItems` as `additionalItems`', schema => {
 })
 
 const ITEM_EVALUATING_KEYWORDS = [
-  ...['$ref', '$dynamicRef', '$recursiveRef', 'allOf', 'anyOf', 'oneOf'],
+  ...['$dynamicRef', '$recursiveRef', 'allOf', 'anyOf', 'oneOf'],
   ...['if', 'dependentSchemas', 'contains'],
 ]
 

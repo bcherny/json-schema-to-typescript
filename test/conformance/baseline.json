@@ -18,7 +18,7 @@
     "timeout": 0,
     "valid instances rejected": 268,
     "valid instances": 7106,
-    "invalid instances accepted": 1608,
+    "invalid instances accepted": 1609,
     "invalid instances": 3933
   },
   "groups": {
@@ -490,7 +490,7 @@
     "draft2019-09/ref.json#33": [0,1,0,1],
     "draft2019-09/ref.json#34": [0,1,0,1],
     "draft2019-09/ref.json#35": [0,1,0,1],
-    "draft2019-09/ref.json#36": [0,1,0,1],
+    "draft2019-09/ref.json#36": [0,1,1,1],
     "draft2019-09/ref.json#4": [0,1,0,1],
     "draft2019-09/ref.json#5": [0,1,0,2],
     "draft2019-09/ref.json#6": [0,1,1,1],

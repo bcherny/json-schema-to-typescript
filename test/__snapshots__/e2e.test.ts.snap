@@ -287091,6 +287091,15 @@ export interface PropertyNames {
   none?: {
     [k: string]: never;
   };
+  documented?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+  };
+  inherited?: Monday & {
+    monday: string;
+  } & {};
+  recursive?: RecursivePlan;
   pattern?: {
     [k: string]: number;
   };
@@ -287098,6 +287107,18 @@ export interface PropertyNames {
 }
 export interface Hours {
   from?: number;
+}
+export interface Monday {
+  monday?: string;
+  [k: string]: unknown;
+}
+export interface RecursivePlan {
+  next?: Plan;
+  monday?: unknown;
+}
+export interface Plan {
+  next?: Plan;
+  [k: string]: unknown;
 }
 "
 `;
@@ -287110,6 +287131,8 @@ exports[`unevaluatedItems.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Typed = [string, number, ...boolean[]];
+
 export interface UnevaluatedItems {
   closed?: [string, number];
   draft201909?: [string, number];
@@ -287121,6 +287144,7 @@ export interface UnevaluatedItems {
     | ([] | [unknown] | [unknown, unknown])
   ) &
     [string, number, ...unknown[]];
+  withRef?: Typed;
   withContains?: [string, number, ...unknown[]];
   [k: string]: unknown;
 }
@@ -287170,12 +287194,31 @@ export interface PropertyNamesClosed {
   none?: {
     [k: string]: never;
   };
+  documented?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+  };
+  inherited?: Monday & {
+    monday: string;
+  } & {};
+  recursive?: RecursivePlan;
   pattern?: {
     [k: string]: number;
   };
 }
 export interface Hours {
   from?: number;
+}
+export interface Monday {
+  monday?: string;
+}
+export interface RecursivePlan {
+  next?: Plan;
+  monday?: unknown;
+}
+export interface Plan {
+  next?: Plan;
 }
 "
 `;

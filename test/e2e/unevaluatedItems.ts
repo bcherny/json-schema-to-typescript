@@ -6,6 +6,7 @@ const pair = [{type: 'string'}, {type: 'number'}]
 export const input = {
   title: 'UnevaluatedItems',
   type: 'object',
+  $defs: {typed: {type: 'array', prefixItems: pair, unevaluatedItems: {type: 'boolean'}}},
   properties: {
     closed: {type: 'array', prefixItems: pair, minItems: 2, unevaluatedItems: false},
     draft201909: {type: 'array', items: pair, minItems: 2, unevaluatedItems: false},
@@ -21,6 +22,7 @@ export const input = {
       anyOf: [{prefixItems: [true, true, {type: 'boolean'}]}, {maxItems: 2}],
       unevaluatedItems: false,
     },
+    withRef: {$ref: '#/$defs/typed', minItems: 2, unevaluatedItems: false},
     withContains: {type: 'array', prefixItems: pair, minItems: 2, contains: {type: 'null'}, unevaluatedItems: false},
   },
 }

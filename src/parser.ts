@@ -1207,7 +1207,8 @@ function newInterface(
   keyName?: string,
 ): TInterface {
   const {params, patternProperties} = parseSchema(schema, scope, options, processed)
-  const isClosed = schema.additionalProperties === false || allowedNames(schema) !== undefined
+  const isClosed =
+    schema.additionalProperties === false || (allowedNames(schema) !== undefined && !undeclaredRequired(schema).length)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed) as TNamedInterface,
