@@ -1,4 +1,4 @@
-import type {FileInfo} from '@apidevtools/json-schema-ref-parser'
+import type {FileInfo} from '../src'
 import {readdirSync} from 'fs'
 import {join} from 'path'
 import {JSONSchema, Options} from '../src'
