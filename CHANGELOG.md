@@ -42,7 +42,8 @@ To upgrade:
 - **json-schema-ref-parser is no longer installed with it.** We now read files and follow `$ref`s ourselves, which fixes the bugs below. If you use `$refOptions` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
   - `resolve`, `parse`, `dereference.circular`, `dereference.externalReferenceResolution` and `dereference.maxDepth` work as before. See [the options](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#refs-to-other-files).
   - The others are gone, and are an error: `continueOnError`, and `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`. Remove them.
-  - Your own `read` and `parse` functions return a value or a promise. They no longer get a callback.
+  - So are `encoding` and `allowEmpty` of the built-in parsers in `parse`. Files are read as UTF-8, and an empty one is `undefined`.
+  - Your own `read` and `parse` functions return a value or a promise. They no longer get a callback. A file has a `url`, `extension` and `data`, and no longer `hash`, `reference` or `baseUrl`. The `url` of a local file is always its path, also for a `$ref` that starts with `file://`.
   - A `$ref` that can't be followed throws `UserError`, with another message, and not one of the parser's own errors.
 
 ### Breaking: type names

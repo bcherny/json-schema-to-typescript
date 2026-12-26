@@ -40,6 +40,8 @@ export async function download(
   }
 }
 
+const PUBLIC_HEADERS = new Set(['accept', 'accept-language', 'user-agent'])
+
 async function follow(
   url: string,
   headers: Headers,
@@ -58,8 +60,8 @@ async function follow(
     if (status >= 200 && status < 300) {
       return unpack(response, maxContentLength, signal)
     }
-    // (read to its end, as Bun can crash on Windows if a response that has arrived is destroyed)
-    await unpack(response, maxContentLength, signal).catch(() => {})
+    // (read, not destroyed at once: Bun can crash on Windows if a response that has arrived is destroyed)
+    unpack(response, maxContentLength, AbortSignal.timeout(1000)).catch(() => undefined)
     const {location} = response.headers
     if (status < 300 || status >= 400 || !location) {
       throw new Error(`HTTP status ${status}`)
@@ -69,7 +71,8 @@ async function follow(
     }
     const to = new URL(location, from)
     if (to.origin !== from.origin) {
-      sent = {} // they may hold a token
+      // the others may hold a token
+      sent = Object.fromEntries(Object.entries(sent).filter(([name]) => PUBLIC_HEADERS.has(name)))
     }
     from = to
   }

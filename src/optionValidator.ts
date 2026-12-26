@@ -14,6 +14,11 @@ function validateRefOptions({dereference, ...rest}: Partial<RefOptions>): void {
     ...given(dereference)
       .filter(_ => !DEREFERENCE_OPTIONS.includes(_))
       .map(_ => `dereference.${_}`),
+    ...['json', 'text', 'yaml'].flatMap(parser =>
+      given(Object(rest.parse?.[parser]))
+        .filter(_ => _ === 'allowEmpty' || _ === 'encoding')
+        .map(_ => `parse.${parser}.${_}`),
+    ),
   ]
   if (unknown.length) {
     throw new UserError(

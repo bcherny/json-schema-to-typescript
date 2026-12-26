@@ -78,15 +78,15 @@ suite('download', () => {
   test('keeps headers from other sites', async () => {
     const seen: unknown[] = []
     const other = await serve(({headers}, response) => {
-      seen.push(headers['x-token'])
+      seen.push(headers['x-token'], headers.accept)
       response.end('there')
     })
     const url = await serve(({url, headers}, response) => {
       seen.push(headers['x-token'])
       response.writeHead(302, {location: url === '/a' ? '/b' : other}).end()
     })
-    expect(String(await download(`${url}/a`, {...local, headers: {'X-Token': 'secret'}}))).toBe('there')
-    expect(seen).toEqual(['secret', 'secret', undefined])
+    expect(String(await download(`${url}/a`, {...local, headers: {'X-Token': 'secret', Accept: 'a/b'}}))).toBe('there')
+    expect(seen).toEqual(['secret', 'secret', undefined, 'a/b'])
   })
 
   test('unpacks', async () => {
@@ -124,6 +124,29 @@ suite('download', () => {
         'to a local file, as it is in http',
       )
     }
+  })
+
+  test('nor can one from a resolver of your own', async () => {
+    for (const [from, $ref] of [
+      ['db://a', pathToFileURL(__filename).href],
+      ['gh:a/b.json', __filename],
+    ]) {
+      const db = {order: 1, canRead: /^(db|gh):/, read: () => ({$ref})}
+      const compiling = compiled({properties: {a: {$ref: from}}}, {resolve: {db}})
+      await expect(compiling).rejects.toThrow('to a local file, as it is in')
+    }
+  })
+
+  test('follows a redirect whose body has no end, and reports an error with one', async () => {
+    const url = await serve(({url}, response) => {
+      if (url === '/new') {
+        response.end('here')
+      } else {
+        response.writeHead(url === '/old' ? 302 : 404, {location: '/new'}).write('…')
+      }
+    })
+    expect(String(await download(`${url}/old`, {...local, timeout: 900}))).toBe('here')
+    await expect(download(`${url}/none`, {...local, timeout: 900})).rejects.toThrow('HTTP status 404')
   })
 
   test('refuses to unpack over and over', async () => {

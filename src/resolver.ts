@@ -145,6 +145,7 @@ export async function dereference(
     {
       onInline,
       isCircularAllowed: circular !== false,
+      areOthersLeftOut: compiledFiles !== undefined,
       maxDepth,
       tooDeep,
     },

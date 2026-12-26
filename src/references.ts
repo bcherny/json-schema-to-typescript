@@ -76,6 +76,14 @@ interface Reference {
   isLazy?: boolean
 }
 
+/** Where a node is: what holds it (none for a document), by which key; and what `visit` found it to be */
+interface Place {
+  holder?: object
+  key?: string
+  kind?: Kind
+  resource?: Resource
+}
+
 interface Target {
   node: unknown
   /** The `$ref` that leads straight to where it is written, whatever led there. Its end is a name for the type */
@@ -137,9 +145,9 @@ export async function linkReferences(
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const loading = new Map<string, Promise<void>>()
-  const seen = new Map<object, Kind>()
-  const resourceOf = new Map<object, Resource>()
-  const holders = new Map<object, [holder: object, key: string]>()
+  // (one map and not three, as a large schema has a million nodes)
+  const places = new Map<object, Place>()
+  const resourceOf = (node: unknown) => places.get(node as object)?.resource
   const refs: Array<{node: JSONSchema; reference: Reference}> = []
   const referenceAt = new Map<object, Reference>()
   /** What has an `$id` under an unknown keyword: the resource that it is if a reference leads there, and the one around it */
@@ -188,13 +196,17 @@ export async function linkReferences(
     if (!isContainer(node)) {
       return
     }
-    if (seen.has(node) && (kind === 'unknown' || seen.get(node) !== 'unknown')) {
+    let place = places.get(node)
+    if (place?.kind && (kind === 'unknown' || place.kind !== 'unknown')) {
       if (kind === 'schema' && isObject(node)) {
         readNames(node, resource) // (one JavaScript object in two places can have a name in both)
       }
       return
     }
-    seen.set(node, kind)
+    if (!place) {
+      places.set(node, (place = {}))
+    }
+    place.kind = kind
     if (kind === 'schema' && isObject(node)) {
       resource = readNames(node as JSONSchema, resource)
     } else if (kind === 'unknown') {
@@ -216,7 +228,7 @@ export async function linkReferences(
         }
       }
     }
-    resourceOf.set(node, resource)
+    place.resource = resource
     const {$dynamicRef} = node
     if (typeof $dynamicRef === 'string' && !isName(splitRef($dynamicRef)[1]) && node.$ref === undefined) {
       node.$ref = $dynamicRef // (there is nothing dynamic about a path)
@@ -226,7 +238,7 @@ export async function linkReferences(
     if (known) {
       known.kind = kind
       if (known.target) {
-        visit(known.target.node, resourceOf.get(known.target.node as object) ?? resource, kind)
+        visit(known.target.node, resourceOf(known.target.node) ?? resource, kind)
       }
     } else if (typeof node.$ref === 'string') {
       addReference(node, resource, kind)
@@ -239,8 +251,8 @@ export async function linkReferences(
       if (!isContainer(value)) {
         continue
       }
-      if (!holders.has(value)) {
-        holders.set(value, [node, key])
+      if (!places.has(value)) {
+        places.set(value, {holder: node, key})
       }
       if (Array.isArray(node)) {
         visit(value, resource, kind)
@@ -300,7 +312,7 @@ export async function linkReferences(
     const id = resolveUri(file, uri)!
     const node = document.unknownIds.get(id)
     if (node && !document.byUri.has(id)) {
-      visit(node, resourceOf.get(node)!, 'schema')
+      visit(node, resourceOf(node)!, 'schema')
     }
     const embedded = document.byUri.get(id)
     // (`{$id: "address.json", $ref: "address.json"}` is not itself)
@@ -319,7 +331,7 @@ export async function linkReferences(
       return 'to another file: $refOptions.resolve.external is off'
     }
     // Whoever serves a schema should not get to read the files of who compiles it
-    return /^https?:/i.test(document.location) && (/^file:/i.test(location) || !/^[a-z][a-z\d+.-]+:/i.test(location))
+    return !/^file:/i.test(document.location) && (/^file:/i.test(location) || !/^[a-z][a-z\d+.-]+:/i.test(location))
       ? `to a local file, as it is in ${document.location}`
       : undefined
   }
@@ -376,7 +388,7 @@ export async function linkReferences(
       return undefined
     }
     const {document} = target
-    if (fragment === '' || fragment === '/') {
+    if (fragment === '' || (fragment === '/' && !(isContainer(target.node) && hasOwn(target.node, '')))) {
       const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: pathOf(document, node)}
     }
@@ -393,7 +405,7 @@ export async function linkReferences(
         if (found) {
           return {
             node: found.node,
-            path: pathOf(resourceOf.get(found.node as object)?.document ?? document, found.node),
+            path: pathOf(resourceOf(found.node)?.document ?? document, found.node),
           }
         }
       }
@@ -413,7 +425,7 @@ export async function linkReferences(
         return false
       }
       passed.add(at)
-      const [holder, key] = holders.get(at) ?? []
+      const {holder, key}: Place = places.get(at) ?? {}
       at = Array.isArray(holder) || SCHEMA_LIST_KEYWORDS.has(key!) ? holder : undefined
     }
     return at !== undefined
@@ -425,12 +437,18 @@ export async function linkReferences(
       if (!isContainer(node)) {
         return undefined
       }
-      resource = resourceOf.get(node) ?? resource
-      if (hasOwn(node, keys[i])) {
-        const value = node[keys[i]] as unknown
-        if (isContainer(value) && !resourceOf.has(value)) {
-          resourceOf.set(value, resource) // (it was taken for data)
-          setNew(holders, value, [node, keys[i]])
+      resource = resourceOf(node) ?? resource
+      // (a key with a `/` that isn't escaped takes several: `/paths//users/get`)
+      let end = keys.length
+      while (end > i + 1 && !hasOwn(node, keys.slice(i, end).join('/'))) {
+        end--
+      }
+      const key = hasOwn(node, keys[i]) ? keys[i] : keys.slice(i, end).join('/')
+      if (hasOwn(node, key)) {
+        i += key === keys[i] ? 0 : end - i - 1
+        const value = node[key] as unknown
+        if (isContainer(value) && !resourceOf(value)) {
+          places.set(value, {holder: node, key, ...places.get(value), resource}) // (it was taken for data)
         }
         node = value
       } else if (typeof node.$ref === 'string') {
@@ -446,8 +464,6 @@ export async function linkReferences(
           results.set(path, next && walk(next.node, resource, rest, passed))
         }
         return results.get(path)
-      } else if (hasOwn(node, keys.slice(i).join('/'))) {
-        return {node: node[keys.slice(i).join('/')]} // a `/` that isn't escaped
       } else {
         return undefined
       }
@@ -456,14 +472,14 @@ export async function linkReferences(
   }
 
   function pointerOf(node: object): string[] | undefined {
-    if (!holders.has(node) && ![...documents.values()].some(_ => _.root === node)) {
+    if (!places.get(node)?.holder && ![...documents.values()].some(_ => _.root === node)) {
       return undefined
     }
     const keys: string[] = []
     const passed = new Set<object>()
-    for (let at = holders.get(node); at && !passed.has(at[0]); at = holders.get(at[0])) {
-      passed.add(at[0])
-      keys.unshift(at[1])
+    for (let at = places.get(node); at?.holder && !passed.has(at.holder); at = places.get(at.holder)) {
+      passed.add(at.holder)
+      keys.unshift(at.key!)
     }
     return keys
   }
@@ -502,14 +518,14 @@ export async function linkReferences(
       $dynamicRef === undefined
         ? isObject(_.node) && (_.node as JSONSchema).$recursiveAnchor === true && _.node
         : _.dynamicAnchors.get(name)
-    if (!isContainer(target.node) || anchorIn(resourceOf.get(target.node)!) !== target.node) {
+    if (!isContainer(target.node) || anchorIn(resourceOf(target.node)!) !== target.node) {
       return target
     }
     const candidates =
       !set && anchorIn(main.resources[0])
         ? main.resources.slice(0, 1)
         : [...new Set(documents.values())]
-            .filter(_ => leadsTo(_, resource.document) || _ === resourceOf.get(target.node as object)?.document)
+            .filter(_ => leadsTo(_, resource.document) || _ === resourceOf(target.node)?.document)
             .flatMap(_ => _.resources.filter(anchorIn))
     if (!candidates.length) {
       return target // (in a schema with an `$id` under an unknown keyword, that only a path into it led to)
@@ -542,7 +558,11 @@ export async function linkReferences(
       if (reference.target) {
         const {node: target} = reference.target
         if (isContainer(target) && kind !== 'data') {
-          visit(target, resourceOf.get(target) ?? resource, kind === 'unknown' ? (seen.get(target) ?? 'schema') : kind)
+          visit(
+            target,
+            resourceOf(target) ?? resource,
+            kind === 'unknown' ? (places.get(target)?.kind ?? 'schema') : kind,
+          )
           await load()
         }
       } else {
@@ -579,7 +599,7 @@ export async function linkReferences(
   refs.forEach(({node, reference}) => link(node, reference))
   const ledTo = new Map<Document, Set<Document>>()
   const lead = ({document}: Resource, target?: Target) => {
-    const to = target && resourceOf.get(target.node as object)?.document
+    const to = target && resourceOf(target.node)?.document
     if (to && to !== document) {
       ledTo.set(document, (ledTo.get(document) ?? new Set()).add(to))
     }
@@ -614,6 +634,8 @@ export interface InlineOptions {
   /** Is told of everything that took the place of a reference */
   onInline: (target: {$ref: string; path: string; alias?: string; value: unknown}, holder: object, key: string) => void
   isCircularAllowed: boolean
+  /** Whether the types of other files are left out of the output, so that they have the names that those files give them */
+  areOthersLeftOut: boolean
   maxDepth: number
   tooDeep: (maxDepth: number, path: string) => Error
 }
@@ -626,7 +648,7 @@ export function inlineReferences(
   root: unknown,
   roots: unknown[],
   links: Links,
-  {onInline, isCircularAllowed, maxDepth, tooDeep}: InlineOptions,
+  {onInline, isCircularAllowed, areOthersLeftOut, maxDepth, tooDeep}: InlineOptions,
 ): unknown {
   const results = new Map<object, unknown>()
   /** The references that became a schema of their own, by that, and what they led to */
@@ -635,13 +657,14 @@ export function inlineReferences(
   const paths = new Map<unknown, string>()
   links.forEach(({target}) => target && paths.set(target.node, target.path))
   /**
-   * Where `root` has another file, or a part of a schema, as a definition of its own: that names it better than what
-   * the file or the keyword is called
+   * The definition that a file, or a part of another schema, was referred to by. That names it better than what the
+   * file or the keyword is called
    */
   const aliases = new Map<unknown, string>()
   /** What the root is another name for, and the root */
   const standIns = new Map<unknown, unknown>()
   const visited = new Set<unknown>()
+  /** Only kept if a circle is an error */
   const parents = new Set<unknown>()
   const trail: string[] = []
 
@@ -734,7 +757,9 @@ export function inlineReferences(
       return
     }
     visited.add(node)
-    parents.add(node)
+    if (!isCircularAllowed) {
+      parents.add(node)
+    }
     for (const key of Object.keys(node)) {
       if (trail.push(key) > maxDepth) {
         throw tooDeep(maxDepth, `#/${trail.join('/')}`)
@@ -784,15 +809,21 @@ export function inlineReferences(
   const isBroken = (reference: Reference | undefined, hops = 0): boolean =>
     reference !== undefined &&
     (reference.error !== undefined || hops > 100 || isBroken(linkOf(reference.target!.node), hops + 1))
-  for (const keyword of ['definitions', '$defs'] as const) {
-    const definitions = isObject(root) ? (root as JSONSchema)[keyword] : undefined
-    for (const [key, node] of Object.entries(isObject(definitions) ? definitions! : {})) {
-      const reference = linkOf(node)
-      const file = reference && !isBroken(reference) && resolve(node as JSONSchema, reference)
-      const path = !file || merged.has(file) ? '#' : (paths.get(file) ?? '#')
-      if (!path.includes('#') || !leadsToDefinition(path)) {
-        setNew(aliases, file, `#/${keyword}/${encodeSegment(key)}`)
-      }
+  const toDefinitions = [...links.values()].filter(({target}) => {
+    const {path} = target ?? {path: ''}
+    return (
+      (areOthersLeftOut ? path.startsWith('#') : path.includes('#')) &&
+      leadsToDefinition(path) &&
+      linkOf(target!.node) &&
+      !isBroken(linkOf(target!.node))
+    )
+  })
+  for (const {target} of toDefinitions) {
+    const value = resolve(target!.node as JSONSchema, linkOf(target!.node)!)
+    const path = merged.has(value) ? '#' : (paths.get(value) ?? '#')
+    // (those of the document itself come first)
+    if ((!path.includes('#') || !leadsToDefinition(path)) && !aliases.get(value)?.startsWith('#')) {
+      aliases.set(value, target!.path)
     }
   }
   visit(result)

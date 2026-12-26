@@ -894,4 +894,26 @@ suite('found in review', () => {
     const definitions = {Rule: {$ref: '#/definitions/Rules/additionalProperties'}, Rules}
     expect(await compiled({properties: {x: {$ref: '#/definitions/Rule'}}, definitions})).toContain('  x?: Rule;')
   })
+
+  test('a key with a / that is not escaped, in the middle of a path', async () => {
+    const paths = {'/users': {get: {schema: {title: 'User', ...object()}}}}
+    const content = {'application/json': {schema: {title: 'Body', ...object()}}}
+    const properties = {a: {$ref: '#/content/application/json/schema'}, b: {$ref: '#/paths//users/get/schema'}}
+    expect(await compiled({properties, content, paths})).toContain('  a?: Body;\n  b?: User;')
+  })
+
+  test('a definition that is a $ref names the type of those that refer to it, and of no others', () => {
+    const files = {
+      'address.json': object({zip: {type: 'string'}}),
+      'common.json': {definitions: {Place: {$ref: 'address.json'}, Line: {$ref: '#/x/items'}}, x: {items: object()}},
+    }
+    return withFiles(files, async cwd => {
+      const definitions = {HomeAddress: {$ref: 'address.json'}}
+      const home = async ($ref: string) => compiled({properties: {home: {$ref}}, definitions}, {cwd})
+      expect(await home('address.json')).toContain('  home?: Address;')
+      expect(await home('#/definitions/HomeAddress')).toContain('  home?: HomeAddress;')
+      expect(await home('common.json#/definitions/Place')).toContain('  home?: Place;')
+      expect(await home('common.json#/definitions/Line')).toContain('  home?: Line;')
+    })
+  })
 })
