@@ -137,6 +137,65 @@ suite('download', () => {
     }
   })
 
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
+  test('a $ref to a file that is not there is one relative to the $id', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const documents: Record<string, object> = {
+        '/v1/address': {title: 'Address', properties: {owner: {$ref: 'person'}, lives: {$ref: 'root'}}},
+        '/v1/person': {title: 'Person', properties: {name: {const: 'x'}}},
+        '/v2/address': {title: 'Other', properties: {zip: {const: 2}}},
+      }
+      response.writeHead(documents[url!] ? 200 : 404).end(JSON.stringify(documents[url!]))
+    })
+    const schema = {
+      $id: `${url}/v1/root`,
+      title: 'Main',
+      properties: {
+        a: {$ref: 'address'},
+        name: {$ref: 'address#/properties/owner/properties/name'},
+        nested: {$id: '../v2/nested', properties: {b: {$ref: 'address'}}},
+        file: {$ref: 'test/resources/References/address.json'},
+      },
+    }
+    expect(await compiled(schema, {resolve: {http: local}})).toMatchSnapshot()
+    // (neither what is a file, nor the schema itself, and the others once)
+    expect(asked.sort()).toEqual(['/v1/address', '/v1/person', '/v2/address'])
+  })
+
+  test('which has to be allowed, and is no way to local files', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end(JSON.stringify({$ref: url === '/leak' ? pathToFileURL(__filename).href : 'none'}))
+    })
+    const schema = ($ref: string, $id = `${url}/root`) => ({$id, properties: {a: {$ref}}})
+    for (const resolve of [{http: false}, {external: false, http: local}]) {
+      await expect(compiled(schema('address'), {resolve})).rejects.toThrow()
+    }
+    // (with the guard for private networks, as it is by default)
+    await expect(compiled(schema('address'), {})).rejects.toThrow('private')
+    // (an `$id` that is a name, or no HTTP URL, says nothing of where to look)
+    for (const $id of ['Root', 'urn:example:root', 'file:///root', 'ftp://example.com/root']) {
+      await expect(compiled(schema('address', $id), {resolve: {http: local}})).rejects.toThrow(/ENOENT[^.]*'$/)
+    }
+    expect(asked).toEqual([])
+    await expect(compiled(schema('leak'), {resolve: {http: local}})).rejects.toThrow(
+      'to a local file, as it is in http',
+    )
+  })
+
+  test('if it is neither a file nor at that URL, the error has both', async () => {
+    const url = await serve((_, response) => response.writeHead(404).end())
+    const compiling = compiled({$id: `${url}/root`, properties: {a: {$ref: 'adress.json'}}}, {resolve: {http: local}})
+    await expect(compiling).rejects.toThrow(
+      new RegExp(
+        `Unable to read "${process.cwd().replace(/\\/g, '/')}/adress.json".*ENOENT.*"${url}/adress.json".*404`,
+      ),
+    )
+  })
+
   test('follows a redirect whose body has no end, and reports an error with one', async () => {
     const url = await serve(({url}, response) => {
       if (url === '/new') {

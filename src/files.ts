@@ -146,7 +146,8 @@ export async function readDocument(
 
   const resolvers = inUse(RESOLVERS, resolve).filter(_ => matches(_, _.canRead, file))
   if (!resolvers.length) {
-    throw new RefError(`Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`)
+    const message = `Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`
+    throw new RefError(message, path, undefined, true)
   }
   const data = await firstOf(resolvers, async _ => {
     const data = await call(_, _.read, file)
@@ -155,7 +156,8 @@ export async function readDocument(
     }
     return data
   }).catch(error => {
-    throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error)
+    const isMissing = ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error?.code)
+    throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error, isMissing)
   })
 
   const parsers = inUse(PARSERS, parse)
@@ -213,6 +215,6 @@ async function firstOf<T>(plugins: T[], run: (plugin: T) => unknown): Promise<un
   throw failure
 }
 
-function messageOf(error: unknown): string {
+export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

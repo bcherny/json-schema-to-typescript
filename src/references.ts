@@ -1,6 +1,6 @@
 import {sep} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {toPath} from './files'
+import {messageOf, toPath} from './files'
 import {
   JSON_DATA_KEYWORDS,
   KEYWORDS,
@@ -30,8 +30,8 @@ import {hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeStri
  * - `$recursiveRef`: https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref
  *
  * Two differences from the specification are on purpose. A relative `$ref` that matches no `$id` in its document
- * is a file next to that document, not a URL under the `$id`. And a name or pointer that isn't in its own `$id`'s
- * schema is looked up in the whole document, because many schemas use `$id` as a plain name.
+ * is a file next to that document, and a URL under the `$id` only if there is no such file. And a name or pointer that
+ * isn't in its own `$id`'s schema is looked up in the whole document, because many schemas use `$id` as a plain name.
  */
 
 /** A document, or a schema in it that has an `$id`: what a `#` in a reference is relative to */
@@ -147,7 +147,9 @@ export async function linkReferences(
 ): Promise<{links: Links; documents: Document[]; pointerOf: PointerOf}> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
-  const loading = new Map<string, Promise<void>>()
+  const reading = new Map<string, Promise<void>>()
+  /** The files that references lead to by their path, and that don't exist */
+  const missingFiles = new Map<string, RefError>()
   // (one map and not three, as a large schema has a million nodes)
   const places = new Map<object, Place>()
   const resourceOf = (node: unknown) => places.get(node as object)?.resource
@@ -330,7 +332,12 @@ export async function linkReferences(
   /** Where the document is that a reference leads to, unless that is the one it is in */
   function locationOfFile($ref: string, resource: Resource, from: unknown): string | undefined {
     const [file] = splitRef($ref)
-    return !file || embeddedIn(resource, $ref, from) ? undefined : locationOf(file, base ?? resource.document.location)
+    if (!file || embeddedIn(resource, $ref, from)) {
+      return undefined
+    }
+    const location = locationOf(file, base ?? resource.document.location)
+    const url = missingFiles.has(location) ? resolveUri(file, resource.uri) : undefined
+    return url && isHttp(url) ? url : location
   }
 
   /** Why a reference may not lead to a file, if so */
@@ -354,30 +361,56 @@ export async function linkReferences(
     started = [refs.length, dynamicRefs.length]
     await Promise.all(
       found.map(async ({$ref, resource, node}) => {
-        const location = typeof $ref === 'string' ? locationOfFile($ref, resource, node) : undefined
-        if (location === undefined || documents.has(location) || refusalOf(location, resource)) {
-          return
+        if (typeof $ref === 'string') {
+          await loadFile($ref, resource, node)
         }
-        if (!loading.has(location)) {
-          loading.set(
-            location,
-            read(location).then(root => {
-              if (isMain(root, location)) {
-                documents.set(location, main)
-                return
-              }
-              addDocument(root, location)
-              return load()
-            }),
-          )
-        }
-        // (not awaited if it is being read already: two files may lead to each other)
-        else {
-          return
-        }
-        await loading.get(location)
       }),
     )
+  }
+
+  async function loadFile($ref: string, resource: Resource, from: object): Promise<void> {
+    const location = locationOfFile($ref, resource, from)
+    if (location === undefined || documents.has(location) || refusalOf(location, resource)) {
+      return
+    }
+    const isNew = !reading.has(location)
+    if (isNew) {
+      reading.set(location, readFile(location))
+    }
+    await reading.get(location)!.catch(error => {
+      const file = missingFiles.get(locationOf(splitRef($ref)[0], base ?? resource.document.location))
+      throw file ? new RefError(`${file.message}. Nor by its $id: ${messageOf(error)}`, file.file, error) : error
+    })
+    if (missingFiles.has(location)) {
+      if (locationOfFile($ref, resource, from) === location) {
+        throw missingFiles.get(location)
+      }
+      // (what is there may refer back to this document by its URL)
+      const {uri, document} = resource.document.resources[0]
+      if (isHttp(uri) && !documents.has(uri)) {
+        documents.set(uri, document)
+      }
+      await loadFile($ref, resource, from)
+    } else if (isNew) {
+      // (only by the first that needs the file: two files may lead to each other)
+      await load()
+    }
+  }
+
+  async function readFile(location: string): Promise<void> {
+    try {
+      const root = await read(location)
+      if (isMain(root, location)) {
+        documents.set(location, main)
+      } else {
+        addDocument(root, location)
+      }
+    } catch (error) {
+      if (!(error instanceof RefError && error.isMissing && isLocal(location))) {
+        throw error
+      }
+      missingFiles.set(location, error)
+    }
   }
 
   /** @param passed what the rest of the path led to from each `$ref` on the way; nothing while that is being found out */
@@ -574,12 +607,12 @@ export async function linkReferences(
           await load()
         }
       } else {
-        const refused = locationOfFile($ref, resource, node)
-        const refusal = refused === undefined ? undefined : refusalOf(refused, resource)
+        const at = locationOfFile($ref, resource, node)
+        const refusal = at === undefined ? undefined : refusalOf(at, resource)
         const {location} = resource.document
         const file = splitRef($ref)[0]
         const source = file
-          ? locationOf(file, base ?? location)
+          ? (at ?? locationOf(file, base ?? location))
           : resource.document === main && !set
             ? undefined
             : location
@@ -929,6 +962,10 @@ function resolveUri(uri: string, base: string): string | undefined {
     } catch {} // (nothing is relative to a URN)
   }
   return undefined
+}
+
+function isHttp(location: string): boolean {
+  return /^https?:/i.test(location)
 }
 
 function isLocal(location: string): boolean {

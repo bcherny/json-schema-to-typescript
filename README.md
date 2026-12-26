@@ -310,7 +310,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | **draft 6** | | | |
 | `const` | supported | literal types, including object literals | |
 | boolean schemas (`true` / `false`) | supported | as a property, `items`, `additionalProperties`, inside `allOf` / `anyOf`, as a `$ref` target, and as the whole document (`export type File = unknown` / `never`, named after the file) | [#725](https://github.com/bcherny/json-schema-to-typescript/issues/725), [#496](https://github.com/bcherny/json-schema-to-typescript/issues/496) |
-| `$id` | supported | for naming, and as the address that `$ref`s are relative to and can lead to. `$id: "#name"` works as `$anchor: "name"`. A relative `$ref` that no `$id` matches is a file next to the one it is in | |
+| `$id` | supported | for naming, and as the address that `$ref`s are relative to and can lead to. `$id: "#name"` works as `$anchor: "name"`. A relative `$ref` that no `$id` matches is a file next to the one it is in, or, if there is no such file and the `$id` is an HTTP URL, a download from there | |
 | `examples` | ignored | not copied into the JSDoc comment | [#237](https://github.com/bcherny/json-schema-to-typescript/issues/237) |
 | `propertyNames` | ignored | `enum` / `const` names would be expressible | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
