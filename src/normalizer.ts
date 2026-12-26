@@ -306,16 +306,10 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, fileName, _options, _key, parent) => {
-  if (!isSchemaLike(schema, parent)) {
-    return
-  }
-  if (schema.id && schema.$id && schema.id !== schema.$id) {
-    throw ReferenceError(
-      `Schema must define either id or $id, not both. Given id=${schema.id}, $id=${schema.$id} in ${fileName}`,
-    )
-  }
-  if (schema.id) {
+// With both, `$id` names the schema, as the current keyword, and `id` stays where it is: the walk also reaches
+// maps of properties and the values of a `const`, where the two are just keys
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent) => {
+  if (isSchemaLike(schema, parent) && schema.id && (!schema.$id || schema.id === schema.$id)) {
     schema.$id = schema.id
     delete schema.id
   }
