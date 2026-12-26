@@ -25,6 +25,19 @@ class RefErrors extends Error {
   }
 }
 
+const CLI_FLAGS = new Set([
+  ...Object.keys(DEFAULT_OPTIONS),
+  'help',
+  'input',
+  'output',
+  'imports',
+  'h',
+  'i',
+  'o',
+  '_',
+  '--',
+])
+
 main(
   minimist(joinNegativeNumberValues(process.argv.slice(2)), {
     alias: {
@@ -91,6 +104,10 @@ async function main(argv: minimist.ParsedArgs) {
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
 
   try {
+    const unknown = Object.keys(argv).filter(key => !CLI_FLAGS.has(key))
+    if (unknown.length) {
+      throw new UsageError(`Unknown option: --${unknown[0]}`)
+    }
     for (const flag of ['input', 'output'] as const) {
       const values: unknown[] = ([] as unknown[]).concat(argv[flag]) // the same flag twice parses as an array
       // A path flag with nothing after it (`json2ts schema.json -o`, `--output=`) parses as ''
