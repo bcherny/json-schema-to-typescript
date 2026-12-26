@@ -1124,7 +1124,7 @@ function findDeclarationIn(
   key: string,
   seen = new Set<NormalizedJSONSchema>(),
 ): NormalizedJSONSchema | undefined {
-  if (seen.has(schema) || !isObjectOnly(schema)) {
+  if (isPrimitive(schema) || seen.has(schema) || !isObjectOnly(schema)) {
     return undefined
   }
   seen.add(schema)

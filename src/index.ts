@@ -14,7 +14,16 @@ import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
 import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
+import {
+  cloneDeepPlain,
+  error,
+  isPlainObject,
+  stripExtension,
+  log,
+  parseFileAsJSONSchema,
+  readVerbose,
+  UserError,
+} from './utils'
 import {validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
@@ -191,6 +200,7 @@ export async function compileFiles(
   files: {filename: string; outputPath: string}[],
   options: Partial<Options> = {},
 ): Promise<string[]> {
+  validateOptions(options)
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -269,6 +279,8 @@ async function compileDocument(
   options: Partial<Options>,
   file: string | undefined,
 ): Promise<string> {
+  validateOptions(options)
+
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
@@ -334,8 +346,7 @@ async function compileToAST(
   options: Options
   time(): string
 }> {
-  validateOptions(options)
-  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
+  if (!isBoolean(schema) && !isPlainObject(schema)) {
     throw new UserError(
       `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
     )

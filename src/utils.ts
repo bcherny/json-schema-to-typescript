@@ -507,10 +507,10 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
- * Arrays, plain objects and class instances are copied by their own enumerable keys. Any
- * other value is carried over by reference, so nothing after this may change one. A node
- * reachable along several paths, or through a cycle, is copied exactly once, so the copy
- * shares structure wherever the input does.
+ * Arrays, plain objects and class instances are copied, by their own enumerable string keys,
+ * into arrays and plain objects: what a schema is made of, for every phase after this. Any
+ * other value is carried over by reference. A node reachable along several paths, or through
+ * a cycle, is copied exactly once, so the copy shares structure wherever the input does.
  */
 export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>()): T {
   if (typeof value !== 'object' || value === null) {
@@ -528,22 +528,8 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  if (!isPlainObject(value)) {
-    // A class instance, which gets a copy because `$ref`s are resolved inside of it too. Or a date, a `Map`,
-    // a `URL`...: those hold their data out of reach (a class of the language's or platform's own has a tag)
-    if (Object.prototype.toString.call(value) !== '[object Object]') {
-      return value
-    }
-    const instance = Object.create(Object.getPrototypeOf(value))
-    copies.set(value, instance)
-    for (const key of Reflect.ownKeys(value)) {
-      if (Object.prototype.propertyIsEnumerable.call(value, key)) {
-        const member = cloneDeepPlain((value as Record<PropertyKey, unknown>)[key], copies)
-        // (not by assignment, which could run into an accessor of the class)
-        Object.defineProperty(instance, key, {value: member, writable: true, enumerable: true, configurable: true})
-      }
-    }
-    return instance
+  if (!isPlainObject(value) && isOpaque(value)) {
+    return value
   }
   const copy: Record<string, unknown> = {}
   copies.set(value, copy)
@@ -557,4 +543,15 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
   }
   return copy as T
+}
+
+/**
+ * Whether an object is more than its keys: one of the language's or platform's own (a date, a `Map`,
+ * a `URL`...: these have a tag), or an instance of a class that says what it is as JSON
+ */
+function isOpaque(value: object): boolean {
+  return (
+    Object.prototype.toString.call(value) !== '[object Object]' ||
+    typeof (value as {toJSON?: unknown}).toJSON === 'function'
+  )
 }

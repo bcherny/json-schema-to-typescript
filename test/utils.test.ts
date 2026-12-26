@@ -163,25 +163,24 @@ suite('utils', () => {
     expect(cloneDeepPlain('x')).toBe('x')
     expect(cloneDeepPlain(null)).toBe(null)
   })
-  test('cloneDeepPlain copies class instances', () => {
-    const symbol = Symbol()
+  test('a class instance is read as the schema that its own properties make', async () => {
     class Schema {
-      [symbol] = 1
+      type = 'object'
+      required = ['a']
       constructor(public properties: object) {}
-      get type() {
-        return 'object'
-      }
     }
-    const input = {schema: new Schema({a: {default: 1}})}
-    // (an own key that shadows an accessor of the class)
-    Object.defineProperty(input.schema, 'type', {value: 'string', enumerable: true})
-    const {schema} = cloneDeepPlain(input) as any
-    expect(schema).not.toBe(input.schema)
-    expect(schema).toBeInstanceOf(Schema)
-    expect(schema.type).toBe('string')
-    expect(schema[symbol]).toBe(1)
-    expect(schema.properties).toEqual(input.schema.properties)
-    expect(schema.properties.a).not.toBe((input.schema.properties as any).a)
+    class Properties {
+      a = {$ref: '#name'}
+    }
+    const definitions = {Name: {$id: '#name', type: 'string'}}
+    const plain: any = {
+      definitions,
+      properties: {b: {type: 'object', required: ['a'], properties: {a: {$ref: '#name'}}}},
+    }
+    const schema: any = {definitions, properties: {b: new Schema(new Properties())}}
+    expect(await compile(schema, 'A')).toBe(await compile(plain, 'A'))
+    expect(await compile(new Schema(new Properties()) as any, 'A').catch(_ => _.message)).toContain('#name')
+    expect(schema.properties.b).toBeInstanceOf(Schema)
   })
   test('compiling leaves the objects in a schema untouched', async () => {
     class Named {
@@ -189,6 +188,12 @@ suite('utils', () => {
       properties = {a: {type: 'string'}}
       get [Symbol.toStringTag]() {
         return 'Named'
+      }
+    }
+    class Money {
+      amount = {type: 1}
+      toJSON() {
+        return '1 EUR'
       }
     }
     for (const value of [
@@ -201,6 +206,7 @@ suite('utils', () => {
       new String('a'),
       new URL('http://q'),
       new Named(),
+      new Money(),
     ]) {
       const schema: any = {
         type: 'object',
@@ -209,6 +215,7 @@ suite('utils', () => {
         properties: {
           a: {type: 'string', default: value},
           b: value,
+          d: {type: 'object', required: ['a'], allOf: [value]},
           c: {type: 'string', anyOf: [{minLength: 1, 'x-value': value}, {maxLength: 2}]},
         },
       }
@@ -218,6 +225,8 @@ suite('utils', () => {
       expect(inspect(value, {showHidden: true, depth: 9})).toBe(before)
     }
     expect(await compile({enum: [new URL('http://q')]} as any, 'A')).toContain('export type A = "http://q/"')
+    expect(await compile({const: new Money()} as any, 'A')).toContain('export type A = "1 EUR"')
+    await expect(compile(new Map() as any, 'A')).rejects.toThrow('"A" is not a JSON Schema')
   })
   test('toSafeString is linear in the length of the name', () => {
     const start = performance.now()

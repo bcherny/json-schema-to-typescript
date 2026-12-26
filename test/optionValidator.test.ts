@@ -34,9 +34,10 @@ suite('default options', () => {
 })
 
 suite('validateOptions', () => {
-  test('cwd has to be a string', () => {
+  test('cwd has to be a string', async () => {
     for (const cwd of [null, ['a', 'b']]) {
       expect(() => validateOptions({cwd: cwd as unknown as string})).toThrow('Expected options.cwd')
+      await expect(compile({}, 'A', {cwd: cwd as unknown as string})).rejects.toThrow('Expected options.cwd')
     }
   })
 
