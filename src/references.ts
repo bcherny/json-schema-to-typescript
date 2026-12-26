@@ -1,5 +1,6 @@
 import type {ParserOptions} from '@apidevtools/json-schema-ref-parser'
 import {basename} from 'path'
+import {isDeepStrictEqual} from 'util'
 import {
   JSON_DATA_KEYWORDS,
   REFERENCE,
@@ -390,9 +391,15 @@ export function settleReferences(
   options: DereferenceOptions = {},
 ): Settled | undefined {
   const read: Document[] = []
+  /** Whether this is the document being compiled, read again since another one refers to it: they are one */
+  const isCompiledAgain = (root: unknown, path?: string) =>
+    root !== loaded[0].root &&
+    documents.has(loaded[0].root as object) &&
+    locationOf('.', path) === locationOf('.', loaded[0].path) &&
+    isSameDocument(root, loaded[0].root)
   for (const {root, path} of loaded) {
     const document = documents.get(root as object)
-    if (document && !read.includes(document)) {
+    if (document && !read.includes(document) && !isCompiledAgain(root, path)) {
       document.path = path
       read.push(document)
     }
@@ -420,7 +427,7 @@ export function settleReferences(
     for (const {root, path} of loaded) {
       const document = documents.get(root as object)
       if (document) {
-        byLocation.set(locationOf(path!), document)
+        byLocation.set(locationOf(path!), isCompiledAgain(root, path) ? compiled! : document)
       }
     }
   }
@@ -729,7 +736,7 @@ export function connectReferences(
       results.set(node, node)
       return node
     }
-    const target = isCircular(node) ? undefined : targetOf(id)
+    const target = unsettled.has(id) && isCircular(node) ? undefined : targetOf(id)
     results.set(node, node) // (while this is going on)
     // (a reference that has been settled is not one any more, but what became of it is what this leads to)
     const isReference = isPlainObject(target) && (REFERENCE in (target as object) || results.has(target as object))
@@ -936,6 +943,8 @@ export function connectReferences(
           if (isOwn) {
             named.add(holder[key])
           }
+        } else if (place && !isPlainObject(holder[key])) {
+          onDereference(texts.get(id as string) ?? `#${place.path}`, holder[key] as JSONSchema, holder, key) // to be rejected
         } else if ($ref !== undefined && holder[key] !== value) {
           onDereference($ref, holder[key] as JSONSchema, holder, key)
         }
@@ -1192,6 +1201,9 @@ function isSame(
 ): boolean {
   if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') {
     return isSameValue(a, b)
+  }
+  if (![a, b].every(_ => Array.isArray(_) || isPlainObject(_))) {
+    return isDeepStrictEqual(a, b) // dates, in YAML
   }
   const others = assumed.get(a) ?? new Set()
   if (others.has(b)) {
@@ -1540,7 +1552,12 @@ function readDocument(root: JSONSchema | unknown[]): Document {
         differs ||=
           typeof $recursiveRef === 'string' ||
           [$ref, $dynamicRef].some(_ => typeof _ === 'string' && resolve(_, own)?.node !== resolve(_, resource)?.node)
-      } else if (nested && within.has(nested)) {
+      } else if (nested && !within.has(nested)) {
+        // (something shared within what is shared, that was read elsewhere first)
+        differs ||= [$ref, $dynamicRef].some(
+          _ => typeof _ === 'string' && resolve(_, nested)?.node !== resolve(_, resource)?.node,
+        )
+      } else if (nested) {
         for (const _ of [$ref, $dynamicRef]) {
           const [file] = typeof _ === 'string' ? splitRef(_) : ['']
           const target = file ? resourceNamed(file, nested) : undefined
@@ -1871,8 +1888,9 @@ function isSameFile(a: Place, b: Place): boolean {
 
 /** Whether two documents say the same, whichever ids their references got */
 export function isSameDocument(a: unknown, b: unknown): boolean {
-  const isId = (_: unknown) => typeof _ === 'string' && isReferenceId(_)
-  return isSame(a, b, (x, y) => x === y || (isId(x) && isId(y)))
+  const [inA, inB] = [a, b].map(referencesIn)
+  const isId = (_: unknown): _ is string => typeof _ === 'string' && isReferenceId(_)
+  return isSame(a, b, (x, y) => x === y || (isId(x) && isId(y) && isSame(inA.written(x), inB.written(y))))
 }
 
 /** `name` in `#name`, as opposed to nothing or `/a/pointer` */

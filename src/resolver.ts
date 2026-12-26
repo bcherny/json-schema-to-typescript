@@ -143,16 +143,16 @@ export async function dereference(
     resolve = {...resolve, set: inMemory}
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
+  /** Is told of each file read, also where several gave the same document */
+  let onRead: ((document: unknown, file: FileInfo) => void) | undefined
   if (compiledFiles) {
-    const inner = prepare
-    prepare = (document, file) => {
+    onRead = (document, file) => {
       // (copies, because both may be a plugin's own objects, and be changed below)
       // (a parser with a callback may return nothing, after the call with the document)
       if (document !== undefined) {
         const contents: unknown = cloneDeepPlain(file.data)
         files.set(fileKey(file.url), {path: file.url, contents, document: cloneDeepPlain(document)})
       }
-      return inner(document, file)
     }
   }
   // `resolve` and `parse` settings only concern other files; any other option can change what
@@ -210,12 +210,16 @@ export async function dereference(
         ...$refOptions,
         mutateInputSchema: true, // `schema` is this module's own copy already
         resolve,
-        parse: prenormalizingParsers($refOptions.parse, (document, file) => {
-          const prepared = prepare(document, file)
-          judgeLists = judgeLists || hasListsToJudge(prepared)
-          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
-          return documents.hide(prepared)
-        }),
+        parse: prenormalizingParsers(
+          $refOptions.parse,
+          (document, file) => {
+            const prepared = prepare(document, file)
+            judgeLists = judgeLists || hasListsToJudge(prepared)
+            ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
+            return documents.hide(prepared)
+          },
+          onRead,
+        ),
         dereference: {...$refOptions.dereference, onDereference},
       },
     ])
@@ -231,6 +235,29 @@ export async function dereference(
       }
       loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
       followMoves(loaded)
+      let own: LoadedDocument[] | undefined
+      if (compiledFiles) {
+        const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
+        // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
+        const id = idOf(schema)
+        const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
+        // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
+        // `order.json`; the same `$id` alone may be a copied one)
+        const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
+        const hasOwnId = ({root, path}: LoadedDocument) =>
+          (!compiledFiles.areKnown || /^https?:/i.test(path!)) &&
+          ownLocation !== undefined &&
+          idOf(root) === id &&
+          nameOf(ownLocation) === nameOf(locationOf(path!))
+        own = loaded.filter(
+          _ =>
+            _.root === schema ||
+            compiledKeys.has(fileKey(_.path!)) ||
+            locationOf(_.path!) === ownLocation ||
+            hasOwnId(_) ||
+            isSameDocument(_.root, schema),
+        )
+      }
       settled = settleReferences(loaded, set?.externalKey === undefined ? set : undefined, $refOptions.dereference)
       hasHiddenRefs =
         hideLiteralRefs(
@@ -249,28 +276,8 @@ export async function dereference(
         joinBooleanTarget(schema, rootTarget)
       }
       if (compiledFiles) {
-        const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
-        // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
-        const id = idOf(schema)
-        const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
-        // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
-        // `order.json`; the same `$id` alone may be a copied one)
-        const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
-        const hasOwnId = ({root, path}: LoadedDocument) =>
-          (!compiledFiles.areKnown || /^https?:/i.test(path!)) &&
-          ownLocation !== undefined &&
-          idOf(root) === id &&
-          nameOf(ownLocation) === nameOf(locationOf(path!))
-        const own = loaded.filter(
-          _ =>
-            _.root === schema ||
-            compiledKeys.has(fileKey(_.path!)) ||
-            locationOf(_.path!) === ownLocation ||
-            hasOwnId(_) ||
-            isSameDocument(_.root, schema),
-        )
         for (const document of loaded) {
-          if (set?.externalKey === undefined && own.includes(document)) {
+          if (set?.externalKey === undefined && own?.includes(document)) {
             externalTags.markOwn(document.root)
           } else {
             externalTags.tagExternal(
@@ -751,7 +758,11 @@ function tagExternalDefinitions(documents: Set<JSONSchema>, rootSchema: JSONSche
  * gets the same pre-dereference rewrites as the schema being compiled, before its own
  * `$ref`s are resolved.
  */
-function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: Prepare): $RefOptions['parse'] {
+function prenormalizingParsers(
+  configured: $RefOptions['parse'] = {},
+  prepare: Prepare,
+  onRead?: (document: unknown, file: FileInfo) => void,
+): $RefOptions['parse'] {
   const defaults = getJsonSchemaRefParserDefaultOptions().parse
   const parsers: $RefOptions['parse'] = {...defaults, ...configured}
   // (a resolver or parser of the caller's can give the same object for several files: those are one, then)
@@ -766,6 +777,7 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
     const custom = configured[name]
     const isCustom = typeof custom === 'object' && custom.parse !== undefined
     const prepareOnce = (document: unknown, file: FileInfo): unknown => {
+      onRead?.(document, file)
       if (!document || typeof document !== 'object') {
         return prepare(document, file)
       }

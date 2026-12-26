@@ -311,6 +311,38 @@ suite('options and references by name', () => {
     })
   })
 
+  test('declareExternallyReferenced: false, for a resolver that gives the same object for two files', async () => {
+    const shared = {title: 'Shared', ...object()} as unknown as string
+    const $refOptions = {resolve: {file: {order: 1, canRead: true, read: () => shared}}}
+    const schema = {properties: {a: {$ref: 'x.json'}, b: {$ref: 'y.json'}}}
+    const output = await compiled(schema, {$refOptions, declareExternallyReferenced: false})
+    expect(output).toContain('  a?: Shared;\n  b?: Shared;\n')
+  })
+
+  test('a schema that refers to its own file, or to one that refers back', () => {
+    const order = {
+      title: 'Order',
+      ...object({
+        shipTo: {$ref: '#address'},
+        first: {$ref: 'order.json#/definitions/line'},
+        by: {$ref: 'customer.json'},
+      }),
+      definitions: {address: {$id: '#address', ...object()}, line: object()},
+    }
+    const files = {'order.json': order, 'customer.json': {title: 'Customer', ...object({last: {$ref: 'order.json'}})}}
+    return withFiles(files, async cwd => {
+      expect(await declared(order, {cwd: `${cwd}/`})).toEqual(['Order', 'Address', 'Line', 'Customer'])
+      const own = await declared(order, {cwd: `${cwd}/`, declareExternallyReferenced: false})
+      expect(own).toEqual(['Order', 'Address', 'Line'])
+    })
+  })
+
+  test('a $ref to a file that leads on to something that is no schema', () =>
+    withFiles({'b.json': {$ref: '#/title', title: 'x'}}, async cwd => {
+      const schema = {properties: {a: {$ref: '#q'}, b: {$ref: 'b.json'}}, definitions: {q: {$id: '#q', ...object()}}}
+      await expect(compiled(schema, {cwd})).rejects.toThrow('resolves to the string "x"')
+    }))
+
   test('a parser that gives the same object more than once', async () => {
     const B = {title: 'Outer', type: 'string'}
     const A = {$id: 'https://e.com/A', ...object({b: {$ref: '#/$defs/B'}})}
@@ -597,6 +629,57 @@ suite('unusual documents', () => {
       const output = compiled({properties: {a: {$ref: 'other.json#top'}}}, {cwd, $refOptions: {dereference}})
       expect(output).rejects.toThrow('Failed to resolve $ref')
     }))
+
+  test('a schema that has itself in its allOf, beside a name', async () => {
+    const node = {allOf: [{$ref: '#/definitions/node'}, object({next: {$ref: '#/definitions/node'}})]}
+    const a = {anyOf: [{$ref: '#/definitions/b'}, {type: 'string'}]}
+    const b = {anyOf: [{$ref: '#/definitions/a'}, {type: 'number'}]}
+    const properties = {n: {$ref: '#/definitions/node'}, a: {$ref: '#/definitions/a'}}
+    const definitions = {node, a, b, sort: {type: 'string'}}
+    const output = await compiled({properties, definitions})
+    const named = {...definitions, sort: {$id: '#sort', type: 'string'}}
+    const withName = await compiled({properties: {...properties, s: {$ref: '#sort'}}, definitions: named})
+    expect(withName.replace('  s?: Sort;\n', '').replace('export type Sort = string;\n', '')).toBe(output)
+  })
+
+  test('files with one $dynamicAnchor that differ only in where a $ref leads', () => {
+    const file = (name: string) => ({
+      $dynamicAnchor: 'node',
+      ...object({value: {$ref: `#/$defs/${name}`}, child: {$dynamicRef: '#node'}}),
+      $defs: {str: {type: 'string'}, num: {type: 'number'}},
+    })
+    return withFiles({'a.json': file('str'), 'b.json': file('num')}, async cwd => {
+      const output = await compiled({properties: {a: {$ref: 'a.json'}, b: {$ref: 'b.json'}}}, {cwd})
+      expect(output).toMatch(/interface B \{\n  value\?: Num;\n  child\?: unknown;/)
+    })
+  })
+
+  test('dates, as YAML has them', async () => {
+    const date = (year: number) => ({$ref: '#d', const: new Date(`${year}-01-01`)})
+    const output = await compile(
+      {properties: {a: date(2020), b: date(2021)}, definitions: {d: {$id: '#d'}}} as unknown as JSONSchema,
+      'Root',
+    )
+    expect(output).toContain('2020-01-01')
+    expect(output).toContain('2021-01-01')
+  })
+
+  test('something shared by two schemas, with something in it that is shared by more', async () => {
+    const shared = {$ref: '#/$defs/in'}
+    const both = object({p: {$ref: 'root'}, o: shared})
+    const schema = {
+      $id: 'root',
+      ...object({r: shared, y: {$ref: 'iy'}, z: {$ref: 'iz'}}),
+      $defs: {
+        in: {type: 'string'},
+        y: {$id: 'iy', ...object({s: both})},
+        z: {$id: 'iz', ...object({s: both}), $defs: {in: {type: 'number'}}},
+      },
+    }
+    const unshared = await compiled(JSON.parse(JSON.stringify(schema)))
+    expect(unshared).toContain('    o?: number;\n')
+    expect(await compile(schema as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false})).toBe(unshared)
+  })
 
   test('pointers that go through a name in another file', () => {
     const foo = {$anchor: 'foo', ...object({y: {title: 'Y', type: 'string'}})}
