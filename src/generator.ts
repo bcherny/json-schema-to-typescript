@@ -22,7 +22,7 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import {malformedKeyword} from './resolver'
-import {log, testPattern, toSafeString} from './utils'
+import {log, toSafeString} from './utils'
 
 /**
  * Hooks for compiling a set of files into a set of modules (`imports` mode): the linker
@@ -765,16 +765,9 @@ function generateIndexSignatureType(
 
   addMember(indexSignature.ast)
   let needsUndefined = options.strictIndexSignatures
-  let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
-      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
-      // which the schema doesn't
-      acceptsAnything ||=
-        params.includes(sibling) &&
-        sibling.siblingPatterns !== undefined &&
-        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
+      // `any` (even when optional) is assignable to every index signature type
       continue
     }
     if (!sibling.isRequired) {
@@ -789,13 +782,7 @@ function generateIndexSignatureType(
   // `unknown` absorbs every other member; so does an `any` among the index
   // signature's own members that the optimizer did not already collapse (a
   // `tsType: 'any'` patternProperty, say)
-  const top = memberASTs.some(isAny)
-    ? 'any'
-    : memberASTs.some(isUnknown)
-      ? 'unknown'
-      : acceptsAnything
-        ? 'any'
-        : undefined
+  const top = memberASTs.some(isAny) ? 'any' : memberASTs.some(isUnknown) ? 'unknown' : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top
   }

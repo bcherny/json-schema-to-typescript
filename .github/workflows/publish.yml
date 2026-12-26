@@ -97,6 +97,7 @@ jobs:
     name: Publish to npm
     needs: [check, test, package]
     runs-on: ubuntu-latest
+    environment: npm-publish # npm's trusted publisher settings name it too: change both together
     permissions:
       id-token: write # npm trusted publishing (OIDC) and the provenance attestation; this job only
     steps:
@@ -147,7 +148,7 @@ jobs:
         UNPACKED: ${{ runner.temp }}/unpacked
       run: |
         npm publish "$UNPACKED/package" --provenance --access public --ignore-scripts || {
-          echo "::error::npm publish failed. E404 means npm has no trusted publisher for bcherny/json-schema-to-typescript + publish.yml (CONTRIBUTING.md → Releasing): register it on npmjs.com and re-run this job."
+          echo "::error::npm publish failed. E404 means npm has no trusted publisher for bcherny/json-schema-to-typescript + publish.yml + the npm-publish environment (CONTRIBUTING.md → Releasing): register it on npmjs.com and re-run this job."
           exit 1
         }
 
