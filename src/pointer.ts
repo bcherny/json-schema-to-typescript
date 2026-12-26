@@ -197,6 +197,9 @@ export function fileKey(urlOrPath: string): string {
   return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
 }
 
+/** How deep the ref-parser goes, unless `$refOptions.dereference.maxDepth` says otherwise */
+export const DEFAULT_MAX_DEPTH = 500
+
 /** The error for a schema that has no end once every `$ref` is replaced by its target */
 export function tooDeep(maxDepth: number, path: string): ReferenceError {
   const levels = path.split('/') // root (`#`) first

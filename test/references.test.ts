@@ -677,6 +677,15 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     expect(await compiled({$defs: {D}, properties: {d: {$ref: '#/$defs/D'}}})).toContain('  d?: D;')
   })
 
+  test('a root that leads through one $ref by name to another, and a definition that adds to that', async () => {
+    const definitions = {
+      B: {$id: '#B', $ref: '#D'},
+      C: {$id: '#C', $ref: '#D', description: 'Described'},
+      D: {$id: '#D', type: 'object', properties: {y: {$ref: '#C'}}},
+    }
+    expect(await compiled({$ref: '#B', definitions})).toContain('export interface C {\n  y?: C;\n}')
+  })
+
   test('schemas that override their own additionalProperties, with an object for each $ref', async () => {
     const compiledFromText = (schema: object) => compiled(JSON.parse(JSON.stringify(schema)))
     const n = {$id: '#n', type: 'object', additionalProperties: {$ref: '#n', additionalProperties: {$ref: '#n'}}}

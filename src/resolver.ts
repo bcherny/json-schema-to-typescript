@@ -9,11 +9,11 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike} from 'lodash'
-import {fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
+import {cloneDeep, isObjectLike} from 'lodash'
+import {DEFAULT_MAX_DEPTH, fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
 import {ExternalTags} from './externalTypes'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {connectReferences, isTargetsRef, settleReferences, withTargets} from './references'
+import {connectReferences, isTargetsRef, pathFromRoot, ROOT, settleReferences, withTargets} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -61,7 +61,7 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  let whole: {root: JSONSchema} | undefined
+  let whole: ReturnType<typeof withTargets>
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
     if (isTargetsRef($ref) || (holder && holder === whole)) {
       return // (`whole`: the root's own `$ref`, which is reported only where something was put beside the root)
@@ -121,9 +121,11 @@ export async function dereference(
     const settled = settleReferences([{root: schema}])
     dereferenceInDocument(schema, targets, onDereference)
     if (settled) {
-      connectReferences(schema, settled, onDereference, onCopy, ($ref, target) =>
-        rejectNonSchemaTargets({$ref}, target, [], () => ({})),
-      )
+      connectReferences(schema, settled, {
+        onDereference,
+        onCopy,
+        rejectRoot: ($ref, target) => rejectNonSchemaTargets({$ref}, target, [], () => ({})),
+      })
     }
     if (nonSchemaTargets.length) {
       rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
@@ -132,6 +134,7 @@ export async function dereference(
     const parser = new $RefParser()
     const documents = new IdScopeMask()
     let settled: ReturnType<typeof settleReferences>
+    let rebound: Set<unknown> | undefined
     const externalTags = new ExternalTags()
     const {path, options} = jsonSchemaParserNormalizeArgs<JSONSchema, $RefOptions>([
       set?.file ?? cwd,
@@ -159,7 +162,7 @@ export async function dereference(
       }
       const loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value as unknown, path: _.path as string}))
       followMoves(loaded)
-      settled = settleReferences(loaded, set)
+      settled = settleReferences(loaded, set, $refOptions.dereference)
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -184,8 +187,8 @@ export async function dereference(
       }
       whole = settled && withTargets(schema, settled)
       parser.schema = whole ?? parser.schema
-      dereferenceInternal(parser, options)
-      parser.schema = whole ? whole.root : parser.schema
+      dereferenceInternal(parser, whole ? withoutTargets(options) : options)
+      parser.schema = whole ? whole[ROOT] : parser.schema
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
@@ -194,12 +197,16 @@ export async function dereference(
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (settled && isSchema(dereferencedSchema)) {
-      connectReferences(dereferencedSchema, settled, onDereference, onCopy, ($ref, target) =>
-        rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
-      )
+      const callbacks = {
+        onDereference,
+        onCopy,
+        rejectRoot: ($ref: string, target: unknown) =>
+          rejectNonSchemaTargets({$ref}, target, [], () => parser.$refs.values() as object),
+      }
+      rebound = connectReferences(dereferencedSchema, settled, callbacks, $refOptions.dereference).rebound
     }
     if (isCompiled) {
-      externalTags.settle(dereferencedSchema)
+      externalTags.settle(dereferencedSchema, rebound)
     }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
@@ -652,18 +659,41 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
       // A parser may return its result (or a promise of it), or hand it to `callback`. (Not
       // `parse.call`: the ref-parser passes a third argument the `Plugin` type leaves out.)
       parse(this: Plugin, file: FileInfo, callback?: ParserCallback, ...rest: unknown[]) {
-        const tap: ParserCallback | undefined = callback && ((error, data) => callback(error, prepare(data, file)))
+        const tap: ParserCallback | undefined =
+          callback && ((error, data) => callback(error, prepare(ownCopy(data, file), file)))
         const result: unknown = Reflect.apply(parse, this, [file, tap, ...rest])
-        return isThenable(result) ? result.then(_ => prepare(_, file)) : prepare(result, file)
+        return isThenable(result)
+          ? result.then(_ => prepare(ownCopy(_, file), file))
+          : prepare(ownCopy(result, file), file)
       },
     }
   }
   return parsers
 }
 
+/** A document that wasn't parsed from text is the caller's, who may use it again: this module changes it */
+function ownCopy<T>(document: T, {data}: FileInfo): T {
+  return typeof data === 'string' || Buffer.isBuffer(data) ? document : cloneDeep(document)
+}
+
 type ParserCallback = (error: Error | null, data: any) => any
 /** What is done to each parsed document before the ref-parser gets it back */
 type Prepare = <T>(document: T, file: FileInfo) => T
+
+/** The options, so that the caller's callbacks are told no other paths because of `withTargets` */
+function withoutTargets(options: $RefOptions): $RefOptions {
+  const {excludedPathMatcher, onCircular} = options.dereference ?? {}
+  return {
+    ...options,
+    dereference: {
+      ...options.dereference,
+      ...(excludedPathMatcher && {
+        excludedPathMatcher: (path: string, value?: unknown) => excludedPathMatcher(pathFromRoot(path), value),
+      }),
+      ...(onCircular && {onCircular: (path: string) => onCircular(pathFromRoot(path))}),
+    },
+  }
+}
 
 /**
  * Stamps every object in a freshly parsed document with the file it came from and its
@@ -701,9 +731,6 @@ function stampSource<T>(document: T, file: string): T {
  * reported here with the likelier cause spelled out, and kept by `dereferenceInDocument`, which
  * copies the ref-parser's bookkeeping and so its blind spot, by the same count.
  */
-
-const DEFAULT_MAX_DEPTH = 500
-
 /**
  * The ref-parser's "Maximum dereference depth (N) exceeded at #/…" (nesting, counted from the root) with the
  * likelier cause spelled out; not its namesake for a chain of N `$ref`s, which names a file instead

@@ -1,7 +1,6 @@
 import {isEqual} from 'lodash'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
-import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {REFERENCE} from './references'
+import {REFERENCE, TAG, TYPE_RELEVANT_KEYWORDS, TYPED} from './keywords'
 import {isPlainObject, rootNameFromFile} from './utils'
 
 /*
@@ -16,10 +15,6 @@ import {isPlainObject, rootNameFromFile} from './utils'
  * When in doubt it is declared: at worst that clashes with an import, which TypeScript points out
  * and which is easily removed, whereas a missing type may exist nowhere.
  */
-
-export const TAG = '\0json-schema-to-typescript:external'
-/** On a `$ref` in a document being compiled that has a `type` beside it */
-export const TYPED = '\0json-schema-to-typescript:typed'
 
 type Node = Record<string, unknown>
 
@@ -60,10 +55,15 @@ export class ExternalTags {
     })
   }
 
-  /** Turns the tags in the dereferenced schema into `ExternalName`s */
-  settle(schema: unknown): void {
+  /**
+   * Turns the tags in the dereferenced schema into `ExternalName`s
+   * @param rebound what holds a `$dynamicRef` that leads elsewhere than in its own file: a type with it in
+   * it is not the one the other file has
+   */
+  settle(schema: unknown, rebound: ReadonlySet<unknown> = new Set()): void {
+    const isRebound = leadingTo(schema, rebound)
     eachObject(schema, node => {
-      const origin = this.origins.get(node[TAG] as string)
+      const origin = isRebound(node) ? undefined : this.origins.get(node[TAG] as string)
       const isTyped = node[TYPED] === true
       delete node[TAG]
       delete node[TYPED]
@@ -108,6 +108,15 @@ function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
 
 /** Calls `visit` once with each object in `document`, and the keys that first led to it */
 function eachObject(document: unknown, visit: (node: Node, path: string[]) => void): void {
+  eachNode(document, (node, path) => {
+    if (isPlainObject(node)) {
+      visit(node, path)
+    }
+  })
+}
+
+/** The same for arrays too */
+function eachNode(document: unknown, visit: (node: Node, path: string[]) => void): void {
   const seen = new Set<unknown>()
   const path: string[] = []
   function go(value: unknown): void {
@@ -116,9 +125,7 @@ function eachObject(document: unknown, visit: (node: Node, path: string[]) => vo
     }
     seen.add(value)
     const entries = Object.entries(value)
-    if (isPlainObject(value)) {
-      visit(value as Node, path)
-    }
+    visit(value as Node, path)
     for (const [key, child] of entries) {
       path.push(key)
       go(child)
@@ -126,4 +133,25 @@ function eachObject(document: unknown, visit: (node: Node, path: string[]) => vo
     }
   }
   go(document)
+}
+
+/** Tells which objects in `document` lead to one of `targets` */
+function leadingTo(document: unknown, targets: ReadonlySet<unknown>): (node: unknown) => boolean {
+  const leading = new Set<unknown>()
+  if (targets.size) {
+    const holders = new Map<unknown, unknown[]>()
+    eachNode(document, node => {
+      for (const child of Object.values(node)) {
+        holders.set(child, [...(holders.get(child) ?? []), node])
+      }
+    })
+    const queue = [...targets]
+    for (const node of queue) {
+      if (!leading.has(node)) {
+        leading.add(node)
+        queue.push(...(holders.get(node) ?? []))
+      }
+    }
+  }
+  return node => leading.has(node)
 }

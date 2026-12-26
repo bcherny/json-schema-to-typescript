@@ -266,3 +266,14 @@ export const STRUCTURAL_KEYWORDS = keywordsWhere(({typed}) => typed === true)
 
 /** @see Keyword.annotation */
 export const ANNOTATION_KEYWORDS = keywordsWhere(({annotation}) => annotation === true)
+
+// Keys of this library's own, which schemas have while `$ref`s are being replaced by their targets
+
+/** Takes the place of `$ref`, with an id: references.ts is to resolve it */
+export const REFERENCE = 'x-json2ts-reference'
+
+/** On an object of a file that is not being compiled: which one it is (see externalTypes.ts) */
+export const TAG = '\0json-schema-to-typescript:external'
+
+/** On a `$ref` in a document being compiled that has a `type` beside it */
+export const TYPED = '\0json-schema-to-typescript:typed'

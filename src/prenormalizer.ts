@@ -1,7 +1,7 @@
 import {isEmpty} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
-import {BESIDE, findReferences, hideReferences, isReferenceId, REFERENCE} from './references'
+import {BESIDE, findReferences, hideReferences, isReferenceId} from './references'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
@@ -9,6 +9,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
   VALIDATION_KEYWORDS,
+  REFERENCE,
 } from './keywords'
 
 /**

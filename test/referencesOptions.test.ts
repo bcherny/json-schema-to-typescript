@@ -1,0 +1,192 @@
+import {describe, expect, test} from 'bun:test'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {tmpdir} from 'os'
+import {dirname, join} from 'path'
+import {compile, compileFiles, JSONSchema, Options} from '../src'
+import {hasOnly} from './e2eCases'
+
+const suite = hasOnly() ? describe.skip : describe
+
+const compiled = (schema: unknown, options: Partial<Options> = {}) =>
+  compile(structuredClone(schema) as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false, ...options})
+
+/** The names of the types that are declared */
+const declared = async (schema: unknown, options?: Partial<Options>) =>
+  [...(await compiled(schema, options)).matchAll(/^export (?:interface|type) (\w+)/gm)].map(_ => _[1])
+
+async function withFiles<T>(files: Record<string, unknown>, run: (cwd: string) => Promise<T>): Promise<T> {
+  const cwd = mkdtempSync(join(tmpdir(), 'references-'))
+  try {
+    for (const [name, schema] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, name)), {recursive: true})
+      writeFileSync(join(cwd, name), JSON.stringify(schema))
+    }
+    return await run(cwd)
+  } finally {
+    rmSync(cwd, {recursive: true})
+  }
+}
+
+const object = (properties: object = {id: {type: 'string'}}) => ({type: 'object', properties})
+
+/** The same schema with each `$ref: "#name"` by its path */
+const byPath = (schema: unknown) =>
+  JSON.parse(JSON.stringify(schema).replace(/"\$ref":"#(\w+)"/g, '"$ref":"#/$defs/$1"')) as object
+
+suite('a $ref by name declares the types that one by path does', () => {
+  const Base = {$anchor: 'Base', ...object()}
+  const Strict = {$anchor: 'Strict', $ref: '#Base', additionalProperties: false}
+  const Loose = {$anchor: 'Loose', $ref: '#Base', additionalProperties: {type: 'number'}}
+  const properties = {s: {$ref: '#Strict'}, l: {$ref: '#Loose'}, b: {$ref: '#Base'}}
+
+  test('definitions that adjust another one', async () => {
+    const schema = {properties, $defs: {Base, Strict, Loose}}
+    expect(await declared(schema, {additionalProperties: true})).toEqual(['Root', 'Strict', 'Loose', 'Base'])
+    expect(await declared(byPath(schema), {additionalProperties: true})).toEqual(['Root', 'Strict', 'Loose', 'Base'])
+  })
+
+  test('definitions of another file that adjust another one', () =>
+    withFiles({'f.json': {$defs: {Base, S: {$anchor: 'S', $ref: '#Base', additionalProperties: false}}}}, async cwd => {
+      const options = {cwd, additionalProperties: true}
+      expect(await declared({properties: {s: {$ref: 'f.json#S'}}}, options)).toEqual(['Root', 'S'])
+    }))
+
+  test('a root with an $id and a description of its own', async () => {
+    const list = {$id: 'https://e.com/list', $anchor: 'list', description: 'A list', ...object()}
+    const root = {$id: 'https://e.com/order-list', description: 'All orders', $defs: {list}}
+    const output = await compiled({...root, $ref: 'https://e.com/list'})
+    expect(output).toBe(await compiled({...root, $ref: '#/$defs/list'}))
+    expect(output).toContain('/**\n * All orders\n */\nexport interface HttpsEComOrderList')
+  })
+
+  test('a definition that adjusts what the root is', async () => {
+    const C = {$anchor: 'C', ...object({a: {$ref: '#A'}})}
+    const A = {$anchor: 'A', $ref: '#C', additionalProperties: false}
+    const schema = {$id: 'https://e.com/root', description: 'The root', $ref: '#C', $defs: {C, A}}
+    const output = await compiled(schema, {additionalProperties: true})
+    expect(output.match(/The root/g)).toHaveLength(1)
+    expect(output).toContain('\nexport interface A {')
+  })
+
+  test('a root by path, to a definition with an $id and a # of its own', async () => {
+    const Node = {$id: 'Node', ...object({next: {$ref: '#'}})}
+    const schema = {$ref: '#/definitions/Node', definitions: {Node}}
+    expect(await declared(schema)).toEqual(['Node'])
+  })
+
+  test('a file with a title and a description of its own', () => {
+    const file = ($ref: string) => ({
+      title: 'Foo',
+      description: 'Foo text',
+      $ref,
+      $defs: {bar: {$anchor: 'bar', ...object()}},
+    })
+    return withFiles({'name.json': file('#bar'), 'path.json': file('#/$defs/bar')}, async cwd => {
+      const output = await compiled({properties: {f: {$ref: 'name.json'}}}, {cwd})
+      expect(output).toContain('/**\n * Foo text\n */\nexport interface Foo ')
+      expect(output).toBe(await compiled({properties: {f: {$ref: 'path.json'}}}, {cwd}))
+    })
+  })
+
+  test('a pointer that goes through one recursive $ref more than once', async () => {
+    const node = {$anchor: 'node', ...object({next: {$ref: '#node'}, value: {type: 'string'}})}
+    const pointer = '#/$defs/node/properties/next/properties/next/properties/value'
+    expect(await compiled({properties: {v: {$ref: pointer}}, $defs: {node}})).toContain('  v?: string;')
+    const loop = {$anchor: 'loop', $ref: '#/$defs/loop/properties/x'}
+    await expect(compiled({properties: {v: {$ref: '#/$defs/loop/properties/x'}}, $defs: {loop}})).rejects.toThrow()
+  })
+
+  test('a chain of 120', async () => {
+    const chain = [...Array(120).keys()].map(i => [`d${i}`, {$anchor: `d${i}`, $ref: `#d${i + 1}`, minProperties: i}])
+    const $defs = {...Object.fromEntries(chain), d120: {$anchor: 'd120', ...object()}}
+    const schema = {properties: {a: {$ref: '#d0'}}, $defs}
+    expect(await compiled(schema)).toContain('  id?: string;')
+    const $refOptions = {dereference: {maxDepth: 50}}
+    await expect(compiled(schema, {$refOptions})).rejects.toThrow('deeper than 50 levels')
+  })
+})
+
+suite('options and references by name', () => {
+  test('externalReferenceResolution: root', () => {
+    // (relative to the working directory, not to `sub/a.json`)
+    const file = 'test/resources/References/shared/names.json'
+    return withFiles({'sub/a.json': {title: 'A', ...object({t: {$ref: `${file}#t`}})}}, async cwd => {
+      const $refOptions = {dereference: {externalReferenceResolution: 'root' as const}}
+      const schema = {properties: {a: {$ref: join(cwd, 'sub/a.json')}}}
+      expect(await declared(schema, {cwd, $refOptions})).toEqual(['Root', 'A', 'T', 'V'])
+    })
+  })
+
+  test('declareExternallyReferenced: false, for a type that a $dynamicRef makes another one here', () => {
+    const list = {title: 'List', type: 'array', items: {$dynamicRef: '#T'}, $defs: {T: {$dynamicAnchor: 'T'}}}
+    return withFiles({'list.json': list, 'plain.json': {title: 'Plain', ...object()}}, async cwd => {
+      const schema = {
+        properties: {l: {$ref: 'list.json'}, p: {$ref: 'plain.json'}},
+        $defs: {T: {$dynamicAnchor: 'T', type: 'string'}},
+      }
+      const names = await declared(schema, {cwd, declareExternallyReferenced: false})
+      expect(names).toContain('List')
+      expect(names).not.toContain('Plain')
+    })
+  })
+
+  test('declareExternallyReferenced: false, for a $ref with the type of its target beside it', () =>
+    withFiles({'g.json': {title: 'G', ...object()}}, async cwd => {
+      const properties = {a: {$ref: '#A'}, b: {$ref: '#A', type: 'object'}, g: {$ref: 'g.json'}}
+      const schema = {properties, definitions: {A: {$id: '#A', ...object()}}}
+      expect(await declared(schema, {cwd, declareExternallyReferenced: false})).toEqual(['Root', 'A'])
+    }))
+
+  test('compileFiles, where a file outside of the set is between two that are in it', () => {
+    const node = {$dynamicAnchor: 'node', type: 'object'}
+    const tree = {...node, title: 'Tree', properties: {kids: {type: 'array', items: {$dynamicRef: '#node'}}}}
+    const files = {
+      'forest.json': {...node, title: 'Forest', properties: {t: {$ref: 'mid.json'}}},
+      'mid.json': {title: 'Mid', type: 'object', properties: {t: {$ref: 'tree.json'}}},
+      'tree.json': tree,
+    }
+    return withFiles(files, async cwd => {
+      const set = ['forest', 'tree'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+      const [forest, output] = await compileFiles(set, {cwd})
+      expect(output).toContain('kids?: unknown[];')
+      expect(forest).toContain('import type {Tree} from "./tree.js"')
+    })
+  })
+
+  test('excludedPathMatcher', () =>
+    withFiles({'f.json': {title: 'F', ...object()}}, async cwd => {
+      const legacy = {$id: '#legacy', ...object({self: {$ref: '#legacy'}, bad: {$ref: '#/nope'}})}
+      const paths: string[] = []
+      const excludedPathMatcher = (path: string) => paths.push(path) > 0 && path.startsWith('#/definitions/legacy')
+      const options = {cwd, $refOptions: {dereference: {excludedPathMatcher}}}
+      const definitions = {legacy, used: {$id: '#used', ...object()}}
+      expect(await compiled({properties: {u: {$ref: '#used'}}, definitions}, options)).toContain('u?: Used;')
+      expect(await declared({$ref: 'f.json', definitions}, options)).toContain('F')
+      expect(
+        paths.filter(_ => !/^#(\/(properties|definitions|type|title|\$ref)|\/x-json2ts-targets|$)/.test(_)),
+      ).toEqual([])
+    }))
+
+  test('circular: false', async () => {
+    const $refOptions = {dereference: {circular: false}}
+    const n = {$id: 'Node', ...object({next: {$ref: '#'}})}
+    await expect(compiled({properties: {n}}, {$refOptions})).rejects.toThrow('Circular $ref pointer found at #/')
+    const flat = {
+      $ref: '#a',
+      $defs: {a: {$anchor: 'a', ...object({b: {$ref: '#b'}})}, b: {$anchor: 'b', type: 'string'}},
+    }
+    expect(await compiled(flat, {$refOptions})).toContain('b?: ')
+  })
+
+  test('a resolver that gives the same object more than once', async () => {
+    const $defs = {
+      A: {$anchor: 'A', ...object({b: {$ref: '#B'}})},
+      B: {$anchor: 'B', ...object()},
+      C: {$anchor: 'C', type: 'string'},
+    }
+    const read = () => ({$defs}) as unknown as string
+    const $refOptions = {resolve: {file: {order: 1, canRead: true, read}}}
+    await compiled({properties: {c: {$ref: 'defs.json#/$defs/C'}}}, {$refOptions})
+    expect(await compiled({properties: {a: {$ref: 'defs.json#/$defs/A'}}}, {$refOptions})).toContain('  b?: B;')
+  })
+})
