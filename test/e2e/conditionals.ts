@@ -10,6 +10,14 @@ export const input = {
   type: 'object',
   definitions: {
     Circle: {type: 'object', properties: {kind: {const: 'circle'}, radius: {type: 'number'}}, required: ['kind']},
+    // leads to itself: a type can't be a union with itself in it
+    Animal: {
+      type: 'object',
+      properties: {legs: {enum: [2, 4]}},
+      if: {properties: {legs: {const: 2}}},
+      then: {$ref: '#/definitions/Bird'},
+    },
+    Bird: {allOf: [{$ref: '#/definitions/Animal'}, {type: 'object', properties: {wings: {type: 'number'}}}]},
     Square: {type: 'object', properties: {side: {type: 'number'}}},
   },
   properties: {
@@ -78,10 +86,30 @@ export const input = {
       if: is('dot'),
       then: {properties: {name: {maxLength: 1}}},
     },
-    // 512 combinations
+    leadsToItself: {$ref: '#/definitions/Animal'},
+    // a branch with values of a TypeScript enum
+    enumInBranch: {
+      type: 'object',
+      properties: {
+        on: {type: 'boolean'},
+        color: {title: 'Color', type: 'string', enum: ['red', 'blue'], tsEnumNames: ['Red', 'Blue']},
+      },
+      if: {properties: {on: {const: true}}, required: ['on']},
+      then: {properties: {color: {enum: ['red']}}, required: ['color']},
+    },
+    // 1953125 combinations, 5 for each
+    tooManyAlternatives: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {z: {type: 'string'}},
+      allOf: 'abcdefghi'
+        .split('')
+        .map(_ => ({if: {required: [_]}, then: {anyOf: [1, 2, 3, 4].map(i => ({required: [_ + i]}))}})),
+    },
+    // 1024 combinations
     tooMany: {
       type: 'object',
-      allOf: 'abcdefghi'
+      allOf: 'abcdefghij'
         .split('')
         .map(_ => ({if: {required: [_]}, then: {required: [_ + '1'], properties: {[_ + '1']: {type: 'number'}}}})),
     },

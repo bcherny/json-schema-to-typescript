@@ -114,6 +114,109 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'a', bar: 1}, {kind: 'b', foo: 1}, {kind: 'c'}, {kind: 'c', foo: 1, bar: 1}],
   ],
   [
+    'an if inside a branch, about a property around it',
+    {
+      type: 'object',
+      properties: {kind, fast: {type: 'boolean'}, days: {type: 'number'}},
+      required: ['kind', 'fast'],
+      if: is('a'),
+      then: {if: {properties: {fast: {const: true}}}, then: {required: ['days']}},
+    },
+    [
+      {kind: 'a', fast: false},
+      {kind: 'a', fast: true, days: 1},
+      {kind: 'b', fast: true},
+    ],
+    [{kind: 'a', fast: true}],
+  ],
+  [
+    'a branch for several values, with a property that another branch narrows',
+    {
+      type: 'object',
+      properties: {kind, size: {type: 'number'}, name: {type: 'string'}},
+      required: ['kind'],
+      allOf: [
+        {if: is('a'), then: {properties: {size: {const: 1}}}},
+        {
+          if: {properties: {kind: {enum: ['a', 'b']}}},
+          then: {anyOf: [{required: ['size']}, {required: ['name']}]},
+        },
+      ],
+    },
+    [{kind: 'a', size: 1}, {kind: 'b', size: 2}, {kind: 'c'}],
+    [{kind: 'b'}, {kind: 'a', size: 2}],
+  ],
+  [
+    'an if about a property that can be null',
+    {
+      type: 'object',
+      properties: {kind: {type: 'string', enum: ['a', 'b'], nullable: true}},
+      required: ['kind'],
+      if: is('a'),
+      then: needs('foo'),
+    },
+    [{kind: null}, {kind: 'b'}, {kind: 'a', foo: 1}],
+    [{kind: 'a'}],
+  ],
+  [
+    'an if about a property that is a $ref with a description, where the if is one too',
+    {
+      type: 'object',
+      properties: {kind: {$ref: '#/$defs/Kind', description: 'The kind'}},
+      required: ['kind'],
+      if: {$ref: '#/$defs/IsA'},
+      then: needs('foo'),
+      $defs: {Kind: kind, IsA: is('a')},
+    },
+    [{kind: 'a', foo: 1}, {kind: 'b'}],
+    [{kind: 'a'}],
+  ],
+  [
+    'an if next to a $ref and additionalProperties',
+    {
+      type: 'object',
+      properties: {
+        a: {
+          $ref: '#/$defs/Numbers',
+          additionalProperties: false,
+          if: {required: ['foo']},
+          then: {required: ['bar']},
+        },
+      },
+      $defs: {Numbers: {type: 'object', properties: numbers}},
+    },
+    [{a: {}}, {a: {foo: 1, bar: 1}}],
+    [{a: {foo: 1}}, {a: {other: 1}}],
+  ],
+  [
+    'an if with more than values',
+    {
+      type: 'object',
+      properties: {on: {type: 'boolean'}},
+      required: ['on'],
+      if: {properties: {on: {type: 'boolean', not: {const: true}}}},
+      then: needs('foo'),
+      else: needs('bar'),
+    },
+    [
+      {on: true, bar: 1},
+      {on: false, foo: 1},
+    ],
+    [{on: true}],
+  ],
+  [
+    'an if with a not',
+    {type: 'object', properties: numbers, if: {not: {required: ['foo']}}, then: {required: ['bar']}},
+    [{foo: 1}, {bar: 1}],
+    [{}, {baz: 1}],
+  ],
+  [
+    'only an else',
+    {type: 'object', properties: numbers, if: {required: ['foo']}, else: {required: ['bar']}},
+    [{foo: 1}, {bar: 1}],
+    [{}, {baz: 1}],
+  ],
+  [
     'an if about a value of any type',
     {if: {type: 'string'}, then: {type: 'string'}, else: {type: 'number'}},
     ['x', 1],

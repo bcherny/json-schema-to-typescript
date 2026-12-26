@@ -234,11 +234,6 @@ rules.set('Read `{additionalProperties: true}` as an object among other schemas'
   }
 })
 
-// Runs before the rules that fill in `additionalProperties`, to tell a schema that is open from one that doesn't say
-rules.set('Turn `if`, `then` and `else` into unions', (schema, _, options, _key, _parent, paths, rootSchema) => {
-  applyConditionals(schema, rootSchema, paths, options.inferStringEnumKeysFromValues)
-})
-
 rules.set('Add empty `required` property if none is defined', schema => {
   if (isObjectType(schema) && !('required' in schema)) {
     schema.required = []
@@ -839,6 +834,7 @@ export function normalize(
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
+  applyConditionals(rootSchema, dereferencedPaths, options.inferStringEnumKeysFromValues)
   passes.forEach(pass =>
     traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {

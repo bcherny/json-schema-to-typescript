@@ -315,7 +315,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `propertyNames` | partial | the names in an `enum` or `const` become optional properties, and there are no others. `pattern` and the rest are ignored | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
 | **draft 7** | | | |
-| `if` / `then` / `else` | partial | as a union, `{kind: "a"; size: number} \| {kind: "b"}`, if the `if` asks whether a property is there or has one of its `enum` or `const` values. Otherwise `then \| else` if there are both, and if not, the properties that only a branch declares are optional ones, without the condition | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
+| `if` / `then` / `else` | partial | as a union, `{kind: "a"; size: number} \| {kind: "b"}`, if the `if` asks whether a property is there or has one of its `enum` or `const` values. Otherwise `then \| else` if there are both, and if not, the properties that only a branch declares are optional ones, whose type then also applies when the condition doesn't hold | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
 | `readOnly` | supported | with the `readonlyKeyword` option, as a `readonly` modifier; ignored by default | [#131](https://github.com/bcherny/json-schema-to-typescript/issues/131) |
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |

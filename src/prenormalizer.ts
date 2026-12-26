@@ -135,14 +135,18 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   if (!siblings.some(key => EXTENDING_KEYWORDS.has(key))) {
     return
   }
-  const members: JSONSchema[] = [{$ref: schema.$ref}]
+  const target: JSONSchema = {$ref: schema.$ref}
+  const members: JSONSchema[] = [target]
+  // An `if` adds nothing by itself, so what else is there adjusts the target, as it does without the `if`
+  const isAdjusted = siblings.every(key => key === 'if' || !EXTENDING_KEYWORDS.has(key))
   const assertions: JSONSchema = {}
   for (const key of siblings) {
     if (key === 'allOf' && Array.isArray(schema.allOf)) {
       members.push(...schema.allOf)
       delete schema.allOf
     } else if (VALIDATION_KEYWORDS.has(key)) {
-      assertions[key] = schema[key]
+      const holder = isAdjusted && !['if', 'then', 'else'].includes(key) ? target : assertions
+      holder[key] = schema[key]
       delete schema[key]
     }
   }

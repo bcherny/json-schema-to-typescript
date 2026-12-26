@@ -178,7 +178,7 @@ Names used to depend on the order in which types are found, so a new property co
   ```
 
   - This needs the property's values in the schema, as an `enum`, a `const` or a `boolean`.
-  - For any other condition, the type is `then | else`. If only one of them is there, its new properties become optional ones of the whole type.
+  - For any other condition, the type is `then | else`. If only one of them is there, its new properties become optional ones of the whole type, also when the condition doesn't hold. If that rejects your data, list the values with an `enum`.
   - An `interface` can't extend a union. Use `type Mine = Shape & {…}` instead.
 
 - **`dependentRequired`, and `dependencies` that are lists, are part of the type.** They used to be ignored ([#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). The type is a union, so an `interface` can no longer extend it. Use `type Mine = Payment & {…}` instead:
