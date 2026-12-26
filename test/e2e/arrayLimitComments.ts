@@ -15,7 +15,18 @@ export const input = {
     empty: {type: 'array', maxItems: 0},
     maxTooBig: {description: 'Only the minimum shows', type: 'array', items: string, minItems: 1, maxItems: 1000},
     minBeyondItems: {type: 'array', items: [string], additionalItems: string, minItems: 3},
+    any: {type: 'any', minItems: 1, maxItems: 2},
+    shared: {$ref: '#/definitions/Shared'},
+    sharedNarrowed: {$ref: '#/definitions/Shared', type: 'array'},
     custom: {type: 'array', tsType: 'Set<string>', minItems: 1, maxItems: 2},
   },
   additionalProperties: false,
+  definitions: {
+    Shared: {
+      anyOf: [
+        {title: 'Names', type: ['array', 'string'], items: string, minItems: 1, maxItems: 1000},
+        {type: 'number'},
+      ],
+    },
+  },
 }

@@ -62,6 +62,9 @@ function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
 
+// What `minItems` and `maxItems` said, for each array schema that has them, before any rule drops or defaults them
+const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
+
 rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
   if (
     Array.isArray(schema.enum) &&
@@ -98,6 +101,10 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
     made.add(copy)
+    const limits = itemLimits.get(member)
+    if (limits) {
+      itemLimits.set(copy, limits)
+    }
     return copy
   }
   const settle = (node: object) =>
@@ -358,11 +365,8 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-// What `minItems` and `maxItems` said, before the rules below drop or default them
-const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
-
 rules.set('Note minItems and maxItems', schema => {
-  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema)) {
+  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
     const {minItems, maxItems} = schema
     itemLimits.set(schema, {minItems, maxItems})
   }
@@ -462,10 +466,11 @@ rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves
   itemLimits.delete(schema)
   const {items, minItems, maxItems, additionalItems} = schema
   // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
-  const isTyped = !('tsType' in schema)
-  const showsMax = isTyped && typeof maxItems === 'number'
+  const isArray =
+    !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
+  const showsMax = isArray && typeof maxItems === 'number'
   const showsMin =
-    isTyped &&
+    isArray &&
     minItems !== undefined &&
     minItems === limits.minItems && // (a malformed one became 0)
     (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))

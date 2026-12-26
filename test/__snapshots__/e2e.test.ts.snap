@@ -396562,6 +396562,17 @@ exports[`arrayLimitComments.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Shared = Names | number;
+/**
+ * @maxItems 1000
+ */
+export type Names = [string, ...string[]] | string;
+export type Shared1 = Names1 & unknown[];
+/**
+ * @maxItems 1000
+ */
+export type Names1 = [string, ...string[]];
+
 export interface ArrayLimits {
   /**
    * A pair
@@ -396581,6 +396592,13 @@ export interface ArrayLimits {
    * @minItems 3
    */
   minBeyondItems?: [string, ...string[]];
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  any?: unknown;
+  shared?: Shared;
+  sharedNarrowed?: Shared1;
   /**
    * @minItems 1
    * @maxItems 2
