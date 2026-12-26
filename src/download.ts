@@ -58,7 +58,8 @@ async function follow(
     if (status >= 200 && status < 300) {
       return unpack(response, maxContentLength, signal)
     }
-    response.destroy()
+    // (read to its end, as Bun can crash on Windows if a response that has arrived is destroyed)
+    await unpack(response, maxContentLength, signal).catch(() => {})
     const {location} = response.headers
     if (status < 300 || status >= 400 || !location) {
       throw new Error(`HTTP status ${status}`)
