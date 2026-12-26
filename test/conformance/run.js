@@ -13,6 +13,8 @@
  *   node test/conformance/run.js --update      # rewrite the baselines
  *        [--suite <JSON-Schema-Test-Suite checkout>] [--jobs <n>] [--filter <substring of a group id>]
  *        [--variant <name in variants.js>] [--report <file>]
+ *   node test/conformance/run.js --compiler <module>#<export> --report <file>
+ *                                              # measure another compiler, for bench/compare
  *
  * Without --suite the suite is fetched once, at the pinned commit, into
  * node_modules/.cache/. --report writes every group's row, with the offending
@@ -51,24 +53,29 @@ const ROOT = join(__dirname, '..', '..')
 const GROUP_TIMEOUT_MS = 30_000 // a suite schema compiles in milliseconds; this only has to tell a hang from a slow machine
 const BATCH = 40 // groups, under every variant, per compile + type-check round trip in a worker
 
-if (process.argv[2] === '--worker') worker(process.argv[3])
-else
-  main().catch(e => {
-    console.error(e)
-    process.exit(1)
-  })
+if (require.main === module) {
+  if (process.argv[2] === '--worker') worker(process.argv[3], process.argv[4])
+  else
+    main().catch(e => {
+      console.error(e)
+      process.exit(1)
+    })
+}
+
+module.exports = {fetchSuite, loadSuite} // for bench/compare
 
 // --------------------------------------------------------------------------- parent
 
 function parseArgs(argv) {
-  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', variant: '', report: ''}
-  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'variant', 'report']})
+  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', variant: '', report: '', compiler: ''}
+  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'variant', 'report', 'compiler']})
   const unknown = Object.keys(args)
     .filter(k => k !== '_' && !(k in defaults))
     .concat(args._)
   if (unknown.length) throw new Error(`unknown arguments: ${unknown.join(' ')}; usage: see the header of ${__filename}`)
   if (args.variant && !VARIANTS[args.variant])
     throw new Error(`unknown variant ${args.variant}; there are: ${Object.keys(VARIANTS).join(', ')}`)
+  if (args.compiler && !args.report) throw new Error('--compiler needs --report: the baselines are only for this library')
   return {...args, suite: args.suite ? resolve(args.suite) : fetchSuite(), jobs: Math.max(1, Number(args.jobs) || 1)}
 }
 
@@ -236,10 +243,9 @@ async function main() {
   const documents = loadDocuments()
   const files = loadFiles()
   const own = loadOwnGroups()
-  const groups = [...metaschemas, ...documents, ...files, ...suite, ...optional, ...mutations, ...own]
-    .map(declareDraft)
-   .filter(g => !args.filter || g.id.includes(args.filter))
-  const variants = args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
+  const all = args.compiler ? suite : [...metaschemas, ...documents, ...files, ...suite, ...optional, ...mutations, ...own]
+  const groups = all.map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
+  const variants = args.compiler ? [DEFAULT] : args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
     `${suite.length} suite groups + ${optional.length} optional + ${mutations.length} recombinations + ` +
       `${metaschemas.length} metaschemas + ${documents.length} document sets + ${files.length} sets of real files + ${own.length} of our own` +
@@ -265,6 +271,7 @@ async function main() {
     writeFileSync(args.report, JSON.stringify(reported, null, 1))
   }
   printTotals(current.totals)
+  if (args.compiler) return
   for (const v of variants) if (v !== DEFAULT) printVariant(v, byVariant.get(v), current.groups)
 
   const problems = checkRejections(defaults, files)
@@ -483,31 +490,41 @@ function runAll(groups, variants, args) {
   return new Promise(done => {
     const spawn = () => {
       live++
-      const child = fork(__filename, ['--worker', args.suite], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']})
+      const child = fork(__filename, ['--worker', args.suite, args.compiler], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']})
       let batch = [],
         current = null,
+        checking = false,
         timer = null
       const feed = () => {
         const [first] = queue
-        const large = first && /^(metaschemas|documents|files)\//.test(first.id) // takes seconds, so it goes alone
-        batch = queue.splice(0, large ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
+        const alone = first && (first.alone || /^(metaschemas|documents|files)\//.test(first.id)) // takes seconds
+        batch = queue.splice(0, alone ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
       const hung = () => {
         child.removeAllListeners('exit')
         child.kill('SIGKILL')
+        live--
+        // A batch is type-checked as a whole. If that hangs, check its groups one by one to find the one that does
+        if (checking && batch.some(g => g.id !== batch[0].id)) {
+          queue.unshift(...batch.map(g => ({...g, alone: true})))
+          return spawn()
+        }
         // Its other option sets likely hang too, and waiting for each would outlast the CI job
-        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group with: ${current.variant}`
+        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while ${checking ? 'type-checking' : 'compiling'} this group with: ${current.variant}`
         for (const {id, variant, description} of batch.filter(g => g.id === current.id))
           rows.push({id, variant, description, state: 'timeout', detail: {message}})
         queue.unshift(...batch.filter(g => g.id !== current.id)) // the rest of its batch goes back on the queue
-        live--
         spawn()
       }
       child.on('message', m => {
         clearTimeout(timer)
         if (m.type === 'start') {
           current = batch[m.index]
+          checking = false
+          timer = setTimeout(hung, GROUP_TIMEOUT_MS)
+        } else if (m.type === 'check') {
+          checking = true
           timer = setTimeout(hung, GROUP_TIMEOUT_MS)
         } else if (m.type === 'rows') {
           rows.push(...m.rows)
@@ -529,7 +546,7 @@ function runAll(groups, variants, args) {
 
 // --------------------------------------------------------------------------- worker
 
-function worker(suite) {
+function worker(suite, compiler) {
   const ts = require('typescript')
   const {compile} = require(join(ROOT, 'dist', 'src'))
   // The root has to be called `Root` whatever `$id` it declares, and nothing on a schema says that it
@@ -579,6 +596,15 @@ function worker(suite) {
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
 
+  let compileGroup = g => compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+  if (compiler) {
+    // Another library: `compiler` is "<module>#<export>", a function that takes a group and
+    // returns TypeScript source that exports `Root`
+    const [file, name] = compiler.split(/#(?=[^#]*$)/) // the path may have a # too
+    compileGroup = require(resolve(file))[name]
+    if (!compileGroup) throw new Error(`${file} doesn't export ${name}`)
+  }
+
   process.on('message', async m => {
     if (m.type === 'done') return process.exit(0)
     const rows = []
@@ -595,7 +621,7 @@ function worker(suite) {
       let output
       try {
         roots.clear()
-        output = await compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+        output = await compileGroup(g)
       } catch (e) {
         row.state = 'crash'
         row.detail = {
@@ -619,6 +645,7 @@ function worker(suite) {
         [`import type {Root} from './out'; ${ENUM_VALUES}`, ...instances].join('\n'),
       )
     }
+    process.send({type: 'check'})
     const diagnostics = check(sources)
     for (const [n, row] of rows.entries()) {
       if (row.state !== 'ok') continue

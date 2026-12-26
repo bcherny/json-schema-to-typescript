@@ -138,6 +138,19 @@ Names used to depend on the order in which types are found, so a new property co
 - **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where there is only one that they can lead to. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
+- **`propertyNames` with an `enum` or a `const` lists the keys.** They used to be ignored ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
+
+  ```jsonc
+  {"type": "object", "propertyNames": {"enum": ["monday", "tuesday"]}, "additionalProperties": {"type": "number"}}
+  ```
+
+  ```diff
+  - {[k: string]: number}
+  + {monday?: number; tuesday?: number}
+  ```
+
+- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
+
 ### Not breaking
 
 - **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):

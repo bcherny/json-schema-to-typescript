@@ -120,8 +120,6 @@ const HOLDS = new Map<string, Kind>([
   ['contains', 'schema'],
   ['contentSchema', 'schema'],
   ['dependentSchemas', 'map'],
-  ['propertyNames', 'schema'],
-  ['unevaluatedItems', 'schema'],
 ])
 
 interface Draft {
