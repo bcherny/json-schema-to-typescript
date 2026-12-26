@@ -423,11 +423,14 @@ function parseLiteral(schema: JSONSchema4Type, keyName: string | undefined): AST
  * Checked where they are used rather than by the validator, so that a schema whose types don't
  * depend on the malformed `enum` (one in an unused definition, say) still compiles.
  */
+function schemaName(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
+  return keyName ?? schema.title ?? schema.$id ?? schema[DefinitionKey]
+}
+
 function enumValues(schema: NormalizedJSONSchema, keyName: string | undefined): JSONSchema4Type[] {
   const values: unknown = schema.enum
   if (!Array.isArray(values)) {
-    const name = keyName ?? schema.title ?? schema.$id ?? schema[DefinitionKey]
-    throw malformedKeyword('enum', 'an array', values, name)
+    throw malformedKeyword('enum', 'an array', values, schemaName(schema, keyName))
   }
   return values
 }
@@ -447,7 +450,7 @@ function parseNonLiteral(
   switch (type) {
     case 'ALL_OF': {
       const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
-      const members = schema.allOf!
+      const members = schemaList(schema, 'allOf', keyName)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -488,7 +491,15 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: name,
-        params: parseBranches(schema.anyOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        params: parseBranches(
+          schemaList(schema, 'anyOf', keyName),
+          schema,
+          scope,
+          options,
+          processed,
+          usedNames,
+          name ?? keyName,
+        ),
         type: 'UNION',
       }
     }
@@ -588,7 +599,15 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         standaloneName: name,
-        params: parseBranches(schema.oneOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        params: parseBranches(
+          schemaList(schema, 'oneOf', keyName),
+          schema,
+          scope,
+          options,
+          processed,
+          usedNames,
+          name ?? keyName,
+        ),
         type: 'UNION',
       }
     }
@@ -1268,6 +1287,19 @@ function isRequired(parentSchema: SchemaSchema, key: string, propertySchema: Nor
  */
 function isReadOnly(schema: LinkedJSONSchema | boolean): boolean {
   return !isBoolean(schema) && schema.readOnly === true
+}
+
+/** `allOf`/`anyOf`/`oneOf` have to be a list: a single schema in their place used to crash with `members.map`. */
+function schemaList(
+  schema: NormalizedJSONSchema,
+  keyword: 'allOf' | 'anyOf' | 'oneOf',
+  keyName: string | undefined,
+): NormalizedJSONSchema[] {
+  const members: unknown = schema[keyword]
+  if (!Array.isArray(members)) {
+    throw malformedKeyword(keyword, 'a list of schemas', members, schemaName(schema, keyName))
+  }
+  return members
 }
 
 /**

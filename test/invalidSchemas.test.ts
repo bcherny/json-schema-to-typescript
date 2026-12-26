@@ -109,4 +109,14 @@ suite('invalid schemas', () => {
     )
     expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
   })
+
+  // "The value of this keyword MUST be an array."
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.1
+  describe.each(['allOf', 'anyOf', 'oneOf'] as const)('%s must be a list of schemas', keyword => {
+    test('a single schema in its place is an error, not a TypeError', async () => {
+      const error = compileInvalid(property({[keyword]: {type: 'string'}}))
+      await expect(error).rejects.toBeInstanceOf(UserError)
+      await expect(error).rejects.toThrow(`${keyword} must be a list of schemas, but it is an object (at key "a")`)
+    })
+  })
 })

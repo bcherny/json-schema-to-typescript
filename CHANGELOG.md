@@ -8,6 +8,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
 - **A schema can have both `id` and `$id`.** JSON Schema draft 6 [replaced `id` with `$id`](https://json-schema.org/draft-06/json-schema-release-notes). A schema where the two differed failed with an error. Now the type is named after `$id` ([#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
+- **`allOf`, `anyOf` and `oneOf` must be lists.** A single schema in their place, as in `{"allOf": {"type": "string"}}`, crashed with `members.map is not a function`. The error now says the keyword must be a list of schemas.
 
 ## 17.0.2
 
