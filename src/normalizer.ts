@@ -1,6 +1,10 @@
+import {nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
   DefinitionKey,
+  NamedByKey,
+  Origin,
+  Referenced,
   ExternalOrigin,
   isBoolean,
   isPrimitive,
@@ -11,19 +15,18 @@ import {
 } from './types/JSONSchema'
 import {
   formatTypeOf,
+  hasOwn,
   hasType,
   isPlainObject,
   isSchemaLike,
   justName,
   log,
-  nameOf,
   narrowType,
-  rootNameFromFile,
   toSafeString,
   traverse,
   unwrapType,
 } from './utils'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
@@ -369,7 +372,7 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Top-level schema. A name with no usable identifier characters (stdin, or a file
-  // called `2024.json`) gets the same placeholder generateName() uses, rather than an
+  // called `2024.json`) gets the same placeholder a definition does, rather than an
   // empty `$id` -- which would leave the root type undeclared and the output empty.
   if (!schema.$id && schema === rootSchema) {
     schema.$id = rootNameFromFile(fileName)
@@ -377,27 +380,43 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Sub-schemas with references
-  if (!isArrayType(schema) && !isObjectType(schema)) {
+  const dereferencedName = dereferencedPaths.get(schema)
+  if (dereferencedName === undefined) {
     return
   }
-
-  // We'll infer from $id and title downstream
-  // TODO: Normalize upstream
-  const dereferencedName = dereferencedPaths.get(schema)
   // `tsType` (see typesOfSchema.ts) supersedes the schema's own shape, so naming this
   // schema after the $ref path it was dereferenced from is misleading here: when `$ref`
   // has sibling keywords, the ref-resolution library merges the referenced schema into a
   // new object (not the definitions entry it looks like it came from) before this rule
   // runs, so the derived $id collides with -- or stands in for -- the real definition's
   // own name instead of being treated as the opaque, unnamed override `tsType` calls for.
-  if (!schema.$id && !schema.title && !schema.tsType && dereferencedName) {
+  const isNameable = isArrayType(schema) || isObjectType(schema)
+  const isId = isNameable && !schema.$id && !typeName(schema.title) && !schema.tsType
+  const isDefinition = leadsToDefinition(dereferencedName)
+  Object.defineProperty(schema, Referenced, {configurable: true, enumerable: false, value: {isId, isDefinition}})
+
+  // We'll infer from $id and title downstream
+  // TODO: Normalize upstream
+  if (isId) {
     schema.$id = toSafeString(justName(dereferencedName))
   }
-
-  if (dereferencedName) {
+  if (isNameable) {
     dereferencedPaths.delete(schema)
   }
 })
+
+/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
+function leadsToDefinition($ref: string): boolean {
+  const pointer = $ref.split('#')[1] ?? ''
+  if (pointer === '' || pointer === '/') {
+    return true // (a whole file)
+  }
+  const [group, key] = pointer.split('/').slice(-2)
+  return (
+    key !== undefined &&
+    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
+  )
+}
 
 rules.set('Note minItems and maxItems', schema => {
   if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
@@ -622,12 +641,18 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
+  if (inner.$id !== undefined && dereferencedName === undefined) {
+    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+  }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
     // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
     copyExternalOrigin(schema, inner)
     delete schema[ExternalOrigin]
+    if (schema[Origin] !== undefined) {
+      Object.defineProperty(inner, Origin, {configurable: true, enumerable: false, value: schema[Origin]})
+    }
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {
@@ -730,6 +755,8 @@ export function normalize(
     const definition = $defs[key]
     if (!isPrimitive(definition) && !named.has(definition)) {
       Object.defineProperty(definition, DefinitionKey, {configurable: true, enumerable: false, value: key})
+      // (this file defines it, even as a `$ref` to another one)
+      Object.defineProperty(definition, Origin, {configurable: true, enumerable: false, value: {key, within: []}})
       named.add(definition)
     }
   }

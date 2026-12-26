@@ -112,12 +112,40 @@ export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void
   }
 }
 
+/** On a schema that a `$ref` led to (a copy of the target, if there was more beside it): whether its `$id` is from there, and whether it leads to a definition */
+export const Referenced = Symbol('Referenced')
+
+/** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
+export const WrittenIn = Symbol('WrittenIn')
+
+/** On a schema whose `$id` the normalizer made from the key of the property that it is in */
+export const NamedByKey = Symbol('NamedByKey')
+
+/**
+ * On what is there to be referred to: another file as a whole, or a schema in some `definitions`, `$defs` or the
+ * like, by `key`. (Those at the top of the document being compiled have a `DefinitionKey` too.)
+ */
+export const Origin = Symbol('Origin')
+export interface SchemaOrigin {
+  /** None if it is the document being compiled. Relative to the folder that all other files are in */
+  file?: string
+  key?: string
+  /** The keys of the properties and definitions around it, outermost first */
+  within: string[]
+  /** What it is listed in, outermost first: `['definitions']`, `['components', 'schemas']` */
+  groups?: string[]
+}
+
 /** A dereferenced schema: every `$ref` is now the schema it pointed at */
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
   [ExternalOrigin]?: JSONSchemaOrigin
+  [Referenced]?: {isId: boolean; isDefinition: boolean}
+  [WrittenIn]?: {properties: object; key: string}
+  [NamedByKey]?: true
+  [Origin]?: SchemaOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema

@@ -8,27 +8,29 @@ import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-pa
 import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
-import {generate} from './generator'
+import {forgetGeneratedTypes, generate} from './generator'
+import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
-import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
+import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
   error,
   isOpaque,
-  stripExtension,
   log,
   parseFileAsJSONSchema,
   readVerbose,
+  stripExtension,
+  stripSchemaExtension,
   UserError,
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {nameEntry, rootTargetPointers} from './externalTypes'
+import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
@@ -180,7 +182,7 @@ export const DEFAULT_OPTIONS: Options = {
 
 export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
   const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compileDocument(schema, stripExtension(filename), {cwd: dirname(filename), ...options}, filename)
+  return compileDocument(schema, stripExtension(filename), {cwd: dirname(resolve(filename)), ...options}, filename)
 }
 
 /**
@@ -225,7 +227,7 @@ export async function compileFiles(
         options: full,
       } = await compileToAST(
         schema,
-        name,
+        stripExtension(name),
         {...options, cwd: dirname(file), unreachableDefinitions: true},
         {paths: [...contents.keys()], areKnown: true},
         set,
@@ -252,8 +254,8 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
 function readSchemaFile(filename: string): string {
   try {
     return readFileSync(filename, 'utf8')
-  } catch {
-    throw new ReferenceError(`Unable to read file "${filename}"`)
+  } catch (error) {
+    throw new ReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
 }
 
@@ -270,7 +272,7 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
   if (name === undefined) {
     return [] // (JavaScript callers can leave the name out)
   }
-  const names = /\.(json|ya?ml)$/i.test(name) ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
+  const names = stripSchemaExtension(name) !== name ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
   return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
 }
 
@@ -298,7 +300,7 @@ async function compileDocument(
     hasCustomTypes,
     options: _options,
     time,
-  } = await compileToAST(_schema, name, options, compiledFiles)
+  } = await compileToAST(_schema, file === undefined ? stripSchemaExtension(name ?? '') : name, options, compiledFiles)
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -414,24 +416,31 @@ async function compileToAST(
   log('yellow', 'normalizer', time(), '✅ Result:', normalized)
 
   const processed: Processed = new Map()
-  const usedNames: UsedNames = new Set()
   let parsed: AST
-  let unreachableDefinitions: AST[]
+  let parsedDefinitions: AST[]
   try {
-    parsed = parseRoot(normalized, name, _options, processed, usedNames)
+    parsed = parseRoot(normalized, name, _options, processed)
     // Definitions that aren't referenced anywhere in the schema still need to be
     // declared. An object root declares them while its interface is parsed; for
     // any other kind of root they are parsed here and handed to the generator.
-    unreachableDefinitions = parseUnreachableDefinitions(normalized, _options, processed, usedNames)
+    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   } catch (e) {
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
-  nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
+  nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
+  const unreachableDefinitions = assignNames(
+    parsed,
+    parsedDefinitions,
+    definitionNames(normalized, _options),
+    set !== undefined && set.externalKey === undefined,
+  )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, _options, optimizerMemo)
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
+  // The optimizer compares types by their text, some of them before it is done with the types within
+  forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
   if (externalDocuments?.size && set?.externalKey === undefined) {
@@ -475,17 +484,23 @@ async function findExternalNames(
     toCompile.clear()
     generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
       imports(ast) {
-        if (!ast.externalOrigin) {
+        const origins = originsOf(ast)
+        // (this file is to declare a type if it has it too)
+        if (!origins.every(_ => _ !== undefined)) {
           return false
         }
-        const {file, names, pointer} = ast.externalOrigin
-        const declared = declaredBy.get(file)
-        if (!declared) {
-          toCompile.add(file)
+        const unknown = origins.filter(_ => !declaredBy.has(_.file))
+        if (unknown.length) {
+          unknown.forEach(_ => toCompile.add(_.file))
           return true
         }
-        declared.get(pointer)?.forEach(_ => names.add(_))
-        return names.has(nameEntry(ast))
+        origins.forEach(({file, names, pointer}) =>
+          declaredBy
+            .get(file)!
+            .get(pointer)
+            ?.forEach(_ => names.add(_)),
+        )
+        return isDeclaredInOrigin(ast)
       },
     })
   } while (toCompile.size)
@@ -522,17 +537,17 @@ async function declaredTypes(
       const copy = cloneDeepPlain(document) as JSONSchema4
       const compiled = await compileToAST(
         copy,
-        key,
+        stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
         {...options, unreachableDefinitions},
         {paths: [], areKnown: true},
         file,
       )
       generate(compiled.ast, {...compiled.options, bannerComment: ''}, compiled.unreachableDefinitions, {
         // (what is only in a type of a third file is not in this one's output, with this option)
-        imports: ({externalOrigin}) => externalOrigin !== undefined && externalOrigin.file !== key,
+        imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
         declared(ast) {
           // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
-          for (const origin of [ast.externalOrigin, ast.externalOrigin?.copyOf]) {
+          for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
             if (origin?.file === key) {
               const {pointer} = origin
               const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]

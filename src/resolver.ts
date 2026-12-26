@@ -16,6 +16,7 @@ import {LoadedDocument, followMoves, inDocumentPointerValue, locationOf, splitRe
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {Origins, withoutCommonFolder} from './origins'
 import {
   DefinitionKey,
   DefinitionKeywords,
@@ -23,12 +24,14 @@ import {
   LinkedJSONSchema,
   ListsToJudge,
   SchemaSource,
+  Origin,
   Source,
+  WrittenIn,
   markShared,
 } from './types/JSONSchema'
 import {basename} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, eachSchemaNode, hasOwn, isPlainObject, log} from './utils'
+import {cloneDeepPlain, eachSchemaNode, hasOwn, isPlainObject, justName, log, toSafeString} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -86,7 +89,8 @@ export async function dereference(
     // array included. Only objects can be WeakMap keys, and only objects are named after the
     // path they were referenced by.
     if (schema !== null && typeof schema === 'object') {
-      dereferencedPaths.set(schema, $ref)
+      const other = dereferencedPaths.get(schema)
+      dereferencedPaths.set(schema, other === undefined ? $ref : closerRef(schema, $ref, other))
       if (isWholeDocumentRef($ref)) {
         wholeDocuments.add(schema)
       }
@@ -139,6 +143,8 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
+  const origins = new Origins()
+  origins.mark(schema)
   // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
   // (by the same route as when it is compiled on its own, which has a say in the names of the types)
   const isAlone = set?.externalKey !== undefined || !set
@@ -204,6 +210,9 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
+      const others = loaded.filter(_ => _.root !== schema)
+      const names = withoutCommonFolder(others.map(_ => fileKey(_.path!)))
+      others.forEach((_, i) => origins.mark(_.root, names[i]))
       if (compiledFiles) {
         const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
         // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
@@ -266,6 +275,7 @@ export async function dereference(
   if (!targets) {
     tagExternalDefinitions(wholeDocuments, dereferencedSchema)
   }
+  origins.settle()
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
   }
@@ -274,6 +284,26 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
     externalDocuments: compiledFiles && files,
   }
+}
+
+/**
+ * Which of two `$ref`s a schema is called after, whatever their order: the one to the schema itself, rather than one
+ * to another `$ref` to it
+ */
+function closerRef(schema: LinkedJSONSchema, a: string, b: string): string {
+  const rankOf = ($ref: string) => {
+    const name = justName($ref)
+    return !toSafeString(name)
+      ? 4
+      : name === schema[Origin]?.key
+        ? 0
+        : !/\/properties\/[^/]+$/.test($ref)
+          ? 1
+          : name === schema[WrittenIn]?.key
+            ? 2
+            : 3
+  }
+  return (rankOf(a) - rankOf(b) || (justName(a) < justName(b) ? -1 : 1)) < 0 ? a : b
 }
 
 /**
