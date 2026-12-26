@@ -28,9 +28,10 @@ import {
   isBoolean,
   isPrimitive,
 } from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
+import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
   allowedNames,
@@ -613,8 +614,10 @@ function parseNonLiteral(
           // it, and leave out a type that no member admits
           for (const key of ['anyOf', 'oneOf'] as const) {
             if (key in member) {
-              member[key] = member[key]!.flatMap(_ => narrowMember(_, type, options))
-              if (!member[key]!.length) {
+              member[key] = narrowMembers(member[key]!, type, options)
+              if (!member[key]) {
+                delete member[key]
+              } else if (!member[key].length) {
                 if (schema[key]!.length) {
                   log('yellow', 'parser', `No ${key} member admits "${type}": left out of the union`, schema)
                 }
@@ -767,7 +770,14 @@ function parseBranches(
       }
       return takesRest ? requiredKeyType(schema, key, scope, options, processed) : undefined
     })
-    return params.length ? {params: [ast, interfaceOf(params)], type: 'INTERSECTION'} : ast
+    const partial = new Map(
+      keys.flatMap(key => {
+        const found = findDeclarationIn(member, key) ? undefined : findPartialDeclaration(member, key)
+        return found ? [[key, found] as const] : []
+      }),
+    )
+    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+    return all.length ? {params: [ast, ...all], type: 'INTERSECTION'} : ast
   })
 }
 
@@ -797,7 +807,18 @@ function parseRequired(
   processed: Processed,
 ): AST[] {
   const keys = undeclaredRequired(owner)
-  const declarations = new Map(keys.map(key => [key, findDeclaration(schema, key, scope)]))
+  const ownTypes = otherTypesThanObject(owner)
+  const partial = new Map<string, PartialDeclaration>()
+  const declarations = new Map(
+    keys.map(key => {
+      const declaration = findDeclaration(schema, key, scope)
+      const found = declaration ? {declaration, others: []} : findPartialDeclaration(schema, key)
+      if (found && (ownTypes.length || found.others.length)) {
+        partial.set(key, {...found, others: [...ownTypes, ...found.others]})
+      }
+      return [key, found?.declaration]
+    }),
+  )
   // the keys declared nowhere too, unless the owner has an interface of its own to list them or
   // may match something other than objects
   const takesRest =
@@ -810,14 +831,50 @@ function parseRequired(
       ),
     ]
   }
-  const params = requireKeys(keys, key => {
+  const strict = keys.filter(_ => !partial.has(_))
+  const params = requireKeys(strict, key => {
     const declaration = declarations.get(key)
     if (declaration !== undefined) {
       return declaredType(declaration, key, options, processed)
     }
     return takesRest ? valueType(owner, key, options, processed) : undefined
   })
-  return params.length ? [interfaceOf(params)] : []
+  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+}
+
+/** `{a: A} | null`: the keys are required of objects, and any value of the other types is valid */
+function requiredOfObjects(
+  declarations: ReadonlyMap<string, PartialDeclaration>,
+  options: Options,
+  processed: Processed,
+): AST[] {
+  if (!declarations.size) {
+    return []
+  }
+  const others = new Set([...declarations.values()].flatMap(_ => _.others))
+  const params = requireKeys([...declarations.keys()], key =>
+    declaredType(declarations.get(key)!.declaration, key, options, processed),
+  )
+  return [{params: [interfaceOf(params), ...[...others].map(_ => astOfType(_, options))], type: 'UNION'}]
+}
+
+/** Any value of the type */
+function astOfType(type: JSONSchema4TypeName, options: Options): AST {
+  switch (type) {
+    case 'array':
+      return {params: options.unknownAny ? T_UNKNOWN : T_ANY, type: 'ARRAY'}
+    case 'boolean':
+      return {type: 'BOOLEAN'}
+    case 'integer':
+    case 'number':
+      return {type: 'NUMBER'}
+    case 'null':
+      return {type: 'NULL'}
+    case 'string':
+      return {type: 'STRING'}
+    default:
+      return options.unknownAny ? T_UNKNOWN : T_ANY
+  }
 }
 
 /**
@@ -1027,6 +1084,50 @@ function findDeclarationIn(
   }
 }
 
+/** Of a property in a schema that is also for values of the `others`, so that a value doesn't have to be an object */
+interface PartialDeclaration {
+  declaration: NormalizedJSONSchema
+  others: readonly JSONSchema4TypeName[]
+}
+
+/** What `findDeclarationIn` passes over: a declaration in a schema for objects and other types */
+function findPartialDeclaration(
+  schema: NormalizedJSONSchema,
+  key: string,
+  seen = new Set<NormalizedJSONSchema>(),
+): PartialDeclaration | undefined {
+  if (isOpaque(schema) || seen.has(schema)) {
+    return undefined
+  }
+  seen.add(schema)
+  const parts = partsOfOtherTypes(schema)
+  if (parts) {
+    const member = parts.member as NormalizedJSONSchema
+    const declaration = findDeclarationIn(member, key)
+    const found = declaration ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    return found && {...found, others: [...parts.others, ...found.others]}
+  }
+  const others = otherTypesThanObject(schema)
+  if (!isObjectOnly(schema) && !others.length) {
+    return undefined
+  }
+  if (hasProperty(schema, key)) {
+    return {declaration: schema.properties![key], others}
+  }
+  for (const member of (schema[Intersection] ?? schema).allOf ?? []) {
+    const declaration = findDeclarationIn(member, key)
+    const found = declaration ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    if (found) {
+      return {...found, others: [...others, ...found.others]}
+    }
+  }
+}
+
+/** If the `type` of `schema` lists `object`, the others that it lists */
+function otherTypesThanObject({type}: NormalizedJSONSchema): readonly JSONSchema4TypeName[] {
+  return Array.isArray(type) && type.includes('object') ? type.filter(_ => _ !== 'object') : []
+}
+
 /** True unless `schema`'s `type` says its instances may be something other than objects (`required` asks nothing of those) */
 function isObjectOnly(schema: NormalizedJSONSchema): boolean {
   return schema.type === undefined || schema.type === 'object'
@@ -1043,12 +1144,53 @@ function isNamed(schema: NormalizedJSONSchema, options: Options): boolean {
 }
 
 /**
+ * The `members` of an `anyOf`/`oneOf` that are for a value of the given `type` (see `narrowMember`), or `undefined` if
+ * they say no more about it than that. A member that is only read as another type, because it has `properties` for
+ * example, allows any value of this one. It is left out all the same if others name the type.
+ */
+function narrowMembers(
+  members: LinkedJSONSchema[],
+  type: JSONSchema4TypeName,
+  options: Options,
+): LinkedJSONSchema[] | undefined {
+  const forType = members.filter(_ => {
+    const said = saidTypes(_)
+    return !said?.isImplied || said.types.includes(type)
+  })
+  const narrowed = forType.flatMap(_ => narrowMember(_, type, options))
+  const isVacuous = narrowed.length
+    ? narrowed.every(_ => isOnlyType(_, type, options))
+    : forType.length < members.length
+  return isVacuous ? undefined : narrowed
+}
+
+/** Whether `schema` allows every value of the given `type`, and has no name for it */
+function isOnlyType(schema: LinkedJSONSchema, type: JSONSchema4TypeName, options: Options): boolean {
+  return (
+    isPlainObject(schema) &&
+    schema.type === type &&
+    !isNamed(schema as NormalizedJSONSchema, options) &&
+    Object.entries(schema).every(
+      ([key, value]) =>
+        !TYPE_RELEVANT_KEYWORDS.has(key) ||
+        key === 'type' ||
+        (key === 'required' && Array.isArray(value) && !value.length) ||
+        (key === 'additionalProperties' && value === true) ||
+        (key === 'minItems' && value === 0),
+    )
+  )
+}
+
+/**
  * `member` (of an `anyOf`/`oneOf`) as it applies to a value of the given `type`: left out if it
  * admits no such value, a copy typed `type` (its own members narrowed the same way) if that is
  * narrower than its `type` -- unless it is a declaration of its own, shared, or already split
  * into an intersection -- else as it is.
  */
 function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, options: Options): LinkedJSONSchema[] {
+  if (type === 'null' && Array.isArray(member.enum) && member.enum.includes(null)) {
+    return [member] // (its `type` may not say so anymore: see the normalizer)
+  }
   if (!admitsType(member, type)) {
     return []
   }

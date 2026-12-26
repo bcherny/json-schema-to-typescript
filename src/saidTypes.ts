@@ -1,0 +1,131 @@
+/**
+ * Which types a schema without a `type` is for, by what it does say. `properties` are read as "this is an object" and
+ * `items` as "this is an array", though a string is valid too. But not if the schema, or one that goes with it, names
+ * other types: `{properties: {…}, anyOf: [{type: 'string'}, {type: 'object'}]}` is for strings as well.
+ *
+ * @see https://json-schema.org/draft/2020-12/json-schema-core#section-7.6.1
+ */
+
+import {JSONSchema4TypeName} from 'json-schema'
+import {isShapeless} from './typesOfSchema'
+import {LinkedJSONSchema} from './types/JSONSchema'
+import {isPlainObject, narrowType, TYPE_NAMES, unwrapType} from './utils'
+
+type TypeName = JSONSchema4TypeName
+
+export interface SaidTypes {
+  types: readonly TypeName[]
+  /** Only read into keywords such as `properties`, which allow all other types */
+  isImplied: boolean
+}
+
+const said = new WeakMap<LinkedJSONSchema, SaidTypes | undefined>()
+
+/** The types that a value can have if `schema` holds, or `undefined` if it says nothing about that */
+export function saidTypes(schema: unknown): SaidTypes | undefined {
+  if (!isPlainObject(schema)) {
+    return undefined
+  }
+  const known = schema as LinkedJSONSchema
+  if (!said.has(known)) {
+    said.set(known, undefined) // (what it says about itself, if it is in itself)
+    said.set(known, findSaidTypes(known))
+  }
+  return said.get(known)
+}
+
+function findSaidTypes(schema: LinkedJSONSchema): SaidTypes | undefined {
+  if (schema.tsType !== undefined || schema.$ref !== undefined) {
+    return undefined
+  }
+  const types = namedTypes(schema)
+  if (types) {
+    return {types, isImplied: false}
+  }
+  const implied: TypeName[] = [
+    ...impliedTypes(schema),
+    ...(Array.isArray(schema.required) && schema.required.length ? (['object'] as const) : []),
+    ...(Array.isArray(schema.allOf) ? schema.allOf : []).flatMap(_ => saidTypes(_)?.types ?? []),
+    ...[schema.anyOf, schema.oneOf].flatMap(list => {
+      const members = Array.isArray(list) ? list.map(saidTypes) : []
+      return members.every(_ => _ !== undefined) ? members.flatMap(_ => _.types) : [] // (else one allows any type)
+    }),
+  ]
+  return implied.length ? {types: [...new Set(implied)], isImplied: true} : undefined
+}
+
+/** The types that `schema` names, in its `type` or elsewhere */
+export function namedTypes(schema: LinkedJSONSchema): readonly TypeName[] | undefined {
+  const type = unwrapType(schema.type)
+  if (type !== undefined) {
+    const types = [type].flat()
+    const isReadable = types.every(_ => typeof _ === 'string' && _ !== 'any' && TYPE_NAMES.has(_))
+    // (the normalizer takes `null` from a `type` that is next to an `enum` with a `null`)
+    const hasNull = schema.nullable === true || (Array.isArray(schema.enum) && schema.enum.includes(null))
+    return isReadable ? [...types, ...(hasNull && !types.includes('null') ? (['null'] as const) : [])] : undefined
+  }
+  const values: unknown = 'const' in schema ? [schema.const] : schema.enum
+  const all = [
+    Array.isArray(values) ? [...new Set(values.map(typeOfValue))] : undefined,
+    ...(Array.isArray(schema.allOf) ? schema.allOf : []).map(_ => {
+      const member = saidTypes(_)
+      return member?.isImplied ? undefined : member?.types
+    }),
+    ...[schema.anyOf, schema.oneOf].map(_ => typesOfAny(_, impliedTypes(schema))),
+  ].filter(_ => _ !== undefined)
+  return all.length ? all.reduce(common) : undefined
+}
+
+/** The types that the members of an `anyOf` or `oneOf` name. One that names none is taken to be for `others` */
+function typesOfAny(members: unknown, others: readonly TypeName[]): readonly TypeName[] | undefined {
+  if (!Array.isArray(members)) {
+    return undefined
+  }
+  const all = members.filter(_ => _ !== false).map(saidTypes)
+  if (all.every(_ => !_ || _.isImplied) || (!others.length && all.includes(undefined))) {
+    return undefined
+  }
+  return [...new Set(all.flatMap(_ => _?.types ?? others))]
+}
+
+/** The types that keywords such as `properties` are read as */
+export function impliedTypes(schema: LinkedJSONSchema): TypeName[] {
+  const rest = schema.additionalProperties
+  const isObject =
+    [schema.properties, schema.patternProperties].some(_ => _ !== undefined) ||
+    (isPlainObject(rest) && !isShapeless(rest as LinkedJSONSchema))
+  const isArray = schema.items !== undefined || schema.prefixItems !== undefined
+  return [...(isObject ? (['object'] as const) : []), ...(isArray ? (['array'] as const) : [])]
+}
+
+function common(a: readonly TypeName[], b: readonly TypeName[]): readonly TypeName[] {
+  if (!a.length || !b.length) {
+    return []
+  }
+  const narrowed = narrowType({type: [...a]}, [...b])
+  return narrowed === undefined ? a : narrowed === false ? [] : [narrowed].flat()
+}
+
+export function typeOfValue(value: unknown): TypeName {
+  return value === null ? 'null' : Array.isArray(value) ? 'array' : (typeof value as TypeName)
+}
+
+const madeOfOtherTypes = new WeakMap<object, {member: LinkedJSONSchema; others: readonly TypeName[]}>()
+
+/** A schema for what `member` is for, and for any value of the `others` */
+export function orOtherTypes(member: LinkedJSONSchema, others: readonly TypeName[]): LinkedJSONSchema {
+  const type = {type: unwrapType([...others]), ...(others.includes('object') && {additionalProperties: true})}
+  const schema = {anyOf: [member, type]} as LinkedJSONSchema
+  madeOfOtherTypes.set(schema, {member, others})
+  return schema
+}
+
+/** What `orOtherTypes` made `schema` of, if it did */
+export function partsOfOtherTypes(schema: LinkedJSONSchema) {
+  return madeOfOtherTypes.get(schema)
+}
+
+/** The types in `types` that `others` don't have */
+export function without(types: readonly TypeName[], others: readonly TypeName[]): TypeName[] {
+  return types.filter(_ => !others.includes(_) && !(_ === 'integer' && others.includes('number')))
+}

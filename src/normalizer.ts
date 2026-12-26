@@ -7,6 +7,7 @@ import {
   Referenced,
   ExternalOrigin,
   isBoolean,
+  isCompound,
   isPrimitive,
   LinkedJSONSchema,
   markShared,
@@ -33,6 +34,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
+import {impliedTypes, namedTypes, orOtherTypes, saidTypes, typeOfValue, without} from './saidTypes'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -116,6 +118,57 @@ rules.set('Destructure unary types', schema => {
     }
   }
 })
+
+// `properties` without a `type` are read as "this is an object", and `items` as "this is an array". But the schema may name
+// other types in its `anyOf`, `enum`…, or in a schema next to it in an `allOf` (as a `$ref` with siblings becomes), and
+// for a value of one of those, `properties` mean nothing (see `saidTypes`).
+const OBJECT_AND_ARRAY_KEYWORDS = [
+  'properties',
+  'patternProperties',
+  'additionalProperties',
+  'required',
+  'items',
+  'prefixItems',
+] as const
+rules.set(
+  'Keep the types that a schema names next to `properties` or `items`',
+  (schema, _fileName, _options, _key, parent) => {
+    if (!isSchemaLike(schema, parent) || schema.tsType !== undefined || schema.$ref !== undefined) {
+      return
+    }
+    saidTypes(schema) // (before anything here or below changes it)
+    const named = namedTypes(schema)
+    if (Array.isArray(schema.allOf) && named?.length) {
+      schema.allOf = schema.allOf.map(member => {
+        const said = saidTypes(member)
+        const others = said?.isImplied ? without(named, said.types) : []
+        return others.length ? orOtherTypes(member, others) : member
+      })
+    }
+    if (schema.type !== undefined || schema.extends !== undefined) {
+      return
+    }
+    const own = impliedTypes(schema)
+    const implied = own.length
+      ? own
+      : [schema.anyOf, schema.oneOf].flatMap(_ => (Array.isArray(_) ? _.flatMap(_ => saidTypes(_)?.types ?? []) : []))
+    const isPrimitiveDefault = !isCompound(schema) && schema.default != null && isPrimitive(schema.default)
+    const types = named?.length ? named : isPrimitiveDefault ? [...own, typeOfValue(schema.default)] : own
+    if (!implied.length || (!without(types, implied).length && own.length < 2)) {
+      return
+    }
+    if (schema.enum || 'const' in schema) {
+      // The values are all there is to say
+      for (const key of OBJECT_AND_ARRAY_KEYWORDS) {
+        if (key !== 'required' || Array.isArray(schema.required)) {
+          delete schema[key] // (draft 3's `required: true` is for the schema that this is a property of)
+        }
+      }
+    } else {
+      schema.type = unwrapType([...types])
+    }
+  },
+)
 
 // A member of an `anyOf`/`oneOf` only ever matches values that also match the schema around it,
 // so the parent's `type` bounds every member. Left alone, an untyped member falls through to the
