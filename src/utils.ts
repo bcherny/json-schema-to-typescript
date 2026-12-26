@@ -2,7 +2,7 @@ import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {memoize} from './memoize'
 import {isPlainObject} from './objects'
-import {styleText} from 'util'
+import {styleText, types} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
 import type {Options} from './'
@@ -256,8 +256,8 @@ export function toSafeString(string: string): string {
     .replace(/_[a-z]/g, match => match.substr(1, match.length).toUpperCase())
     // uppercase letters after digits, dollars
     .replace(/([\d$]+[a-zA-Z])/g, match => match.toUpperCase())
-    // uppercase first letter after whitespace
-    .replace(/\s+([a-zA-Z])/g, match => match.trim().toUpperCase())
+    // uppercase first letter after whitespace (`\s+` would take quadratic time on a long run of it)
+    .replace(/\s[a-zA-Z]/g, match => match.trim().toUpperCase())
     // remove remaining whitespace
     .replace(/\s/g, '')
     // strip any leading digits: they're valid elsewhere in an identifier, but
@@ -571,19 +571,24 @@ function cloneInstance<T extends object>(value: T, copies: Map<object, unknown>)
   return copy as T
 }
 
+/** What to copy `value`'s own keys (and a `Map`'s or `Set`'s entries) into */
 function emptyInstance(value: object): object | undefined {
-  // (by tag, which is the same for another realm's objects)
-  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
-  switch (tag) {
-    case 'Object':
-      return {}
-    case 'Map':
-      return new Map()
-    case 'Set':
-      return new Set()
-    default:
-      return /^(?:Date|RegExp|Boolean|Number|String|DataView|ArrayBuffer|\w+Array)$/.test(tag)
-        ? structuredClone(value)
-        : undefined
+  if (types.isMap(value)) {
+    return new Map()
   }
+  if (types.isSet(value)) {
+    return new Set()
+  }
+  if (types.isNativeError(value) || types.isPromise(value) || types.isWeakMap(value) || types.isWeakSet(value)) {
+    return undefined
+  }
+  const isCloneable =
+    types.isDate(value) ||
+    types.isRegExp(value) ||
+    types.isArrayBuffer(value) ||
+    types.isArrayBufferView(value) ||
+    types.isStringObject(value) ||
+    types.isNumberObject(value) ||
+    types.isBooleanObject(value)
+  return isCloneable ? structuredClone(value) : {}
 }

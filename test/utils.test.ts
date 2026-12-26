@@ -186,6 +186,11 @@ suite('utils', () => {
     expect((cloneDeepPlain(lazy) as any).type).toBe('string')
   })
   test('compiling leaves built-in objects in the schema untouched', async () => {
+    class Tagged {
+      get [Symbol.toStringTag]() {
+        return 'Map' // says what it is not
+      }
+    }
     for (const value of [
       new Set([1]),
       Object.freeze(Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}})),
@@ -193,6 +198,8 @@ suite('utils', () => {
       Buffer.from('a'),
       new String('a'),
       runInNewContext('new Date(0)'),
+      Object.assign(new Tagged(), {title: 'A', type: 'object', anyOf: [{required: ['a']}]}),
+      new Proxy(new Map(), {}),
     ]) {
       const schema: any = {type: 'object', 'x-custom': {value, nested: {items: value}}}
       const before = Bun.inspect(value)
@@ -230,6 +237,7 @@ suite('utils', () => {
   })
   test('toSafeString writes accented Latin letters as basic ones', () => {
     expect(toSafeString('crème brûlée')).toBe('CremeBrulee')
+    expect(toSafeString('a -- b')).toBe('AB')
     expect(toSafeString('cre\u0300me')).toBe('Creme') // a letter and a combining accent
     expect(toSafeString('ÆØÅ Straße łódź Đorđe œuvre')).toBe('AeOAStrasseLodzDordeOeuvre')
   })
