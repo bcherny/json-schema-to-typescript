@@ -1,4 +1,4 @@
-import {isEqual} from 'lodash'
+import {isDeepStrictEqual} from 'util'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {isPlainObject, rootNameFromFile} from './utils'
@@ -66,7 +66,7 @@ export class ExternalTags {
       const isTyped = node[TYPED] === true
       delete node[TAG]
       delete node[TYPED]
-      if (origin && ('type' in origin ? isEqual(origin.type, node.type) : !isTyped)) {
+      if (origin && ('type' in origin ? isDeepStrictEqual(origin.type, node.type) : !isTyped)) {
         Object.defineProperty(node, ExternalName, {
           configurable: true,
           enumerable: false,
