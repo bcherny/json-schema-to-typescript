@@ -12,7 +12,7 @@ Version 18 names types so that editing a schema doesn't rename unrelated ones, r
 
 To upgrade:
 
-1. If you use `$refOptions`, check it against "The package" below.
+1. If you use the `$refOptions`, `format` or `style` option, or Lodash or Prettier in your own project, read "The package" below.
 2. Run your build, and fix the schemas, flags and options that it now reports. See "New errors" and "The command line".
 3. Delete the old output, generate it again and read the diff.
 4. Fix imports of types that were renamed. See "Type names".
