@@ -52,7 +52,7 @@ CI also runs these. Run `bun run build:server` first.
 | Command | What it checks |
 |-|-|
 | `bun run corpus` | Large real-world schemas compile to valid TypeScript ([more](test/corpus/README.md)) |
-| `bun run conformance` | Generated types match the JSON Schema spec as well as before ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
+| `bun run conformance` | Generated types match the JSON Schema spec as well as before, and accept real files ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
 
 If your change affects speed, compare `node bench/bench.mjs` before and after it ([more](bench/README.md)). CI doesn't run this one.
