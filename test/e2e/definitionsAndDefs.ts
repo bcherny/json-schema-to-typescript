@@ -1,7 +1,8 @@
 /**
  * Draft 2019-09 renamed `definitions` to `$defs`. A schema may still have both:
  * https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4.
- * A name that both define alike is one type; one they define differently is two, and `$defs` keeps the name.
+ * Of a name they define differently, `$defs` keeps the name and the other gets a number. `$ref`s to a name they
+ * define alike still lead to two objects, so its type can come out twice, as when the maps are identical.
  */
 export const input = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
