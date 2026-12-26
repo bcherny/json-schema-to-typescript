@@ -2,6 +2,7 @@ import {lookup} from 'dns/promises'
 import {request as httpRequest, IncomingMessage} from 'http'
 import {request as httpsRequest} from 'https'
 import {BlockList} from 'net'
+import {PassThrough} from 'stream'
 import {pipeline} from 'stream/promises'
 import {createBrotliDecompress, createGunzip} from 'zlib'
 
@@ -24,8 +25,27 @@ export async function download(
   {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
 ): Promise<Buffer> {
   const signal = timeout ? AbortSignal.timeout(timeout) : undefined
+  try {
+    return await follow(url, new Headers(headers ?? undefined), {maxContentLength, redirects, safeUrlResolver, signal})
+  } catch (error) {
+    throw signal?.aborted
+      ? new Error(`it took longer than ${timeout} ms (see $refOptions.resolve.http.timeout)`)
+      : error
+  }
+}
+
+async function follow(
+  url: string,
+  headers: Headers,
+  {
+    maxContentLength,
+    redirects,
+    safeUrlResolver,
+    signal,
+  }: {maxContentLength: number; redirects: number; safeUrlResolver: boolean; signal?: AbortSignal},
+): Promise<Buffer> {
   let from = new URL(url)
-  let sent = {...Object.fromEntries(new Headers(headers ?? undefined))}
+  let sent: Record<string, string> = Object.fromEntries(headers)
   for (let hops = 0; ; hops++) {
     const response = await get(from, sent, safeUrlResolver, signal)
     const {statusCode: status = 0} = response
@@ -63,7 +83,7 @@ async function get(
     request(
       url,
       {
-        agent: false,
+        agent: addresses && false, // (the usual one can go through a proxy, which looks the name up itself)
         headers: {accept: '*/*', 'user-agent': 'json-schema-to-typescript', ...headers, 'accept-encoding': 'gzip, br'},
         // Connects to the addresses that were checked. The name could stand for others by now
         lookup:
@@ -84,23 +104,25 @@ async function unpack(response: IncomingMessage, maxLength: number, signal?: Abo
   const encoding = response.headers['content-encoding']?.toLowerCase() ?? 'identity'
   const chunks: Buffer[] = []
   let length = 0
+  let tooLarge: Error | undefined
   async function collect(source: AsyncIterable<Buffer>) {
     for await (const chunk of source) {
       length += chunk.length
       if (length > maxLength) {
-        throw new Error(`larger than ${maxLength} bytes (see $refOptions.resolve.http.maxContentLength)`)
+        throw (tooLarge = new Error(`larger than ${maxLength} bytes (see $refOptions.resolve.http.maxContentLength)`))
       }
       chunks.push(chunk)
     }
   }
-  if (encoding === 'identity') {
-    await pipeline(response, collect, {signal})
-  } else if (encoding === 'gzip' || encoding === 'x-gzip' || encoding === 'br') {
-    await pipeline(response, encoding === 'br' ? createBrotliDecompress() : createGunzip(), collect, {signal})
-  } else {
+  const unpacker =
+    encoding === 'br' ? createBrotliDecompress() : /^(x-)?gzip$/.test(encoding) ? createGunzip() : new PassThrough()
+  if (unpacker instanceof PassThrough && encoding !== 'identity') {
     response.destroy()
     throw new Error(`unknown content-encoding "${encoding}"`)
   }
+  await pipeline(response, unpacker, collect, {signal}).catch(error => {
+    throw tooLarge ?? error // (Node's may only say that it was aborted)
+  })
   return Buffer.concat(chunks)
 }
 
