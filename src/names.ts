@@ -176,14 +176,15 @@ function reachableFrom(roots: AST[], next = membersOf): AST[] {
  *
  * @param reserved the names of all definitions of the document, used or not: no type is named after its place, or
  * after the key of a property, by one. (Except an `enum` that is the same as the definition: see `definitionNames`)
+ * @param isSet whether several files are compiled together, so that each has an `enum` of its own for others to import
  * @returns `definitions`, those that turned out to be the same type as another replaced by it
  */
-export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames): AST[] {
+export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames, isSet: boolean): AST[] {
   const roots = [root, ...definitions]
   const found = reachableFrom(roots)
   nameDefinitions(found)
   labelPlainTypes(root, found)
-  const merged = mergeSameTypes(root, roots, found)
+  const merged = mergeSameTypes(root, roots, found, isSet)
   const types = reachableFrom(merged)
   const used = findUsed(root)
   const places = findPlaces(root, types, used)
@@ -377,13 +378,13 @@ function isConstant(ast: AST): boolean {
 ////////////////////////////////////////////     types that are the same
 
 /** Replaces types that ask for the same name and are the same by one of them. Returns what `roots` became. */
-function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
+function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): AST[] {
   const namesakes = groupBy(types.filter(hasStandaloneName), _ => _.standaloneName)
   if ([...namesakes.values()].every(_ => _.length === 1)) {
     return roots
   }
 
-  const compared = compareTypes(types)
+  const compared = compareTypes(types, isSet)
   /**
    * Types that are the same, but won't get the name they ask for: each is named after its place, so there is one for
    * each place, or a new one would take the others' name. (What just has a `$ref` to one is no place of its own.)
@@ -516,11 +517,11 @@ function joinComments(all: unknown[]): string | undefined {
  * Tells which types are the same: what this returns for them is equal. The comment on the type itself
  * doesn't count, those within it do.
  */
-function compareTypes(types: AST[]): (ast: AST) => string {
+function compareTypes(types: AST[], isSet: boolean): (ast: AST) => string {
   const indexes = new Map(types.map((_, i) => [_, i]))
   const members = types.map(_ => usedBy(_).map(member => indexes.get(member)!))
   const descriptions = types.map(
-    _ => `${describe(_)}${_.comment === undefined ? '' : JSON.stringify(_.comment)}${_.deprecated}`,
+    _ => `${describe(_, isSet)}${_.comment === undefined ? '' : JSON.stringify(_.comment)}${_.deprecated}`,
   )
   const classes: number[] = []
   const ofMembers = (type: number) => members[type].map(_ => classes[_]).join()
@@ -556,7 +557,7 @@ function compareTypes(types: AST[]): (ast: AST) => string {
     count = classify(_ => `${classes[_]}:${ofMembers(_)}`)
   }
 
-  return ast => `${describe(ast)}:${ofMembers(indexes.get(ast)!)}`
+  return ast => `${describe(ast, isSet)}:${ofMembers(indexes.get(ast)!)}`
 }
 
 /** The number of `text` in `numbers`, a new one if it has none */
@@ -570,7 +571,7 @@ function intern(numbers: Map<string, number>, text: string): number {
 }
 
 /** What a type says itself, without its comment and the types it refers to */
-function describe(ast: AST): string {
+function describe(ast: AST, isSet: boolean): string {
   const {type, standaloneName} = ast
   switch (ast.type) {
     case 'ARRAY':
@@ -580,7 +581,7 @@ function describe(ast: AST): string {
       return JSON.stringify([type, standaloneName, ast.params])
     case 'ENUM':
       // (TypeScript takes no `enum` for another, and one of another file may be imported from there)
-      return JSON.stringify([type, standaloneName, membersOfEnum(ast), ast.source?.file])
+      return JSON.stringify([type, standaloneName, membersOfEnum(ast), isSet ? ast.source?.file : undefined])
     case 'INTERFACE':
       return JSON.stringify([
         type,

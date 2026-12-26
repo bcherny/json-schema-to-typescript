@@ -428,7 +428,12 @@ async function compileToAST(
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
   nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
-  const unreachableDefinitions = assignNames(parsed, parsedDefinitions, definitionNames(normalized, _options))
+  const unreachableDefinitions = assignNames(
+    parsed,
+    parsedDefinitions,
+    definitionNames(normalized, _options),
+    set !== undefined && set.externalKey === undefined,
+  )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
@@ -532,7 +537,7 @@ async function declaredTypes(
       const copy = cloneDeepPlain(document) as JSONSchema4
       const compiled = await compileToAST(
         copy,
-        stripExtension(key),
+        stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
         {...options, unreachableDefinitions},
         {paths: [], areKnown: true},
         file,

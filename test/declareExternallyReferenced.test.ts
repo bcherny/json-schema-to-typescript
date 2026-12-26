@@ -457,6 +457,29 @@ test('declares a type that this file has too', async () => {
   expect(await declaredWith(files, {properties: {theirs, own: person}})).toEqual(['Person'])
 })
 
+test('every type it leaves out has the same name in the file it is from, if two files have the same enum', async () => {
+  const status = {enum: ['a', 'b'], tsEnumNames: ['A', 'B']}
+  const Item = {title: 'Item', type: 'object', properties: {status}}
+  const Order = {title: 'Order', type: 'object', properties: {status, item: {$ref: 'common.json#/definitions/Item'}}}
+  const files = {
+    'common.json': {definitions: {Item}},
+    'order.json': {properties: {o: {$ref: '#/definitions/Order'}}, definitions: {Order}},
+  }
+  const own = {title: 'Status', type: 'object', properties: {n: {type: 'number'}}}
+  const main = {properties: {o: {$ref: 'order.json#/definitions/Order', required: ['status']}, own}}
+  // (order.json calls the enum `Status`, so what it is called here has to be declared)
+  expect(await declaredWith(files, main)).toEqual(['Order', 'OrderStatus', 'Status'])
+})
+
+test('leaves out the type of a URL with a query', async () => {
+  const user = {type: 'object', properties: {n: {type: 'string'}}}
+  const http = {order: 1, canRead: true, read: () => JSON.stringify(user)}
+  const schema = {type: 'object', properties: {a: {$ref: 'https://example.com/user.json?v=1.2'}}} as const
+  const output = await compile(schema, 'main', {...options, $refOptions: {resolve: {http}}})
+  expect(output).toContain('a?: User;')
+  expect(declaredIn(output)).toEqual(['Main'])
+})
+
 test('leaves out a type made of two parts, which only has one name', async () => {
   const properties = {note: {type: 'string'}}
   const contact = {type: 'object', properties, anyOf: [{required: ['email']}, {required: ['phone']}]}
