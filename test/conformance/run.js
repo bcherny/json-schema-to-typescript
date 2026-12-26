@@ -6,7 +6,7 @@
  * generated type rejects and how many spec-invalid ones it accepts, and compare
  * with test/conformance/baseline.json. The same groups are then compiled under each
  * option set in variants.js; the groups an option set changes are compared with
- * test/conformance/baseline-options.json. See README.md.
+ * test/conformance/baseline-options.json. The same goes for the metaschemas and documents/. See README.md.
  *
  *   bun run build:server
  *   node test/conformance/run.js               # check against the baselines (exit 1 on any difference)
@@ -36,6 +36,8 @@ const $SCHEMAS = {
   'draft2019-09': 'https://json-schema.org/draft/2019-09/schema',
   'draft2020-12': 'https://json-schema.org/draft/2020-12/schema',
 }
+// The suite's optional tests that say something about types. README.md says why the others are left out.
+const OPTIONAL = ['anchor', 'cross-draft', 'dynamicRef', 'id', 'refOfUnknownKeyword', 'unknownKeyword']
 const MUTATION_SEED = 1
 const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
@@ -90,14 +92,15 @@ function fetchSuite() {
   return dir
 }
 
-/** Every top-level test file of every draft, one entry per group, in a stable order. */
-function loadSuite(suite) {
+/** Every top-level test file of every draft, or those in OPTIONAL, one entry per group, in a stable order. */
+function loadSuite(suite, optional = false) {
   const groups = []
   for (const draft of DRAFTS) {
     const dir = join(suite, 'tests', draft)
-    for (const file of readdirSync(dir)
-      .filter(f => f.endsWith('.json'))
-      .sort()) {
+    const files = optional
+      ? OPTIONAL.map(name => `optional/${name}.json`).filter(f => existsSync(join(dir, f)))
+      : readdirSync(dir).filter(f => f.endsWith('.json'))
+    for (const file of files.sort()) {
       JSON.parse(readFileSync(join(dir, file), 'utf8')).forEach((g, index) =>
         groups.push({
           id: `${draft}/${file}#${index}`,
@@ -112,6 +115,27 @@ function loadSuite(suite) {
     }
   }
   return groups
+}
+
+/** Each draft's metaschema, which describes schemas, with every schema that the suite has for that draft as a valid value. */
+function loadMetaschemas(suite) {
+  return DRAFTS.map(draft => ({
+    id: `metaschemas/${draft}`,
+    description: `the suite's schemas are valid ${draft} schemas`,
+    schema: {$ref: $SCHEMAS[draft]},
+    tests: suite.filter(g => g.draft === draft).map(g => ({data: g.schema, valid: true})),
+  }))
+}
+
+/** Published schemas, with the example documents of the projects that publish them: see update-fixtures.js */
+function loadDocuments() {
+  const dir = join(__dirname, 'documents')
+  return readdirSync(dir)
+    .sort()
+    .map(file => {
+      const {description, schema, tests} = JSON.parse(readFileSync(join(dir, file), 'utf8'))
+      return {id: `documents/${description}`, description: `${description} documents`, schema, tests}
+    })
 }
 
 /**
@@ -131,11 +155,17 @@ async function main() {
   const suite = loadSuite(args.suite)
   const {mutate} = require('./mutate')
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
+  const optional = loadSuite(args.suite, true)
+  const metaschemas = loadMetaschemas([...suite, ...optional])
+  const documents = loadDocuments()
   const own = loadOwnGroups()
-  const groups = [...suite, ...mutations, ...own].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
+  const groups = [...metaschemas, ...documents, ...suite, ...optional, ...mutations, ...own]
+    .map(declareDraft)
+   .filter(g => !args.filter || g.id.includes(args.filter))
   const variants = args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
-    `${suite.length} suite groups + ${mutations.length} recombinations + ${own.length} of our own` +
+    `${suite.length} suite groups + ${optional.length} optional + ${mutations.length} recombinations + ` +
+      `${metaschemas.length} metaschemas + ${documents.length} document sets + ${own.length} of our own` +
       `${args.filter ? `, ${groups.length} selected` : ''}; ${variants.length} option sets; ${args.jobs} workers`,
   )
 
@@ -431,13 +461,17 @@ function worker(suite) {
   }
   const check = typeChecker(ts)
 
-  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.
+  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory, or at a
+  // metaschema, which its README says to have ready. Nothing else is served.
   const remotes = {
     order: 1,
     canRead: /^https?:\/\//i,
     read({url}) {
       const m = url.match(/^https?:\/\/localhost:1234\/([^#]*)/)
       if (m) return readFileSync(join(suite, 'remotes', decodeURIComponent(m[1])))
+      const metaschema = url.match(/^https?:\/\/json-schema\.org\/([\w/-]+)/)
+      const file = metaschema && join(__dirname, 'metaschemas', `${metaschema[1]}.json`)
+      if (file && existsSync(file)) return readFileSync(file)
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
