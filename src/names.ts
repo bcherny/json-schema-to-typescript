@@ -76,99 +76,221 @@ export function nameOf(
   definitionKey: string | undefined,
   options: Options,
 ): {name: string; source: NameSource} | undefined {
-  const defaults: [NameSource, unknown][] = [
-    ['title', schema.title],
-    // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
-    [schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id', schema.$id],
-    ['definition', definitionKey],
-  ]
+  const {title, $id} = schema
+  // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
+  const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)
-  // It may well return one of the others, which then is no more than that
-  // (but a title that it returns is to be a name, also for a `string`)
-  const source = defaults.find(([from, wish]) => wish === custom && from !== 'title')?.[0] ?? 'customName'
-  for (const [from, wish] of [[source, custom] as const, ...defaults]) {
-    const name = typeName(wish)
-    if (name) {
-      return {name, source: from}
-    }
+  let name = typeName(custom)
+  if (name) {
+    // It may well return one of the others, which then is no more than that
+    // (but a title that it returns is to be a name, also for a `string`)
+    return {name, source: custom === $id ? sourceOfId : custom === definitionKey ? 'definition' : 'customName'}
+  }
+  if ((name = typeName(title))) {
+    return {name, source: 'title'}
+  }
+  if ((name = typeName($id))) {
+    return {name, source: sourceOfId}
+  }
+  if ((name = typeName(definitionKey))) {
+    return {name, source: 'definition'}
   }
   return undefined
 }
 
-/** A place that refers to a type */
-interface Edge {
-  to: AST
-  redirect(to: AST): void
-  /** The property that it is in, if any */
-  key?: string
-  /** Its position among the ones of the same type */
-  index: number
-  param?: TInterfaceParam
-  /** Whether it is one of the `patternProperties`, which `params` has too */
-  isPattern?: boolean
-}
+/**
+ * Gets a type that another one refers to, and the place where it does: `index` is its position among the ones of the
+ * same type, `param` the property it is in, if any. `isPattern` says that it is one of the `patternProperties`, which
+ * `params` has too.
+ */
+type EdgeCallback<T> = (to: T, index: number, param: TInterfaceParam | undefined, isPattern: boolean) => void
 
-function edgesOf(ast: AST): Edge[] {
+function eachEdge(ast: AST, visit: EdgeCallback<AST>): void {
+  const visitList = (list: AST[]) => list.forEach((to, index) => visit(to, index, undefined, false))
   switch (ast.type) {
     case 'ARRAY':
-      return [{to: ast.params, redirect: to => (ast.params = to), index: 0}]
+      return visit(ast.params, 0, undefined, false)
     case 'INTERFACE':
-      return [
-        ...ast.params.map((param, index): Edge => ({
-          to: param.ast,
-          redirect: to => (param.ast = to),
-          key: param.isIndexSignature || param.isPatternProperty ? undefined : param.keyName,
-          index,
-          param,
-        })),
-        ...listEdges(ast.superTypes as AST[]),
-        ...(ast.patternProperties ?? []).map((pattern, index): Edge => ({
-          to: pattern.ast,
-          redirect: to => (pattern.ast = to),
-          index,
-          isPattern: true,
-        })),
-      ]
+      ast.params.forEach((param, index) => visit(param.ast, index, param, false))
+      visitList(ast.superTypes)
+      ast.patternProperties?.forEach((pattern, index) => visit(pattern.ast, index, undefined, true))
+      return
     case 'INTERSECTION':
     case 'UNION':
-      return listEdges(ast.params)
+      return visitList(ast.params)
     case 'TUPLE':
-      return [
-        ...listEdges(ast.params),
-        ...(ast.spreadParam
-          ? [{to: ast.spreadParam, redirect: (to: AST) => (ast.spreadParam = to), index: ast.params.length}]
-          : []),
-      ]
-    default:
-      return []
+      visitList(ast.params)
+      if (ast.spreadParam) {
+        visit(ast.spreadParam, ast.params.length, undefined, false)
+      }
   }
 }
 
-function listEdges(list: AST[]): Edge[] {
-  return list.map((to, index) => ({to, redirect: _ => (list[index] = _), index}))
+/** Puts what `replaced` gives for each type that `ast` refers to in its place */
+function replaceMembers(ast: AST, replaced: (member: AST) => AST): void {
+  const replaceIn = (list: AST[]) => list.forEach((member, i) => (list[i] = replaced(member)))
+  switch (ast.type) {
+    case 'ARRAY':
+      ast.params = replaced(ast.params)
+      break
+    case 'INTERFACE':
+      ast.params.forEach(_ => (_.ast = replaced(_.ast)))
+      replaceIn(ast.superTypes)
+      ast.patternProperties?.forEach(_ => (_.ast = replaced(_.ast)))
+      break
+    case 'INTERSECTION':
+    case 'UNION':
+      replaceIn(ast.params)
+      break
+    case 'TUPLE':
+      replaceIn(ast.params)
+      ast.spreadParam &&= replaced(ast.spreadParam)
+  }
 }
 
-/** Whether it refers to the type, rather than lists a definition to be declared */
-function isUse(edge: Edge): boolean {
-  return !edge.param?.isUnreachableDefinition
-}
+/**
+ * Every type that `roots` lead to, themselves included, and what refers to what. Each type has a number here, its
+ * position in `types`: a large schema has hundreds of thousands, and looking each up in a `Map` for every
+ * question about them takes longer than all the rest. Half of them are a `string` or a constant with nothing
+ * else to it: those are one type here, whichever of them `types` has.
+ */
+class Graph {
+  readonly types: AST[] = []
+  /** Which types the first of `roots` refers to, rather than lists as definitions to be declared */
+  readonly isUsed: boolean[]
+  /** Whether any type lists definitions to be declared */
+  readonly hasListed: boolean
+  private readonly numbers = new Map<unknown, number>()
+  // Type `n` has the edges from `starts[n]` up to `starts[n + 1]`, each in the same position in all of these
+  private readonly starts: number[] = [0]
+  private readonly targets: number[] = []
+  private readonly indexes: number[] = []
+  private readonly params: (TInterfaceParam | undefined)[] = []
+  private readonly arePatterns: boolean[] = []
 
-/** Every type that `roots` lead to, themselves included, each once */
-function reachableFrom(roots: AST[], next = membersOf): AST[] {
-  const found = new Set<AST>()
-  const stack = [...roots]
-  while (stack.length) {
-    const ast = stack.pop()!
-    if (!found.has(ast)) {
-      found.add(ast)
-      for (const member of next(ast)) {
-        if (!found.has(member)) {
-          stack.push(member)
-        }
+  constructor(roots: AST[]) {
+    roots.forEach(_ => this.add(_))
+    // (`types` grows)
+    for (const ast of this.types) {
+      eachEdge(ast, (to, index, param, isPattern) => {
+        this.targets.push(this.add(to))
+        this.indexes.push(index)
+        this.params.push(param)
+        this.arePatterns.push(isPattern)
+      })
+      this.starts.push(this.targets.length)
+    }
+    this.hasListed = !this.params.every(isUse)
+    const used = new Set(this.usedBy([this.numberOf(roots[0])]))
+    this.isUsed = this.types.map((_, i) => used.has(i))
+  }
+
+  /** For something about each type, by its number, to be filled in. (An array that grows as it is filled in any order is many times slower) */
+  list<T>(): T[] {
+    return new Array(this.types.length)
+  }
+
+  private add(ast: AST): number {
+    const key = keyOf(ast)
+    let number = this.numbers.get(key)
+    if (number === undefined) {
+      number = this.types.length
+      this.numbers.set(key, number)
+      this.types.push(ast)
+    }
+    return number
+  }
+
+  numberOf(ast: AST): number {
+    return this.numbers.get(keyOf(ast))!
+  }
+
+  eachEdge(type: number, visit: EdgeCallback<number>): void {
+    for (let i = this.starts[type]; i < this.starts[type + 1]; i++) {
+      visit(this.targets[i], this.indexes[i], this.params[i], this.arePatterns[i])
+    }
+  }
+
+  /** The types that `type` refers to, without definitions that it just lists */
+  membersOf(type: number): number[] {
+    const members: number[] = []
+    this.eachMember(type, _ => members.push(_))
+    return members
+  }
+
+  private eachMember(type: number, visit: (member: number) => void): void {
+    for (let i = this.starts[type]; i < this.starts[type + 1]; i++) {
+      if (!this.arePatterns[i] && isUse(this.params[i])) {
+        visit(this.targets[i])
       }
     }
   }
-  return [...found]
+
+  /** The types that `starts` refer to, and those that they do, and so on. With `starts` themselves */
+  usedBy(starts: number[]): number[] {
+    const found: number[] = []
+    const isFound = this.list<boolean>()
+    const stack = [...starts]
+    while (stack.length) {
+      const type = stack.pop()!
+      if (!isFound[type]) {
+        isFound[type] = true
+        found.push(type)
+        this.eachMember(type, _ => stack.push(_))
+      }
+    }
+    return found
+  }
+}
+
+/** The same for types that `Graph` doesn't tell apart */
+function keyOf(ast: AST): unknown {
+  switch (ast.type) {
+    case 'ANY':
+    case 'BOOLEAN':
+    case 'LITERAL':
+    case 'NEVER':
+    case 'NULL':
+    case 'NUMBER':
+    case 'OBJECT':
+    case 'STRING':
+    case 'UNKNOWN': {
+      const {naming} = ast
+      if (
+        ast.standaloneName !== undefined ||
+        ast.comment !== undefined ||
+        ast.deprecated !== undefined ||
+        naming?.title !== undefined ||
+        naming?.definitionKey !== undefined ||
+        naming?.origin !== undefined
+      ) {
+        return ast
+      }
+      if (ast.type !== 'LITERAL') {
+        return KEYWORD_KEYS[ast.type]
+      }
+      return typeof ast.params === 'object' && ast.params !== null ? ast : ast.params
+    }
+    default:
+      return ast
+  }
+}
+
+/** (symbols, as a text is the key of that constant) */
+const KEYWORD_KEYS = {
+  ANY: Symbol(),
+  BOOLEAN: Symbol(),
+  NEVER: Symbol(),
+  NULL: Symbol(),
+  NUMBER: Symbol(),
+  OBJECT: Symbol(),
+  STRING: Symbol(),
+  UNKNOWN: Symbol(),
+}
+
+/** Whether it refers to the type, rather than lists a definition to be declared */
+function isUse(param: TInterfaceParam | undefined): boolean {
+  return !param?.isUnreachableDefinition
 }
 
 /**
@@ -181,37 +303,30 @@ function reachableFrom(roots: AST[], next = membersOf): AST[] {
  */
 export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames, isSet: boolean): AST[] {
   const roots = [root, ...definitions]
-  const found = reachableFrom(roots)
-  nameDefinitions(found)
-  labelPlainTypes(root, found)
-  const merged = mergeSameTypes(root, roots, found, isSet)
-  const types = reachableFrom(merged)
-  const used = findUsed(root)
-  const places = findPlaces(root, types, used)
-  const [first, last] = [true, false].map(_ => types.filter(hasStandaloneName).filter(ast => used.has(ast) === _))
-  const taken = new Set<string>()
-  settleClaims(root, first, places, taken, reserved)
-  settleClaims(root, last, places, taken, reserved)
-  for (const type of types) {
-    if (type.type === 'INTERFACE') {
-      mentionPatterns(type, places)
-    }
+  let graph = new Graph(roots)
+  nameDefinitions(graph.types)
+  labelPlainTypes(root, graph)
+  const merged = mergeSameTypes(root, roots, graph, isSet)
+  if (merged !== roots) {
+    graph = new Graph(merged)
   }
+  const places = findPlaces(root, graph)
+  const named = graph.types.filter(hasStandaloneName).map(ast => ({ast, place: places[graph.numberOf(ast)]!}))
+  const taken = new Set<string>()
+  for (const areUsed of [true, false]) {
+    settleClaims(
+      root,
+      named.filter(_ => graph.isUsed[graph.numberOf(_.ast)] === areUsed),
+      taken,
+      reserved,
+    )
+  }
+  graph.types.forEach((type, i) => {
+    if (type.type === 'INTERFACE' && type.patternProperties) {
+      mentionPatterns(type, type.patternProperties, places[i]!)
+    }
+  })
   return merged.slice(1)
-}
-
-/** The types that `root` refers to */
-function findUsed(root: AST): Set<AST> {
-  return new Set(reachableFrom([root], usedBy))
-}
-
-/** The types that `ast` refers to, without definitions that it just lists */
-function usedBy(ast: AST): AST[] {
-  return ast.type === 'INTERFACE' && ast.params.some(_ => _.isUnreachableDefinition)
-    ? edgesOf(ast)
-        .filter(_ => isUse(_) && !_.isPattern)
-        .map(_ => _.to)
-    : membersOf(ast)
 }
 
 /** A definition is there to be declared, even if its key can't be a name (`404`) */
@@ -226,25 +341,29 @@ function nameDefinitions(types: AST[]): void {
 
 ////////////////////////////////////////////     titles that are labels
 
-function labelPlainTypes(root: AST, types: AST[]): void {
-  // (whether a type is used by definitions that nothing refers to makes no difference to its name)
-  const used = findUsed(root)
-  const labelable = new Set([...findLabelable(types)].filter(_ => !used.has(_)))
-  findLabelable([...used]).forEach(_ => labelable.add(_))
-  // (whether an array is plain turns on whether its items have a name, so that is settled for all of them first)
-  const labels = types.filter(ast => {
+function labelPlainTypes(root: AST, graph: Graph): void {
+  const titled = graph.types.filter(ast => {
     const {source, title} = ast.naming ?? {}
     return (
       ast !== root &&
       title !== undefined &&
-      (ast.standaloneName === undefined ||
-        (source === 'title' &&
-          !isDefinition(ast) &&
-          !ast.naming!.isDefinitionCopy &&
-          labelable.has(ast) &&
-          isPlain(ast, labelable)))
+      (ast.standaloneName === undefined || (source === 'title' && !isDefinition(ast) && !ast.naming!.isDefinitionCopy))
     )
   })
+  if (!titled.length) {
+    return
+  }
+  // (whether a type is used by definitions that nothing refers to makes no difference to its name)
+  const all = [...graph.types.keys()]
+  const used = all.filter(_ => graph.isUsed[_])
+  const isLabelableInUse = findLabelable(graph, used)
+  const isLabelableUnused = used.length === all.length ? isLabelableInUse : findLabelable(graph, all)
+  const isLabelable = (ast: AST) => {
+    const type = graph.numberOf(ast)
+    return graph.isUsed[type] ? isLabelableInUse(type) : isLabelableUnused(type)
+  }
+  // (whether an array is plain turns on whether its items have a name, so that is settled for all of them first)
+  const labels = titled.filter(_ => _.standaloneName === undefined || (isLabelable(_) && isPlain(_, isLabelable)))
   for (const ast of labels) {
     delete ast.standaloneName
     const title = ast.naming!.title!.trim()
@@ -260,41 +379,46 @@ function labelPlainTypes(root: AST, types: AST[]): void {
 }
 
 /**
- * The types whose comment is printed wherever they are: that of a property goes above it, and that of an array's
+ * Tells for which of `types` the comment is printed wherever they are: that of a property goes above it, and that of an array's
  * items above the property that has the array. There is no such place in a union, say.
  */
-function findLabelable(types: AST[]): Set<AST> {
-  const elsewhere = new Set<AST>()
-  const inProperties = new Set<AST>()
-  const lists: AST[] = []
+function findLabelable(graph: Graph, types: number[]): (type: number) => boolean {
+  const elsewhere = graph.list<boolean>()
+  const inProperties = graph.list<boolean>()
+  const lists: number[] = []
+  const isList = graph.list<boolean>()
   for (const type of types) {
-    if (type.type === 'ARRAY' || (type.type === 'TUPLE' && new Set(membersOf(type)).size === 1)) {
+    const ast = graph.types[type]
+    if (ast.type === 'ARRAY' || (ast.type === 'TUPLE' && new Set(membersOf(ast)).size === 1)) {
       lists.push(type)
+      isList[type] = true
     } else {
-      for (const edge of edgesOf(type)) {
-        if (isPrinted(edge)) {
-          inProperties.add(edge.to)
-        } else if (!edge.param && !edge.isPattern) {
-          elsewhere.add(edge.to)
+      graph.eachEdge(type, (to, _, param, isPattern) => {
+        if (isPrinted(param)) {
+          inProperties[to] = true
+        } else if (!param && !isPattern) {
+          elsewhere[to] = true
         }
-      }
+      })
     }
   }
-  const isInProperties = (ast: AST) => inProperties.has(ast) && !elsewhere.has(ast)
+  const inLists = groupBy(lists, _ => graph.membersOf(_)[0])
   // (the items of an array of arrays have no such place either)
-  lists.forEach(
-    list => list !== membersOf(list)[0] && lists.includes(membersOf(list)[0]) && elsewhere.add(membersOf(list)[0]),
-  )
-  const inLists = groupBy(lists, _ => membersOf(_)[0])
-  return new Set(
-    types.filter(
-      ast =>
-        !elsewhere.has(ast) &&
-        (!inLists.has(ast) || isItemsComment(ast)) &&
-        (inProperties.has(ast) || inLists.has(ast)) &&
-        (inLists.get(ast) ?? []).every(list => isDefinition(list) || isInProperties(list)),
-    ),
-  )
+  inLists.forEach((holders, items) => {
+    if (isList[items] && holders.some(_ => _ !== items)) {
+      elsewhere[items] = true
+    }
+  })
+  return type => {
+    const holders = inLists.get(type)
+    return (
+      !elsewhere[type] &&
+      (holders
+        ? isItemsComment(graph.types[type]) &&
+          holders.every(_ => isDefinition(graph.types[_]) || (inProperties[_] && !elsewhere[_]))
+        : inProperties[type] === true)
+    )
+  }
 }
 
 /** Whether the title and comment of an array's items can be told in the comment of the array: see `getItemsComment` */
@@ -303,7 +427,7 @@ function isItemsComment({comment, deprecated, naming}: AST): boolean {
 }
 
 /** Whether it is a property (or index signature) that is printed, with the comment of its type */
-function isPrinted({param}: Edge): boolean {
+function isPrinted(param: TInterfaceParam | undefined): boolean {
   return param !== undefined && !param.isPatternProperty && !param.isUnreachableDefinition
 }
 
@@ -331,7 +455,7 @@ function lettersOf(text: string): string {
 }
 
 /** Whether a type is a keyword (or a constant), or an array or union of nothing but those: what is written out as easily as a name for it */
-function isPlain(ast: AST, labelable: Set<AST>, isMember = false, seen = new Set<AST>()): boolean {
+function isPlain(ast: AST, isLabelable: (ast: AST) => boolean, isMember = false, seen = new Set<AST>()): boolean {
   if (seen.has(ast)) {
     return false
   }
@@ -339,12 +463,12 @@ function isPlain(ast: AST, labelable: Set<AST>, isMember = false, seen = new Set
   if (
     isMember &&
     hasStandaloneName(ast) &&
-    (ast.naming?.source !== 'title' || isDefinition(ast) || !labelable.has(ast))
+    (ast.naming?.source !== 'title' || isDefinition(ast) || !isLabelable(ast))
   ) {
     return false
   }
   const within = new Set(seen).add(ast)
-  const isPlainMember = (_: AST) => !isConstant(_) && isPlain(_, labelable, true, within)
+  const isPlainMember = (_: AST) => !isConstant(_) && isPlain(_, isLabelable, true, within)
   switch (ast.type) {
     case 'ENUM':
     case 'INTERFACE':
@@ -378,13 +502,20 @@ function isConstant(ast: AST): boolean {
 ////////////////////////////////////////////     types that are the same
 
 /** Replaces types that ask for the same name and are the same by one of them. Returns what `roots` became. */
-function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): AST[] {
+function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): AST[] {
+  const {types} = graph
   const namesakes = groupBy(types.filter(hasStandaloneName), _ => _.standaloneName)
-  if ([...namesakes.values()].every(_ => _.length === 1)) {
+  const groups = [...namesakes.values()].filter(_ => _.length > 1)
+  if (!groups.length) {
     return roots
   }
 
-  const compared = compareTypes(types, isSet)
+  const compared = compareTypes(graph, groups, isSet)
+  const places = findPlaces(root, graph)
+  const placeOf = (ast: AST) => places[graph.numberOf(ast)]!
+  const isUsed = (ast: AST) => graph.isUsed[graph.numberOf(ast)]
+  const uncommentable = findUncommentable(graph)
+  roots.filter(_ => _.comment !== undefined).forEach(_ => uncommentable.add(_))
   /**
    * Types that are the same, but won't get the name they ask for: each is named after its place, so there is one for
    * each place, or a new one would take the others' name. (What just has a `$ref` to one is no place of its own.)
@@ -395,42 +526,35 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): 
     }
     const written = [
       ...groupBy(
-        all.filter(_ => !places.get(_)!.isByReference),
-        _ => pathOf(places.get(_)!),
+        all.filter(_ => !placeOf(_).isByReference),
+        _ => pathOf(placeOf(_)),
       ).values(),
     ]
-    const others = all.filter(_ => places.get(_)!.isByReference)
+    const others = all.filter(_ => placeOf(_).isByReference)
     if (!written.length) {
       return [others]
     }
-    written.sort((a, b) => comparePlaces(places.get(a[0])!, places.get(b[0])!))
+    written.sort((a, b) => comparePlaces(placeOf(a[0]), placeOf(b[0])))
     return [[...written[0], ...others], ...written.slice(1)]
   }
   // (what is deprecated where no comment can say so has a declaration for that)
-  const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}${compared(ast)}`
-  const used = findUsed(root)
-  const places = findPlaces(root, types, used)
-  const edges = types.flatMap(edgesOf)
-  const uncommentable = findUncommentable(edges)
-  roots.filter(_ => _.comment !== undefined).forEach(_ => uncommentable.add(_))
+  const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}\0${compared(ast)}`
   const replacements = new Map<AST, AST>()
   const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
-  for (const group of namesakes.values()) {
+  for (const group of groups) {
     // A definition that nothing refers to stays one of its own if the same type in use won't get the name
-    const best = Math.min(...group.filter(_ => used.has(_)).map(_ => rankOf(_, root)))
-    const winners = group.filter(_ => used.has(_) && rankOf(_, root) === best)
+    const best = Math.min(...group.filter(isUsed).map(_ => rankOf(_, root)))
+    const winners = group.filter(_ => isUsed(_) && rankOf(_, root) === best)
     const sets = [...groupBy(group, sameAs).values()].flatMap(all =>
-      winners.every(_ => all.includes(_))
-        ? [all]
-        : [...byPlace(all.filter(_ => used.has(_))), all.filter(_ => !used.has(_))],
+      winners.every(_ => all.includes(_)) ? [all] : [...byPlace(all.filter(isUsed)), all.filter(_ => !isUsed(_))],
     )
     for (const all of sets) {
       if (all.length < 2) {
         continue
       }
-      const areUsed = all.some(_ => used.has(_))
-      const same = all.filter(_ => used.has(_) === areUsed)
-      same.sort((a, b) => comparePlaces(places.get(a)!, places.get(b)!))
+      const areUsed = all.some(isUsed)
+      const same = all.filter(_ => isUsed(_) === areUsed)
+      same.sort((a, b) => comparePlaces(placeOf(a), placeOf(b)))
       const [kept] = same
       const sources = all.flatMap(_ => _.source ?? [])
       // What this file defines is declared here, even if it only uses the same type of another file
@@ -438,7 +562,9 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): 
       if (own && !isOwnDefinition(kept.naming ?? {})) {
         kept.source = own.source
       }
-      keepDefinitions(kept, all)
+      if (graph.hasListed) {
+        keepDefinitions(kept, all)
+      }
       kept.mergedSources = sources
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       all.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
@@ -448,7 +574,8 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): 
         const shared = isDefined ? kept.comment : undefined
         const [first, ...others] = new Set(all.map(_ => _.deprecated))
         const areDeprecated = all.every(_ => _.deprecated) && (others.length ? true : first)
-        for (const {comment, deprecated, ast} of all.map(ast => ({...ast, ast}))) {
+        for (const ast of all) {
+          const {comment, deprecated} = ast
           comments.set(ast, {
             comment: comment === shared ? undefined : comment,
             deprecated: deprecated && deprecated !== areDeprecated ? deprecated : undefined,
@@ -466,25 +593,40 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[], isSet: boolean): 
     return roots
   }
   const replaced = (ast: AST) => replacements.get(ast) ?? ast
-  for (const edge of edges) {
-    const comment = comments.get(edge.to)
-    if (comment && edge.param) {
-      Object.assign(edge.param, comment)
-    }
-    if (replacements.has(edge.to)) {
-      edge.redirect(replaced(edge.to))
+  // (all comments first: they are of the types as they were)
+  for (const type of types) {
+    if (type.type === 'INTERFACE') {
+      type.params.forEach(param => comments.has(param.ast) && Object.assign(param, comments.get(param.ast)))
     }
   }
+  types.forEach(_ => replaceMembers(_, replaced))
   return [...new Set(roots.map(replaced))]
 }
 
 /** Lists the definitions in `types`, which are the same type otherwise, in `kept`, to be declared */
 function keepDefinitions(kept: AST, types: AST[]): void {
-  const interfacesIn = (type: AST) =>
-    // (another type with a name keeps its own)
-    reachableFrom([type], _ => usedBy(_).filter(member => !hasStandaloneName(member))).filter(
-      (_): _ is TInterface => _.type === 'INTERFACE',
-    )
+  // (another type with a name keeps its own)
+  const interfacesIn = (type: AST) => {
+    const seen = new Set<AST>()
+    const interfaces: TInterface[] = []
+    const stack = [type]
+    while (stack.length) {
+      const ast = stack.pop()!
+      if (seen.has(ast)) {
+        continue
+      }
+      seen.add(ast)
+      if (ast.type === 'INTERFACE') {
+        interfaces.push(ast)
+      }
+      eachEdge(ast, (to, _, param, isPattern) => {
+        if (isUse(param) && !isPattern && !hasStandaloneName(to)) {
+          stack.push(to)
+        }
+      })
+    }
+    return interfaces
+  }
   const listed = types
     .filter(_ => _ !== kept)
     .flatMap(interfacesIn)
@@ -496,14 +638,21 @@ function keepDefinitions(kept: AST, types: AST[]): void {
 }
 
 /** The types with a comment that not every place they are in has room for, as a property does: items of an array, members of a union */
-function findUncommentable(edges: Edge[]): Set<AST> {
-  const shown = new Set(edges.filter(isPrinted).map(_ => _.to))
-  return new Set(
-    edges
-      .filter(_ => (_.isPattern || _.param ? !shown.has(_.to) : true))
-      .map(_ => _.to)
-      .filter(_ => _.comment !== undefined || _.deprecated),
-  )
+function findUncommentable(graph: Graph): Set<AST> {
+  const found = new Set<AST>()
+  const inProperties = new Set<AST>()
+  const shown = new Set<AST>()
+  for (const type of graph.types.keys()) {
+    graph.eachEdge(type, (to, _, param, isPattern) => {
+      const ast = graph.types[to]
+      if (ast.comment !== undefined || ast.deprecated) {
+        const list = isPrinted(param) ? shown : param || isPattern ? inProperties : found
+        list.add(ast)
+      }
+    })
+  }
+  inProperties.forEach(_ => !shown.has(_) && found.add(_))
+  return found
 }
 
 function joinComments(all: unknown[]): string | undefined {
@@ -514,26 +663,55 @@ function joinComments(all: unknown[]): string | undefined {
 }
 
 /**
- * Tells which types are the same: what this returns for them is equal. The comment on the type itself
- * doesn't count, those within it do.
+ * Tells which types in one of `groups` are the same: what this returns for them is equal. The comment on the type
+ * itself doesn't count, those within it do.
  */
-function compareTypes(types: AST[], isSet: boolean): (ast: AST) => string {
-  const indexes = new Map(types.map((_, i) => [_, i]))
-  const members = types.map(_ => usedBy(_).map(member => indexes.get(member)!))
-  const descriptions = types.map(
-    _ => `${describe(_, isSet)}${_.comment === undefined ? '' : JSON.stringify(_.comment)}${_.deprecated}`,
-  )
-  const classes: number[] = []
-  const ofMembers = (type: number) => members[type].map(_ => classes[_]).join()
+function compareTypes(graph: Graph, groups: AST[][], isSet: boolean): (ast: AST) => string {
+  // Each type and description is a number, as is what types that are the same have in common, their class
+  const descriptions = graph.list<number>()
+  const texts = new Map<string, number>()
+  const descriptionOf = (type: number) => (descriptions[type] ??= intern(texts, describe(graph.types[type], isSet)))
+  // Most namesakes differ in what they say themselves: only for the rest it matters what they refer to
+  const alike = groups.flatMap(group => {
+    const byDescription = groupBy(
+      group.map(_ => graph.numberOf(_)),
+      descriptionOf,
+    )
+    return [...byDescription.values()].filter(_ => _.length > 1).flat()
+  })
+  const types = graph.usedBy(alike)
+
+  const members = graph.list<number[]>()
+  const referrers = graph.list<number[]>()
+  types.forEach(_ => (referrers[_] = []))
+  for (const type of types) {
+    members[type] = graph.membersOf(type)
+    members[type].forEach(_ => referrers[_].push(type))
+  }
+  const comments = new Map<unknown, number>()
+  const classes = graph.list<number>()
+  const withMembers = (start: string, type: number) => {
+    let text = start
+    for (const member of members[type]) {
+      text += `,${classes[member]}`
+    }
+    return text
+  }
+  const describeWithin = (type: number) => {
+    const {comment, deprecated} = graph.types[type]
+    const start = `${descriptionOf(type)}`
+    return comment === undefined && deprecated === undefined
+      ? start
+      : `${start} ${intern(comments, comment)} ${intern(comments, deprecated)}`
+  }
 
   // From the bottom up: a type is known by what it says and the types it refers to, once those are
-  const referrers: number[][] = types.map(() => [])
-  members.forEach((list, type) => list.forEach(_ => referrers[_].push(type)))
-  const unknown = members.map(_ => _.length)
   const known = new Map<string, number>()
-  const ready = [...types.keys()].filter(_ => unknown[_] === 0)
+  const unknown = graph.list<number>()
+  types.forEach(_ => (unknown[_] = members[_].length))
+  const ready = types.filter(_ => unknown[_] === 0)
   for (const type of ready) {
-    classes[type] = intern(known, `${descriptions[type]}:${ofMembers(type)}`)
+    classes[type] = intern(known, withMembers(describeWithin(type), type))
     for (const referrer of referrers[type]) {
       if (--unknown[referrer] === 0) {
         ready.push(referrer)
@@ -543,7 +721,7 @@ function compareTypes(types: AST[], isSet: boolean): (ast: AST) => string {
 
   // What is left leads to a type that refers to itself. Take those that say the same for the same, and tell
   // apart the ones that refer to different types, until that finds no more
-  const cyclic = [...types.keys()].filter(_ => classes[_] === undefined)
+  const cyclic = types.filter(_ => classes[_] === undefined)
   const classify = (describe: (type: number) => string): number => {
     const found = new Map<string, number>()
     const next = cyclic.map(_ => -1 - intern(found, describe(_)))
@@ -551,17 +729,20 @@ function compareTypes(types: AST[], isSet: boolean): (ast: AST) => string {
     return found.size
   }
   let before = 0
-  let count = classify(_ => descriptions[_])
+  let count = classify(describeWithin)
   while (count > before) {
     before = count
-    count = classify(_ => `${classes[_]}:${ofMembers(_)}`)
+    count = classify(_ => withMembers(`${classes[_]}`, _))
   }
 
-  return ast => `${describe(ast, isSet)}:${ofMembers(indexes.get(ast)!)}`
+  return ast => {
+    const type = graph.numberOf(ast)
+    return members[type] ? withMembers(`${descriptionOf(type)}`, type) : `${descriptionOf(type)}`
+  }
 }
 
 /** The number of `text` in `numbers`, a new one if it has none */
-function intern(numbers: Map<string, number>, text: string): number {
+function intern<T>(numbers: Map<T, number>, text: T): number {
   let number = numbers.get(text)
   if (number === undefined) {
     number = numbers.size
@@ -575,7 +756,7 @@ function describe(ast: AST, isSet: boolean): string {
   const {type, standaloneName} = ast
   switch (ast.type) {
     case 'ARRAY':
-      return JSON.stringify([type, standaloneName, ast.isReadOnly])
+      return `${type} ${standaloneName} ${ast.isReadOnly}`
     case 'CUSTOM_TYPE':
     case 'LITERAL':
       return JSON.stringify([type, standaloneName, ast.params])
@@ -586,7 +767,7 @@ function describe(ast: AST, isSet: boolean): string {
       return JSON.stringify([
         type,
         standaloneName,
-        ast.params.filter(_ => !_.isUnreachableDefinition).map(({ast: _, isReference, ...rest}) => rest),
+        ast.params.filter(_ => !_.isUnreachableDefinition).map(describeParam),
         ast.superTypes.length,
         ast.patternProperties?.map(_ => _.pattern),
       ])
@@ -604,6 +785,14 @@ function describe(ast: AST, isSet: boolean): string {
   }
 }
 
+/** What a property says, without its type and whether that is written elsewhere (a text, as that is faster than `JSON.stringify`) */
+function describeParam(param: TInterfaceParam): string {
+  const {comment, deprecated, isIndexSignature, isPatternProperty, isReadOnly, isRequired, siblingPatterns} = param
+  const flags = (isRequired ? 8 : 0) + (isReadOnly ? 4 : 0) + (isIndexSignature ? 2 : 0) + (isPatternProperty ? 1 : 0)
+  const rest = comment ?? deprecated ?? siblingPatterns
+  return `${flags} ${param.keyName}${rest === undefined ? '' : `\0${JSON.stringify([comment, deprecated, siblingPatterns])}`}`
+}
+
 /** What the members of an `enum` are called, and what they are */
 export function describeEnum(members: [string, unknown][]): string {
   return JSON.stringify(members)
@@ -618,66 +807,90 @@ function membersOfEnum(ast: TEnum): string {
 /** Where a type is: below the root or a definition, which have no `parent`, or below the closest type to one that refers to it */
 interface Place {
   ast: AST
+  /** Its number in the `Graph` */
+  type: number
   parent?: Place
   depth: number
   key?: string
+  /** Which list of `parent` it is in: what an object `extends` comes before its index signature, however many properties it has */
+  list?: number
+  /** Its position in that */
   index: number
   /** Whether only a `$ref` leads there from the root or a definition */
   isByReference?: boolean
+  /** For `pathOf` */
+  path?: string
 }
 
-/** Types that are `used` are where they are used, whatever else is declared */
-function findPlaces(root: AST, types: AST[], used: Set<AST>): Map<AST, Place> {
-  const places = new Map<AST, Place>()
-  const definitions = types.filter(_ => _ !== root && isDefinition(_))
-  definitions.sort((a, b) => compareText(definitionId(a), definitionId(b)))
-  const [first, last] = [true, false].map(_ => definitions.filter(ast => used.has(ast) === _))
+/** The place of each type, by its number. Types in use are where they are used, whatever else is declared */
+function findPlaces(root: AST, graph: Graph): (Place | undefined)[] {
+  const places = graph.list<Place | undefined>()
+  const definitions = graph.types
+    .filter(_ => _ !== root && isDefinition(_))
+    .map(ast => ({type: graph.numberOf(ast), id: definitionId(ast)}))
+    .sort((a, b) => compareText(a.id, b.id))
+    .map(_ => _.type)
+  const [first, last] = [true, false].map(areUsed => definitions.filter(_ => graph.isUsed[_] === areUsed))
+  const add = (starts: number[] | undefined, isWay: (to: AST, param?: TInterfaceParam) => boolean) =>
+    addPlaces(graph, places, starts, isWay)
   // First where types are written, so that one more `$ref` to a type doesn't move it
-  addPlaces(places, [root, ...first], _ => isUse(_) && !isReference(_))
-  addPlaces(places, undefined, isUse)
-  addPlaces(places, last, () => true)
+  add([graph.numberOf(root), ...first], (to, param) => isUse(param) && !isReference(to, param))
+  add(undefined, (_, param) => isUse(param))
+  add(last, () => true)
   // (what is left is in a list of definitions, such as those of `patternProperties`)
-  addPlaces(
-    places,
-    types.filter(_ => !places.has(_) && hasStandaloneName(_)),
-    () => true,
-  )
-  addPlaces(
-    places,
-    types.filter(_ => !places.has(_)),
-    () => true,
-  )
+  for (const isLeft of [hasStandaloneName, needsPlace]) {
+    const left: number[] = []
+    graph.types.forEach((ast, i) => !places[i] && isLeft(ast) && left.push(i))
+    add(left, () => true)
+  }
   return places
 }
 
+/** Whether anything is named after the place of `ast`: itself or what is in it. That leaves out half of the types, such as `string` */
+function needsPlace(ast: AST): boolean {
+  return hasStandaloneName(ast) || membersOf(ast).length > 0
+}
+
 /** Whether the type is written somewhere else */
-function isReference({param, to}: Edge): boolean {
+function isReference(to: AST, param?: TInterfaceParam): boolean {
   return param && !param.isIndexSignature ? param.isReference === true : to.naming?.isProperty === true
 }
 
 /** @param starts without this, it goes on from all `places` there are */
-function addPlaces(places: Map<AST, Place>, starts: AST[] | undefined, isWay: (edge: Edge) => boolean): void {
+function addPlaces(
+  graph: Graph,
+  places: (Place | undefined)[],
+  starts: number[] | undefined,
+  isWay: (to: AST, param?: TInterfaceParam) => boolean,
+): void {
   const isByReference = !starts
-  let level: Place[] = starts ? starts.map((ast, i) => ({ast, depth: 0, index: places.size + i})) : [...places.values()]
-  level.forEach(_ => places.set(_.ast, _))
+  const isPlaced = (_: Place | undefined): _ is Place => _ !== undefined
+  // (the root is the first one, and the only one with 0)
+  const count = starts ? places.filter(isPlaced).length : 0
+  let level: Place[] = starts
+    ? starts.map((type, i) => ({ast: graph.types[type], type, depth: 0, index: count + i}))
+    : places.filter(isPlaced)
+  level.forEach(_ => (places[_.type] = _))
   // Level by level, so that the first place found for a type is the closest; of two as close, the first by name
   while (level.length) {
-    const next = new Map<AST, Place>()
+    const next = new Map<number, Place>()
     for (const parent of level) {
-      for (const edge of edgesOf(parent.ast)) {
-        const {to: ast, key, index} = edge
-        if (places.has(ast) || !isWay(edge)) {
-          continue
+      graph.eachEdge(parent.type, (type, index, param, isPattern) => {
+        const ast = graph.types[type]
+        if (places[type] || !needsPlace(ast) || !isWay(ast, param)) {
+          return
         }
-        const place: Place = {ast, parent, depth: parent.depth + 1, key, index, isByReference}
-        const other = next.get(ast)
+        const key = param && !param.isIndexSignature && !param.isPatternProperty ? param.keyName : undefined
+        const list = param ? 2 : isPattern ? 1 : 0
+        const place: Place = {ast, type, parent, depth: parent.depth + 1, key, list, index, isByReference}
+        const other = next.get(type)
         if (!other || comparePlaces(place, other) < 0) {
-          next.set(ast, place)
+          next.set(type, place)
         }
-      }
+      })
     }
-    next.forEach((place, ast) => places.set(ast, place))
     level = [...next.values()]
+    level.forEach(_ => (places[_.type] = _))
   }
 }
 
@@ -708,11 +921,19 @@ function comparePlaces(a: Place, b: Place): number {
 }
 
 function pathOf(place: Place): string {
-  return place.parent ? `${pathOf(place.parent)}\0${place.key ?? ''}` : place.index ? definitionId(place.ast) : ''
+  return (place.path ??= place.parent
+    ? `${pathOf(place.parent)}\0${place.key ?? ''}`
+    : place.index
+      ? definitionId(place.ast)
+      : '')
 }
 
 function compareIndexes(a: Place, b: Place): number {
-  return (a.parent && b.parent && a.parent !== b.parent ? compareIndexes(a.parent, b.parent) : 0) || a.index - b.index
+  return (
+    (a.parent && b.parent && a.parent !== b.parent ? compareIndexes(a.parent, b.parent) : 0) ||
+    (a.list ?? 0) - (b.list ?? 0) ||
+    a.index - b.index
+  )
 }
 
 /** The names that a type could have by its place: `Address`, `ServerAddress`, `ConfigServerAddress`... */
@@ -840,15 +1061,17 @@ function rankByOwnKey({naming}: AST, name: string): number | undefined {
 /** @param taken names that others have; those given here are added */
 function settleClaims(
   root: AST,
-  types: ASTWithStandaloneName[],
-  places: Map<AST, Place>,
+  types: Pick<Claim, 'ast' | 'place'>[],
   taken: Set<string>,
   reserved: ReservedNames,
 ): void {
-  const claims = types.map((ast): Claim => {
-    const place = places.get(ast)!
-    return {ast, place, names: [ast.standaloneName], at: 0, rank: rankOf(ast, root)}
-  })
+  const claims = types.map(({ast, place}): Claim => ({
+    ast,
+    place,
+    names: [ast.standaloneName],
+    at: 0,
+    rank: rankOf(ast, root),
+  }))
 
   /** Names that more than one type had the same claim to, and so none of them has */
   const given = new Map<string, Claim>()
@@ -931,15 +1154,16 @@ function namesLeft({names, at}: Claim): string {
 ////////////////////////////////////////////     comments with names in them
 
 /** Where TypeScript can't say which keys a type is for, the types of `patternProperties` say it in their comments */
-function mentionPatterns(ast: TInterface, places: Map<AST, Place>): void {
-  if (!ast.patternProperties) {
-    return
-  }
-  let holder = places.get(ast)!
+function mentionPatterns(
+  ast: TInterface,
+  patternProperties: NonNullable<TInterface['patternProperties']>,
+  place: Place,
+): void {
+  let holder = place
   while (!hasStandaloneName(holder.ast) && holder.parent) {
     holder = holder.parent
   }
-  for (const {ast: member, pattern, isInKeyType} of ast.patternProperties) {
+  for (const {ast: member, pattern, isInKeyType} of patternProperties) {
     if (isInKeyType) {
       continue
     }

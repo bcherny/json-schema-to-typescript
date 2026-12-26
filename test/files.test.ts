@@ -1,3 +1,4 @@
+import {execFileSync} from 'child_process'
 import {pathToFileURL} from 'url'
 import {afterAll, describe, expect, test} from 'bun:test'
 import {mkdtempSync, rmSync, writeFileSync} from 'fs'
@@ -455,5 +456,16 @@ suite('resolvers and parsers', () => {
     expect(await compiled(schema, {resolve: {http}})).toContain('  a?: Mine;')
     await expect(compiled(schema, {resolve: {http: false}})).rejects.toThrow('no resolver')
     await expect(compiled(schema, {resolve: {http, external: false}})).rejects.toThrow('external is off')
+  })
+
+  test.skipIf(process.platform === 'win32')('a file that never ends does not block the process', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'pipe-'))
+    const pipe = join(folder, 'pipe')
+    execFileSync('mkfifo', [pipe])
+    const output = compiled({properties: {a: {$ref: pipe}}}, {})
+    await new Promise(resolve => setTimeout(resolve, 20)) // (never fires if it does)
+    writeFileSync(pipe, 'title: Text\ntype: string')
+    expect(await output).toContain('  a?: Text;')
+    rmSync(folder, {recursive: true})
   })
 })

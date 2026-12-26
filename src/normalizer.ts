@@ -54,14 +54,37 @@ type Rule = (
 // descends through (`traverse` follows every key not on its blacklist, `const` and `extends`
 // included, and visits an `allOf` moved into the intersection last), which would change what
 // the rules sharing its walk visit and in which order.
-const passes: Rule[][] = [[]]
+//
+// A pass whose rules are all about a few keywords says so (`isNeeded`), and is left out for a schema that has none
+// of them. The first pass finds out: see `Found`.
+interface Pass {
+  rules: Rule[]
+  isNeeded(found: Found, options: Options): boolean
+}
+const passes: Pass[] = [{rules: [], isNeeded: () => true}]
 const rules = {
   set(_name: string, rule: Rule) {
-    passes[passes.length - 1].push(rule)
+    passes[passes.length - 1].rules.push(rule)
   },
 }
-function startNewPass() {
-  passes.push([])
+function startNewPass(isNeeded: Pass['isNeeded'] = () => true) {
+  passes.push({rules: [], isNeeded})
+}
+
+/** Which keywords any schema in the document has. (No rule adds one of these) */
+interface Found {
+  extends: boolean
+  itemLimits: boolean
+  nullable: boolean
+}
+
+function lookFor(found: Found, schema: LinkedJSONSchema): void {
+  if (typeof schema !== 'object' || schema === null) {
+    return
+  }
+  found.extends ||= 'extends' in schema
+  found.itemLimits ||= schema.minItems !== undefined || schema.maxItems !== undefined
+  found.nullable ||= schema.nullable !== undefined
 }
 
 function isObjectType(schema: LinkedJSONSchema) {
@@ -585,7 +608,7 @@ rules.set('Remove maxItems if it is big enough to likely cause OOMs', (schema, _
 
 // The rule above compares the `items` of the array around each schema with it, so it has to
 // have run everywhere before this one rewrites any `items` into a tuple
-startNewPass()
+startNewPass(found => found.itemLimits || found.extends)
 
 rules.set('Normalize schema.items', (schema, _fileName, options) => {
   if (options.ignoreMinAndMaxItems) {
@@ -671,8 +694,6 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-startNewPass()
-
 // A schema has only one of the two by now (see `mergeDefinitions`). Whatever else has both is a map of
 // properties or a piece of data, which the walk also reaches.
 rules.set('Transform definitions to $defs', schema => {
@@ -685,10 +706,6 @@ rules.set('Transform definitions to $defs', schema => {
 // Schemas that were rewritten by the rule below, so that the `tsEnumNames`
 // inference rule can tell them apart from hand-written enums.
 const schemasNormalizedFromConst = new WeakSet<LinkedJSONSchema>()
-
-// Deleting `const` stops the walk from descending into an object-valued `const`, which the rules
-// above do visit (`enum` is on the traversal blacklist, `const` is not)
-startNewPass()
 
 rules.set('Transform const to singleton enum', schema => {
   if (schema.const !== undefined) {
@@ -724,7 +741,7 @@ rules.set('Add tsEnumNames to enum types', (schema, _, options) => {
 // inferred (all of which look at keywords that move into the `anyOf`), and before types
 // are pre-calculated. It adds the `anyOf` members to the tree, which only this rule and the
 // ones after it get to see.
-startNewPass()
+startNewPass((found, {formatTypes}) => found.nullable || found.extends || Object.keys(formatTypes).length > 0)
 
 rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, _p, dereferencedPaths, rootSchema) => {
   // The name a TypeScript enum gets in this position: the definition it was dereferenced
@@ -833,13 +850,20 @@ export function normalize(
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
-  passes.forEach(pass =>
+  const found: Found = {extends: false, itemLimits: false, nullable: false}
+  passes.forEach(({rules, isNeeded}, i) => {
+    if (!isNeeded(found, options)) {
+      return
+    }
     traverse(rootSchema, (schema, key, parent) => {
-      for (const rule of pass) {
+      if (i === 0) {
+        lookFor(found, schema)
+      }
+      for (const rule of rules) {
         rule(schema, filename, options, key, parent, dereferencedPaths, rootSchema)
       }
-    }),
-  )
+    })
+  })
   // Last, now that the root's definitions are final: record on each one the (first) key it is
   // held under -- the name the parser declares it by. A key here takes precedence over one the
   // resolver recorded from the separate file the schema came from (#143).

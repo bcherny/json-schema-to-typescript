@@ -1,7 +1,7 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
-import {describeEnum, nameOf, rootNameFromFile, typeName} from './names'
+import {describeEnum, nameOf, Naming, rootNameFromFile, typeName} from './names'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
 import {
   hasStandaloneName,
@@ -45,7 +45,8 @@ import {
 } from './utils'
 import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
-export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
+/** What each schema became as each of its types. (By type first: most schemas have one, and a `Map` for each schema takes more memory than its type) */
+export type Processed = Map<SchemaType, Map<NormalizedJSONSchema, AST>>
 
 /**
  * The root of the document. From draft 6 on it may be a boolean schema on its own (`true`
@@ -95,7 +96,7 @@ export function parse(
     // way the intersection is the first call's to build: hand back its node -- finished,
     // or the placeholder that call fills in as it unwinds -- rather than pushing these
     // same types onto it a second time.
-    const seen = processed.get(intersection)?.get('ALL_OF')
+    const seen = processed.get('ALL_OF')?.get(intersection)
     if (seen) {
       return seen
     }
@@ -143,12 +144,14 @@ export function nameAnonymousRecursiveTypes(
   dereferencedPaths: DereferencedPaths,
 ): void {
   const refNames = new Map<AST, string>()
-  processed.forEach((asts, schema) => {
-    const name = justName(dereferencedPaths.get(schema))
-    if (name) {
-      asts.forEach(_ => refNames.set(_, name))
-    }
-  })
+  for (const asts of processed.values()) {
+    asts.forEach((ast, schema) => {
+      const name = justName(dereferencedPaths.get(schema))
+      if (name) {
+        refNames.set(ast, name)
+      }
+    })
+  }
 
   // The generator emits a named type by reference (and declares it separately), and
   // inlines everything else -- so it recurses forever exactly when some cycle is made
@@ -310,12 +313,12 @@ function parseAsTypeWithCache(
   checkSchema(schema, keyName)
 
   // If we've seen this node before, return it.
-  let cachedTypeMap = processed.get(schema)
-  if (!cachedTypeMap) {
-    cachedTypeMap = new Map()
-    processed.set(schema, cachedTypeMap)
+  let cache = processed.get(type)
+  if (!cache) {
+    cache = new Map()
+    processed.set(type, cache)
   }
-  const cachedAST = cachedTypeMap.get(type)
+  const cachedAST = cache.get(schema)
   if (cachedAST) {
     return cachedAST
   }
@@ -324,7 +327,7 @@ function parseAsTypeWithCache(
   // them in place using set(). This is to avoid cycles.
   // TODO: Investigate alternative approaches (lazy-computing nodes, etc.)
   const ast = {} as AST
-  cachedTypeMap.set(type, ast)
+  cache.set(schema, ast)
 
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
@@ -1170,20 +1173,33 @@ function nameFor(
   const definitionKey = (owner ?? schema)[DefinitionKey]
   const wish = nameOf(whole, definitionKey ?? (takesKey ? keyName : undefined), options)
   const isByKey = wish?.source === 'definition' && definitionKey === undefined
+  const title = typeof whole.title === 'string' ? whole.title : undefined
+  const origin = whole[Origin]
+  const isDefinitionCopy = whole[Referenced]?.isDefinition
+  const isProperty = whole[WrittenIn] !== undefined
   return {
     // (an enum can't do without a name, whatever its key or title)
     standaloneName:
       wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName ?? (whole.title || undefined)) : undefined),
-    naming: {
-      source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
-      definitionKey,
-      title: typeof whole.title === 'string' ? whole.title : undefined,
-      origin: whole[Origin],
-      isDefinitionCopy: whole[Referenced]?.isDefinition,
-      isProperty: whole[WrittenIn] !== undefined,
-    },
+    naming:
+      wish || definitionKey !== undefined || title !== undefined || origin || isDefinitionCopy !== undefined
+        ? {
+            source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
+            definitionKey,
+            title,
+            origin,
+            isDefinitionCopy,
+            isProperty,
+          }
+        : isProperty
+          ? UNNAMED_PROPERTY
+          : UNNAMED,
   }
 }
+
+/** The `naming` of most types, which ask for no name: one for all, as a large schema has a hundred thousand of them */
+const UNNAMED: Naming = Object.freeze({source: 'key', isProperty: false} as const)
+const UNNAMED_PROPERTY: Naming = Object.freeze({source: 'key', isProperty: true} as const)
 
 /** The name of an `enum` whose key can't be one: `_404` */
 function nameByKey(key: string | undefined): string | undefined {

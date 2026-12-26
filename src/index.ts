@@ -282,22 +282,22 @@ async function compileDocument(
   // keys generically rather than validating them against a specific draft's
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
-  const _schema = cloneDeepPlain(schema) as JSONSchema4
+  // (not kept here, as it is no longer needed once it is parsed: see `compileToAST`)
+  const clone = () => cloneDeepPlain(schema) as JSONSchema4
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
       : {paths: [resolve(file)], areKnown: true}
-  const {
-    ast,
-    unreachableDefinitions,
-    options: _options,
-    time,
-  } = await compileToAST(_schema, file === undefined ? stripSchemaExtension(name ?? '') : name, options, compiledFiles)
-
-  const generated = toFile([_options.bannerComment, ...generate(ast, _options, unreachableDefinitions)], _options.style)
-  log('magenta', 'generator', time(), '✅ Result:', generated)
-
-  return generated
+  return compileToAST(
+    clone(),
+    file === undefined ? stripSchemaExtension(name ?? '') : name,
+    options,
+    compiledFiles,
+  ).then(({ast, unreachableDefinitions, options, time}) => {
+    const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
+    log('magenta', 'generator', time(), '✅ Result:', generated)
+    return generated
+  })
 }
 
 /** An option that is `undefined` counts as not given, one of `style`'s included */
@@ -332,25 +332,47 @@ function withoutUndefined<T extends object>(options: T): Partial<T> {
   return given
 }
 
-/**
- * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
- * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
- * those that a type can be in without being external.
- */
-async function compileToAST(
-  schema: JSONSchema4,
-  name: string,
-  options: Partial<Options>,
-  compiledFiles: CompiledFiles,
-  set?: SchemaSet,
-): Promise<{
+interface Compiled {
   ast: AST
   unreachableDefinitions: AST[]
   options: Options
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
   externalDocuments?: ExternalDocuments
   time(): string
-}> {
+}
+
+/**
+ * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
+ * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
+ * those that a type can be in without being external.
+ *
+ * The schema takes as much memory as the types made from it, so nothing may hold on to it once they are there: an
+ * `async` function would, until it is done, which is why this one isn't.
+ */
+function compileToAST(
+  schema: JSONSchema4,
+  name: string,
+  options: Partial<Options>,
+  compiledFiles: CompiledFiles,
+  set?: SchemaSet,
+): Promise<Compiled> {
+  return parseDocument(schema, name, options, compiledFiles, set).then(_ => nameTypes(_, set))
+}
+
+/** What `parseDocument` made of a schema: types that have yet to get their names */
+interface Parsed extends Compiled {
+  reservedNames: ReturnType<typeof definitionNames>
+  documentsById: SchemaSet['documentsById']
+}
+
+/** The first phases: from the schema to types */
+async function parseDocument(
+  schema: JSONSchema4,
+  name: string,
+  options: Partial<Options>,
+  compiledFiles: CompiledFiles,
+  set?: SchemaSet,
+): Promise<Parsed> {
   if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
     throw new UserError(
       `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
@@ -409,17 +431,34 @@ async function compileToAST(
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
   nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
+  return {
+    ast: parsed,
+    unreachableDefinitions: parsedDefinitions,
+    reservedNames: definitionNames(normalized, _options),
+    documentsById,
+    options: _options,
+    externalDocuments,
+    time,
+  }
+}
+
+/** The phases that work on types alone */
+async function nameTypes(
+  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, ...rest}: Parsed,
+  set?: SchemaSet,
+): Promise<Compiled> {
+  const {externalDocuments, options, time} = rest
   const unreachableDefinitions = assignNames(
     parsed,
     parsedDefinitions,
-    definitionNames(normalized, _options),
+    reservedNames,
     set !== undefined && set.externalKey === undefined,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const optimized = optimize(parsed, _options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
+  const optimized = optimize(parsed, options, optimizerMemo)
+  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
@@ -430,18 +469,12 @@ async function compileToAST(
       optimizedUnreachableDefinitions,
       externalDocuments,
       documentsById,
-      _options,
+      options,
       set?.files,
     )
   }
 
-  return {
-    ast: optimized,
-    unreachableDefinitions: optimizedUnreachableDefinitions,
-    options: _options,
-    externalDocuments,
-    time,
-  }
+  return {...rest, ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions}
 }
 
 /** Compiles the other files that named types are from, to find out under which names they declare those */
