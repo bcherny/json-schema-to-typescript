@@ -201,7 +201,7 @@ suite('utils', () => {
       new Date(0),
       runInNewContext('new Date(0)'),
       new Set([1]),
-      Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}}),
+      Object.assign(new Map([[1, () => 1]]), {config: {$ref: '#/definitions/d'}, map: {type: 'object'}}),
       /a/,
       Buffer.from('a'),
       new String('a'),
@@ -211,6 +211,8 @@ suite('utils', () => {
     ]) {
       const schema: any = {
         type: 'object',
+        definitions: {d: {type: 'string'}},
+        patternProperties: value,
         'x-custom': {value, nested: {items: value, properties: {value}}},
         'x-value': value,
         properties: {

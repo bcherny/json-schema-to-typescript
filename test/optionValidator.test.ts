@@ -1,4 +1,5 @@
 import {describe, expect, test} from 'bun:test'
+import {join} from 'path'
 import {compile, Options} from '../src'
 import {validateOptions} from '../src/optionValidator'
 import {hasOnly} from './e2eCases'
@@ -30,6 +31,14 @@ suite('default options', () => {
     const output = compile({type: 'object', properties: {a: {type: 'string', format: 'date'}}}, 'A', {formatTypes})
     formatTypes.date = 'Date'
     expect(await output).toContain('a?: string')
+
+    const schema = {properties: {a: {$ref: 'Schema.yaml'}, b: {const: {$ref: 'Schema.yaml'}}}} as any
+    const $refOptions: any = {dereference: {}}
+    const options = {cwd: join(__dirname, 'resources'), $refOptions}
+    const expected = await compile(schema, 'A', options)
+    const actual = compile(schema, 'A', options)
+    $refOptions.dereference.externalReferenceResolution = 'root'
+    expect(await actual).toBe(expected)
   })
 })
 

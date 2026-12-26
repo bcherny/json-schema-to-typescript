@@ -524,7 +524,7 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
  * Arrays, plain objects and class instances are copied by their own enumerable keys. Any
- * other value is carried over by reference. A node reachable along several paths, or through
+ * other value (see `isOpaque`) is carried over by reference. A node reachable along several paths, or through
  * a cycle, is copied exactly once, so the copy shares structure wherever the input does.
  */
 export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>()): T {
@@ -543,7 +543,8 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  if (isOpaque(value)) {
+  // (one that something has been added to is a holder of schemas, whatever else it is)
+  if (isOpaque(value) && !Object.values(value).some(_ => typeof _ === 'object' && _ !== null)) {
     return value
   }
   if (!isPlainObject(value)) {
