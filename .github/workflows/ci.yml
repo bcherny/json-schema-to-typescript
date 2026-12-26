@@ -40,6 +40,11 @@ jobs:
       env:
         CI: true
 
+  # Run the tests with the dependencies of a fresh install. The other jobs use the
+  # versions in bun.lock, so they can't see a dependency's release changing our output.
+  newest-dependencies:
+    uses: ./.github/workflows/newest-dependencies.yml
+
   # Bun is not a supported runtime for the published package, but plenty of
   # users run json2ts under it, so build the package and run the CLI under bun
   # rather than node to catch breakage early. (The test suite itself already
@@ -146,7 +151,7 @@ jobs:
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, bun, package, fuzz, output]
+    needs: [build, newest-dependencies, bun, package, fuzz, output]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed

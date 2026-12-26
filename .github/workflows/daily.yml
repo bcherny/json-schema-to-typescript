@@ -1,0 +1,18 @@
+name: Daily
+
+# No commit announces a new release of a dependency, so look for a bad one every day.
+# This isn't in ci.yml, because GitHub disables a workflow that has a schedule after 60
+# days without activity in the repository, and pull requests need ci.yml.
+
+on:
+  schedule:
+  - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest-dependencies:
+    if: github.repository == 'bcherny/json-schema-to-typescript'
+    uses: ./.github/workflows/newest-dependencies.yml
