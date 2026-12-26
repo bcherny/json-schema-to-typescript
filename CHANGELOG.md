@@ -164,6 +164,23 @@ Names used to depend on the order in which types are found, so a new property co
 
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
 
+- **`if`, `then` and `else` are part of the type.** They [apply a schema on a condition](https://json-schema.org/understanding-json-schema/reference/conditionals#ifthenelse), and used to be ignored ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426)). A condition on a property's value becomes a union, so check that property before you use the others:
+
+  ```ts
+  // {
+  //   "properties": {"kind": {"enum": ["circle", "dot"]}},
+  //   "required": ["kind"],
+  //   "if": {"properties": {"kind": {"const": "circle"}}},
+  //   "then": {"properties": {"radius": {"type": "number"}}, "required": ["radius"]}
+  // }
+  {kind: "circle" | "dot"}                                                      // before
+  ({kind: "circle"; radius: number} | {kind: "dot"}) & {kind: "circle" | "dot"} // after
+  ```
+
+  - This needs the property's values in the schema, as an `enum`, a `const` or a `boolean`.
+  - For any other condition, the type is `then | else`. If only one of them is there, its new properties become optional ones of the whole type.
+  - An `interface` can't extend a union. Use `type Mine = Shape & {…}` instead.
+
 - **`dependentRequired`, and `dependencies` that are lists, are part of the type.** They used to be ignored ([#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). The type is a union, so an `interface` can no longer extend it. Use `type Mine = Payment & {…}` instead:
 
   ```ts

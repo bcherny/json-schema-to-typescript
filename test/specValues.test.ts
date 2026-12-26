@@ -14,6 +14,10 @@ const CORE = 'https://json-schema.org/draft/2020-12/json-schema-core'
 
 const numbers = {foo: {type: 'number'}, bar: {type: 'number'}, baz: {type: 'number'}}
 
+const kind = {enum: ['a', 'b', 'c']}
+const is = (value: unknown) => ({properties: {kind: {const: value}}})
+const needs = (name: string) => ({required: [name], properties: {[name]: {type: 'number'}}})
+
 const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]][] = [
   [
     `dependentRequired: ${VALIDATION}#section-6.5.4`,
@@ -56,6 +60,70 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {type: 'array', prefixItems: [{type: 'string'}], unevaluatedItems: false},
     [[], ['foo']],
     [['foo', 'bar'], [1]],
+  ],
+  [
+    `if, then and else: ${CORE}#section-10.2.2`,
+    {type: 'object', properties: {kind}, required: ['kind'], if: is('a'), then: needs('foo'), else: needs('bar')},
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', bar: 1},
+      {kind: 'c', bar: 1, foo: 'x'},
+    ],
+    [{kind: 'a'}, {kind: 'a', bar: 1}, {kind: 'b', foo: 1}, {kind: 'd', foo: 1, bar: 1}],
+  ],
+  [
+    'if a property that may be missing has a value',
+    {type: 'object', properties: {kind}, if: is('a'), then: needs('foo')},
+    [{foo: 1}, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [{}, {kind: 'a'}],
+  ],
+  [
+    'if a property is there and has a value',
+    {type: 'object', properties: {kind}, if: {...is('a'), required: ['kind']}, then: needs('foo')},
+    [{}, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'a', foo: 'x'}],
+  ],
+  [
+    'if a property is there',
+    {
+      type: 'object',
+      properties: numbers,
+      if: {required: ['foo']},
+      then: {required: ['bar']},
+      else: {required: ['baz']},
+    },
+    [{foo: 1, bar: 1}, {baz: 1}],
+    [{}, {foo: 1}, {foo: 1, baz: 1}, {bar: 1}],
+  ],
+  [
+    'several ifs about one property',
+    {
+      type: 'object',
+      properties: {kind},
+      required: ['kind'],
+      allOf: [
+        {if: is('a'), then: needs('foo')},
+        {if: is('b'), then: needs('bar')},
+        {if: is('c'), then: false},
+      ],
+    },
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', bar: 1},
+    ],
+    [{kind: 'a', bar: 1}, {kind: 'b', foo: 1}, {kind: 'c'}, {kind: 'c', foo: 1, bar: 1}],
+  ],
+  [
+    'an if about a value of any type',
+    {if: {type: 'string'}, then: {type: 'string'}, else: {type: 'number'}},
+    ['x', 1],
+    [true, {}, null],
+  ],
+  [
+    'an if about a property with unknown values',
+    {type: 'object', properties: {kind: {type: 'string'}}, if: is('a'), then: needs('foo')},
+    [{}, {kind: 'b'}, {kind: 'a', foo: 1}],
+    [{kind: 1}, {kind: 'a', foo: 'x'}],
   ],
 ]
 

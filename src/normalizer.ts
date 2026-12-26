@@ -27,6 +27,7 @@ import {
   traverse,
   unwrapType,
 } from './utils'
+import {applyConditionals} from './conditionals'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
@@ -231,6 +232,11 @@ rules.set('Read `{additionalProperties: true}` as an object among other schemas'
       }
     }
   }
+})
+
+// Runs before the rules that fill in `additionalProperties`, to tell a schema that is open from one that doesn't say
+rules.set('Turn `if`, `then` and `else` into unions', (schema, _, options, _key, _parent, paths, rootSchema) => {
+  applyConditionals(schema, rootSchema, paths, options.inferStringEnumKeysFromValues)
 })
 
 rules.set('Add empty `required` property if none is defined', schema => {

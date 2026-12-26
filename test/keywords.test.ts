@@ -196,6 +196,9 @@ suite('keywords', () => {
         'unevaluatedProperties',
         'unevaluatedItems',
         'dependentRequired',
+        'if',
+        'then',
+        'else',
         'propertyNames',
       ].sort(),
     )
@@ -207,6 +210,7 @@ suite('keywords', () => {
         'allOf',
         'anyOf',
         'extends',
+        'if',
         'items',
         'oneOf',
         'patternProperties',

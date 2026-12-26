@@ -79,9 +79,9 @@ export const KEYWORDS = {
   definitions: {holds: 'schemaMap', meta: true},
   $defs: {holds: 'schemaMap', meta: true},
   not: {holds: 'schema'},
-  if: {holds: 'schema'},
-  then: {holds: 'schema'},
-  else: {holds: 'schema'},
+  if: {holds: 'schema', refines: true}, // draft 7; see `conditionals.ts`
+  then: {holds: 'schema', refines: true},
+  else: {holds: 'schema', refines: true},
   extends: {holds: 'schemaOrSchemaArray', typed: true}, // draft 3
 
   // Identity, documentation and other annotations
@@ -226,14 +226,15 @@ export const TYPE_RELEVANT_KEYWORDS = keywordsWhere(
 /**
  * Keywords that add members to a type -- the type-deciding ones that hold a map or list of
  * subschemas (named or pattern properties, array items, schemas to intersect or union with),
- * plus `required` (in its draft 4 list form: callers check) -- as opposed to bounding or
+ * plus `required` (in its draft 4 list form: callers check) and `if` -- as opposed to bounding or
  * restating it (`type`, `enum`, `additionalProperties`, `minItems`...). Next to a `$ref`, one
  * of these extends the referenced schema: see the prenormalizer.
  */
 export const EXTENDING_KEYWORDS = keywordsWhere(
   ({holds, typed}, name) =>
     (typed === true && (holds === 'schemaMap' || holds === 'schemaArray' || holds === 'schemaOrSchemaArray')) ||
-    name === 'required',
+    name === 'required' ||
+    name === 'if',
 )
 
 /**
@@ -252,7 +253,7 @@ export const VALIDATION_KEYWORDS = keywordsWhere(
  * bar fallbacks). A schema with none of them -- only bounds on values (`pattern`, `maximum`),
  * annotations, `format`, `nullable`, refinements of a type nothing there establishes
  * (`additionalItems` without `items`), definitions for other schemas to use (`$defs`), applicators
- * this tool does not implement (`not`, `if`/`then`/`else`, `dependentSchemas`), which decide which
+ * this tool does not implement (`not`, `dependentSchemas`), which decide which
  * values validate but never which type they are, or keys this tool has never heard of -- says
  * nothing about which type a value is: it is the empty schema.
  */

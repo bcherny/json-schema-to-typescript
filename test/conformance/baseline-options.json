@@ -7,8 +7,8 @@
   },
   "variants": {
     "additionalProperties=false": {
-      "documents/arazzo-1.1": [2,46,13,32],
-      "documents/asyncapi-3.1": [9,19,0,0],
+      "documents/arazzo-1.1": [2,46,12,32],
+      "documents/asyncapi-3.1": [1,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
       "draft2019-09/mutation/allOf-pair(format.json#6, not.json#3)": [0,0,0,1],
@@ -469,8 +469,8 @@
       "draft7/refRemote.json#7": "invalid-output"
     },
     "combined: closed type aliases": {
-      "documents/arazzo-1.1": [2,46,13,32],
-      "documents/asyncapi-3.1": [9,19,0,0],
+      "documents/arazzo-1.1": [2,46,12,32],
+      "documents/asyncapi-3.1": [1,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
       "draft2019-09/mutation/allOf-pair(format.json#6, not.json#3)": [0,0,0,1],

@@ -132,7 +132,8 @@
       "combinedWithConditionalMember": {
         "type": "object",
         "required": [],
-        "additionalProperties": true
+        "additionalProperties": true,
+        "properties": {}
       },
       "combinedSchemaForm": {
         "type": "object",
