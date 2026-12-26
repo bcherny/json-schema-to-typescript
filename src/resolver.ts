@@ -15,9 +15,7 @@ import {DEFAULT_MAX_DEPTH, LoadedDocument, fileKey, followMoves, inDocumentPoint
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {
-  addCopy,
   connectReferences,
-  type Copies,
   isTargetsRef,
   pathForCaller,
   type Settled,
@@ -74,7 +72,6 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
-  const byPointer: Copies = new Map()
   let whole: ReturnType<typeof withTargets>
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
     if (isTargetsRef($ref) || (holder && holder === whole)) {
@@ -86,7 +83,6 @@ export async function dereference(
     // path they were referenced by.
     if (schema !== null && typeof schema === 'object') {
       dereferencedPaths.set(schema, $ref)
-      addCopy(byPointer, $ref, schema)
       if (isWholeDocumentRef($ref)) {
         externalDocuments.add(schema)
       }
@@ -139,7 +135,6 @@ export async function dereference(
     dereferenceInDocument(schema, targets, onDereference)
     if (settled) {
       connectReferences(schema, settled, {
-        byPointer,
         onDereference,
         onCopy,
         rejectRoot: ($ref, target) => rejectNonSchemaTargets({$ref}, target, [], () => ({})),
@@ -223,7 +218,6 @@ export async function dereference(
       dereferencedSchema = parser.schema as JSONSchema
       if (settled && isSchema(dereferencedSchema)) {
         const callbacks = {
-          byPointer,
           onDereference,
           onCopy,
           rejectRoot: ($ref: string, target: unknown) =>

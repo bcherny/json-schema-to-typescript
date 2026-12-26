@@ -180,6 +180,9 @@ export function splitRef($ref: string): [file: string, fragment: string] {
 
 /** One spelling for a file or URL, given by a path the ref-parser uses or by a reference from there */
 export function locationOf(reference: string, from?: string): string {
+  if (from !== undefined && /^[a-z]:[\\/]/i.test(reference)) {
+    return locationOf(reference) // a path on Windows, not a URL with the scheme `c:`
+  }
   try {
     const {href} = new URL(
       from === undefined ? toUrl(reference) : reference,

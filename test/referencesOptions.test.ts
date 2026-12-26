@@ -493,6 +493,51 @@ suite('unusual documents', () => {
     }
   })
 
+  test('a definition that adjusts a recursive one', async () => {
+    const Node = object({child: {$ref: '#/$defs/Node'}})
+    const Strict = {$anchor: 'Strict', $ref: '#/$defs/Node', additionalProperties: false}
+    const schema = {properties: {n: {$ref: '#/$defs/Node'}, q: {$ref: '#Strict'}}, $defs: {Node, Strict}}
+    const output = await compiled(schema, {additionalProperties: true})
+    expect(output).toContain('  n?: Node;\n  q?: Strict;\n')
+    expect(output).toContain('export interface Strict {\n  child?: Node;\n}')
+    await withFiles({'f.json': schema}, async cwd => {
+      const properties = {a: {$ref: 'f.json#Strict'}, b: {$ref: 'f.json#/$defs/Strict'}}
+      expect(await compiled({properties}, {cwd})).toContain('  a?: Strict;\n  b?: Strict;\n')
+    })
+  })
+
+  test('a keyword with a reference in it, beside one to a schema that has another one there', async () => {
+    const $defs = {
+      Base: {...object(), additionalProperties: {$ref: '#/$defs/Cat'}},
+      Cat: {...object({meow: {type: 'string'}}), required: ['meow']},
+      Dog: {$anchor: 'Dog', ...object({bark: {type: 'string'}})},
+    }
+    const schema = {properties: {a: {$ref: '#/$defs/Base', additionalProperties: {$ref: '#Dog'}}}, $defs}
+    const output = await compiled(schema)
+    expect(output).toContain('export interface Dog {\n  bark?: string;\n}')
+    expect(output).not.toContain('meow')
+    expect(output).toBe(await compiled(byPath(schema)))
+  })
+
+  test('a name in a file with a $ref to another file as its root', () => {
+    const files = {
+      'order.json': {$ref: 'base.json', $defs: {item: {$anchor: 'item', ...object({ship: {$ref: 'address.json'}})}}},
+      'base.json': {title: 'Base', ...object(), $defs: {item: {type: 'string'}}},
+      'address.json': {title: 'Address', ...object()},
+    }
+    return withFiles(files, async cwd => {
+      const output = await compiled({properties: {a: {$ref: 'order.json#item'}}}, {cwd})
+      expect(output).toContain('  ship?: Address;\n')
+    })
+  })
+
+  test('a $ref to a file that excludedPathMatcher keeps from being followed', () =>
+    withFiles({'other.json': {$anchor: 'top', title: 'Other', ...object()}}, async cwd => {
+      const dereference = {excludedPathMatcher: (path: string) => path.startsWith('#/properties/a')}
+      const output = compiled({properties: {a: {$ref: 'other.json#top'}}}, {cwd, $refOptions: {dereference}})
+      expect(output).rejects.toThrow('Failed to resolve $ref')
+    }))
+
   test('pointers that go through a name in another file', () => {
     const foo = {$anchor: 'foo', ...object({y: {title: 'Y', type: 'string'}})}
     const files = {

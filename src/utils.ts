@@ -650,6 +650,9 @@ export function deepMerge(target: unknown, source: object, merged: Merged = new 
   if (Array.isArray(source)) {
     return [...source]
   }
+  if (merged.isOverridden?.(target, source)) {
+    return source
+  }
   const before = merged.get(target, source)
   if (before) {
     return before
@@ -672,6 +675,8 @@ export function deepMerge(target: unknown, source: object, merged: Merged = new 
 export interface Merged {
   get(target: object, source: object): object | undefined
   set(target: object, source: object, result: object): void
+  /** Whether `source` takes the place of `target`, rather than be merged with it */
+  isOverridden?(target: object, source: object): boolean
 }
 
 class MergedByIdentity implements Merged {
