@@ -35,6 +35,16 @@ The result is the same on every run, so a difference is never noise.
 
 A test group is one schema, with example values marked valid or invalid. For each group, the script compiles the schema, then asks TypeScript whether each value fits the generated type. Each is compiled with the `$schema` of its draft, which the suite leaves out for drafts 4, 6 and 7. Schemas that are just `true` or `false` can't have one.
 
+### Real files
+
+The suite says little about how schemas are used. So [files/](files) has a few real GitHub workflows, Docker Compose files and GitLab CI files, and the run checks them against the types of the schemas in the [corpus](../corpus/README.md). [Ajv](https://ajv.js.org) confirms which ones are valid.
+
+A valid file that our type rejects fails the run. That's a bug: fix it. If you can't yet, add the file to [known-rejections.json](known-rejections.json) with the reason, and record new baselines. Once it's fixed, the run fails until you take the file out again.
+
+To add a file, pin its URL in [update-fixtures.js](update-fixtures.js), run that and record new baselines. Its licence has to let us copy it.
+
+### Baselines
+
 Each group has one line in [baseline.json](baseline.json):
 
 - `[valid values rejected, valid values, invalid values accepted, invalid values]`. The first and third should be low.
@@ -57,9 +67,10 @@ The suite tests one keyword at a time, at the top of a schema. To cover nesting,
 | `draft7/mutation/*` | combinations of the required tests | the suite's |
 | `metaschemas/*` | each draft's [metaschema](metaschemas), the schema for schemas | every schema in the suite. With the default options only, because checking them is slow |
 | `documents/*` | the [Arazzo](https://github.com/OAI/Arazzo-Specification) and [AsyncAPI](https://github.com/asyncapi/spec) schemas | each project's [example documents](documents) |
+| `files/*` | the [corpus](../corpus/README.md)'s GitHub workflow, Compose and GitLab CI schemas | [real files](#real-files). With the default options only, because some of the others reject valid files on purpose |
 | `options/*` | [options.json](options.json) | our own |
 
-To update `metaschemas/` and `documents/`, change the commits in [update-fixtures.js](update-fixtures.js) and run it.
+To update `metaschemas/`, `documents/` and `files/`, change the commits in [update-fixtures.js](update-fixtures.js) and run it.
 
 Left out:
 

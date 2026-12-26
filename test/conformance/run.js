@@ -6,7 +6,7 @@
  * generated type rejects and how many spec-invalid ones it accepts, and compare
  * with test/conformance/baseline.json. The same groups are then compiled under each
  * option set in variants.js; the groups an option set changes are compared with
- * test/conformance/baseline-options.json. The same goes for the metaschemas and documents/. See README.md.
+ * test/conformance/baseline-options.json. The same goes for the metaschemas, documents/ and files/. See README.md.
  *
  *   bun run build:server
  *   node test/conformance/run.js               # check against the baselines (exit 1 on any difference)
@@ -43,8 +43,8 @@ const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
 const OPTIONS_BASELINE = join(__dirname, 'baseline-options.json')
 const DEFAULT = 'default' // the variant that baseline.json records
-// TypeScript takes seconds to check these, so they run with the default options only
-const onlyWithDefaults = id => id.startsWith('metaschemas/')
+// These run with the default options only: README.md says why
+const onlyWithDefaults = id => /^(metaschemas|files)\//.test(id)
 const COLUMNS = ['valid instances rejected', 'valid instances', 'invalid instances accepted', 'invalid instances']
 
 const ROOT = join(__dirname, '..', '..')
@@ -135,15 +135,60 @@ function loadMetaschemas(suite) {
   }))
 }
 
-/** Published schemas, with the example documents of the projects that publish them: see update-fixtures.js */
-function loadDocuments() {
-  const dir = join(__dirname, 'documents')
+function readFolder(folder) {
+  const dir = join(__dirname, folder)
   return readdirSync(dir)
     .sort()
-    .map(file => {
-      const {description, schema, tests} = JSON.parse(readFileSync(join(dir, file), 'utf8'))
-      return {id: `documents/${description}`, description: `${description} documents`, schema, tests}
-    })
+    .map(file => JSON.parse(readFileSync(join(dir, file), 'utf8')))
+}
+
+/** Published schemas, with the example documents of the projects that publish them: see update-fixtures.js */
+function loadDocuments() {
+  return readFolder('documents').map(({description, schema, tests}) => ({
+    id: `documents/${description}`,
+    description: `${description} documents`,
+    schema,
+    tests,
+  }))
+}
+
+/** Schemas of the corpus, with real files for them: see update-fixtures.js */
+function loadFiles() {
+  return readFolder('files').map(({description, schemaFile, tests}) => {
+    const schema = JSON.parse(readFileSync(join(ROOT, schemaFile), 'utf8'))
+    checkWithAjv(schema, tests)
+    return {id: `files/${description}`, description: `real ${description} files`, schema, tests}
+  })
+}
+
+/** Nobody but us says whether a real file is valid, so have a validator confirm it. */
+function checkWithAjv(schema, tests) {
+  const {default: Ajv} = schema.$schema.includes('2020-12') ? require('ajv/dist/2020') : require('ajv')
+  const validate = new Ajv({strict: false, validateFormats: false}).compile(schema)
+  for (const {description, data, valid} of tests)
+    if (validate(data) !== valid)
+      throw new Error(`${description} is ${valid ? 'invalid' : 'valid'}, says Ajv: ${JSON.stringify(validate.errors)}`)
+}
+
+/**
+ * Every valid file has to fit its type, or be in known-rejections.json with the reason. The baseline
+ * only has counts, which `--update` would raise without a word. Returns what is wrong, a line for each.
+ */
+function checkRejections(rows, files) {
+  const known = JSON.parse(readFileSync(join(__dirname, 'known-rejections.json'), 'utf8'))
+  const problems = []
+  for (const row of rows.filter(r => r.id.startsWith('files/') && r.state === 'ok')) {
+    const rejected = new Map(row.detail.rejectsValid.map(f => [f.description, f.message]))
+    for (const [name, message] of rejected)
+      if (!known[name]) problems.push(`${row.id}: the type rejects a valid file, ${name}\n    ${message}`)
+    for (const {description} of files.find(f => f.id === row.id).tests)
+      if (known[description] && !rejected.has(description))
+        problems.push(`${row.id}: the type now accepts ${description}; remove it from known-rejections.json`)
+  }
+  const names = new Set(files.flatMap(f => f.tests.filter(t => t.valid).map(t => t.description)))
+  for (const name of Object.keys(known))
+    if (!names.has(name)) problems.push(`known-rejections.json lists ${name}, which is not a valid file in files/`)
+  return problems
 }
 
 /**
@@ -166,14 +211,15 @@ async function main() {
   const optional = loadSuite(args.suite, true)
   const metaschemas = loadMetaschemas([...suite, ...optional])
   const documents = loadDocuments()
+  const files = loadFiles()
   const own = loadOwnGroups()
-  const groups = [...metaschemas, ...documents, ...suite, ...optional, ...mutations, ...own]
+  const groups = [...metaschemas, ...documents, ...files, ...suite, ...optional, ...mutations, ...own]
     .map(declareDraft)
    .filter(g => !args.filter || g.id.includes(args.filter))
   const variants = args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
     `${suite.length} suite groups + ${optional.length} optional + ${mutations.length} recombinations + ` +
-      `${metaschemas.length} metaschemas + ${documents.length} document sets + ${own.length} of our own` +
+      `${metaschemas.length} metaschemas + ${documents.length} document sets + ${files.length} sets of real files + ${own.length} of our own` +
       `${args.filter ? `, ${groups.length} selected` : ''}; ${variants.length} option sets; ${args.jobs} workers`,
   )
 
@@ -198,7 +244,15 @@ async function main() {
   printTotals(current.totals)
   for (const v of variants) if (v !== DEFAULT) printVariant(v, byVariant.get(v), current.groups)
 
+  const problems = checkRejections(defaults, files)
+  const fail = () => {
+    console.log(`\nFAIL: real files do not fit their types as known-rejections.json says (see README.md):\n`)
+    problems.forEach(p => console.log(p + '\n'))
+    process.exit(1)
+  }
+
   if (args.update) {
+    if (problems.length) fail() // before it is recorded
     writeFileSync(BASELINE, stringify(current))
     const changed = v => Object.entries(summaries(byVariant.get(v))).filter(([id, s]) => !same(s, current.groups[id]))
     writeFileSync(
@@ -227,7 +281,9 @@ async function main() {
   }
   const expected = v => (v === DEFAULT ? baseline.groups : {...baseline.groups, ...options.variants[v]})
   const totalsMatch = Boolean(args.filter) || same(baseline.totals, current.totals)
-  process.exit(compare(expected, rows, totalsMatch, args) ? 0 : 1)
+  const matches = compare(expected, rows, totalsMatch, args)
+  if (problems.length) fail()
+  process.exit(matches ? 0 : 1)
 }
 
 const RERECORD = 're-record them with `node test/conformance/run.js --update`.'
@@ -385,9 +441,10 @@ function describe(row, was, now) {
   if (row.state === 'crash' || row.state === 'timeout') s += `\n    ${row.detail.message}`
   if (row.state === 'invalid-output') s += row.detail.diagnostics.map(d => `\n    ${d}`).join('')
   if (row.state === 'ok' && Array.isArray(was)) {
+    const show = f => (row.id.startsWith('files/') ? f.description : JSON.stringify(f.data)) // files are long
     if (now[0] > was[0])
-      s += row.detail.rejectsValid.map(f => `\n    rejects ${JSON.stringify(f.data)}: ${f.message}`).join('')
-    if (now[2] > was[2]) s += row.detail.acceptsInvalid.map(f => `\n    accepts ${JSON.stringify(f.data)}`).join('')
+      s += row.detail.rejectsValid.map(f => `\n    rejects ${show(f)}: ${f.message}`).join('')
+    if (now[2] > was[2]) s += row.detail.acceptsInvalid.map(f => `\n    accepts ${show(f)}`).join('')
   }
   return s
 }
@@ -409,7 +466,7 @@ function runAll(groups, variants, args) {
         timer = null
       const feed = () => {
         const [first] = queue
-        const large = first && /^(metaschemas|documents)\//.test(first.id) // takes seconds, so it goes alone
+        const large = first && /^(metaschemas|documents|files)\//.test(first.id) // takes seconds, so it goes alone
         batch = queue.splice(0, large ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
@@ -561,8 +618,8 @@ function worker(suite) {
       const {tests} = m.groups[n]
       row.detail = {rejectsValid: [], acceptsInvalid: []}
       tests.forEach((t, i) => {
-        if (t.valid && rejected.has(i)) row.detail.rejectsValid.push({data: t.data, message: rejected.get(i)})
-        if (!t.valid && !rejected.has(i)) row.detail.acceptsInvalid.push({data: t.data})
+        if (t.valid && rejected.has(i)) row.detail.rejectsValid.push({description: t.description, data: t.data, message: rejected.get(i)})
+        if (!t.valid && !rejected.has(i)) row.detail.acceptsInvalid.push({description: t.description, data: t.data})
       })
       const valid = tests.filter(t => t.valid).length
       row.counts = [row.detail.rejectsValid.length, valid, row.detail.acceptsInvalid.length, tests.length - valid]

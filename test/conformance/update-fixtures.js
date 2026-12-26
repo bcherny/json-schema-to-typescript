@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fetches the files in metaschemas/ and documents/ again, from the commits below. To move to a newer
+ * Fetches the files in metaschemas/, documents/ and files/ again, from the commits below. To move to a newer
  * version, change its commit, run this, record new baselines (see README.md) and commit it all.
  *
  *   node test/conformance/update-fixtures.js
@@ -10,6 +10,7 @@ const {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync}
 const yaml = require('js-yaml')
 const {tmpdir} = require('os')
 const {basename, dirname, join} = require('path')
+const {setTimeout} = require('timers/promises')
 
 // The official repository has a branch per draft.
 const SPEC = 'https://github.com/json-schema-org/json-schema-spec'
@@ -64,6 +65,100 @@ const DOCUMENTS = [
   },
 ]
 
+// Real files for schemas that the corpus has, a few for each that together use its common features.
+// They are `valid` or `invalid` against that schema: run.js checks each with Ajv.
+const raw = (repo, commit, ...files) => files.map(f => `https://raw.githubusercontent.com/${repo}/${commit}/${f}`)
+const SCHEMASTORE = ['SchemaStore/schemastore', '3da93b2a129e53ba2f37c4405581060d50b2b6d2']
+const COMPOSE_GO = ['compose-spec/compose-go', '24017bbea108de82082eaf7957341bc2c2c776cc']
+const gitlab = (folder, ...files) => files.map(f => `https://gitlab.com/gitlab-org/gitlab/-/raw/v18.3.1-ee/${folder}/${f}`)
+const GITLAB_TESTS = 'spec/frontend/editor/schema/ci/yaml_tests'
+const FILES = [
+  {
+    name: 'github-workflow',
+    license: 'MIT (actions/starter-workflows), Apache-2.0 (SchemaStore/schemastore)',
+    schemaFile: 'bench/fixtures/github-workflow.json',
+    valid: [
+      ...raw(
+        'actions/starter-workflows',
+        'e3c451d60f119b71caebf13c98ac45da6e15b4b7',
+        'ci/blank.yml',
+        'ci/docker-publish.yml',
+        'ci/node.js.yml',
+        'ci/python-publish.yml',
+      ),
+      ...raw(
+        ...SCHEMASTORE,
+        'src/test/github-workflow/call-reusable-workflow.yaml',
+        'src/test/github-workflow/concurrency.yaml',
+        'src/test/github-workflow/containers.yaml',
+        'src/test/github-workflow/matrix_include.yaml',
+        'src/test/github-workflow/reusable-workflow.yaml',
+        'src/test/github-workflow/with-from-json.yaml',
+        'src/test/github-workflow/workflow_dispatch-inputs.yaml',
+      ),
+    ],
+    invalid: raw(
+      ...SCHEMASTORE,
+      'src/negative_test/github-workflow/container-command-is-invalid.yaml',
+      'src/negative_test/github-workflow/issue-comment-invalid-type.yaml',
+      'src/negative_test/github-workflow/permissions-event-has-wrong-level.yaml',
+      'src/negative_test/github-workflow/steps-must-contain-run-or-uses.yaml',
+    ),
+  },
+  {
+    name: 'compose',
+    license: 'CC0-1.0 (docker/awesome-compose), Apache-2.0 (compose-spec/compose-go)',
+    schemaFile: 'test/corpus/schemas/compose-spec.json',
+    valid: [
+      ...raw(
+        'docker/awesome-compose',
+        '2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959',
+        'elasticsearch-logstash-kibana/compose.yaml',
+        'nextcloud-redis-mariadb/compose.yaml',
+        'nginx-flask-mysql/compose.yaml',
+      ),
+      ...raw(
+        ...COMPOSE_GO,
+        'loader/testdata/compose-include.yaml',
+        'loader/testdata/golden/runtime-flags.yaml',
+        'loader/testdata/golden/web-stack.yaml',
+      ),
+    ],
+    invalid: raw(...COMPOSE_GO, 'loader/testdata/extends/base.yaml'),
+  },
+  {
+    name: 'gitlab-ci',
+    license: 'MIT (gitlab-org/gitlab, outside ee/)',
+    schemaFile: 'test/corpus/schemas/gitlab-ci.json',
+    valid: [
+      ...gitlab(
+        'lib/gitlab/ci/templates',
+        'Docker.gitlab-ci.yml',
+        'Nodejs.gitlab-ci.yml',
+        'Jobs/Build.gitlab-ci.yml',
+      ),
+      ...gitlab(
+        `${GITLAB_TESTS}/positive_tests`,
+        'artifacts.yml',
+        'cache.yml',
+        'include.yml',
+        'needs_parallel_matrix.yml',
+        'rules.yml',
+        'services.yml',
+        'trigger.yml',
+        'variables.yml',
+      ),
+    ],
+    invalid: gitlab(
+      `${GITLAB_TESTS}/negative_tests`,
+      'include.yml',
+      'script.yml',
+      'stages.yml',
+      'variables/invalid_options.yml',
+    ),
+  },
+]
+
 const checkouts = new Map()
 
 /** The directory of a repository at a commit, fetched on first use */
@@ -81,14 +176,25 @@ function checkout(repo, commit) {
 }
 
 // JSON has no dates, so neither do these documents: an unquoted one is a string
-const parse = file => yaml.load(readFileSync(file, 'utf8'), {schema: yaml.JSON_SCHEMA})
+const parseText = text => yaml.load(text, {schema: yaml.CORE_SCHEMA})
+const parse = file => parseText(readFileSync(file, 'utf8'))
+
+async function download(url) {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(url)
+    if (res.ok) return res.text()
+    // GitLab turns away a burst of requests, and says for how long
+    if (res.status !== 429 || attempt === 4) throw new Error(`HTTP ${res.status} for ${url}`)
+    await setTimeout(1000 * (Number(res.headers.get('retry-after')) || 30))
+  }
+}
 
 function write(file, text) {
   mkdirSync(dirname(file), {recursive: true})
   writeFileSync(file, text)
 }
 
-function main() {
+async function main() {
   for (const {commit, files} of METASCHEMAS)
     for (const [file, name] of Object.entries(files)) {
       const text = readFileSync(join(checkout(SPEC, commit), `${file}.json`), 'utf8')
@@ -111,15 +217,24 @@ function main() {
       sources: [`${schema.repo}/blob/${schema.commit}/${schema.file}`, `${documents.repo}/tree/${documents.commit}`],
       schema: parse(join(checkout(schema.repo, schema.commit), schema.file)),
     }
-    // one document per line, so that an update reads as a diff
-    const text = JSON.stringify(head).replace(/}$/, `,\n"tests": [\n${tests.map(t => JSON.stringify(t)).join(',\n')}\n]}\n`)
-    write(join(__dirname, 'documents', `${name}.json`), text)
-    console.log(`${name}: ${tests.length} documents`)
+    writeDocuments('documents', head, tests)
+  }
+
+  for (const {name, license, schemaFile, valid, invalid} of FILES) {
+    const tests = []
+    for (const url of [...valid, ...invalid])
+      tests.push({description: url, data: parseText(await download(url)), valid: valid.includes(url)})
+    writeDocuments('files', {description: name, license, schemaFile}, tests)
   }
 }
 
-try {
-  main()
-} finally {
-  for (const dir of checkouts.values()) rmSync(dir, {recursive: true, force: true})
+/** One document per line, so that an update reads as a diff */
+function writeDocuments(folder, head, tests) {
+  const text = JSON.stringify(head).replace(/}$/, `,\n"tests": [\n${tests.map(t => JSON.stringify(t)).join(',\n')}\n]}\n`)
+  write(join(__dirname, folder, `${head.description}.json`), text)
+  console.log(`${head.description}: ${tests.length} documents`)
 }
+
+main().finally(() => {
+  for (const dir of checkouts.values()) rmSync(dir, {recursive: true, force: true})
+})
