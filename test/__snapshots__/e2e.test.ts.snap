@@ -50066,7 +50066,8 @@ exports[`realWorld.openapi.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type Parameter = SchemaXORContent &
+export type Parameter = ExampleXORExamples &
+  SchemaXORContent &
   ParameterLocation & {
     name: string;
     in: string;
@@ -50088,20 +50089,41 @@ export type Parameter = SchemaXORContent &
     [k: \`x-\${string}\`]: unknown;
   };
 /**
+ * Example and examples are mutually exclusive
+ */
+export type ExampleXORExamples =
+  | {
+      example?: never;
+    }
+  | {
+      examples?: never;
+    };
+/**
  * Schema and content are mutually exclusive, at least one is required
  */
-export type SchemaXORContent =
+export type SchemaXORContent = (
   | {
-      schema: unknown;
-      [k: string]: unknown;
+      schema?: never;
     }
-  /**
-   * Some properties are not allowed if content is present
-   */
   | {
-      content: unknown;
-      [k: string]: unknown;
-    };
+      content?: never;
+    }
+) &
+  (
+    | {
+        schema: unknown;
+        [k: string]: unknown;
+      }
+    | ({
+        style?: never;
+        explode?: never;
+        allowReserved?: never;
+        example?: never;
+        examples?: never;
+      } & {
+        content: unknown;
+      })
+  );
 /**
  * Parameter location
  */
@@ -50139,7 +50161,7 @@ export type ParameterLocation =
       style?: "form";
       [k: string]: unknown;
     };
-export type MediaType = {
+export type MediaType = ExampleXORExamples & {
   schema?: Schema | Reference;
   example?: unknown;
   examples?: {
@@ -50150,22 +50172,41 @@ export type MediaType = {
   };
   [k: \`x-\${string}\`]: unknown;
 };
-export type Header = SchemaXORContent & {
+export type Header = ExampleXORExamples &
+  SchemaXORContent & {
+    description?: string;
+    required?: boolean;
+    deprecated?: boolean;
+    allowEmptyValue?: boolean;
+    style?: "simple";
+    explode?: boolean;
+    allowReserved?: boolean;
+    schema?: Schema | Reference;
+    content?: {
+      [k: string]: MediaType;
+    };
+    example?: unknown;
+    examples?: {
+      [k: string]: Example | Reference;
+    };
+    [k: \`x-\${string}\`]: unknown;
+  };
+export type Link = (
+  | {
+      operationId?: never;
+    }
+  | {
+      operationRef?: never;
+    }
+) & {
+  operationId?: string;
+  operationRef?: string;
+  parameters?: {
+    [k: string]: unknown;
+  };
+  requestBody?: unknown;
   description?: string;
-  required?: boolean;
-  deprecated?: boolean;
-  allowEmptyValue?: boolean;
-  style?: "simple";
-  explode?: boolean;
-  allowReserved?: boolean;
-  schema?: Schema | Reference;
-  content?: {
-    [k: string]: MediaType;
-  };
-  example?: unknown;
-  examples?: {
-    [k: string]: Example | Reference;
-  };
+  server?: Server;
   [k: \`x-\${string}\`]: unknown;
 };
 export type SecurityScheme =
@@ -50190,6 +50231,7 @@ export type HTTPSecurityScheme = {
      */
     | {
         scheme?: unknown;
+        bearerFormat?: never;
         [k: string]: unknown;
       }
   );
@@ -50398,17 +50440,6 @@ export interface Response {
   links?: {
     [k: string]: Link | Reference;
   };
-  [k: \`x-\${string}\`]: unknown;
-}
-export interface Link {
-  operationId?: string;
-  operationRef?: string;
-  parameters?: {
-    [k: string]: unknown;
-  };
-  requestBody?: unknown;
-  description?: string;
-  server?: Server;
   [k: \`x-\${string}\`]: unknown;
 }
 export interface Callback {
@@ -50635,23 +50666,30 @@ exports[`realWorld.schemaStore.1.ts 1`] = `
  */
 
 export type JSONSchemaForNPMPackageJsonFiles = (
-  | {
-      [k: string]: unknown;
-    }
-  | {
+  | (
+      | {
+          bundledDependencies?: never;
+        }
+      | {
+          bundleDependencies?: never;
+        }
+    )
+  | ({
+      bundleDependencies?: never;
+    } & {
       /**
        * Array of package names that will be bundled when publishing the package.
        */
       bundledDependencies: string[] | false;
-      [k: string]: unknown;
-    }
-  | {
+    })
+  | ({
+      bundledDependencies?: never;
+    } & {
       /**
        * DEPRECATED: This field is honored, but "bundledDependencies" is the correct field name.
        */
       bundleDependencies: string[] | false;
-      [k: string]: unknown;
-    }
+    })
 ) & {
   /**
    * The name of the package.
@@ -272778,7 +272816,8 @@ exports[`intersection.3.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type Parameter = SchemaXORContent &
+export type Parameter = ExampleXORExamples &
+  SchemaXORContent &
   ParameterLocation & {
     name: string;
     in: string;
@@ -272800,20 +272839,41 @@ export type Parameter = SchemaXORContent &
     [k: \`x-\${string}\`]: unknown;
   };
 /**
+ * Example and examples are mutually exclusive
+ */
+export type ExampleXORExamples =
+  | {
+      example?: never;
+    }
+  | {
+      examples?: never;
+    };
+/**
  * Schema and content are mutually exclusive, at least one is required
  */
-export type SchemaXORContent =
+export type SchemaXORContent = (
   | {
-      schema: unknown;
-      [k: string]: unknown;
+      schema?: never;
     }
-  /**
-   * Some properties are not allowed if content is present
-   */
   | {
-      content: unknown;
-      [k: string]: unknown;
-    };
+      content?: never;
+    }
+) &
+  (
+    | {
+        schema: unknown;
+        [k: string]: unknown;
+      }
+    | ({
+        style?: never;
+        explode?: never;
+        allowReserved?: never;
+        example?: never;
+        examples?: never;
+      } & {
+        content: unknown;
+      })
+  );
 /**
  * Parameter location
  */
@@ -272851,7 +272911,7 @@ export type ParameterLocation =
       style?: "form";
       [k: string]: unknown;
     };
-export type MediaType = {
+export type MediaType = ExampleXORExamples & {
   schema?: Schema | Reference;
   example?: unknown;
   examples?: {
@@ -272862,22 +272922,41 @@ export type MediaType = {
   };
   [k: \`x-\${string}\`]: unknown;
 };
-export type Header = SchemaXORContent & {
+export type Header = ExampleXORExamples &
+  SchemaXORContent & {
+    description?: string;
+    required?: boolean;
+    deprecated?: boolean;
+    allowEmptyValue?: boolean;
+    style?: "simple";
+    explode?: boolean;
+    allowReserved?: boolean;
+    schema?: Schema | Reference;
+    content?: {
+      [k: string]: MediaType;
+    };
+    example?: unknown;
+    examples?: {
+      [k: string]: Example | Reference;
+    };
+    [k: \`x-\${string}\`]: unknown;
+  };
+export type Link = (
+  | {
+      operationId?: never;
+    }
+  | {
+      operationRef?: never;
+    }
+) & {
+  operationId?: string;
+  operationRef?: string;
+  parameters?: {
+    [k: string]: unknown;
+  };
+  requestBody?: unknown;
   description?: string;
-  required?: boolean;
-  deprecated?: boolean;
-  allowEmptyValue?: boolean;
-  style?: "simple";
-  explode?: boolean;
-  allowReserved?: boolean;
-  schema?: Schema | Reference;
-  content?: {
-    [k: string]: MediaType;
-  };
-  example?: unknown;
-  examples?: {
-    [k: string]: Example | Reference;
-  };
+  server?: Server;
   [k: \`x-\${string}\`]: unknown;
 };
 export type SecurityScheme =
@@ -272902,6 +272981,7 @@ export type HTTPSecurityScheme = {
      */
     | {
         scheme?: unknown;
+        bearerFormat?: never;
         [k: string]: unknown;
       }
   );
@@ -273110,17 +273190,6 @@ export interface Response {
   links?: {
     [k: string]: Link | Reference;
   };
-  [k: \`x-\${string}\`]: unknown;
-}
-export interface Link {
-  operationId?: string;
-  operationRef?: string;
-  parameters?: {
-    [k: string]: unknown;
-  };
-  requestBody?: unknown;
-  description?: string;
-  server?: Server;
   [k: \`x-\${string}\`]: unknown;
 }
 export interface Callback {
@@ -279598,6 +279667,7 @@ export interface UndeclaredKeys {
     [k: string]: unknown;
   };
   vacuousAllOf?: {
+    b?: never;
     a: unknown;
     [k: string]: unknown;
   };
@@ -279609,7 +279679,10 @@ export interface UndeclaredKeys {
         a: string;
       })
     | null;
-  enumVacuousAllOf?: {a: 1} | "x";
+  enumVacuousAllOf?: {
+    zz?: never;
+    [k: string]: unknown;
+  } & ({a: 1} | "x");
   extendsBase?: ExtendsBase;
 }
 export interface ExtendsBase extends Base {
@@ -284556,11 +284629,14 @@ export interface AnyForUnimplementedApplicators {
   };
   inAllOf?: number;
   /**
-   * What is left once the \`not\` members are set aside is an object that requires \`a\`
+   * An object with \`a\`, and without \`b\` and \`c\`
    */
   inAllOfWithRequired?: {
-    a: unknown;
+    b?: never;
+    c?: never;
     [k: string]: unknown;
+  } & {
+    a: unknown;
   };
   allOfOnlyThese?: unknown;
   /**
@@ -284576,6 +284652,7 @@ export interface AnyForUnimplementedApplicators {
   ) & {
     a?: string;
     b?: number;
+    c?: never;
     [k: string]: unknown;
   };
   /**
@@ -284583,9 +284660,16 @@ export interface AnyForUnimplementedApplicators {
    */
   inOneOf?: unknown;
   /**
-   * Next to \`properties\`, such an \`anyOf\` adds nothing: no picked branches, just the object
+   * With or without \`a\`: next to \`properties\`, such an \`anyOf\` adds nothing
    */
-  anyOfBesideProperties?: {
+  anyOfBesideProperties?: (
+    | {
+        a: string;
+      }
+    | {
+        a?: never;
+      }
+  ) & {
     a?: string;
     [k: string]: unknown;
   };
@@ -287527,6 +287611,240 @@ export interface Base {
 }
 export interface Named {
   a?: string;
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`not.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type NotBoth =
+  | {
+      a?: never;
+      [k: string]: unknown;
+    }
+  | {
+      b?: never;
+      [k: string]: unknown;
+    };
+
+export interface Not {
+  nothing?: never;
+  neverNothing?: never;
+  anything?: string;
+  one?: {
+    a?: never;
+    b?: number;
+    [k: string]: unknown;
+  };
+  undeclared?: {
+    a?: string;
+    b?: number;
+    z?: never;
+    [k: string]: unknown;
+  };
+  undeclaredAndClosed?: {
+    a?: string;
+    b?: number;
+  };
+  both?: (
+    | {
+        a?: never;
+      }
+    | {
+        b?: never;
+      }
+  ) & {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  either?: {
+    a?: never;
+    b?: never;
+    [k: string]: unknown;
+  };
+  bothAndRequired?: {
+    a: string;
+    b?: never;
+    [k: string]: unknown;
+  };
+  contradiction?: {
+    a: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  exactlyOne?: (
+    | ({
+        b?: never;
+      } & {
+        a: string;
+      })
+    | ({
+        a?: never;
+      } & {
+        b: number;
+      })
+  ) & {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  alone?: {
+    a?: never;
+    [k: string]: unknown;
+  };
+  typed?: unknown;
+  inAllOf?: Named & {
+    a?: never;
+    z?: never;
+  };
+  nextToRef?: Named & {
+    a?: never;
+  };
+  withValue?: {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  types?: string | number;
+  integer?: string | number;
+  enum?: "c";
+  neverInUnion?: string;
+  neverInAllOf?: string & never;
+  unknownKeyword?: string | unknown[];
+  pattern?: string;
+  invalid?: string;
+  closed?: (
+    | {
+        a?: never;
+      }
+    | {
+        b?: never;
+      }
+  ) & {
+    a?: string;
+    b?: number;
+  };
+  closedRef?: Closed &
+    (
+      | {
+          a?: never;
+        }
+      | {
+          b?: never;
+        }
+    );
+  closedMap?: (
+    | {
+        "x-a"?: never;
+      }
+    | {
+        "x-b"?: never;
+      }
+  ) & {
+    [k: \`x-\${string}\`]: string;
+  };
+  open?:
+    | {
+        a?: never;
+        [k: string]: unknown;
+      }
+    | {
+        a: string;
+        b?: number;
+        [k: string]: unknown;
+      };
+  part?: Named & NotBoth;
+  whole?: NotBoth;
+  nullable?:
+    | ((
+        | {
+            a?: never;
+            [k: string]: unknown;
+          }
+        | {
+            b: number;
+          }
+      ) & {
+        a?: string;
+        b?: number;
+        [k: string]: unknown;
+      })
+    | null;
+  requiredNextToIt?: (
+    | {
+        b?: never;
+        [k: string]: unknown;
+      }
+    | {
+        c?: never;
+        [k: string]: unknown;
+      }
+  ) & {
+    a: unknown;
+    [k: string]: unknown;
+  };
+  unevaluated?: {
+    a?: string;
+    b?: number;
+    [k: string]: string | number | undefined;
+  };
+  before?: HasA;
+  ref?: {
+    a?: never;
+    b?: number;
+    [k: string]: unknown;
+  };
+  many?: {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  notOfNot?: string;
+  cycle?: {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  few?: (
+    | {
+        c?: never;
+      }
+    | {
+        a: string;
+      }
+  ) &
+    (
+      | {
+          d?: never;
+        }
+      | {
+          a: string;
+        }
+    ) & {
+      a?: string;
+      b?: number;
+      [k: string]: unknown;
+    };
+}
+export interface Named {
+  a?: string;
+  b?: number;
+  [k: string]: unknown;
+}
+export interface Closed {
+  a?: string;
+  b?: number;
+}
+export interface HasA {
+  a: unknown;
   [k: string]: unknown;
 }
 "

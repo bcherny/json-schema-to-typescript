@@ -1,4 +1,4 @@
-import {STRUCTURAL_KEYWORDS} from './keywords'
+import {DESCRIPTIVE_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
 import {
   ExternalOrigin,
   Intersection,
@@ -23,6 +23,10 @@ export function typesOfSchema(schema: JSONSchema): ReadonlySet<SchemaType> {
   // tsType is an escape hatch that supercedes all other directives
   if (schema.tsType) {
     return only('CUSTOM_TYPE')
+  }
+
+  if (allowsAnything(schema.not)) {
+    return only('NEVER')
   }
 
   // Collect matched types
@@ -55,6 +59,13 @@ function only(type: SchemaType): ReadonlySet<SchemaType> {
 }
 const singleTypes = new Map<SchemaType, ReadonlySet<SchemaType>>()
 
+/** `true`, or a schema that has no keyword (at most, a `description` or the like) */
+export function allowsAnything(schema: unknown): boolean {
+  return (
+    schema === true || (isPlainObject(schema) && Object.keys(schema as object).every(_ => DESCRIPTIVE_KEYWORDS.has(_)))
+  )
+}
+
 /**
  * Whether any matcher recognizes the schema. One that none does has no way to be
  * typed on its own: it only gets the default at the bottom of `typesOfSchema`.
@@ -71,6 +82,7 @@ export function hasOwnType(schema: JSONSchema): boolean {
 export function isShapeless(schema: JSONSchema): boolean {
   return (
     !('$ref' in schema) &&
+    !allowsAnything(schema.not) &&
     Object.keys(schema).every(
       key => !STRUCTURAL_KEYWORDS.has(key) || (key === 'additionalProperties' && schema[key] === true),
     )
