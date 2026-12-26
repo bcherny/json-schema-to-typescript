@@ -1,10 +1,11 @@
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
-import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
+import {followMoves, inDocumentPointerValue, markMoved, writtenPointerValue} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
   META_KEYWORDS,
   SCHEMA_LIST_KEYWORDS,
+  STRUCTURAL_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
   VALIDATION_KEYWORDS,
 } from './keywords'
@@ -58,6 +59,14 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   if (inner.readOnly === true) {
     schema.readOnly = true
   }
+  // So do these two, which decide whether the property is optional
+  if ('default' in inner) {
+    schema.default = inner.default
+  }
+  if (typeof inner.required === 'boolean') {
+    schema.required = inner.required
+    delete inner.required
+  }
   schema.anyOf = [inner, {type: 'null'}]
   return inner
 }
@@ -72,8 +81,45 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
  */
 rules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => {
   if (schema.$ref) {
-    normalizeNullable(schema)
+    makeNullable(schema)
   }
+})
+
+function makeNullable(schema: JSONSchema): void {
+  const inner = normalizeNullable(schema)
+  if (inner) {
+    markMoved(schema, {keys: Object.keys(inner), to: 0, union: true})
+  }
+}
+
+/**
+ * `{type: ["string", "null"], $ref: "#/…"}`, as in Heroku's schema, where the target is a string: says
+ * the same as `nullable: true`, so it becomes `Foo | null` too, rather than a copy of `Foo` with another
+ * `type`. (By the specification the `null` adds nothing, because `$ref` asserts the target alongside its
+ * siblings, but whoever writes it means that the value can be null.) Not next to an `enum` or a `const`,
+ * which say themselves whether it can.
+ */
+rules.set('Transform a `type` that adds null to that of a `$ref` to anyOf with null', (schema, document) => {
+  if (
+    typeof schema.$ref !== 'string' ||
+    schema === document ||
+    !Array.isArray(schema.type) ||
+    !schema.type.includes('null') ||
+    ['enum', 'const', 'tsType', 'tsEnumNames'].some(_ => _ in schema)
+  ) {
+    return
+  }
+  const type = schema.type.filter(_ => _ !== 'null')
+  if (!type.length || !isTypeOf(type, schema.$ref, document)) {
+    return
+  }
+  schema.type = type
+  const {description} = referencedSchema(schema.$ref, document) as JSONSchema
+  if (schema.description === undefined && description !== undefined) {
+    schema.description = description // (which a union with the target wouldn't print)
+  }
+  schema.nullable = true
+  makeNullable(schema)
 })
 
 /** Draft 3's `required: true` flags the property, like an annotation; draft 4's list shapes the type */
@@ -96,7 +142,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * these" (the drafts before said to ignore such siblings, which this tool never did).
  *
  * So when a sibling adds members to the type (`EXTENDING_KEYWORDS`, or a schema for
- * `additionalProperties`, which gives it an index signature), the reference and what the
+ * the `additionalProperties` of an object, which gives it an index signature), the reference and what the
  * schema asserts beside it (`VALIDATION_KEYWORDS`: the `type: 'object'` that goes with the
  * `properties`, `unevaluatedProperties`...) become two members of an `allOf`, emitted as
  * `A & {...}`, and the target keeps its one name; a sibling `allOf` joins it rather than nest.
@@ -114,7 +160,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * This and the two rules after it have to run before dereferencing, while a `$ref` can still be
  * told from its siblings.
  */
-rules.set('Compose a `$ref` with the siblings that extend its target', schema => {
+rules.set('Compose a `$ref` with the siblings that extend its target', (schema, document) => {
   if (typeof schema.$ref !== 'string' || 'tsType' in schema || 'tsEnumNames' in schema) {
     return
   }
@@ -125,7 +171,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref' && !isRequiredFlag(schema, key))
-  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key)) && !isPlainObject(schema.additionalProperties)) {
+  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key)) && !addsIndexSignature(schema, document)) {
     return
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
@@ -148,71 +194,80 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
 })
 
+/** Whether a schema for `additionalProperties` next to a `$ref` applies: it says nothing about a string or an array */
+function addsIndexSignature({$ref, additionalProperties, type}: JSONSchema, document: JSONSchema): boolean {
+  return (
+    isPlainObject(additionalProperties) &&
+    (type === undefined || type === 'object') &&
+    isTypeOf('object', $ref!, document)
+  )
+}
+
 /**
  * A `type` next to a `$ref` that repeats the target's: `{type: "object", $ref: "#"}`, as Renovate's schema
  * spells every setting of its own type. Left there, it would ask for a copy of the target, under a name of
- * its own, for each such reference. Dropped, it leaves annotations at most, for the next rule.
- *
- * One that only adds `null` to it, as in Heroku's schema, says the same as `nullable: true`: `Foo | null`.
- * (By the specification it adds nothing, because `$ref` asserts the target alongside its siblings. But
- * whoever writes `{type: ["string", "null"], $ref: "#/…"}` means that the value can be null.) Any other
- * `type` stays.
+ * its own, for each such reference. Dropped, it leaves annotations at most, for the next rule. Any other
+ * `type` stays, and so does that of a `readOnly` array, which can be another type (`readonly T[]`).
  *
  * Only for a target in this document: the others aren't read yet.
  */
 rules.set('Drop a `type` next to a `$ref` that repeats the type of its target', (schema, document) => {
-  if (typeof schema.$ref !== 'string' || schema === document) {
-    return
-  }
-  if (repeatsType(schema.type, schema.$ref, document)) {
+  if (
+    typeof schema.$ref === 'string' &&
+    schema !== document &&
+    schema.type !== undefined &&
+    !(schema.readOnly === true && schema.type === 'array') &&
+    isTypeOf(schema.type, schema.$ref, document)
+  ) {
     delete schema.type
-  } else if (Array.isArray(schema.type) && schema.type.includes('null') && !('tsType' in schema)) {
-    const type = schema.type.filter(_ => _ !== 'null')
-    if (repeatsType(type, schema.$ref, document)) {
-      delete schema.type
-      const target = pointerTarget(document, schema.$ref) as JSONSchema
-      if (schema.description === undefined && target.description !== undefined) {
-        schema.description = target.description // (which a union with the target wouldn't print)
-      }
-      schema.nullable = true
-      normalizeNullable(schema)
-    }
   }
 })
 
-/**
- * Whether `type` is the type of what `$ref` leads to. The target may have that from its own `$ref` or a
- * member of its `allOf`, which makes the answer the same before and after the rules here have rewritten it.
- */
-function repeatsType(type: JSONSchema['type'], $ref: string, document: JSONSchema): boolean {
-  if (type === undefined) {
-    return false
-  }
+/** Whether `type` is the type of what `$ref` leads to, as far as that is in this document and says so */
+function isTypeOf(type: NonNullable<JSONSchema['type']>, $ref: string, document: JSONSchema): boolean {
+  const types = typesOf(referencedSchema($ref, document), document)
   const wanted = new Set<unknown>([type].flat())
-  const visited = new Set<unknown>()
-  const hasWantedType = (target: unknown): boolean => {
-    if (!isPlainObject(target) || visited.has(target)) {
-      return false
-    }
-    visited.add(target)
-    const schema = target as JSONSchema
-    // (`properties` without a `type` make an object: see `typesOfSchema`)
-    const types = new Set<unknown>([schema.type ?? (schema.properties ? 'object' : [])].flat())
-    if (types.size && schema.nullable === true) {
-      types.add('null')
-    }
-    return (
-      (types.size === wanted.size && [...types].every(_ => wanted.has(_))) ||
-      (typeof schema.$ref === 'string' && hasWantedType(pointerTarget(document, schema.$ref))) ||
-      (Array.isArray(schema.allOf) && schema.allOf.some(hasWantedType))
-    )
+  return types?.size === wanted.size && [...types].every(_ => wanted.has(_))
+}
+
+const OBJECT_KEYWORDS = new Set(['properties', 'patternProperties', 'additionalProperties', 'required'])
+
+/**
+ * The values that `type` would list for a schema; undefined if it doesn't say, or if that takes more than a
+ * look at its `$ref`, its `allOf` and a union with null -- which is as far as the rules here rewrite schemas,
+ * so the answer is the same before they get to this one and after.
+ */
+function typesOf(target: unknown, document: JSONSchema, visited = new Set<unknown>()): Set<unknown> | undefined {
+  if (!isPlainObject(target) || visited.has(target)) {
+    return undefined
   }
-  return hasWantedType(pointerTarget(document, $ref))
+  visited.add(target)
+  const schema = target as JSONSchema
+  let types: Set<unknown> | undefined
+  if (schema.type !== undefined) {
+    types = new Set([schema.type].flat())
+  } else if (typeof schema.$ref === 'string') {
+    types = typesOf(referencedSchema(schema.$ref, document), document, visited)
+  } else if (Array.isArray(schema.allOf)) {
+    for (const member of schema.allOf) {
+      const memberTypes = typesOf(member, document, visited)
+      types = types && memberTypes ? new Set([...types].filter(_ => memberTypes.has(_))) : (types ?? memberTypes)
+    }
+  } else if (Array.isArray(schema.anyOf) && schema.anyOf.length === 2 && schema.anyOf[1]?.type === 'null') {
+    types = typesOf(schema.anyOf[0], document, visited)
+    types &&= new Set([...types, 'null'])
+  } else if (
+    schema.properties &&
+    Object.keys(schema).every(_ => OBJECT_KEYWORDS.has(_) || !STRUCTURAL_KEYWORDS.has(_))
+  ) {
+    types = new Set(['object']) // here, if not in the specification: see `typesOfSchema`
+  }
+  return types && schema.nullable === true ? new Set([...types, 'null']) : types
 }
 
 /** What a `$ref` into this document leads to; undefined for one to another, or to a named anchor */
-function pointerTarget(document: JSONSchema, $ref: string): unknown {
-  return $ref === '#' ? document : $ref.startsWith('#/') ? inDocumentPointerValue(document, $ref) : undefined
+function referencedSchema($ref: string, document: JSONSchema): unknown {
+  return $ref === '#' ? document : $ref.startsWith('#/') ? writtenPointerValue(document, $ref) : undefined
 }
 
 /**

@@ -38,18 +38,20 @@ function safeDecodeURIComponent(segment: string): string {
 }
 
 /*
- * The prenormalizer moves a `$ref`, and what sits beside it, into an `allOf`. A JSON Pointer elsewhere
- * that led to or through one of those (`#/definitions/Dog/properties/name`, where `Dog` is `{$ref,
- * properties}`) would no longer find it, so each such schema notes what went where, and pointers are
- * rewritten to match.
+ * The prenormalizer moves a `$ref`, and what sits beside it, into an `allOf`, or an `anyOf` with null. A
+ * JSON Pointer elsewhere that led to or through one of those (`#/definitions/Dog/properties/name`, where
+ * `Dog` is `{$ref, properties}`) would no longer find it, so each such schema notes what went where, and
+ * pointers are rewritten to match.
  */
 
 interface Move {
-  /** The keywords that moved into the `allOf` member at index `to`. The `$ref` is the member at 0 */
+  /** The keywords that moved into the member at index `to`. The `$ref` is the member at 0 */
   keys: string[]
   to: number
   /** The length of the `allOf` the schema had, if it had one: its members now come one later */
   ownMembers?: number
+  /** Everything moved into an `anyOf`, and may have moved again from there; else it is an `allOf` */
+  union?: boolean
 }
 
 const moves = new WeakMap<object, Move>()
@@ -140,6 +142,11 @@ const isDefinitions = (key: string | undefined) => key === 'definitions' || key 
 const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/.test(_)).map(([_]) => _))
 const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
 
+/** What a `#/...` pointer leads to, as the document was written, while the prenormalizer is moving things */
+export function writtenPointerValue(document: unknown, pointer: string): unknown {
+  return inDocumentPointerValue(document, `#${followPointer(document, pointer.slice(1)).followed}`)
+}
+
 /** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
 export function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
   const path: string[] = []
@@ -150,7 +157,12 @@ export function followPointer(root: unknown, pointer: string): {followed: string
   }
   const segments = pointer.split('/').slice(1)
   for (let i = 0; i < segments.length; i++) {
-    const move = isPlainObject(node) ? moves.get(node) : undefined
+    let move = isPlainObject(node) ? moves.get(node) : undefined
+    if (move?.union && (move.keys.includes(segments[i]) || segments[i] === 'anyOf' || !hasSegment(node, segments[i]))) {
+      step('anyOf')
+      step('0')
+      move = isPlainObject(node) ? moves.get(node) : undefined
+    }
     if (move && segments[i] === 'allOf' && move.ownMembers !== undefined) {
       step('allOf')
       if (i === segments.length - 1) {
@@ -162,7 +174,7 @@ export function followPointer(root: unknown, pointer: string): {followed: string
       step(String(Number(segments[++i]) + 1))
       continue
     }
-    if (move && (segments[i] === 'allOf' || inDocumentPointerValue(node, `#/${segments[i]}`) === undefined)) {
+    if (move && !move.union && (segments[i] === 'allOf' || !hasSegment(node, segments[i]))) {
       // Not here any more; or it never was, and the pointer meant to go through the `$ref`
       step('allOf')
       step(String(move.keys.includes(segments[i]) ? move.to : 0))
@@ -170,6 +182,10 @@ export function followPointer(root: unknown, pointer: string): {followed: string
     step(segments[i])
   }
   return {followed: `/${path.join('/')}`}
+}
+
+function hasSegment(node: unknown, segment: string): boolean {
+  return inDocumentPointerValue(node, `#/${segment}`) !== undefined
 }
 
 /** `file.json#/a/b` as `file.json` and `/a/b` */

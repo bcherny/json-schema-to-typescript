@@ -396954,6 +396954,11 @@ export type TypedAlias = Node;
  */
 export type Email = string;
 export type Nullable = string | null;
+export type Maybe = Node;
+export type List1 = [Parent, ...Parent[]];
+export type List = Parent[];
+export type Maybe1 = Node | null;
+export type UntypedUnion = string | null;
 
 export interface RefWithSiblingType {
   /**
@@ -396974,6 +396979,23 @@ export interface RefWithSiblingType {
    */
   ownComment?: Email | null;
   alreadyNullable?: Nullable;
+  member?: Node | null;
+  notNull?: Maybe;
+  onlyNull?: null;
+  nullableLabels?:
+    | (Node & {
+        [k: string]: string;
+      })
+    | null;
+  /**
+   * An email address
+   */
+  notAnObject?: string;
+  /**
+   * An email address
+   */
+  draft3: Email | null;
+  list?: List;
   narrower?: string;
   labels?: Node & {
     [k: string]: string;
@@ -396985,6 +397007,9 @@ export interface Node {
 }
 export interface Untyped {
   a?: string;
+}
+export interface Parent {
+  children?: List1;
 }
 export interface Tree {
   [k: string]: Tree & {

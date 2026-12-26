@@ -169,8 +169,7 @@ test('declares what this file makes of a type of another file', async () => {
   const alias = {'person.json': person, 'alias.json': {title: 'Alias', $ref: 'person.json'}}
   expect(await declaredWith(alias, {properties: {a: {$ref: 'alias.json'}}})).toEqual([])
   expect(await declaredWith(alias, {properties: {a: {$ref: 'alias.json', type}}})).toEqual(['Alias'])
-  // `Dictionary & {[k: string]: Extra}`
-  expect(await declaredWith({'dictionary.json': dictionary}, {properties})).toEqual(['Extra'])
+  expect(await declaredWith({'dictionary.json': dictionary}, {properties})).toEqual(['Dictionary', 'Extra'])
 })
 
 test('works without a name', async () => {
