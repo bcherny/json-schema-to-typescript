@@ -25,6 +25,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
+import {isDeepStrictEqual} from 'util'
 import {cloneDeepPlain, eachSchemaNode, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
@@ -38,15 +39,15 @@ export interface SchemaSet {
   file: string
   /** Every file of the set by absolute path, this one included: its contents as read from disk */
   files: ReadonlyMap<string, unknown>
-  /** Whether this file is only compiled to find out which types it declares: see `ExternalDocuments` */
-  isExternal?: boolean
+  /** Its `fileKey`, if this file is only compiled to find out which types it declares; `files` go by theirs then too */
+  externalKey?: string
 }
 
 /** The other files that a schema has types from, with `declareExternallyReferenced: false` */
 export interface ExternalDocuments {
   /** Where those types are from, with `names` left to fill in */
   origins: ReadonlySet<JSONSchemaOrigin>
-  /** All files that were loaded, by their `fileKey`: the path and contents, and what those were parsed into */
+  /** All files that were loaded for the schema, by their `fileKey`: the path and contents, and what those were parsed into */
   files: ReadonlyMap<string, {path: string; contents: unknown; document: unknown}>
 }
 
@@ -95,14 +96,15 @@ export async function dereference(
   let judgeLists = hasListsToJudge(schema)
   let resolve = $refOptions.resolve
   if (set) {
-    stampSource(schema, fileKey(set.file))
+    const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
+    stampSource(schema, set.externalKey ?? fileKey(set.file))
     prepare = (document, file) => stampSource(prenormalizeDocument(document), fileKey(file.url))
-    const files = new Map([...set.files].map(([file, contents]) => [fileKey(file), contents]))
-    // Serves the files of the set from memory, ahead of the ref-parser's own file resolver
+    const files = new Map([...set.files].map(([file, contents]) => [keyOf(file), contents]))
+    // Serves the files of the set from memory, ahead of every other resolver (copies, as they may be objects)
     const inMemory: ResolverOptions = {
-      order: 1,
+      order: Number.MIN_SAFE_INTEGER,
       canRead: ({url}) => files.has(fileKey(url)),
-      read: ({url}) => files.get(fileKey(url))!,
+      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))) as string,
     }
     resolve = {...resolve, set: inMemory}
   }
@@ -111,8 +113,11 @@ export async function dereference(
     const inner = prepare
     prepare = (document, file) => {
       // (copies, because both may be a plugin's own objects, and be changed below)
-      const contents: unknown = isPlainObject(file.data) ? cloneDeepPlain(file.data) : file.data
-      files.set(fileKey(file.url), {path: file.url, contents, document: cloneDeepPlain(document)})
+      // (a parser with a callback may return nothing, after the call with the document)
+      if (document !== undefined) {
+        const contents: unknown = cloneDeepPlain(file.data)
+        files.set(fileKey(file.url), {path: file.url, contents, document: cloneDeepPlain(document)})
+      }
       return inner(document, file)
     }
   }
@@ -133,17 +138,17 @@ export async function dereference(
   }
   // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
   // (by the same route as when it is compiled on its own, which has a say in the names of the types)
-  const isAlone = !set || set.isExternal
+  const isAlone = set?.externalKey !== undefined || !set
   let hasHiddenRefs = isAlone && hideLiteralRefs([{root: schema}])
   const targets = optionsConcernOtherFiles && isAlone ? inDocumentTargets(schema) : undefined
   const externalTags = new ExternalTags()
   let dereferencedSchema = schema
   if (targets) {
-    if (set) {
-      externalTags.tagExternal(schema, fileKey(set.file))
+    if (set?.externalKey !== undefined) {
+      externalTags.tagExternal(schema, set.externalKey)
     }
     dereferenceInDocument(schema, targets, onDereference)
-    if (set) {
+    if (set?.externalKey !== undefined) {
       externalTags.settle(schema)
       ExternalTags.remove([schema])
     }
@@ -196,16 +201,24 @@ export async function dereference(
         joinBooleanTarget(schema, rootTarget)
       }
       if (isCompiled) {
-        for (const {path, value} of Object.values(parser.$refs._$refs)) {
-          const file = fileKey(path!)
-          // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
-          const id = idOf(schema)
-          const isSelf =
-            value === schema || (typeof id === 'string' && locationOf(splitRef(id)[0], cwd) === locationOf(path!))
-          if (!set?.isExternal && (isSelf || isCompiled(file))) {
-            externalTags.markOwn(value)
+        // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
+        const id = idOf(schema)
+        const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
+        const own = loaded.filter(
+          ({root, path}) =>
+            root === schema ||
+            isCompiled(fileKey(path!)) ||
+            locationOf(path!) === ownLocation ||
+            isDeepStrictEqual(root, schema),
+        )
+        for (const document of loaded) {
+          if (set?.externalKey === undefined && own.includes(document)) {
+            externalTags.markOwn(document.root)
           } else {
-            externalTags.tagExternal(value, file)
+            externalTags.tagExternal(
+              document.root,
+              document.root === schema ? set!.externalKey! : fileKey(document.path!),
+            )
           }
         }
       }
@@ -240,7 +253,7 @@ export async function dereference(
   return {
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
-    external: origins.size ? {origins, files} : undefined,
+    external: isCompiled && {origins, files},
   }
 }
 

@@ -26,6 +26,9 @@ export class ExternalTags {
   /** By tag: where an object is from, and its `type` there (unless its `$ref` has a say in it) */
   private readonly origins = new Map<string, {origin: JSONSchemaOrigin; type?: unknown}>()
 
+  /** By file and pointer, because a file is loaded twice if it is referred to in two ways */
+  private readonly names = new Map<string, Set<string>>()
+
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
     eachObject(document, (node, path) => {
@@ -34,7 +37,10 @@ export class ExternalTags {
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
       if (!isRef || makesOwnType(node) || node.type !== undefined) {
         const tag = String(this.origins.size)
-        const origin = {file, pointer: JSON.stringify(path), names: new Set<string>()}
+        const pointer = JSON.stringify(path)
+        const names = this.names.get(file + pointer) ?? new Set<string>()
+        this.names.set(file + pointer, names)
+        const origin = {file, pointer, names}
         this.origins.set(tag, {origin, ...(isRef ? {} : {type: node.type})})
         node[TAG] = tag
       }
@@ -51,14 +57,14 @@ export class ExternalTags {
       if (typeof node.$ref !== 'string') {
         return
       }
+      const isOwn = makesOwnType(node)
       // (what definitions it has beside it are its own in any case)
-      const own = makesOwnType(node) ? node : [node.definitions, node.$defs]
-      eachObject(own, _ => {
-        if (typeof _.$ref !== 'string' || Object.keys(_).length > 1) {
+      eachObject(isOwn ? node : [node.definitions, node.$defs], _ => {
+        if (typeof _.$ref !== 'string' || (isOwn && Object.keys(_).length > 1)) {
           _[TAG] = ''
         }
       })
-      if (own !== node && node.type !== undefined) {
+      if (!isOwn && node.type !== undefined) {
         node[TYPED] = true
       }
     })
