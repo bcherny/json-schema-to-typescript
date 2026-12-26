@@ -915,7 +915,7 @@ function parseRequired(
           {...options, unreachableDefinitions: false},
           processed,
           usedNames,
-          standaloneName ?? '',
+          standaloneName,
         ),
       ),
     ]
@@ -1261,7 +1261,11 @@ function newInterface(
   keyNameFromDefinition?: string,
 ): TInterface {
   const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)!
-  const params = parseSchema(schema, scope, options, processed, usedNames, name)
+  // The object part of an intersection has no name of its own, but the intersection (parsed first) may have
+  const intersectionName = schema[Intersection]
+    ? processed.get(schema[Intersection])?.get('ALL_OF')?.standaloneName
+    : undefined
+  const params = parseSchema(schema, scope, options, processed, usedNames, name ?? intersectionName)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed, usedNames) as TNamedInterface,
@@ -1322,7 +1326,7 @@ function parseSchema(
   options: Options,
   processed: Processed,
   usedNames: UsedNames,
-  parentSchemaName: string,
+  parentSchemaName: string | undefined,
 ): TInterfaceParam[] {
   const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
     ast: parse(value, options, key, processed, usedNames),
@@ -1340,8 +1344,8 @@ function parseSchema(
   // rendered through the index signature (below), not as params of their own
   const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => {
     const ast = parse(value, options, key, processed, usedNames)
-    const comment = `This interface was referenced by \`${parentSchemaName}\`'s JSON-Schema definition
-via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
+    const parent = parentSchemaName === undefined ? ' ' : ` by \`${parentSchemaName}\`'s JSON-Schema definition\n`
+    const comment = `This interface was referenced${parent}via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
     ast.comment = ast.comment ? `${ast.comment}\n\n${comment}` : comment
     return {
       ast,

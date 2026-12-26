@@ -35,6 +35,7 @@ suite('invalid schemas', () => {
     [{a: 1}, 'an object'],
   ])('description: %j', async (description, found) => {
     const error = await errorOf(property({type: 'string', description}))
+    expect(await errorOf(property({type: 'array', minItems: 1, maxItems: 900, description}))).toBe(error)
     expect(error).toContain(`description must be a string, but it is ${found} (at key "a" in file "Test")`)
   })
 

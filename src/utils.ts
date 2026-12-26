@@ -424,7 +424,8 @@ export function unwrapType(type: TypeKeyword | undefined): TypeKeyword | undefin
   if (!Array.isArray(type) || type.length !== 1) {
     return type
   }
-  return isPlainObject(type[0]) ? (type[0] as JSONSchema).type : type[0]
+  const only: unknown = type[0]
+  return isPlainObject(only) ? (only as JSONSchema).type : type[0]
 }
 
 /**

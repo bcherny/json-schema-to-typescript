@@ -21,6 +21,11 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **An unknown flag is an error.** Before, a misspelled flag such as `--unknown-any` was ignored. The error names the flag: remove it, or find the right spelling with `json2ts --help` ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
 
+### Breaking: the package
+
+- **Lodash is no longer installed with it,** which saves 2.2 MB. If your own code imports `lodash` but `package.json` doesn't list it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+- **The `cwd` option must be a string.** `null` and a repeated `--cwd` used to be turned into a path that doesn't exist. Pass one path, or leave it out ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+
 ### Breaking: types that change
 
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):

@@ -66,6 +66,9 @@ function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
 
+// What `minItems` and `maxItems` said, for each array schema that has them, before any rule drops or defaults them
+const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
+
 rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
   if (
     Array.isArray(schema.enum) &&
@@ -108,6 +111,10 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       copyExternalName(member, copy) // (narrowed by its own file, not by this one)
     }
     made.add(copy)
+    const limits = itemLimits.get(member)
+    if (limits) {
+      itemLimits.set(copy, limits)
+    }
     return copy
   }
   const settle = (node: object) =>
@@ -368,21 +375,10 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Add JSDoc comments for minItems and maxItems', schema => {
-  if (!isArrayType(schema)) {
-    return
-  }
-  const {description} = schema as {description?: unknown}
-  if (description && typeof description !== 'string') {
-    return // (the parser reports it, if it is used)
-  }
-  const commentsToAppend = [
-    'minItems' in schema ? `@minItems ${schema.minItems}` : '',
-    'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
-  ].filter(Boolean)
-  if (commentsToAppend.length) {
-    const tags = commentsToAppend.join('\n')
-    schema.description = schema.description ? `${schema.description}\n\n${tags}` : tags
+rules.set('Note minItems and maxItems', schema => {
+  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
+    const {minItems, maxItems} = schema
+    itemLimits.set(schema, {minItems, maxItems})
   }
 })
 
@@ -477,6 +473,32 @@ rules.set('Normalize schema.items', (schema, _fileName, options) => {
   }
 
   return schema
+})
+
+rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves out', schema => {
+  const limits = itemLimits.get(schema)
+  if (!limits) {
+    return
+  }
+  itemLimits.delete(schema)
+  const {items, minItems, maxItems, additionalItems} = schema
+  // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
+  const isArray =
+    !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
+  const showsMax = isArray && typeof maxItems === 'number'
+  const showsMin =
+    isArray &&
+    minItems !== undefined &&
+    minItems === limits.minItems && // (a malformed one became 0)
+    (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))
+  const tags = [
+    limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
+    limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
+  ].filter(Boolean)
+  // (the parser reports a description that is no text, if it is used)
+  if (tags.length && typeof (schema.description ?? '') === 'string') {
+    schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
+  }
 })
 
 rules.set('Remove extends, if it is empty', schema => {
