@@ -20,7 +20,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import {log, toSafeString} from './utils'
+import {log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -776,7 +776,10 @@ function generateIndexSignatureType(
       // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
       // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
-      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
+      acceptsAnything ||=
+        params.includes(sibling) &&
+        sibling.siblingPatterns !== undefined &&
+        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
       continue
     }
     if (!sibling.isRequired) {
