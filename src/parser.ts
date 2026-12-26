@@ -1288,6 +1288,7 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
+    isIndexExempt: !Object.keys(schema.patternProperties ?? {}).some(pattern => testPattern(pattern, key)),
     keyName: key,
   }))
 
