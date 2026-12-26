@@ -929,22 +929,18 @@ function commentOf(ast: ASTWithComment): string | undefined {
 }
 
 function generateComment(comment?: string, deprecated?: boolean): string {
-  const commentLines = ['/**']
-  if (deprecated) {
-    commentLines.push(' * @deprecated')
+  // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
+  // comment (the parts a description is put together from are not all escaped by the time they get here)
+  const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
+  // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
+  if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
+    // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
+    // link or code sample in the description could swallow it there: then it goes first, where nothing can.
+    // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
+    const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
+    lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, '@deprecated')
   }
-  if (typeof comment !== 'undefined') {
-    // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
-    // comment (the parts a description is put together from are not all escaped by the time they get here)
-    commentLines.push(
-      ...comment
-        .replace(/\*\//g, '* /')
-        .split(/\r\n|\r|\n/)
-        .map(_ => (_ === '' ? ' *' : ' * ' + _)),
-    )
-  }
-  commentLines.push(' */')
-  return commentLines.join('\n')
+  return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {
@@ -1019,7 +1015,7 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): string {
   const commented = withItemsComment(ast)
   return (
-    (hasComment(commented) ? generateComment(commentOf(commented)) + '\n' : '') +
+    (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
     typed(`export type ${toSafeString(ast.standaloneName)} =`, generateType(omitStandaloneName(ast), options))
   )
 }
