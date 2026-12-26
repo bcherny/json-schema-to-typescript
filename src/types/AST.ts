@@ -1,4 +1,5 @@
 import {JSONSchema4Type} from 'json-schema'
+import type {Naming} from '../names'
 import type {SchemaSource} from './JSONSchema'
 
 export type AST_TYPE = AST['type']
@@ -25,7 +26,9 @@ export type AST =
 export interface AbstractAST {
   comment?: string
   keyName?: string
+  /** The name that its schema asks for, until `assignNames` settles which one it gets */
   standaloneName?: string
+  naming?: Naming
   type: AST_TYPE
   deprecated?: boolean
   /**
@@ -39,6 +42,8 @@ export interface AbstractAST {
    * declaring a copy.
    */
   source?: SchemaSource
+  /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
+  mergedSources?: SchemaSource[]
   /** The name another file gives this type, if it is from there: see `ExternalName` */
   externalName?: string
   /** Whether that is also its `standaloneName`, so that this file doesn't have to declare it */
@@ -66,6 +71,23 @@ export function isLiteralUnion(ast: AST): boolean {
 
 export function hasStandaloneName(ast: AST): ast is ASTWithStandaloneName {
   return 'standaloneName' in ast && ast.standaloneName != null && ast.standaloneName !== ''
+}
+
+/** The types that `ast` refers to */
+export function membersOf(ast: AST): AST[] {
+  switch (ast.type) {
+    case 'ARRAY':
+      return [ast.params]
+    case 'INTERFACE':
+      return ast.params.map(_ => _.ast).concat(ast.superTypes)
+    case 'INTERSECTION':
+    case 'UNION':
+      return ast.params
+    case 'TUPLE':
+      return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
+    default:
+      return []
+  }
 }
 
 // TODO: More clearly disambiguate standalone names vs. aliased names instead.
@@ -114,6 +136,8 @@ export interface TInterface extends AbstractAST {
   type: 'INTERFACE'
   params: TInterfaceParam[]
   superTypes: TNamedInterface[]
+  /** The types of its `patternProperties`, which are in `params` as part of the index signature */
+  patternProperties?: {ast: AST; pattern: string}[]
 }
 
 export interface TNamedInterface extends TInterface {
@@ -136,6 +160,9 @@ export interface TInterfaceParam {
   // The property schema is annotated `readOnly: true` (for the index signature: every
   // schema folded into it is)
   isReadOnly?: boolean
+  /** What to say about the property, where its type is declared with a comment of its own */
+  comment?: string
+  deprecated?: boolean
 }
 
 export interface TIntersection extends AbstractAST {
@@ -176,6 +203,8 @@ export interface TTuple extends AbstractAST {
 
 export interface TUnion extends AbstractAST {
   type: 'UNION'
+  /** Made to fold several `patternProperties` into one index signature */
+  isOfPatterns?: boolean
   params: AST[]
 }
 

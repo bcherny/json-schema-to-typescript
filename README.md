@@ -134,7 +134,7 @@ export interface Person {
 
 - **What can be imported:** a file's root type, everything under its `definitions` or `$defs`, and any other named type its root type uses. Anything else is declared inline, as are types from URLs and from files outside the set.
 - **Unused definitions** are always declared, because another file may import them.
-- **Names** stay what they would be without `--imports`. If two clash, the import is renamed: `import type {Thing as Thing1}`.
+- **Names** stay what they would be without `--imports`. If two clash, the import is renamed: `import type {Thing as OrderThing}` for the `Thing` of `order.json`.
 - **Cycles** between files are fine.
 - **`$ref`s** resolve from the file they are in, so `--imports` can't be combined with `--cwd`. It also needs an output directory.
 
@@ -196,7 +196,7 @@ All options are optional.
 
 | JSON Schema | TypeScript |
 |-|-|
-| `type: "object"` | `interface`, named after the `title`, `$id`, key in `definitions`, or file name |
+| `type: "object"` | `interface`. See [Type names](#type-names) |
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#custom-schema-properties)) |
@@ -210,6 +210,32 @@ All options are optional.
 | `$ref` | the referenced type, from the same file, another file or a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A` |
 | `description`, `deprecated` | JSDoc comment, `@deprecated` |
+
+## Type names
+
+A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`. The root type can also take the file's name. To choose names yourself, use [`customName`](#options).
+
+- **Same title, same type:** schemas that are identical share one type.
+- **Same title, different types:** they are named after the place they are in, not numbered, so that adding one doesn't change what the others are called. A definition keeps its name.
+
+  ```json
+  {
+    "title": "Config",
+    "properties": {
+      "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
+      "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
+    }
+  }
+  ```
+
+  ```ts
+  export interface Config {
+    home?: HomeAddress
+    server?: ServerAddress
+  }
+  ```
+
+- **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Custom schema properties
 

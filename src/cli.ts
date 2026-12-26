@@ -4,11 +4,11 @@ import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname, relative, posix} from 'path'
+import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
-import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
+import {pathTransform, error, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -252,7 +252,10 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
 
   const base = globBase(argIn)
   await processFiles(
-    files.map(file => [file, argOut && join(argOut, relative(base, dirname(file)), `${justName(file)}.d.ts`)]),
+    files.map(file => [
+      file,
+      argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
+    ]),
     argv,
   )
 }
@@ -271,7 +274,10 @@ function globBase(pattern: string): string {
 
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
   await processFiles(
-    getPaths(argIn).map(file => [file, argOut && `${pathTransform(argOut, argIn, file)}/${justName(file)}.d.ts`]),
+    getPaths(argIn).map(file => [
+      file,
+      argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
+    ]),
     argv,
   )
 }

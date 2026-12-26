@@ -13,8 +13,8 @@ function declaredIn(output: string): string[] {
 
 test('leaves out the types of other files only, enums included', async () => {
   const output = await compileFromFile(`${cwd}/order.json`, options)
-  // `Contact1` is written in order.json: `Contact`, closed
-  expect(declaredIn(output)).toEqual(['Contact1', 'Item', 'Order', 'OrderId'])
+  // `GiftContact` is written in order.json: `Contact`, closed
+  expect(declaredIn(output)).toEqual(['GiftContact', 'Item', 'Order'])
   expect(output).toContain('customer?: Customer')
   expect(output).toContain('previous?: Customer')
   expect(output).toContain('status?: Status')
@@ -132,10 +132,10 @@ test('declares a type of another file under a name that only this file gives it'
   const ext = {properties: {status: {enum: ['open', 'closed']}}}
   const status = {$ref: '#/definitions/Status'}
   expect(await declaredWith({'ext.json': ext}, {definitions: {Status}, properties: {status}})).toEqual(['Status'])
-  // numbered here
+  // that the two files give to different types
   const twoPeople = {'a.json': person, 'b.json': {...person, required: ['name']}}
   const people = {a: {$ref: 'a.json'}, b: {$ref: 'b.json'}}
-  expect(await declaredWith(twoPeople, {properties: people})).toEqual(['Person1'])
+  expect(await declaredWith(twoPeople, {properties: people})).toEqual(['APerson', 'BPerson'])
   // the same name in both files
   const code = {$ref: '#/definitions/Code'}
   expect(await declaredWith(files, {properties: {code}, definitions: {Code: Currency}})).toEqual([])
@@ -156,7 +156,7 @@ test('declares what this file makes of a type of another file', async () => {
   const files = {'person.json': person}
   const type = ['object', 'null']
   expect(await declaredWith(files, {properties: {owner: {$ref: 'person.json', type}}})).toEqual(['Person'])
-  const additionalProperties = {title: 'Extra', type: 'string'}
+  const additionalProperties = {title: 'Extra', enum: ['a', 'b']}
   const dictionary = {title: 'Dictionary', type: 'object', additionalProperties: {type: 'string'}}
   const properties = {a: {$ref: 'dictionary.json', additionalProperties}}
   // `type` beside a `$ref` to what is a `$ref` itself

@@ -13,9 +13,11 @@ import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
 import {ExternalTags} from './externalTypes'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
+  Origin,
+  SchemaOrigin,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -160,6 +162,11 @@ export async function dereference(
           } else {
             externalTags.tagExternal(value, file)
           }
+        }
+      }
+      for (const {path, value} of Object.values(parser.$refs._$refs)) {
+        if (value !== schema) {
+          markOrigins(value, fileKey(path!))
         }
       }
       dereferenceInternal(parser, options)
@@ -574,6 +581,40 @@ export function malformedKeyword(keyword: string, expected: string, value: unkno
   return new UserError(
     `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
   )
+}
+
+/**
+ * Marks what is in `document` for other files to refer to (see `Origin`): itself, and the schemas in `definitions`,
+ * `$defs`, and keywords that aren't JSON Schema's, such as `components: {schemas: …}`
+ */
+function markOrigins(document: unknown, file: string): void {
+  const mark = (schema: unknown, origin: SchemaOrigin) => {
+    if (isPlainObject(schema)) {
+      Object.defineProperty(schema, Origin, {configurable: true, enumerable: false, value: origin})
+    }
+  }
+  const markEach = (definitions: unknown, depth: number) => {
+    if (!isPlainObject(definitions)) {
+      return
+    }
+    for (const [key, schema] of Object.entries(definitions as object)) {
+      mark(schema, {file, key})
+      if (depth > 1) {
+        markEach(schema, depth - 1)
+      }
+    }
+  }
+  if (!isPlainObject(document)) {
+    return
+  }
+  mark(document, {file})
+  for (const [keyword, value] of Object.entries(document as JSONSchema)) {
+    if (keyword === 'definitions' || keyword === '$defs') {
+      markEach(value, 1)
+    } else if (!(keyword in KEYWORDS)) {
+      markEach(value, 2)
+    }
+  }
 }
 
 /**

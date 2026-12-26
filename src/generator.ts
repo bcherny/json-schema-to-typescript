@@ -8,6 +8,7 @@ import {
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
+  membersOf,
   omitStandaloneName,
   T_ANY,
   T_ANY_ADDITIONAL_PROPERTIES,
@@ -123,21 +124,7 @@ function collectDeclarations(
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
   }
-  childASTs(ast).forEach(child => collectDeclarations(child, options, scope, processed, declarations))
-}
-
-function childASTs(ast: AST): AST[] {
-  switch (ast.type) {
-    case 'INTERFACE':
-      return ast.params.map(param => param.ast).concat(ast.superTypes)
-    case 'INTERSECTION':
-    case 'UNION':
-      return ast.params
-    case 'TUPLE':
-      return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
-    default:
-      return []
-  }
+  membersOf(ast).forEach(child => collectDeclarations(child, options, scope, processed, declarations))
 }
 
 /** A declaration on its way out: its `anchored` line breaks made plain ones, the linker (if any) told */
@@ -158,7 +145,14 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   return ast.isExternal === true || scope.linker?.imports(ast) === true
 }
 
-export const generateType = memoize(generateRawType)
+export let generateType = memoize(generateRawType)
+
+/** For when the types have changed since: `generateType` remembers its results */
+export function forgetGeneratedTypes(): void {
+  generateType = memoize(generateRawType)
+  bareSetOperations = new WeakSet()
+  commentedTypes = new WeakMap()
+}
 
 function generateRawType(ast: AST, options: Options): string {
   log('magenta', 'generator', ast)
@@ -400,7 +394,7 @@ function mayTerminate(type: string): boolean {
  * parentheses before `[]` is appended to it or it becomes a member of another one: recorded as
  * the text is made (generateSetOperation, the TUPLE case), so it says what the memoized text says.
  */
-const bareSetOperations = new WeakSet<AST>()
+let bareSetOperations = new WeakSet<AST>()
 
 /**
  * `ast`'s type where a type operator applies to it (`T[]`, `A | T`, `A & T`): parenthesized if it is
@@ -440,7 +434,7 @@ function commented({type, comment}: Member): string {
  * comment where its members' comments go -- before the `|`, where the formatter reads it as the
  * union's when it comes first -- rather than finding it inside the member's text.
  */
-const commentedTypes = new WeakMap<AST, Member>()
+let commentedTypes = new WeakMap<AST, Member>()
 
 /** `member` as `ast`'s text (see `commented`), remembered in `commentedTypes` if it has a comment */
 function commentedType(ast: AST, member: Member): string {
@@ -859,11 +853,12 @@ function generateInterface(ast: TInterface, options: Options): string {
     if (!isRequired && !isIndexSignature && options.undefinedOptionalProperties) {
       type = orUndefined(ast, type, options)
     }
-    const commented = withItemsComment(ast)
+    // (a named type has its comment where it is declared, and maybe more to say about this property)
+    const commented = ast.standaloneName
+      ? {...ast, comment: param.comment, deprecated: param.deprecated}
+      : withItemsComment(ast)
     const member =
-      (hasComment(commented) && !ast.standaloneName
-        ? generateComment(commentOf(commented), commented.deprecated) + '\n'
-        : '') +
+      (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
       readonlyModifier(param.isReadOnly, options) +
       (isIndexSignature ? keyName : escapeKeyName(keyName)) +
       (isRequired ? '' : '?') +
@@ -898,6 +893,11 @@ function getItemsComment(ast: AST): string | undefined {
     case 'TUPLE':
       members = ast.spreadParam ? [...ast.params, ast.spreadParam] : ast.params
       break
+    case 'INTERSECTION': {
+      // (an array with an `allOf`, say)
+      const [comment, ...others] = ast.params.filter(_ => !hasStandaloneName(_)).flatMap(_ => getItemsComment(_) ?? [])
+      return others.length ? undefined : comment
+    }
     default:
       return undefined
   }

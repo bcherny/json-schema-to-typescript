@@ -1,0 +1,649 @@
+import {Options} from '.'
+import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
+import {LinkedJSONSchema, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {justName, toSafeString} from './utils'
+
+/*
+ * Which name each exported type gets.
+ *
+ * The parser notes the name that each schema asks for: what `customName` returns, else its `title`, its
+ * `$id`, or its key in `definitions`. `assignNames` then settles all of them at once, knowing every type
+ * there is, so that no name depends on the order types are found in, and an edit to a schema doesn't
+ * rename the types it has nothing to do with:
+ *
+ *  1. Types that ask for the same name and are the same become one type.
+ *  2. Different types that ask for the same name: the root type has the first claim, then the
+ *     definition with that key, then a definition with that title. Every other one is named after the place
+ *     it is in: `ServerAddress` for the `Address` of the property `server`, `ConfigServerAddress` if that
+ *     isn't enough. If none has a better claim than the rest, none of them gets the plain name: code that
+ *     imports it had better stop compiling than find another type there.
+ *  3. A number is for types that no name of a place tells apart, such as two members of one `anyOf`.
+ *
+ * The `title` of a type that is written in a word or two (`string`, `string | null`, `number[]`) is a label
+ * rather than a name, and goes in the comment. In `definitions`, such a type is one to share, and has a name.
+ */
+
+/** What a name was made from */
+export type NameSource = 'customName' | 'title' | '$id' | 'definition' | '$ref' | 'key'
+
+/** What the parser notes on a type for `assignNames` */
+export interface Naming {
+  source?: NameSource
+  title?: string
+  /** The key of the schema in `definitions` or `$defs` */
+  definitionKey?: string
+  /** Where it is, if it is for others to refer to in another file */
+  origin?: SchemaOrigin
+  /** Whether a `$ref` led to the schema */
+  isReferenced?: boolean
+}
+
+const NO_NAME = 'NoName'
+
+/**
+ * Built-in type names a generated type must not take, or it shadows the global for the whole
+ * file (`export type Symbol = string` -- #386). Such a name gets a number (`Symbol1`). Deliberately
+ * short: the built-ins from lib.es5 / lib.es2015 that read as TypeScript's own types in an
+ * annotation, minus the ones real-world schemas use as type names on purpose (`Date`, `Error`,
+ * `Function`, `String`, `Number`, `Boolean`), which are left as the schema author wrote them.
+ */
+const RESERVED_TYPE_NAMES = new Set(['Array', 'Map', 'Object', 'Promise', 'RegExp', 'Set', 'Symbol'])
+
+/** `text` as the name of a type; empty if nothing in it can be in one */
+export function typeName(text: unknown): string {
+  const name = typeof text === 'string' ? toSafeString(text) : ''
+  return RESERVED_TYPE_NAMES.has(name) ? `${name}1` : name
+}
+
+/**
+ * The name for a root schema that carries none of its own: the file's name as an identifier,
+ * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
+ */
+export function rootNameFromFile(fileName: string): string {
+  return typeName(justName(fileName)) || NO_NAME
+}
+
+/** The name that a schema asks for, if any, and where it is from */
+export function nameOf(
+  schema: LinkedJSONSchema,
+  definitionKey: string | undefined,
+  options: Options,
+): {name: string; source: NameSource} | undefined {
+  const defaults: [NameSource, unknown][] = [
+    ['title', schema.title],
+    // (the normalizer gives the target of a `$ref` an `$id` after it)
+    [schema[Referenced]?.isId ? '$ref' : '$id', schema.$id],
+    ['definition', definitionKey],
+  ]
+  const custom = options.customName?.(schema, definitionKey)
+  // It may well return one of the others, which then is no more than that
+  const source = defaults.find(([, wish]) => wish === custom)?.[0] ?? 'customName'
+  for (const [from, wish] of [[source, custom] as const, ...defaults]) {
+    const name = typeName(wish)
+    if (name) {
+      return {name, source: from}
+    }
+  }
+  return definitionKey === undefined ? undefined : {name: NO_NAME, source: 'definition'}
+}
+
+/** A place that refers to a type */
+interface Edge {
+  to: AST
+  redirect(to: AST): void
+  /** The property that it is in, if any */
+  key?: string
+  /** Its position among the ones of the same type */
+  index: number
+  param?: TInterfaceParam
+}
+
+function edgesOf(ast: AST): Edge[] {
+  switch (ast.type) {
+    case 'ARRAY':
+      return [{to: ast.params, redirect: to => (ast.params = to), index: 0}]
+    case 'INTERFACE':
+      return [
+        ...ast.params.map((param, index): Edge => ({
+          to: param.ast,
+          redirect: to => (param.ast = to),
+          key: param.isIndexSignature || param.isPatternProperty ? undefined : param.keyName,
+          index,
+          param,
+        })),
+        ...listEdges(ast.superTypes as AST[]),
+        ...(ast.patternProperties ?? []).map((pattern, index): Edge => ({
+          to: pattern.ast,
+          redirect: to => (pattern.ast = to),
+          index,
+        })),
+      ]
+    case 'INTERSECTION':
+    case 'UNION':
+      return listEdges(ast.params)
+    case 'TUPLE':
+      return [
+        ...listEdges(ast.params),
+        ...(ast.spreadParam
+          ? [{to: ast.spreadParam, redirect: (to: AST) => (ast.spreadParam = to), index: ast.params.length}]
+          : []),
+      ]
+    default:
+      return []
+  }
+}
+
+function listEdges(list: AST[]): Edge[] {
+  return list.map((to, index) => ({to, redirect: _ => (list[index] = _), index}))
+}
+
+/** Every type that `roots` lead to, themselves included, each once */
+function reachableFrom(roots: AST[]): AST[] {
+  const found = new Set<AST>()
+  const stack = [...roots]
+  while (stack.length) {
+    const ast = stack.pop()!
+    if (!found.has(ast)) {
+      found.add(ast)
+      for (const member of membersOf(ast)) {
+        if (!found.has(member)) {
+          stack.push(member)
+        }
+      }
+    }
+  }
+  return [...found]
+}
+
+/**
+ * Gives every type that `root` and `definitions` lead to its final name, in place.
+ *
+ * @returns `definitions`, those that turned out to be the same type as another replaced by it
+ */
+export function assignNames(root: AST, definitions: AST[]): AST[] {
+  const roots = [root, ...definitions]
+  const found = reachableFrom(roots)
+  labelPlainTypes(root, found)
+  const merged = mergeSameTypes(root, roots, found)
+  const types = reachableFrom(merged)
+  const places = findPlaces(root, types)
+  settleClaims(root, types.filter(hasStandaloneName), places)
+  for (const type of types) {
+    // Another file may have it by another name, if this one has a better claim to that, or is a key in this file
+    if (type.externalName !== undefined) {
+      type.isExternal = hasStandaloneName(type) && type.standaloneName === typeName(type.externalName)
+    }
+    if (type.type === 'INTERFACE') {
+      mentionPatterns(type, places)
+    }
+  }
+  return merged.slice(1)
+}
+
+////////////////////////////////////////////     titles that are labels
+
+function labelPlainTypes(root: AST, types: AST[]): void {
+  // (whether an array is plain turns on whether its items have a name, so that is settled for all of them first)
+  const labels = types.filter(ast => {
+    const {source, title} = ast.naming ?? {}
+    return (
+      ast !== root &&
+      title !== undefined &&
+      (ast.standaloneName === undefined || (source === 'title' && !isDefinition(ast) && isPlain(ast)))
+    )
+  })
+  for (const ast of labels) {
+    delete ast.standaloneName
+    const title = ast.naming!.title!.trim()
+    const comment: unknown = ast.comment
+    // `First Name` says nothing that the property `firstName` doesn't
+    if (!title || lettersOf(title) === lettersOf(ast.keyName ?? '') || comment === title) {
+      continue
+    }
+    if (comment === undefined || typeof comment === 'string') {
+      ast.comment = comment ? `${title}\n\n${comment}` : title
+    }
+  }
+}
+
+/** Whether it is a definition, of this file or another: written to be referred to, by a name */
+function isDefinition(ast: AST): boolean {
+  return ast.naming?.definitionKey !== undefined || ast.naming?.origin !== undefined
+}
+
+function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>()
+  for (const item of items) {
+    const key = keyOf(item)
+    const group = groups.get(key)
+    if (group) {
+      group.push(item)
+    } else {
+      groups.set(key, [item])
+    }
+  }
+  return groups
+}
+
+function lettersOf(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+/** Whether a type is a keyword (or a constant), or an array or union of nothing but those: what is written out as easily as a name for it */
+function isPlain(ast: AST, isMember = false, seen = new Set<AST>()): boolean {
+  if (seen.has(ast)) {
+    return false
+  }
+  // the title of a member may be a label too; any other name stays
+  if (isMember && hasStandaloneName(ast) && (ast.naming?.source !== 'title' || isDefinition(ast))) {
+    return false
+  }
+  const within = new Set(seen).add(ast)
+  const isPlainMember = (_: AST) => !isConstant(_) && isPlain(_, true, within)
+  switch (ast.type) {
+    case 'ENUM':
+    case 'INTERFACE':
+    case 'INTERSECTION':
+      return false
+    case 'ARRAY':
+      return isPlainMember(ast.params)
+    case 'TUPLE': {
+      // a list with a least or greatest length, rather than one with a type for each position
+      const items = new Set(ast.spreadParam ? [...ast.params, ast.spreadParam] : ast.params)
+      return items.size === 1 && isPlainMember([...items][0])
+    }
+    case 'UNION':
+      return isConstant(ast) || ast.params.every(isPlainMember)
+    default:
+      return true
+  }
+}
+
+/** A `const`, which is an `enum` of one by now */
+function isConstant(ast: AST): boolean {
+  return ast.type === 'LITERAL' || (ast.type === 'UNION' && ast.params.length === 1 && ast.params[0].type === 'LITERAL')
+}
+
+////////////////////////////////////////////     types that are the same
+
+/** Replaces types that ask for the same name and are the same by one of them. Returns what `roots` became. */
+function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
+  const namesakes = groupBy(types.filter(hasStandaloneName), _ => _.standaloneName)
+  if ([...namesakes.values()].every(_ => _.length === 1)) {
+    return roots
+  }
+
+  const sameAs = compareTypes(types)
+  const places = findPlaces(root, types)
+  const replacements = new Map<AST, AST>()
+  const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
+  for (const group of namesakes.values()) {
+    for (const same of groupBy(group, sameAs).values()) {
+      if (same.length === 1) {
+        continue
+      }
+      const kept = same.reduce((a, b) => (comparePlaces(places.get(a)!, places.get(b)!) <= 0 ? a : b))
+      kept.mergedSources = same.flatMap(_ => _.source ?? [])
+      same.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
+      // Each may describe the property it is in, rather than the type
+      if (same.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
+        const isDefined = kept === root || isDefinition(kept)
+        for (const ast of same) {
+          const {comment, deprecated} = ast
+          if (!isDefined || comment !== kept.comment || deprecated !== kept.deprecated) {
+            comments.set(ast, {comment, deprecated})
+          }
+        }
+        if (!isDefined) {
+          delete kept.comment
+          delete kept.deprecated
+        }
+      }
+    }
+  }
+  if (!replacements.size) {
+    return roots
+  }
+  const replaced = (ast: AST) => replacements.get(ast) ?? ast
+  for (const type of types) {
+    for (const edge of edgesOf(type)) {
+      const comment = comments.get(edge.to)
+      if (comment && edge.param) {
+        Object.assign(edge.param, comment)
+      }
+      if (replacements.has(edge.to)) {
+        edge.redirect(replaced(edge.to))
+      }
+    }
+  }
+  return [...new Set(roots.map(replaced))]
+}
+
+/**
+ * Tells which types are the same: what this returns for them is equal. The comment on the type itself
+ * doesn't count, those within it do.
+ */
+function compareTypes(types: AST[]): (ast: AST) => string {
+  const indexes = new Map(types.map((_, i) => [_, i]))
+  const members = types.map(_ => membersOf(_).map(member => indexes.get(member)!))
+  const descriptions = types.map(
+    _ => `${describe(_)}${_.comment === undefined ? '' : JSON.stringify(_.comment)}${_.deprecated}`,
+  )
+  const classes: number[] = []
+  const ofMembers = (type: number) => members[type].map(_ => classes[_]).join()
+
+  // From the bottom up: a type is known by what it says and the types it refers to, once those are
+  const referrers: number[][] = types.map(() => [])
+  members.forEach((list, type) => list.forEach(_ => referrers[_].push(type)))
+  const unknown = members.map(_ => _.length)
+  const known = new Map<string, number>()
+  const ready = [...types.keys()].filter(_ => unknown[_] === 0)
+  for (const type of ready) {
+    classes[type] = intern(known, `${descriptions[type]}:${ofMembers(type)}`)
+    for (const referrer of referrers[type]) {
+      if (--unknown[referrer] === 0) {
+        ready.push(referrer)
+      }
+    }
+  }
+
+  // What is left leads to a type that refers to itself. Take those that say the same for the same, and tell
+  // apart the ones that refer to different types, until that finds no more
+  const cyclic = [...types.keys()].filter(_ => classes[_] === undefined)
+  const classify = (describe: (type: number) => string): number => {
+    const found = new Map<string, number>()
+    const next = cyclic.map(_ => -1 - intern(found, describe(_)))
+    cyclic.forEach((type, i) => (classes[type] = next[i]))
+    return found.size
+  }
+  let before = 0
+  let count = classify(_ => descriptions[_])
+  while (count > before) {
+    before = count
+    count = classify(_ => `${classes[_]}:${ofMembers(_)}`)
+  }
+
+  return ast => `${describe(ast)}:${ofMembers(indexes.get(ast)!)}`
+}
+
+/** The number of `text` in `numbers`, a new one if it has none */
+function intern(numbers: Map<string, number>, text: string): number {
+  let number = numbers.get(text)
+  if (number === undefined) {
+    number = numbers.size
+    numbers.set(text, number)
+  }
+  return number
+}
+
+/** What a type says itself, without its comment and the types it refers to */
+function describe(ast: AST): string {
+  const {type, standaloneName} = ast
+  switch (ast.type) {
+    case 'ARRAY':
+      return JSON.stringify([type, standaloneName, ast.isReadOnly])
+    case 'CUSTOM_TYPE':
+    case 'LITERAL':
+      return JSON.stringify([type, standaloneName, ast.params])
+    case 'ENUM':
+      return JSON.stringify([
+        type,
+        standaloneName,
+        ast.params.map(_ => [_.keyName, (_.ast as {params?: unknown}).params]),
+      ])
+    case 'INTERFACE':
+      return JSON.stringify([
+        type,
+        standaloneName,
+        ast.params.map(({ast: _, ...rest}) => rest),
+        ast.superTypes.length,
+        ast.patternProperties?.map(_ => _.pattern),
+      ])
+    case 'TUPLE':
+      return JSON.stringify([
+        type,
+        standaloneName,
+        ast.isReadOnly,
+        ast.minItems,
+        ast.maxItems,
+        ast.spreadParam !== undefined,
+      ])
+    default:
+      return `${type} ${standaloneName}`
+  }
+}
+
+////////////////////////////////////////////     places
+
+/** Where a type is: below the root or a definition, which have no `parent`, or below the closest type to one that refers to it */
+interface Place {
+  ast: AST
+  parent?: Place
+  depth: number
+  key?: string
+  index: number
+}
+
+function findPlaces(root: AST, types: AST[]): Map<AST, Place> {
+  const places = new Map<AST, Place>()
+  const definitions = types.filter(_ => _ !== root && isDefinition(_))
+  definitions.sort((a, b) => compareText(definitionId(a), definitionId(b)))
+  let level: Place[] = [root, ...definitions].map((ast, index) => ({ast, depth: 0, index}))
+  level.forEach(_ => places.set(_.ast, _))
+  // Level by level, so that the first place found for a type is the closest; of two as close, the first by name
+  while (level.length) {
+    const next = new Map<AST, Place>()
+    for (const parent of level) {
+      for (const {to: ast, key, index} of edgesOf(parent.ast)) {
+        if (places.has(ast)) {
+          continue
+        }
+        const place: Place = {ast, parent, depth: parent.depth + 1, key, index}
+        const other = next.get(ast)
+        if (!other || comparePlaces(place, other) < 0) {
+          next.set(ast, place)
+        }
+      }
+    }
+    next.forEach((place, ast) => places.set(ast, place))
+    level = [...next.values()]
+  }
+  return places
+}
+
+function definitionId(ast: AST): string {
+  const {definitionKey, origin} = ast.naming!
+  return definitionKey === undefined ? `1${origin!.key ?? ''}\0${origin!.file}` : `0${definitionKey}`
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** By property names rather than their order, which is only for places that have the same ones */
+function comparePlaces(a: Place, b: Place): number {
+  return a.depth - b.depth || compareText(pathOf(a), pathOf(b)) || compareIndexes(a, b)
+}
+
+function pathOf(place: Place): string {
+  return place.parent ? `${pathOf(place.parent)}\0${place.key ?? ''}` : place.index ? definitionId(place.ast) : ''
+}
+
+function compareIndexes(a: Place, b: Place): number {
+  return (a.parent && b.parent && a.parent !== b.parent ? compareIndexes(a.parent, b.parent) : 0) || a.index - b.index
+}
+
+/** The names that a type could have by its place: `Address`, `ServerAddress`, `ConfigServerAddress`... */
+function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
+  let name = ast.standaloneName
+  const names = [name, ...ownNames(ast)]
+  for (let at = place; at.parent; at = at.parent) {
+    const parent = at.parent.ast
+    const within = at.key === undefined ? name : joinNames(toSafeString(at.key), name)
+    name = hasStandaloneName(parent) ? joinNames(parent.standaloneName, within) : within
+    names.push(within, name, ...ownNames(parent).map(_ => joinNames(_, within)))
+  }
+  return [...new Set(names)]
+}
+
+/**
+ * What tells a definition apart from its namesakes: its key, and the file it is from. The folders count too, as in
+ * `v1/common.json` and `v2/common.json`: `CommonAddress`, `CommonV1Address`.
+ */
+function ownNames(ast: AST): string[] {
+  const {definitionKey, origin} = ast.naming ?? {}
+  if (definitionKey !== undefined) {
+    return [typeName(definitionKey)].filter(Boolean)
+  }
+  if (!origin || !hasStandaloneName(ast)) {
+    return []
+  }
+  const [, folders, file] = /^(?:\w+:\/\/)?(?:(.*)[\\/])?([^\\/]*)$/.exec(origin.file) ?? []
+  const names: string[] = []
+  let prefix = justName(file)
+  for (const folder of ['', ...(folders ?? '').split(/[\\/]/).reverse()]) {
+    prefix = `${prefix} ${folder}`
+    names.push(joinNames(toSafeString(prefix), ast.standaloneName))
+  }
+  return names
+}
+
+/** `Server` + `Address` = `ServerAddress`, but `HomeAddress` + `Address` = `HomeAddress` */
+function joinNames(prefix: string, name: string): string {
+  if (startsWithWord(name, prefix)) {
+    return name
+  }
+  const rest = prefix.length - name.length
+  return rest >= 0 && prefix.slice(rest) === name ? prefix : prefix + name
+}
+
+function startsWithWord(name: string, word: string): boolean {
+  return name.startsWith(word) && !/^\p{Ll}/u.test(name.slice(word.length))
+}
+
+////////////////////////////////////////////     claims
+
+interface Claim {
+  ast: ASTWithStandaloneName
+  place: Place
+  /** From best to worst; just the first until another type claims that too */
+  names: string[]
+  /** Which of `names` it is after; past the last one, it needs a number */
+  at: number
+  /** How good its claim to the first of `names` is: lower is better */
+  rank: number
+}
+
+const BY_PLACE = 6
+
+function rankOf(ast: ASTWithStandaloneName, root: AST): number {
+  const {definitionKey, isReferenced, origin, source} = ast.naming ?? {}
+  if (ast === root) {
+    return 0
+  }
+  if (definitionKey !== undefined) {
+    return typeName(definitionKey) === ast.standaloneName ? 1 : 2
+  }
+  if (origin !== undefined) {
+    return 3
+  }
+  // What a `$ref` led to, if it isn't one of the above, is a variation on one that has more right to the name
+  return source === 'key' || isReferenced ? 5 : 4
+}
+
+function settleClaims(root: AST, types: ASTWithStandaloneName[], places: Map<AST, Place>): void {
+  const claims = types.map((ast): Claim => {
+    const place = places.get(ast)!
+    return {ast, place, names: [ast.standaloneName], at: 0, rank: rankOf(ast, root)}
+  })
+
+  /** Names that more than one type had the same claim to, and so none of them has */
+  const given = new Map<string, Claim>()
+  const contested = new Set<string>()
+  const numbered: Claim[] = []
+  let open = claims
+  while (open.length) {
+    const claimed = groupBy([...given.values(), ...open], _ => _.names[_.at])
+    given.clear()
+    open = []
+    for (const [name, claimants] of claimed) {
+      if (claimants.length > 1 || contested.has(name)) {
+        claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
+      }
+      const rank = (_: Claim) => (_.at === 0 ? _.rank : BY_PLACE)
+      const best = Math.min(...claimants.map(rank))
+      const holders = claimants.filter(_ => rank(_) === best)
+      // Nothing tells them apart (`foo-bar` and `fooBar` in `definitions`, members of one union): one has it, the rest get a number
+      const areAlike = holders.every(_ => namesLeft(_) === namesLeft(holders[0]))
+      const holder =
+        best === BY_PLACE && contested.has(name)
+          ? undefined
+          : (holders.find(_ => _.ast.naming?.definitionKey === name) ?? (areAlike ? first(holders) : undefined))
+      if (holder) {
+        given.set(name, holder)
+      } else {
+        contested.add(name)
+      }
+      for (const claim of claimants) {
+        if (claim === holder) {
+          continue
+        }
+        if ((areAlike && holders.includes(claim)) || claim.at === claim.names.length - 1) {
+          numbered.push(claim)
+        } else {
+          claim.at++
+          open.push(claim)
+        }
+      }
+    }
+  }
+
+  const taken = new Set([...given.keys(), ...contested])
+  given.forEach((claim, name) => (claim.ast.standaloneName = name))
+  numbered.sort((a, b) => comparePlaces(a.place, b.place))
+  const lastNumbers = new Map<string, number>()
+  for (const {ast, names, at} of numbered) {
+    let number = lastNumbers.get(names[at]) ?? 0
+    do {
+      number++
+    } while (taken.has(names[at] + number))
+    lastNumbers.set(names[at], number)
+    ast.standaloneName = names[at] + number
+    taken.add(ast.standaloneName)
+  }
+}
+
+function first(claims: Claim[]): Claim {
+  return claims.reduce((a, b) => (comparePlaces(a.place, b.place) <= 0 ? a : b))
+}
+
+function namesLeft({names, at}: Claim): string {
+  return names.slice(at).join()
+}
+
+////////////////////////////////////////////     comments with names in them
+
+/** TypeScript can't say which keys a type is for, so the types of `patternProperties` say it in their comments */
+function mentionPatterns(ast: TInterface, places: Map<AST, Place>): void {
+  if (!ast.patternProperties) {
+    return
+  }
+  let holder = places.get(ast)!
+  while (!hasStandaloneName(holder.ast) && holder.parent) {
+    holder = holder.parent
+  }
+  for (const {ast: member, pattern} of ast.patternProperties) {
+    const comment = `This interface was referenced by \`${holder.ast.standaloneName}\`'s JSON-Schema definition
+via the \`patternProperty\` "${pattern.replace(/\*\//g, '*\\/')}".`
+    member.comment = member.comment ? `${member.comment}\n\n${comment}` : comment
+  }
+  // Those with a name have the comment on their declaration; the others' go on the index signature that unites them
+  const united = ast.params.find(_ => _.isIndexSignature)?.ast
+  if (united?.type === 'UNION' && united.isOfPatterns) {
+    united.comment =
+      united.params
+        .filter(_ => !hasStandaloneName(_) && _.comment)
+        .map(_ => _.comment)
+        .join('\n\n') || undefined
+  }
+}

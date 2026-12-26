@@ -1,7 +1,8 @@
 import {isEqual} from 'lodash'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {isPlainObject, rootNameFromFile} from './utils'
+import {rootNameFromFile} from './names'
+import {isPlainObject} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to

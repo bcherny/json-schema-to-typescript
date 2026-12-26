@@ -1,6 +1,8 @@
+import {nameOf, rootNameFromFile} from './names'
 import {
   copyExternalName,
   DefinitionKey,
+  Referenced,
   ExternalName,
   isBoolean,
   isPrimitive,
@@ -9,18 +11,7 @@ import {
   NormalizedJSONSchema,
   Shared,
 } from './types/JSONSchema'
-import {
-  formatTypeOf,
-  hasType,
-  isSchemaLike,
-  justName,
-  log,
-  nameOf,
-  narrowType,
-  rootNameFromFile,
-  toSafeString,
-  traverse,
-} from './utils'
+import {formatTypeOf, hasType, isSchemaLike, justName, log, narrowType, toSafeString, traverse} from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -333,7 +324,7 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Top-level schema. A name with no usable identifier characters (stdin, or a file
-  // called `2024.json`) gets the same placeholder generateName() uses, rather than an
+  // called `2024.json`) gets the same placeholder a definition does, rather than an
   // empty `$id` -- which would leave the root type undeclared and the output empty.
   if (!schema.$id && schema === rootSchema) {
     schema.$id = rootNameFromFile(fileName)
@@ -341,24 +332,26 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 
   // Sub-schemas with references
-  if (!isArrayType(schema) && !isObjectType(schema)) {
+  const dereferencedName = dereferencedPaths.get(schema)
+  if (dereferencedName === undefined) {
     return
   }
-
-  // We'll infer from $id and title downstream
-  // TODO: Normalize upstream
-  const dereferencedName = dereferencedPaths.get(schema)
   // `tsType` (see typesOfSchema.ts) supersedes the schema's own shape, so naming this
   // schema after the $ref path it was dereferenced from is misleading here: when `$ref`
   // has sibling keywords, the ref-resolution library merges the referenced schema into a
   // new object (not the definitions entry it looks like it came from) before this rule
   // runs, so the derived $id collides with -- or stands in for -- the real definition's
   // own name instead of being treated as the opaque, unnamed override `tsType` calls for.
-  if (!schema.$id && !schema.title && !schema.tsType && dereferencedName) {
+  const isNameable = isArrayType(schema) || isObjectType(schema)
+  const isId = isNameable && !schema.$id && !schema.title && !schema.tsType
+  Object.defineProperty(schema, Referenced, {configurable: true, enumerable: false, value: {isId}})
+
+  // We'll infer from $id and title downstream
+  // TODO: Normalize upstream
+  if (isId) {
     schema.$id = toSafeString(justName(dereferencedName))
   }
-
-  if (dereferencedName) {
+  if (isNameable) {
     dereferencedPaths.delete(schema)
   }
 })

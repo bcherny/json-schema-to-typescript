@@ -9,10 +9,11 @@ import {endsWith, merge} from 'lodash'
 import {dirname, extname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
-import {generate} from './generator'
+import {forgetGeneratedTypes, generate} from './generator'
+import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
-import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
+import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, fileKey, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
 import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
@@ -363,18 +364,23 @@ async function compileToAST(
   log('yellow', 'normalizer', time(), '✅ Result:', normalized)
 
   const processed: Processed = new Map()
-  const usedNames: UsedNames = new Set()
-  const parsed = parseRoot(normalized, name, _options, processed, usedNames)
+  const parsed = parseRoot(normalized, name, _options, processed)
   // Definitions that aren't referenced anywhere in the schema still need to be
   // declared. An object root declares them while its interface is parsed; for
   // any other kind of root they are parsed here and handed to the generator.
-  const unreachableDefinitions = parseUnreachableDefinitions(normalized, _options, processed, usedNames)
-  nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
+  const parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+  nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
+  const unreachableDefinitions = assignNames(parsed, parsedDefinitions)
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const optimized = optimize(parsed, _options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
+  const dropped: AST[] = []
+  const optimized = optimize(parsed, _options, optimizerMemo, dropped)
+  const optimizedUnreachableDefinitions = unreachableDefinitions
+    .map(ast => optimize(ast, _options, optimizerMemo, dropped))
+    .concat(dropped)
+  // The optimizer compares types by their text, some of them before it is done with the types within
+  forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
   return {

@@ -5,6 +5,7 @@ import {generate, ModuleLinker} from './generator'
 import type {Options} from './index'
 import {fileKey} from './resolver'
 import {AST, ASTWithStandaloneName} from './types/AST'
+import type {SchemaSource} from './types/JSONSchema'
 
 /** One schema file of a set compiled together (`compileFiles`), after every phase up to the generator */
 export interface Module {
@@ -47,9 +48,11 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
     generate(module.ast, {...module.options, bannerComment: ''}, module.unreachableDefinitions, {
       imports: ast => ownerOf(ast, module) !== undefined,
       declared(ast) {
-        if (ast.source?.file === keys.get(module)) {
-          const key = exportKey(ast)
-          own.set(key, own.has(key) ? null : ast.standaloneName)
+        for (const source of ast.mergedSources ?? (ast.source ? [ast.source] : [])) {
+          if (source.file === keys.get(module)) {
+            const key = exportKey(source, ast)
+            own.set(key, own.has(key) ? null : ast.standaloneName)
+          }
         }
       },
     })
@@ -63,7 +66,7 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
       const linker: ModuleLinker = {
         imports(ast) {
           const owner = ownerOf(ast, module)
-          const theirs = owner && exports.get(owner)!.get(exportKey(ast))
+          const theirs = owner && exports.get(owner)!.get(exportKey(ast.source!, ast))
           if (!owner || !theirs) {
             return false // eg. an inline schema that only this module names: declare our copy
           }
@@ -87,8 +90,8 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
 /** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
 type PathModule = Pick<typeof path, 'relative' | 'dirname' | 'sep'>
 
-function exportKey(ast: ASTWithStandaloneName): string {
-  return `${ast.source!.pointer}|${ast.type}`
+function exportKey(source: SchemaSource, ast: ASTWithStandaloneName): string {
+  return `${source.pointer}|${ast.type}`
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {

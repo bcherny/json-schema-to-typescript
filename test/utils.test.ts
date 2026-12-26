@@ -1,7 +1,15 @@
 import {describe, expect, test} from 'bun:test'
 import {execFileSync} from 'child_process'
 import {omit} from 'lodash'
-import {cloneDeepPlain, pathTransform, generateName, isSchemaLike, parseFileAsJSONSchema} from '../src/utils'
+import {
+  cloneDeepPlain,
+  justName,
+  pathTransform,
+  isSchemaLike,
+  parseFileAsJSONSchema,
+  stripExtension,
+  toSafeString,
+} from '../src/utils'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
 
@@ -31,37 +39,30 @@ suite('utils', () => {
     expect(pathTransform('./schemas/types', './schemas', 'schemas/foo/bar/a.json')).toBe('schemas/types/foo/bar')
     expect(pathTransform('types', './src/../types/../schemas', 'schemas/foo/a.json')).toBe('types/foo')
   })
-  test('generateName', () => {
-    const usedNames = new Set<string>()
-    expect(generateName('a', usedNames)).toBe('A')
-    expect(generateName('abc', usedNames)).toBe('Abc')
-    expect(generateName('ABcd', usedNames)).toBe('ABcd')
-    expect(generateName('$Abc_123', usedNames)).toBe('$Abc_123')
-    expect(generateName('Abc-de-f', usedNames)).toBe('AbcDeF')
-
-    // Index should increment:
-    expect(generateName('a', usedNames)).toBe('A1')
-    expect(generateName('a', usedNames)).toBe('A2')
-    expect(generateName('a', usedNames)).toBe('A3')
-
-    // ...to the smallest free index, skipping names taken in the meantime:
-    expect(generateName('A4', usedNames)).toBe('A4')
-    expect(generateName('A6', usedNames)).toBe('A6')
-    expect(generateName('a', usedNames)).toBe('A5')
-    expect(generateName('a', usedNames)).toBe('A7')
-    expect(generateName('A4', usedNames)).toBe('A41')
-
-    // A fresh set starts over:
-    expect(generateName('a', new Set(['A']))).toBe('A1')
-
-    // Many same-named schemas (eg. one copy of a definition per `$ref` with a sibling
-    // keyword) must not make naming quadratic
-    const start = Date.now()
-    for (let i = 0; i < 20000; i++) {
-      generateName('Element', usedNames)
-    }
-    expect(generateName('Element', usedNames)).toBe('Element20000')
-    expect(Date.now() - start).toBeLessThan(2000)
+  test('toSafeString', () => {
+    expect(['a', 'abc', 'ABcd', '$Abc_123', 'Abc-de-f', 'foo_bar', '_foo', 'v1beta'].map(toSafeString)).toEqual(
+      ['A', 'Abc', 'ABcd', '$Abc_123', 'AbcDeF', 'FooBar', '_Foo', 'V1Beta'], // prettier-ignore
+    )
+    // letters of every script are letters: https://tc39.es/ecma262/#prod-IdentifierName
+    expect(['呵呵', 'имя пользователя', 'foo_бар', 'हिन्दी', '𠮷野家', 'おはよう!'].map(toSafeString)).toEqual(
+      ['呵呵', 'ИмяПользователя', 'FooБар', 'हिन्दी', '𠮷野家', 'おはよう'], // prettier-ignore
+    )
+    // accents go, however they are encoded
+    expect(['café', 'cafe\u0301', 'Größe', 'naïve'].map(toSafeString)).toEqual(['Cafe', 'Cafe', 'Grosse', 'Naive'])
+    expect(['й'.normalize('NFD'), 'й'].map(toSafeString)).toEqual(['Й', 'Й'])
+    // nothing that can start an identifier
+    expect(['', '123', '1st', '👍', '\u0301', '---'].map(toSafeString)).toEqual(['', '', 'St', '', '', ''])
+  })
+  test('justName', () => {
+    expect(
+      ['a/b/user.json', 'user.v1.json', 'user.v1', 'user.schema.yaml', 'a.json#/definitions/v1.Foo'].map(justName),
+    ).toEqual(
+      ['user', 'user.v1', 'user.v1', 'user.schema', 'v1.Foo'], // prettier-ignore
+    )
+  })
+  test('stripExtension', () => {
+    // the last one, also where the same text comes earlier (#898)
+    expect(['a.json', 'a.json.json', 'dir.ts/a.ts', 'a'].map(stripExtension)).toEqual(['a', 'a.json', 'dir.ts/a', 'a'])
   })
   test('isSchemaLike', () => {
     const schema: JSONSchema = {

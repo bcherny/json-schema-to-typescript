@@ -25,34 +25,37 @@ type Processed = Map<AST, AST | undefined>
 /**
  * `processed` maps each node already visited to what it optimized to, so that a node reached
  * from several places (a definition with more than one referrer) optimizes to one node, not one
- * per referrer -- which matters when the result is a new node rather than the input, mutated
+ * per referrer -- which matters when the result is a new node rather than the input, mutated.
+ *
+ * `dropped` gets the types left out for being the same as another. One may hold types that its text doesn't
+ * mention, which are there to be declared (nested definitions, the types of `patternProperties`).
  */
-export function optimize(ast: AST, options: Options, processed: Processed = new Map()): AST {
+export function optimize(ast: AST, options: Options, processed: Processed = new Map(), dropped: AST[] = []): AST {
   const done = processed.get(ast)
   if (done !== undefined || processed.has(ast)) {
     return done ?? ast // a node reached again through itself (a cycle) stays as it is
   }
   processed.set(ast, undefined)
-  const optimized = optimizeNode(ast, options, processed)
+  const optimized = optimizeNode(ast, options, processed, dropped)
   processed.set(ast, optimized)
   return optimized
 }
 
-function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
+function optimizeNode(ast: AST, options: Options, processed: Processed, dropped: AST[]): AST {
   switch (ast.type) {
     case 'ARRAY':
       return Object.assign(ast, {
-        params: optimize(ast.params, options, processed),
+        params: optimize(ast.params, options, processed, dropped),
       })
     case 'INTERFACE':
       return Object.assign(ast, {
-        params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
+        params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed, dropped)})),
       })
     case 'INTERSECTION':
     case 'UNION':
       // Start with the leaves...
       const optimizedAST = Object.assign(ast, {
-        params: ast.params.map(_ => optimize(_, options, processed)),
+        params: ast.params.map(_ => optimize(_, options, processed, dropped)),
       })
 
       // [A | (B | C)] -> [A | B | C]: an unnamed set operation of the same kind, nested, only adds
@@ -103,6 +106,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         const type = generateStructuralType(first, options, processed)
         if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
+          dropped.push(...optimizedAST.params.filter(_ => _.standaloneName === undefined))
           optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
         }
       }
@@ -111,11 +115,12 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
       const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
+        dropped.push(...optimizedAST.params.filter(_ => !params.includes(_)))
         optimizedAST.params = params
       }
 
       return Object.assign(optimizedAST, {
-        params: optimizedAST.params.map(_ => optimize(_, options, processed)),
+        params: optimizedAST.params.map(_ => optimize(_, options, processed, dropped)),
       })
     default:
       return ast
