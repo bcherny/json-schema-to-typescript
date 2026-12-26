@@ -200,9 +200,10 @@ suite('utils', () => {
     ]) {
       const schema: any = {type: 'object', 'x-custom': {value, nested: {items: value}}}
       const before = Bun.inspect(value)
+      const symbols = Object.getOwnPropertySymbols(value)
       const output = await compile(schema, 'A')
       expect(await compile(schema, 'A')).toBe(output)
-      expect(Object.getOwnPropertySymbols(value)).toEqual([])
+      expect(Object.getOwnPropertySymbols(value)).toEqual(symbols)
       expect(Bun.inspect(value)).toBe(before)
     }
   })
