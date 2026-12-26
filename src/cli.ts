@@ -50,8 +50,8 @@ main(
       'unreachableDefinitions',
     ],
     default: {...defaultOptions, 'preserve-directory-structure': false},
-   
-  
+
+
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
   }),
@@ -478,7 +478,7 @@ Boolean values can be set to false using the 'no-' prefix.
     matched file's path relative to the glob's static prefix under
     the output directory, instead of flattening all outputs into it.
     (off by default; requires --output.)
-    
+
   --readonly
       Mark every property and index signature readonly, and every array type readonly T[]
   --readonlyKeyword
