@@ -7,6 +7,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 ## Unreleased
 
 - **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
+- **`allOf`, `anyOf` and `oneOf` must be lists.** A single schema in their place, as in `{"allOf": {"type": "string"}}`, crashed with `members.map is not a function`. The error now says the keyword must be a list of schemas.
 
 ## 17.0.1
 
