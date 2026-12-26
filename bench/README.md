@@ -1,6 +1,6 @@
 # Benchmark
 
-Measures how long `compile()` takes on large real-world schemas, and how much memory it needs. Run it before and after a change to see what the change did.
+Measures how long `compile()` takes on large real-world schemas, and how much memory it needs. Run it before and after a change to see what the change did. To compare with other libraries, see [compare/](compare/README.md).
 
 ```sh
 bun run build:server                             # the benchmark runs the build in dist/

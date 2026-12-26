@@ -13,6 +13,8 @@
  *   node test/conformance/run.js --update      # rewrite the baselines
  *        [--suite <JSON-Schema-Test-Suite checkout>] [--jobs <n>] [--filter <substring of a group id>]
  *        [--variant <name in variants.js>] [--report <file>]
+ *   node test/conformance/run.js --compiler <module>#<export> --report <file>
+ *                                              # measure another compiler, for bench/compare
  *
  * Without --suite the suite is fetched once, at the pinned commit, into
  * node_modules/.cache/. --report writes every group's row, with the offending
@@ -47,7 +49,7 @@ const ROOT = join(__dirname, '..', '..')
 const GROUP_TIMEOUT_MS = 30_000 // a suite schema compiles in milliseconds; this only has to tell a hang from a slow machine
 const BATCH = 40 // groups, under every variant, per compile + type-check round trip in a worker
 
-if (process.argv[2] === '--worker') worker(process.argv[3])
+if (process.argv[2] === '--worker') worker(process.argv[3], process.argv[4])
 else
   main().catch(e => {
     console.error(e)
@@ -57,14 +59,15 @@ else
 // --------------------------------------------------------------------------- parent
 
 function parseArgs(argv) {
-  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', variant: '', report: ''}
-  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'variant', 'report']})
+  const defaults = {update: false, suite: '', jobs: Math.min(4, availableParallelism()), filter: '', variant: '', report: '', compiler: ''}
+  const args = minimist(argv, {default: defaults, boolean: ['update'], string: ['suite', 'filter', 'variant', 'report', 'compiler']})
   const unknown = Object.keys(args)
     .filter(k => k !== '_' && !(k in defaults))
     .concat(args._)
   if (unknown.length) throw new Error(`unknown arguments: ${unknown.join(' ')}; usage: see the header of ${__filename}`)
   if (args.variant && !VARIANTS[args.variant])
     throw new Error(`unknown variant ${args.variant}; there are: ${Object.keys(VARIANTS).join(', ')}`)
+  if (args.compiler && !args.report) throw new Error('--compiler needs --report: the baselines are only for this library')
   return {...args, suite: args.suite ? resolve(args.suite) : fetchSuite(), jobs: Math.max(1, Number(args.jobs) || 1)}
 }
 
@@ -133,7 +136,7 @@ async function main() {
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
   const own = loadOwnGroups()
   const groups = [...suite, ...mutations, ...own].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
-  const variants = args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
+  const variants = args.compiler ? [DEFAULT] : args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
     `${suite.length} suite groups + ${mutations.length} recombinations + ${own.length} of our own` +
       `${args.filter ? `, ${groups.length} selected` : ''}; ${variants.length} option sets; ${args.jobs} workers`,
@@ -158,6 +161,7 @@ async function main() {
     writeFileSync(args.report, JSON.stringify(reported, null, 1))
   }
   printTotals(current.totals)
+  if (args.compiler) return
   for (const v of variants) if (v !== DEFAULT) printVariant(v, byVariant.get(v), current.groups)
 
   if (args.update) {
@@ -365,7 +369,7 @@ function runAll(groups, variants, args) {
   return new Promise(done => {
     const spawn = () => {
       live++
-      const child = fork(__filename, ['--worker', args.suite], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']})
+      const child = fork(__filename, ['--worker', args.suite, args.compiler], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']})
       let batch = [],
         current = null,
         timer = null
@@ -409,7 +413,7 @@ function runAll(groups, variants, args) {
 
 // --------------------------------------------------------------------------- worker
 
-function worker(suite) {
+function worker(suite, compiler) {
   const ts = require('typescript')
   const {compile} = require(join(ROOT, 'dist', 'src'))
   // The root has to be called `Root` whatever `$id` it declares, and nothing on a schema says that it
@@ -449,6 +453,14 @@ function worker(suite) {
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
 
+  let compileGroup = g => compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+  if (compiler) {
+    // Another library: `compiler` is "<module>#<export>", a function that takes a group and
+    // returns TypeScript source that exports `Root`
+    const [file, name] = compiler.split('#')
+    compileGroup = require(resolve(file))[name]
+  }
+
   process.on('message', async m => {
     if (m.type === 'done') return process.exit(0)
     const rows = []
@@ -465,7 +477,7 @@ function worker(suite) {
       let output
       try {
         roots.clear()
-        output = await compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+        output = await compileGroup(g)
       } catch (e) {
         row.state = 'crash'
         row.detail = {
