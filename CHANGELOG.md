@@ -106,6 +106,14 @@ Names used to depend on the order in which types are found, so a new property co
   - A pattern that TypeScript can't express, such as `^[a-z]+$`, still applies to more keys than it should, and a comment still names it.
 
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** not an object: [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) lets it be anything. For an object, add `"type": "object"`.
+- **`properties` no longer rule out the other types that a schema names.** Without a `type`, `properties` are still read as an object, and `items` as an array. But strings, `null` and others are now in the type if the schema, or a `$ref` next to the `properties`, names them:
+
+  ```ts
+  // {"properties": {"a": {"type": "string"}}, "anyOf": [{"type": "string"}, {"type": "object"}]}
+  (string | {[k: string]: unknown}) & {a?: string; [k: string]: unknown} // before: `"x"` is an error
+  string | {a?: string; [k: string]: unknown}                            // after
+  ```
+
 - **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id` (or draft 4's `id`), `"$ref": "#"` is that definition and not the whole document. And a `$ref` to the `$id` of the file it is in leads to that file, not to one next to it with that name. If a type refers to itself where it didn't before, remove the `$id`, or use a `title` if you only want a name ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 

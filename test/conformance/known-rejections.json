@@ -1,4 +1,3 @@
 {
-  "https://raw.githubusercontent.com/actions/starter-workflows/e3c451d60f119b71caebf13c98ac45da6e15b4b7/ci/blank.yml": "`workflow_dispatch:` without a value is null, which its schema allows. We read the `properties` next to that schema's $ref as \"this is an object\".",
-  "https://raw.githubusercontent.com/SchemaStore/schemastore/3da93b2a129e53ba2f37c4405581060d50b2b6d2/src/test/github-workflow/with-from-json.yaml": "`with: ${{ fromJSON(...) }}` is a string, which its schema allows. We read the `properties` next to that schema's $ref as \"this is an object\"."
+  "https://raw.githubusercontent.com/actions/starter-workflows/e3c451d60f119b71caebf13c98ac45da6e15b4b7/ci/blank.yml": "`workflow_dispatch:` without a value is null, which its schema allows: it has `properties` and no `type`. We read that as \"this is an object\"."
 }
