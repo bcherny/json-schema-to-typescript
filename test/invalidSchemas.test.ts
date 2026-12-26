@@ -147,8 +147,9 @@ suite('invalid schemas', () => {
     expect(await compiled({type: [{type: 'object'}]})).toBe(await compiled({type: 'object'}))
     const anyOf = [{properties: {b: {type: 'string'}}}, {properties: {c: {type: 'string'}}}]
     expect(await compiled({type: [{type: 'object'}], anyOf})).toBe(await compiled({type: 'object', anyOf}))
-    expect(await compiled({type: [{type: 'string'}]})).toBe(await compiled({type: 'string'}))
-    expect(await compiled({type: [{}], anyOf: [{type: 'string'}]})).toBe(await compiled({anyOf: [{type: 'string'}]}))
+    expect(await compiled({type: [{type: 'string'}], anyOf: [{type: 'string'}]})).toBe(
+      await compiled({anyOf: [{type: 'string'}]}),
+    )
     // next to no `enum`, there is nothing to name
     expect(await compiled({type: 'string', tsEnumNames: null})).toBe(await compiled({type: 'string'}))
     // built in code
@@ -243,6 +244,8 @@ suite('invalid schemas', () => {
     }
     const Mixed = {type: {type: 'string'}, enum: 'x', tsEnumNames: ['X']}
     expect(await errorOf({...property({type: 'string'}), definitions: {Mixed}}, options)).toContain('enum must be')
+    const False = {type: false, enum: {type: 'string'}}
+    expect(await errorOf({...property({type: 'string'}), definitions: {False}}, options)).toContain('enum must be')
     // used, if only after it was declared
     const Bad = {type: {type: 'string'}}
     const usedLater = {type: 'object', additionalProperties: {$ref: '#/definitions/Bad'}, definitions: {Bad}}

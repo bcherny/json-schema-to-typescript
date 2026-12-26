@@ -24,6 +24,7 @@ import {
 } from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
+import {draft3Types} from './validator'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
 import {isDeepStrictEqual} from 'util'
@@ -78,11 +79,9 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 
 rules.set('Destructure unary types', schema => {
   if (Array.isArray(schema.type) && schema.type.length === 1) {
-    const [type] = schema.type as unknown[]
-    // Draft 3 allows a schema in the list, on its own here: its `type` is this one's
-    schema.type = (isPlainObject(type) ? (type as LinkedJSONSchema).type : type) as LinkedJSONSchema['type']
-    if (schema.type === undefined) {
-      delete schema.type
+    schema.type = schema.type[0]
+    if (isPlainObject(schema.type)) {
+      draft3Types.add(schema)
     }
   }
 })

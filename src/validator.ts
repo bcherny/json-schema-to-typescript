@@ -108,6 +108,9 @@ const EXPECTED: ReadonlyArray<{
   },
 ]
 
+/** Schemas whose `type` was a list of one schema, which draft 3 allows, before the normalizer unwrapped it */
+export const draft3Types = new WeakSet<object>()
+
 /** Says where the mistake is as far as that is known where it is found: callers add the rest */
 export class MalformedKeywordError extends UserError {
   constructor(
@@ -139,15 +142,18 @@ export function checkKeywords(
    */
   typeMayBeSchema = false,
 ): void {
-  const isGroup = typeMayBeSchema && (isPlainObject(schema.type) || typeof schema.type === 'boolean')
+  const isGroup =
+    (typeMayBeSchema || draft3Types.has(schema)) && (isPlainObject(schema.type) || typeof schema.type === 'boolean')
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
     if (!(keyword in schema)) {
       continue
     }
     // `tsType` says what the type is, whatever the keywords next to it hold, except for the ones printed as a comment
     const isComment = keyword === 'description' || keyword === 'deprecated'
-    // Next to a schema for a `type` they say nothing, except that `enum` and `tsEnumNames` together make an enum
-    const isEnum = (keyword === 'enum' || keyword === 'tsEnumNames') && 'enum' in schema && 'tsEnumNames' in schema
+    // Next to a schema for a `type` they say nothing, except for what still makes an enum (see `typesOfSchema`)
+    const isEnum =
+      (keyword === 'enum' && (schema.type as unknown) === false) ||
+      ((keyword === 'enum' || keyword === 'tsEnumNames') && 'enum' in schema && 'tsEnumNames' in schema)
     if (!isComment && (schema.tsType || (isGroup && !isEnum))) {
       continue
     }
