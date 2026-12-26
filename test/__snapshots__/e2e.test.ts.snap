@@ -49994,11 +49994,6 @@ export interface Child extends Base {
 }
 export interface Base {
   a?: string;
-  /**
-   * This interface was referenced by \`Base\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: never | string | undefined;
 }
 "
 `;
@@ -50057,11 +50052,8 @@ exports[`patternProperties.9.ts 1`] = `
 
 export interface Test {
   gid?: string;
-  /**
-   * This interface was referenced by \`Test\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-.*$".
-   */
-  [k: string]: number | string | undefined;
+  [k: \`x-\${string}\`]: number;
+  [k: string]: unknown;
 }
 "
 `;
@@ -50093,11 +50085,7 @@ export type Parameter = SchemaXORContent &
     examples?: {
       [k: string]: Example | Reference;
     };
-    /**
-     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
-     */
-    [k: string]: unknown;
+    [k: \`x-\${string}\`]: unknown;
   };
 /**
  * Schema and content are mutually exclusive, at least one is required
@@ -50160,11 +50148,7 @@ export type MediaType = {
   encoding?: {
     [k: string]: Encoding;
   };
-  /**
-   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 };
 export type Header = SchemaXORContent & {
   description?: string;
@@ -50182,11 +50166,7 @@ export type Header = SchemaXORContent & {
   examples?: {
     [k: string]: Example | Reference;
   };
-  /**
-   * This interface was referenced by \`Header\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 };
 export type SecurityScheme =
   APIKeySecurityScheme | HTTPSecurityScheme | OAuth2SecurityScheme | OpenIdConnectSecurityScheme;
@@ -50195,11 +50175,7 @@ export type HTTPSecurityScheme = {
   bearerFormat?: string;
   description?: string;
   type: "http";
-  /**
-   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 } &
   /**
    * Bearer
@@ -50230,11 +50206,7 @@ export interface HttpsSpecOpenapisOrgOas30Schema20190402 {
   tags?: Tag[];
   paths: Paths;
   components?: Components;
-  /**
-   * This interface was referenced by \`HttpsSpecOpenapisOrgOas30Schema20190402\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Info {
   title: string;
@@ -50243,39 +50215,23 @@ export interface Info {
   contact?: Contact;
   license?: License;
   version: string;
-  /**
-   * This interface was referenced by \`Info\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Contact {
   name?: string;
   url?: string;
   email?: string;
-  /**
-   * This interface was referenced by \`Contact\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface License {
   name: string;
   url?: string;
-  /**
-   * This interface was referenced by \`License\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ExternalDocumentation {
   description?: string;
   url: string;
-  /**
-   * This interface was referenced by \`ExternalDocumentation\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Server {
   url: string;
@@ -50283,21 +50239,13 @@ export interface Server {
   variables?: {
     [k: string]: ServerVariable;
   };
-  /**
-   * This interface was referenced by \`Server\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ServerVariable {
   enum?: string[];
   default: string;
   description?: string;
-  /**
-   * This interface was referenced by \`ServerVariable\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface SecurityRequirement {
   [k: string]: string[];
@@ -50306,34 +50254,27 @@ export interface Tag {
   name: string;
   description?: string;
   externalDocs?: ExternalDocumentation;
-  /**
-   * This interface was referenced by \`Tag\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Paths {
-  /**
-   * This interface was referenced by \`Paths\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`/\${string}\`]: PathItem;
+  [k: \`x-\${string}\`]: unknown;
 }
-/**
- * This interface was referenced by \`Paths\`'s JSON-Schema definition
- * via the \`patternProperty\` "^\\/".
- */
 export interface PathItem {
   $ref?: string;
   summary?: string;
   description?: string;
   servers?: Server[];
   parameters?: (Parameter | Reference)[];
-  /**
-   * This interface was referenced by \`PathItem\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  get?: Operation;
+  put?: Operation;
+  post?: Operation;
+  delete?: Operation;
+  options?: Operation;
+  head?: Operation;
+  patch?: Operation;
+  trace?: Operation;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Schema {
   title?: string;
@@ -50373,19 +50314,11 @@ export interface Schema {
   externalDocs?: ExternalDocumentation;
   deprecated?: boolean;
   xml?: XML;
-  /**
-   * This interface was referenced by \`Schema\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Reference {
   $ref: string;
-  /**
-   * This interface was referenced by \`Reference\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^\\$ref$".
-   */
-  [k: string]: string;
+  [k: string]: unknown;
 }
 export interface Discriminator {
   propertyName: string;
@@ -50400,22 +50333,14 @@ export interface XML {
   prefix?: string;
   attribute?: boolean;
   wrapped?: boolean;
-  /**
-   * This interface was referenced by \`XML\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Example {
   summary?: string;
   description?: string;
   value?: unknown;
   externalValue?: string;
-  /**
-   * This interface was referenced by \`Example\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Encoding {
   contentType?: string;
@@ -50426,10 +50351,6 @@ export interface Encoding {
   explode?: boolean;
   allowReserved?: boolean;
 }
-/**
- * This interface was referenced by \`PathItem\`'s JSON-Schema definition
- * via the \`patternProperty\` "^(get|put|post|delete|options|head|patch|trace)$".
- */
 export interface Operation {
   tags?: string[];
   summary?: string;
@@ -50445,11 +50366,7 @@ export interface Operation {
   deprecated?: boolean;
   security?: SecurityRequirement[];
   servers?: Server[];
-  /**
-   * This interface was referenced by \`Operation\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface RequestBody {
   description?: string;
@@ -50457,11 +50374,7 @@ export interface RequestBody {
     [k: string]: MediaType;
   };
   required?: boolean;
-  /**
-   * This interface was referenced by \`RequestBody\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Responses {
   default?: Response | Reference;
@@ -50485,11 +50398,7 @@ export interface Response {
   links?: {
     [k: string]: Link | Reference;
   };
-  /**
-   * This interface was referenced by \`Response\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Link {
   operationId?: string;
@@ -50500,11 +50409,7 @@ export interface Link {
   requestBody?: unknown;
   description?: string;
   server?: Server;
-  /**
-   * This interface was referenced by \`Link\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Callback {
   /**
@@ -50577,43 +50482,27 @@ export interface Components {
      */
     [k: string]: Reference | Callback;
   };
-  /**
-   * This interface was referenced by \`Components\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface APIKeySecurityScheme {
   type: "apiKey";
   name: string;
   in: "header" | "query" | "cookie";
   description?: string;
-  /**
-   * This interface was referenced by \`APIKeySecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OAuth2SecurityScheme {
   type: "oauth2";
   flows: OAuthFlows;
   description?: string;
-  /**
-   * This interface was referenced by \`OAuth2SecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OAuthFlows {
   implicit?: ImplicitOAuthFlow;
   password?: PasswordOAuthFlow;
   clientCredentials?: ClientCredentialsFlow;
   authorizationCode?: AuthorizationCodeOAuthFlow;
-  /**
-   * This interface was referenced by \`OAuthFlows\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ImplicitOAuthFlow {
   authorizationUrl: string;
@@ -50621,11 +50510,7 @@ export interface ImplicitOAuthFlow {
   scopes: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`ImplicitOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface PasswordOAuthFlow {
   tokenUrl: string;
@@ -50633,11 +50518,7 @@ export interface PasswordOAuthFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`PasswordOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ClientCredentialsFlow {
   tokenUrl: string;
@@ -50645,11 +50526,7 @@ export interface ClientCredentialsFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`ClientCredentialsFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface AuthorizationCodeOAuthFlow {
   authorizationUrl: string;
@@ -50658,21 +50535,13 @@ export interface AuthorizationCodeOAuthFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`AuthorizationCodeOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OpenIdConnectSecurityScheme {
   type: "openIdConnect";
   openIdConnectUrl: string;
   description?: string;
-  /**
-   * This interface was referenced by \`OpenIdConnectSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 "
 `;
@@ -50865,11 +50734,8 @@ export type JSONSchemaForNPMPackageJsonFiles = (
         "./"?: PackageExportsEntryOrFallback;
         /**
          * The module path that is resolved when the path component of the module specifier matches the property name.
-         *
-         * This interface was referenced by \`JSONSchemaForNPMPackageJsonFiles\`'s JSON-Schema definition
-         * via the \`patternProperty\` "^\\./".
          */
-        [k: string]: PackageExportsEntryOrFallback | undefined;
+        [k: \`./\${string}\`]: PackageExportsEntryOrFallback | undefined;
       }
     | PackageExportsEntryObject
     | PackageExportsFallback;
@@ -51115,11 +50981,9 @@ export type JSONSchemaForNPMPackageJsonFiles = (
   jspm?: JSONSchemaForNPMPackageJsonFiles;
   /**
    * Any property starting with _ is valid.
-   *
-   * This interface was referenced by \`JSONSchemaForNPMPackageJsonFiles\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^_".
    */
-  [k: string]: any;
+  [k: \`_\${string}\`]: any;
+  [k: string]: unknown;
 };
 /**
  * A person who has been involved in creating or maintaining this package.
@@ -272501,11 +272365,7 @@ exports[`patternProperties.singleOptimizable.ts 1`] = `
  */
 
 export interface Single {
-  /**
-   * This interface was referenced by \`Single\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^a".
-   */
-  [k: string]: unknown;
+  [k: \`a\${string}\`]: unknown;
 }
 "
 `;
@@ -272931,11 +272791,7 @@ export type Parameter = SchemaXORContent &
     examples?: {
       [k: string]: Example | Reference;
     };
-    /**
-     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
-     */
-    [k: string]: unknown;
+    [k: \`x-\${string}\`]: unknown;
   };
 /**
  * Schema and content are mutually exclusive, at least one is required
@@ -272998,11 +272854,7 @@ export type MediaType = {
   encoding?: {
     [k: string]: Encoding;
   };
-  /**
-   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 };
 export type Header = SchemaXORContent & {
   description?: string;
@@ -273020,11 +272872,7 @@ export type Header = SchemaXORContent & {
   examples?: {
     [k: string]: Example | Reference;
   };
-  /**
-   * This interface was referenced by \`Header\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 };
 export type SecurityScheme =
   APIKeySecurityScheme | HTTPSecurityScheme | OAuth2SecurityScheme | OpenIdConnectSecurityScheme;
@@ -273033,11 +272881,7 @@ export type HTTPSecurityScheme = {
   bearerFormat?: string;
   description?: string;
   type: "http";
-  /**
-   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 } &
   /**
    * Bearer
@@ -273068,11 +272912,7 @@ export interface HttpsSpecOpenapisOrgOas30Schema20190402 {
   tags?: Tag[];
   paths: Paths;
   components?: Components;
-  /**
-   * This interface was referenced by \`HttpsSpecOpenapisOrgOas30Schema20190402\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Info {
   title: string;
@@ -273081,39 +272921,23 @@ export interface Info {
   contact?: Contact;
   license?: License;
   version: string;
-  /**
-   * This interface was referenced by \`Info\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Contact {
   name?: string;
   url?: string;
   email?: string;
-  /**
-   * This interface was referenced by \`Contact\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface License {
   name: string;
   url?: string;
-  /**
-   * This interface was referenced by \`License\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ExternalDocumentation {
   description?: string;
   url: string;
-  /**
-   * This interface was referenced by \`ExternalDocumentation\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Server {
   url: string;
@@ -273121,21 +272945,13 @@ export interface Server {
   variables?: {
     [k: string]: ServerVariable;
   };
-  /**
-   * This interface was referenced by \`Server\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ServerVariable {
   enum?: string[];
   default: string;
   description?: string;
-  /**
-   * This interface was referenced by \`ServerVariable\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface SecurityRequirement {
   [k: string]: string[];
@@ -273144,34 +272960,27 @@ export interface Tag {
   name: string;
   description?: string;
   externalDocs?: ExternalDocumentation;
-  /**
-   * This interface was referenced by \`Tag\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Paths {
-  /**
-   * This interface was referenced by \`Paths\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`/\${string}\`]: PathItem;
+  [k: \`x-\${string}\`]: unknown;
 }
-/**
- * This interface was referenced by \`Paths\`'s JSON-Schema definition
- * via the \`patternProperty\` "^\\/".
- */
 export interface PathItem {
   $ref?: string;
   summary?: string;
   description?: string;
   servers?: Server[];
   parameters?: (Parameter | Reference)[];
-  /**
-   * This interface was referenced by \`PathItem\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  get?: Operation;
+  put?: Operation;
+  post?: Operation;
+  delete?: Operation;
+  options?: Operation;
+  head?: Operation;
+  patch?: Operation;
+  trace?: Operation;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Schema {
   title?: string;
@@ -273211,19 +273020,11 @@ export interface Schema {
   externalDocs?: ExternalDocumentation;
   deprecated?: boolean;
   xml?: XML;
-  /**
-   * This interface was referenced by \`Schema\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Reference {
   $ref: string;
-  /**
-   * This interface was referenced by \`Reference\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^\\$ref$".
-   */
-  [k: string]: string;
+  [k: string]: unknown;
 }
 export interface Discriminator {
   propertyName: string;
@@ -273238,22 +273039,14 @@ export interface XML {
   prefix?: string;
   attribute?: boolean;
   wrapped?: boolean;
-  /**
-   * This interface was referenced by \`XML\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Example {
   summary?: string;
   description?: string;
   value?: unknown;
   externalValue?: string;
-  /**
-   * This interface was referenced by \`Example\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Encoding {
   contentType?: string;
@@ -273264,10 +273057,6 @@ export interface Encoding {
   explode?: boolean;
   allowReserved?: boolean;
 }
-/**
- * This interface was referenced by \`PathItem\`'s JSON-Schema definition
- * via the \`patternProperty\` "^(get|put|post|delete|options|head|patch|trace)$".
- */
 export interface Operation {
   tags?: string[];
   summary?: string;
@@ -273283,11 +273072,7 @@ export interface Operation {
   deprecated?: boolean;
   security?: SecurityRequirement[];
   servers?: Server[];
-  /**
-   * This interface was referenced by \`Operation\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface RequestBody {
   description?: string;
@@ -273295,11 +273080,7 @@ export interface RequestBody {
     [k: string]: MediaType;
   };
   required?: boolean;
-  /**
-   * This interface was referenced by \`RequestBody\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Responses {
   default?: Response | Reference;
@@ -273323,11 +273104,7 @@ export interface Response {
   links?: {
     [k: string]: Link | Reference;
   };
-  /**
-   * This interface was referenced by \`Response\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Link {
   operationId?: string;
@@ -273338,11 +273115,7 @@ export interface Link {
   requestBody?: unknown;
   description?: string;
   server?: Server;
-  /**
-   * This interface was referenced by \`Link\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface Callback {
   /**
@@ -273415,43 +273188,27 @@ export interface Components {
      */
     [k: string]: Reference | Callback;
   };
-  /**
-   * This interface was referenced by \`Components\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface APIKeySecurityScheme {
   type: "apiKey";
   name: string;
   in: "header" | "query" | "cookie";
   description?: string;
-  /**
-   * This interface was referenced by \`APIKeySecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OAuth2SecurityScheme {
   type: "oauth2";
   flows: OAuthFlows;
   description?: string;
-  /**
-   * This interface was referenced by \`OAuth2SecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OAuthFlows {
   implicit?: ImplicitOAuthFlow;
   password?: PasswordOAuthFlow;
   clientCredentials?: ClientCredentialsFlow;
   authorizationCode?: AuthorizationCodeOAuthFlow;
-  /**
-   * This interface was referenced by \`OAuthFlows\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ImplicitOAuthFlow {
   authorizationUrl: string;
@@ -273459,11 +273216,7 @@ export interface ImplicitOAuthFlow {
   scopes: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`ImplicitOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface PasswordOAuthFlow {
   tokenUrl: string;
@@ -273471,11 +273224,7 @@ export interface PasswordOAuthFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`PasswordOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface ClientCredentialsFlow {
   tokenUrl: string;
@@ -273483,11 +273232,7 @@ export interface ClientCredentialsFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`ClientCredentialsFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface AuthorizationCodeOAuthFlow {
   authorizationUrl: string;
@@ -273496,21 +273241,13 @@ export interface AuthorizationCodeOAuthFlow {
   scopes?: {
     [k: string]: string;
   };
-  /**
-   * This interface was referenced by \`AuthorizationCodeOAuthFlow\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 export interface OpenIdConnectSecurityScheme {
   type: "openIdConnect";
   openIdConnectUrl: string;
   description?: string;
-  /**
-   * This interface was referenced by \`OpenIdConnectSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`x-\${string}\`]: unknown;
 }
 "
 `;
@@ -273739,83 +273476,6 @@ export interface ExampleSchema {
 "
 `;
 
-exports[`JSONSchema.ts 1`] = `
-"/* eslint-disable */
-/**
- * This file was automatically generated by json-schema-to-typescript.
- * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
- * and run json-schema-to-typescript to regenerate this file.
- */
-
-/**
- * Core schema meta-schema
- */
-export type HttpJsonSchemaOrgDraft04Schema = (
-  | {
-      exclusiveMaximum?: never;
-    }
-  | {
-      maximum: number;
-    }
-) &
-  (
-    | {
-        exclusiveMinimum?: never;
-      }
-    | {
-        minimum: number;
-      }
-  ) & {
-    id?: string;
-    $schema?: string;
-    title?: string;
-    description?: string;
-    default?: unknown;
-    multipleOf?: number;
-    maximum?: number;
-    exclusiveMaximum?: boolean;
-    minimum?: number;
-    exclusiveMinimum?: boolean;
-    maxLength?: PositiveInteger;
-    minLength?: PositiveIntegerDefault0;
-    pattern?: string;
-    additionalItems?: boolean | HttpJsonSchemaOrgDraft04Schema;
-    items?: HttpJsonSchemaOrgDraft04Schema | SchemaArray;
-    maxItems?: PositiveInteger;
-    minItems?: PositiveIntegerDefault0;
-    uniqueItems?: boolean;
-    maxProperties?: PositiveInteger;
-    minProperties?: PositiveIntegerDefault0;
-    required?: StringArray;
-    additionalProperties?: boolean | HttpJsonSchemaOrgDraft04Schema;
-    definitions?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
-    };
-    properties?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
-    };
-    patternProperties?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
-    };
-    dependencies?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema | StringArray;
-    };
-    enum?: [unknown, ...unknown[]];
-    type?: SimpleTypes | [SimpleTypes, ...SimpleTypes[]];
-    allOf?: SchemaArray;
-    anyOf?: SchemaArray;
-    oneOf?: SchemaArray;
-    not?: HttpJsonSchemaOrgDraft04Schema;
-    [k: string]: unknown;
-  };
-export type PositiveInteger = number;
-export type PositiveIntegerDefault0 = PositiveInteger;
-export type SchemaArray = [HttpJsonSchemaOrgDraft04Schema, ...HttpJsonSchemaOrgDraft04Schema[]];
-export type StringArray = [string, ...string[]];
-export type SimpleTypes = "array" | "boolean" | "integer" | "null" | "number" | "object" | "string";
-"
-`;
-
 exports[`enum.5.ts 1`] = `
 "/* eslint-disable */
 /**
@@ -273900,10 +273560,7 @@ export interface UndefinedOptionalProperties {
   anything?: unknown;
   withDefault?: boolean | undefined;
   explicit?: string | undefined;
-  /**
-   * This interface was referenced by \`UndefinedOptionalProperties\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
+  [k: \`x-\${string}\`]: string;
   [k: string]: unknown;
 }
 export interface Leaf {
@@ -273925,11 +273582,8 @@ exports[`options.strictIndexSignatures.patternProperties.ts 1`] = `
  */
 
 export interface OptionsStrictIndexSignaturesPatternProperties {
-  /**
-   * This interface was referenced by \`OptionsStrictIndexSignaturesPatternProperties\`'s JSON-Schema definition
-   * via the \`patternProperty\` "leaf|tree".
-   */
-  [k: string]: unknown[] | undefined;
+  [k: \`\${string}leaf\${string}\` | \`\${string}tree\${string}\`]: unknown[] | undefined;
+  [k: string]: unknown | undefined;
 }
 "
 `;
@@ -273944,11 +273598,8 @@ exports[`options.strictIndexSignatures.singlePatternProperty.ts 1`] = `
 
 export interface Experiment {
   pattern?: {
-    /**
-     * This interface was referenced by \`Experiment\`'s JSON-Schema definition
-     * via the \`patternProperty\` "leaf|tree".
-     */
-    [k: string]: unknown[] | undefined;
+    [k: \`\${string}leaf\${string}\` | \`\${string}tree\${string}\`]: unknown[] | undefined;
+    [k: string]: unknown | undefined;
   };
   [k: string]: unknown | undefined;
 }
@@ -275046,16 +274697,9 @@ exports[`patternProperties.multipleWithAdditionalPropertiesFalse.ts 1`] = `
  */
 
 export interface Paths {
-  /**
-   * This interface was referenced by \`Paths\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: unknown;
+  [k: \`/\${string}\`]: PathItem;
+  [k: \`x-\${string}\`]: unknown;
 }
-/**
- * This interface was referenced by \`Paths\`'s JSON-Schema definition
- * via the \`patternProperty\` "^\\/".
- */
 export interface PathItem {
   get?: string;
   [k: string]: unknown;
@@ -277972,12 +277616,9 @@ exports[`refWithSiblingsAndTsTypeUnreachableDefinitions.ts 1`] = `
  */
 
 export interface CompatDataFile {
-  [k: string]: CompatStatement;
+  __compat?: CompatStatement;
+  [k: string]: unknown;
 }
-/**
- * This interface was referenced by \`CompatDataFile\`'s JSON-Schema definition
- * via the \`patternProperty\` "^__compat$".
- */
 export interface CompatStatement {
   /**
    * An object containing information about the stability of the feature.
@@ -278342,10 +277983,6 @@ export interface Base {
   [k: string]: unknown;
 }
 export interface Extensions {
-  /**
-   * This interface was referenced by \`Extensions\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
   [k: string]: unknown;
 }
 export interface Base1 {
@@ -279903,14 +279540,9 @@ export interface UndeclaredKeys {
     n1: number;
     s1: string;
     other: boolean;
-    /**
-     * This interface was referenced by \`UndeclaredKeys\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^n".
-     *
-     * This interface was referenced by \`UndeclaredKeys\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^s".
-     */
-    [k: string]: number | string | boolean;
+    [k: \`n\${string}\`]: number;
+    [k: \`s\${string}\`]: string;
+    [k: string]: boolean | number | string;
   };
   typedAdditionalProperties?: {
     b: string;
@@ -280011,11 +279643,7 @@ export interface MinProperties {
   patternPropertiesAllowed?: {
     a?: number;
     b?: string;
-    /**
-     * This interface was referenced by \`MinProperties\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
-     */
-    [k: string]: string | number | undefined;
+    [k: \`x-\${string}\`]: string;
   };
   [k: string]: unknown;
 }
@@ -280107,11 +279735,7 @@ export type Intersection2 = A &
   B & {
     c: string;
     d: string;
-    /**
-     * This interface was referenced by \`Intersection2\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
-     */
-    [k: string]: unknown;
+    [k: \`x-\${string}\`]: unknown;
   };
 
 export interface A {
@@ -284586,6 +284210,7 @@ export interface ReadOnlyAdditionalProperties {
    * \`additionalProperties: true\` admits anything, writable
    */
   open?: {
+    readonly [k: \`a\${string}\`]: string;
     [k: string]: unknown;
   };
   unannotated?: {
@@ -284593,14 +284218,8 @@ export interface ReadOnlyAdditionalProperties {
   };
 }
 export interface Mixed {
-  /**
-   * This interface was referenced by \`Mixed\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^a".
-   *
-   * This interface was referenced by \`Mixed\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^b".
-   */
-  [k: string]: string | number;
+  readonly [k: \`a\${string}\`]: string;
+  [k: \`b\${string}\`]: number;
 }
 "
 `;
@@ -284655,11 +284274,7 @@ export interface E {
   readonly [k: string]: unknown;
 }
 export interface ByPattern {
-  /**
-   * This interface was referenced by \`ByPattern\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  readonly [k: string]: boolean;
+  readonly [k: \`x-\${string}\`]: boolean;
 }
 "
 `;
@@ -284745,10 +284360,7 @@ export interface ReadonlyKeyword {
    * annotation-only but nullable: \`unknown\` (null included), still readonly
    */
   readonly untypedNullable?: unknown;
-  /**
-   * This interface was referenced by \`ReadonlyKeyword\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
+  readonly [k: \`x-\${string}\`]: string;
   readonly [k: string]: unknown;
 }
 "
@@ -284768,17 +284380,10 @@ export interface ReadOnlyRequiredUndeclared {
   rw_created_at: number;
   readonly ro_updated_at: number;
   readonly other: string;
-  /**
-   * This interface was referenced by \`ReadOnlyRequiredUndeclared\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^ro_".
-   *
-   * This interface was referenced by \`ReadOnlyRequiredUndeclared\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^rw_".
-   *
-   * This interface was referenced by \`ReadOnlyRequiredUndeclared\`'s JSON-Schema definition
-   * via the \`patternProperty\` "_at$".
-   */
-  [k: string]: number | string;
+  readonly [k: \`ro_\${string}\`]: number;
+  [k: \`rw_\${string}\`]: number;
+  readonly [k: \`\${string}_at\`]: number;
+  readonly [k: string]: string | number;
 }
 export interface AllReadOnly {
   readonly id: string;
@@ -285152,38 +284757,6 @@ export interface ArrayMaxItemsSharedDefinition {
 "
 `;
 
-exports[`keyNamedHasOwnProperty.ts 1`] = `
-"/* eslint-disable */
-/**
- * This file was automatically generated by json-schema-to-typescript.
- * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
- * and run json-schema-to-typescript to regenerate this file.
- */
-
-export type HasOwnProperty = number;
-
-export interface KeyNamedHasOwnProperty {
-  hasOwnProperty?: string;
-  nested?: (
-    | {
-        hasOwnProperty?: never;
-      }
-    | {
-        other: unknown;
-      }
-  ) & {
-    hasOwnProperty?: HasOwnProperty;
-    /**
-     * This interface was referenced by \`KeyNamedHasOwnProperty\`'s JSON-Schema definition
-     * via the \`patternProperty\` "hasOwnProperty".
-     */
-    [k: string]: boolean | HasOwnProperty | undefined;
-  };
-  choice?: {hasOwnProperty: 1} | "plain";
-}
-"
-`;
-
 exports[`keywordNamedProperties.ts 1`] = `
 "/* eslint-disable */
 /**
@@ -285202,6 +284775,7 @@ export interface KeywordNamedProperties {
   x?: Required;
   y?: Required;
   not?: Not;
+  [k: \`z\${string}\`]: Not;
   [k: string]:
     | Not
     | Settings
@@ -285224,10 +284798,6 @@ export interface Required {
   b?: number;
   [k: string]: unknown;
 }
-/**
- * This interface was referenced by \`KeywordNamedProperties\`'s JSON-Schema definition
- * via the \`patternProperty\` "^z".
- */
 export interface Not {
   d?: number;
 }
@@ -285545,7 +285115,7 @@ export type Extensible = {
   [k: string]: unknown;
 } & {
   id?: string;
-  [k: string]: Extension | string | undefined;
+  [k: \`x-\${string}\`]: Extension;
 };
 
 export interface AllOfWithDefinitionNames {
@@ -285553,10 +285123,6 @@ export interface AllOfWithDefinitionNames {
   admin?: Roles;
   extensible?: Extensible;
 }
-/**
- * This interface was referenced by \`Extensible\`'s JSON-Schema definition
- * via the \`patternProperty\` "^x-".
- */
 export interface Extension {
   y?: string;
 }
@@ -285676,11 +285242,7 @@ export interface UntypedProperty {
 }
 export interface MatchesPattern {
   "x-a"?: any;
-  /**
-   * This interface was referenced by \`MatchesPattern\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: string;
+  [k: \`x-\${string}\`]: string;
 }
 export interface Inherits extends Base {
   [k: string]: boolean;
@@ -285774,11 +285336,7 @@ exports[`patternProperties.parentCommentEscaping.ts 1`] = `
 
 export interface PatternPropertiesParentCommentEscaping {
   "*/parent*/"?: {
-    /**
-     * This interface was referenced by \`PatternPropertiesParentCommentEscaping\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
-     */
-    [k: string]: string;
+    [k: \`x-\${string}\`]: string;
   };
   [k: string]: unknown;
 }
@@ -285853,11 +285411,8 @@ exports[`patternProperties.unnamedArrayItems.ts 1`] = `
  */
 
 export type Root = {
-  /**
-   * This interface was referenced by \`Root\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
-   */
-  [k: string]: string;
+  [k: \`x-\${string}\`]: string;
+  [k: string]: unknown;
 }[];
 "
 `;
@@ -286478,11 +286033,7 @@ export type Layout = {
   readonly widenedIndexSignature?:
     | {
         readonly q?: string | undefined;
-        /**
-         * This interface was referenced by \`Layout\`'s JSON-Schema definition
-         * via the \`patternProperty\` "^p".
-         */
-        readonly [k: string]:
+        readonly [k: \`p\${string}\`]:
           /**
            * Only branch
            */
@@ -286490,8 +286041,8 @@ export type Layout = {
               readonly i?: string | undefined;
               readonly [k: string]: unknown | undefined;
             }
-          | string
           | undefined;
+        readonly [k: string]: unknown | undefined;
       }
     | undefined;
   readonly arrayOfSingleMemberFirst?:
@@ -286507,11 +286058,7 @@ export type Layout = {
   readonly arrayInWidenedIndexSignature?:
     | {
         readonly q?: string | undefined;
-        /**
-         * This interface was referenced by \`Layout\`'s JSON-Schema definition
-         * via the \`patternProperty\` "^p".
-         */
-        readonly [k: string]:
+        readonly [k: \`p\${string}\`]:
           | readonly /**
              * Only branch
              */
@@ -286519,8 +286066,8 @@ export type Layout = {
               readonly j?: string | undefined;
               readonly [k: string]: unknown | undefined;
             }[]
-          | string
           | undefined;
+        readonly [k: string]: unknown | undefined;
       }
     | undefined;
   readonly tupleOfSingleMemberFirst?:
@@ -286766,20 +286313,14 @@ export interface Layout {
     | number;
   widenedIndexSignature?: {
     q?: string;
-    /**
-     * This interface was referenced by \`Layout\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+    [k: \`p\${string}\`]: /**
+     * Only branch
      */
-    [k: string]:
-      /**
-       * Only branch
-       */
-      | {
-          i?: string;
-          [k: string]: unknown;
-        }
-      | string
-      | undefined;
+    {
+      i?: string;
+      [k: string]: unknown;
+    };
+    [k: string]: unknown;
   };
   arrayOfSingleMemberFirst?:
     /**
@@ -286792,20 +286333,14 @@ export interface Layout {
     | number;
   arrayInWidenedIndexSignature?: {
     q?: string;
-    /**
-     * This interface was referenced by \`Layout\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+    [k: \`p\${string}\`]: /**
+     * Only branch
      */
-    [k: string]:
-      /**
-       * Only branch
-       */
-      | {
-          j?: string;
-          [k: string]: unknown;
-        }[]
-      | string
-      | undefined;
+    {
+      j?: string;
+      [k: string]: unknown;
+    }[];
+    [k: string]: unknown;
   };
   tupleOfSingleMemberFirst?: [
     /**
@@ -287002,6 +286537,7 @@ export interface RefAndAllOf {
     [k: string]: unknown;
   };
   typedWithPatterns?: User & {
+    [k: \`x-\${string}\`]: number;
     [k: string]: unknown;
   };
   typedObject?: User &
@@ -287045,6 +286581,7 @@ export interface RefAndAllOfClosed {
     [k: string]: unknown;
   };
   typedWithPatterns?: User & {
+    [k: \`x-\${string}\`]: number;
     [k: string]: unknown;
   };
   typedObject?: User &
@@ -287244,6 +286781,264 @@ export interface Plan {
 "
 `;
 
+exports[`patternProperties.keyTypes.any.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface PatternPropertiesKeyTypesAny {
+  listed?: {
+    a?: any;
+    b?: any;
+    [k: string]: any;
+  };
+  keyType?: {
+    [k: \`x-\${string}\`]: any;
+    [k: string]: any;
+  };
+}
+"
+`;
+
+exports[`patternProperties.keyTypes.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface KeyTypes {
+  open?: {
+    [k: \`x-\${string}\`]: string;
+    [k: string]: unknown;
+  };
+  closed?: {
+    a?: number;
+    "x-size"?: number;
+    [k: \`x-\${string}\`]: string | number | undefined;
+    [k: \`\${string}_at\`]: number;
+  };
+  typedRest?: {
+    [k: \`x-\${string}\`]: string;
+    [k: string]: number | string;
+  };
+  listed?: {
+    include?: "all";
+    exclude: string;
+    [k: \`sort_by_\${string}\` | \`group_by_\${string}\`]: string;
+  };
+  listedTwice?: {
+    a?: string;
+    b?: string & ("x" | 1);
+    c?: "x" | 1;
+  };
+  escaped?: {
+    [k: \`\\\`\\\${a}\\\\\${string}\`]: string;
+  };
+  wider?: {
+    /**
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     */
+    [k: \`x-\${string}\`]: string;
+  };
+  widerAndOther?: {
+    /**
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     */
+    [k: \`x-\${string}\`]: string | number;
+    [k: \`x-1\${string}\`]: number;
+    [k: \`y-\${string}\`]: number;
+  };
+  widerAndTypedRest?: {
+    /**
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     */
+    [k: string]: string | number;
+  };
+  widerAndOpen?: {
+    [k: string]: unknown;
+  };
+  sameKeys?: {
+    /**
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     *
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-\\d+$".
+     */
+    [k: \`x-\${string}\`]: string | number;
+  };
+  all?: {
+    [k: \`x-\${string}\`]: "a";
+    [k: string]: string | "a";
+  };
+  someOfTheSameKeys?: {
+    [k: \`x-\${string}\`]: string | number;
+    [k: \`y-\${string}\`]: string;
+  };
+  widerAndUnsaid?: {
+    [k: \`y-\${string}\`]: number;
+    /**
+     * This interface was referenced by \`KeyTypes\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     */
+    [k: string]: string | number;
+  };
+  declared?: {
+    a?: number;
+    [k: string]: string | number | undefined;
+  };
+  shared?: {
+    /**
+     * For this key
+     */
+    get?: Shared;
+    /**
+     * For this key
+     */
+    put?: Shared;
+  };
+  forbidden?: {
+    [k: \`x-\${string}\`]: never;
+    [k: string]: unknown;
+  };
+  forbiddenAndClosed?: {
+    [k: string]: never;
+  };
+}
+export interface OfListedKey {
+  [k: string]: unknown;
+}
+export interface OfNoKey {
+  [k: string]: unknown;
+}
+/**
+ * Shared
+ */
+export interface Shared {
+  a?: number;
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`patternProperties.keyTypes.extends.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface PatternPropertiesKeyTypesExtends {
+  property?: Property;
+  typedRest?: TypedRest;
+  pattern?: Pattern;
+  twoBases?: TwoBases;
+  grandchild?: Grandchild;
+  otherKeys?: OtherKeys;
+}
+export type Property = Base & {
+  "x-a"?: number;
+  [k: string]: unknown;
+};
+export interface Base {
+  [k: \`x-\${string}\`]: string;
+  [k: string]: unknown;
+}
+export type TypedRest = Base & {
+  [k: string]: number;
+};
+export type Pattern = Base & {
+  [k: \`x-a\${string}\`]: number;
+  [k: string]: unknown;
+};
+export type TwoBases = Base &
+  Base2 & {
+    a?: number;
+    [k: string]: unknown;
+  };
+export interface Base2 {
+  "x-size"?: number;
+  [k: string]: unknown;
+}
+export type Grandchild = Child & {
+  "x-b"?: boolean;
+  [k: string]: unknown;
+};
+export interface Child extends Base {
+  b?: number;
+  [k: string]: unknown;
+}
+export interface OtherKeys extends Base {
+  a?: number;
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`patternProperties.keyTypes.optionClosed.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface PatternPropertiesKeyTypesOptionClosed {
+  onlyForbidden?: {
+    [k: string]: never;
+  };
+  wider?: {
+    /**
+     * This interface was referenced by \`PatternPropertiesKeyTypesOptionClosed\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^x-[a-z]+$".
+     */
+    [k: \`x-\${string}\`]: string;
+  };
+}
+"
+`;
+
+exports[`additionalProperties.trueAlone.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface AdditionalPropertiesTrueAlone {
+  alone?: unknown;
+  inAnyOf?:
+    | string
+    | {
+        [k: string]: unknown;
+      };
+  inAllOf?: {
+    a?: string;
+    [k: string]: unknown;
+  } & {
+    [k: string]: unknown;
+  };
+  inExtends?: {
+    [k: string]: unknown;
+  } & {
+    a?: string;
+    [k: string]: unknown;
+  };
+  nextToType?: (string | "a") & string;
+}
+"
+`;
+
 exports[`dependentRequired.ts 1`] = `
 "/* eslint-disable */
 /**
@@ -287377,5 +287172,111 @@ export interface DependentRequired {
 export type Extended = Base & {
   [k: string]: unknown;
 };
+"
+`;
+
+exports[`keyNamedHasOwnProperty.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type HasOwnProperty = number;
+
+export interface KeyNamedHasOwnProperty {
+  hasOwnProperty?: string;
+  nested?: (
+    | {
+        hasOwnProperty?: never;
+      }
+    | {
+        other: unknown;
+      }
+  ) & {
+    hasOwnProperty?: HasOwnProperty;
+    [k: \`\${string}hasOwnProperty\${string}\`]: boolean | HasOwnProperty | undefined;
+    [k: string]: unknown;
+  };
+  choice?: {hasOwnProperty: 1} | "plain";
+}
+"
+`;
+
+exports[`JSONSchema.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+/**
+ * Core schema meta-schema
+ */
+export type HttpJsonSchemaOrgDraft04Schema = (
+  | {
+      exclusiveMaximum?: never;
+    }
+  | {
+      maximum: number;
+    }
+) &
+  (
+    | {
+        exclusiveMinimum?: never;
+      }
+    | {
+        minimum: number;
+      }
+  ) & {
+    id?: string;
+    $schema?: string;
+    title?: string;
+    description?: string;
+    default?: unknown;
+    multipleOf?: number;
+    maximum?: number;
+    exclusiveMaximum?: boolean;
+    minimum?: number;
+    exclusiveMinimum?: boolean;
+    maxLength?: PositiveInteger;
+    minLength?: PositiveIntegerDefault0;
+    pattern?: string;
+    additionalItems?: boolean | HttpJsonSchemaOrgDraft04Schema;
+    items?: HttpJsonSchemaOrgDraft04Schema | SchemaArray;
+    maxItems?: PositiveInteger;
+    minItems?: PositiveIntegerDefault0;
+    uniqueItems?: boolean;
+    maxProperties?: PositiveInteger;
+    minProperties?: PositiveIntegerDefault0;
+    required?: StringArray;
+    additionalProperties?: boolean | HttpJsonSchemaOrgDraft04Schema;
+    definitions?: {
+      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+    };
+    properties?: {
+      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+    };
+    patternProperties?: {
+      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+    };
+    dependencies?: {
+      [k: string]: HttpJsonSchemaOrgDraft04Schema | StringArray;
+    };
+    enum?: [unknown, ...unknown[]];
+    type?: SimpleTypes | [SimpleTypes, ...SimpleTypes[]];
+    allOf?: SchemaArray;
+    anyOf?: SchemaArray;
+    oneOf?: SchemaArray;
+    not?: HttpJsonSchemaOrgDraft04Schema;
+    [k: string]: unknown;
+  };
+export type PositiveInteger = number;
+export type PositiveIntegerDefault0 = PositiveInteger;
+export type SchemaArray = [HttpJsonSchemaOrgDraft04Schema, ...HttpJsonSchemaOrgDraft04Schema[]];
+export type StringArray = [string, ...string[]];
+export type SimpleTypes = "array" | "boolean" | "integer" | "null" | "number" | "object" | "string";
 "
 `;
