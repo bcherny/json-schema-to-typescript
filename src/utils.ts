@@ -553,11 +553,9 @@ function cloneInstance<T extends object>(value: T, copies: Map<object, unknown>)
     return value
   }
   if (copy instanceof Map) {
-    ;(value as Map<unknown, unknown>).forEach((v, k) =>
-      Map.prototype.set.call(copy, cloneDeepPlain(k, copies), cloneDeepPlain(v, copies)),
-    )
+    Map.prototype.forEach.call(value, (v, k) => copy.set(cloneDeepPlain(k, copies), cloneDeepPlain(v, copies)))
   } else if (copy instanceof Set) {
-    ;(value as Set<unknown>).forEach(_ => Set.prototype.add.call(copy, cloneDeepPlain(_, copies)))
+    Set.prototype.forEach.call(value, _ => copy.add(cloneDeepPlain(_, copies)))
   }
   Object.setPrototypeOf(copy, Object.getPrototypeOf(value))
   for (const key of Reflect.ownKeys(value)) {
@@ -579,22 +577,20 @@ function emptyInstance(value: object): object | undefined {
   if (types.isSet(value)) {
     return new Set()
   }
-  if (types.isTypedArray(value)) {
-    return Uint8Array.prototype.slice.call(value) // (`structuredClone` would copy all of the buffer that this may be a part of)
+  if (types.isBoxedPrimitive(value)) {
+    return Object(value.valueOf())
   }
-  const isCloneable =
-    types.isDate(value) ||
-    types.isRegExp(value) ||
-    types.isArrayBuffer(value) ||
-    types.isStringObject(value) ||
-    types.isNumberObject(value) ||
-    types.isBooleanObject(value)
-  if (isCloneable) {
+  if (types.isDate(value) || types.isRegExp(value) || types.isArrayBuffer(value)) {
     return structuredClone(value)
+  }
+  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
+  if (types.isArrayBufferView(value)) {
+    // Not `structuredClone`, which copies all of the buffer that this may be a small part of
+    const View = (globalThis as any)[tag]
+    return View && new View(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength))
   }
   // A class that names itself (`URL`, `Temporal.Instant`, `Error`, `Promise`...) has state that isn't in its keys
   const isBuiltIn =
-    Object.prototype.toString.call(value) !== '[object Object]' &&
-    !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+    tag !== 'Object' && !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) && !types.isProxy(value)
   return isBuiltIn ? undefined : {}
 }

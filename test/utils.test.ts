@@ -189,12 +189,21 @@ suite('utils', () => {
     class Tagged {
       [Symbol.toStringTag] = 'Map' // says what it is not
     }
+    class Hex extends Uint8Array {
+      constructor(hex: string) {
+        super(Buffer.from(hex, 'hex'))
+      }
+    }
     for (const value of [
       new Set([1]),
       Object.freeze(Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}})),
       /a/,
       Buffer.from('a'),
+      new Hex('abcd'),
+      new DataView(new ArrayBuffer(2)),
       new String('a'),
+      Object(Symbol('a')),
+      new Proxy(new Map(), {}),
       runInNewContext('new Date(0)'),
       Object.assign(new Tagged(), {title: 'A', type: 'object', anyOf: [{required: ['a']}]}),
     ]) {
