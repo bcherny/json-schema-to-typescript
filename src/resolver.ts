@@ -669,32 +669,38 @@ function tagExternalDefinitions(documents: Set<JSONSchema>, rootSchema: JSONSche
 function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: Prepare): $RefOptions['parse'] {
   const defaults = getJsonSchemaRefParserDefaultOptions().parse
   const parsers: $RefOptions['parse'] = {...defaults, ...configured}
+  // (a resolver or parser of the caller's can give the same object for several files: those are one, then)
+  const prepared = new WeakMap<object, unknown>()
   for (const [name, options] of Object.entries(parsers)) {
     const plugin = typeof options === 'object' ? {...(defaults[name] as Plugin | undefined), ...options} : undefined
     const parse = plugin?.parse
     if (typeof parse !== 'function') {
       continue // disabled (`false`), or left entirely to the defaults (`true`)
     }
+    const custom = configured[name]
+    const isCustom = typeof custom === 'object' && custom.parse !== undefined
+    const prepareOnce = (document: unknown, file: FileInfo): unknown => {
+      if (!document || typeof document !== 'object') {
+        return prepare(document, file)
+      }
+      // What wasn't parsed from text here is the caller's, who may use it again: `prepare` changes it
+      const isOwn = !isCustom && (typeof file.data === 'string' || Buffer.isBuffer(file.data))
+      const result = prepared.get(document) ?? prepare(isOwn ? document : cloneDeepPlain(document), file)
+      prepared.set(document, result)
+      return result
+    }
     parsers[name] = {
       ...plugin,
       // A parser may return its result (or a promise of it), or hand it to `callback`. (Not
       // `parse.call`: the ref-parser passes a third argument the `Plugin` type leaves out.)
       parse(this: Plugin, file: FileInfo, callback?: ParserCallback, ...rest: unknown[]) {
-        const tap: ParserCallback | undefined =
-          callback && ((error, data) => callback(error, prepare(ownCopy(data, file), file)))
+        const tap: ParserCallback | undefined = callback && ((error, data) => callback(error, prepareOnce(data, file)))
         const result: unknown = Reflect.apply(parse, this, [file, tap, ...rest])
-        return isThenable(result)
-          ? result.then(_ => prepare(ownCopy(_, file), file))
-          : prepare(ownCopy(result, file), file)
+        return isThenable(result) ? result.then(_ => prepareOnce(_, file)) : prepareOnce(result, file)
       },
     }
   }
   return parsers
-}
-
-/** A document that wasn't parsed from text is the caller's, who may use it again: this module changes it */
-function ownCopy<T>(document: T, {data}: FileInfo): T {
-  return typeof data === 'string' || Buffer.isBuffer(data) ? document : cloneDeepPlain(document)
 }
 
 type ParserCallback = (error: Error | null, data: any) => any

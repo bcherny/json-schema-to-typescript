@@ -127,11 +127,11 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
 
 /**
  * `ast` with its members gone: what names, documents and places it stays, so that a root (or
- * definition) whose set operation matches anything is still declared, as an alias
+ * definition) whose set operation matches anything is still declared, as an alias. It stays the same
+ * node, as its members may refer to it: that would be a second type of that name
  */
-function collapsed(ast: AST, to: TAny | TUnknown): AST {
-  const {comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName} = ast
-  return {...to, comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName}
+function collapsed(ast: TIntersection | TUnion, {type}: TAny | TUnknown): AST {
+  return Object.assign(ast, {type, params: undefined}) as unknown as TAny | TUnknown
 }
 
 const structuralTypes = new WeakMap<AST, string>()

@@ -233,6 +233,25 @@ suite('options and references by name', () => {
     await compiled({properties: {c: {$ref: 'defs.json#/$defs/C'}}}, {$refOptions})
     expect(await compiled({properties: {a: {$ref: 'defs.json#/$defs/A'}}}, {$refOptions})).toContain('  b?: B;')
   })
+
+  test('a parser that gives the same object more than once', async () => {
+    const B = {title: 'Outer', type: 'string'}
+    const A = {$id: 'https://e.com/A', ...object({b: {$ref: '#/$defs/B'}})}
+    const document = {$defs: {A, B, C: {type: 'string'}}}
+    const parse = {json: {order: 1, canRead: true, parse: () => document}}
+    await withFiles({'f.json': {}}, async cwd => {
+      const options = {cwd, $refOptions: {parse}}
+      await compiled({properties: {c: {$ref: 'f.json#/$defs/C'}}}, options)
+      expect(await compiled({properties: {a: {$ref: 'f.json#/$defs/A'}}}, options)).toContain('  b?: Outer;')
+    })
+  })
+
+  test('a resolver that gives the same object for two files', async () => {
+    const shared = {title: 'S', ...object()}
+    const $refOptions = {resolve: {file: {order: 1, canRead: true, read: () => shared as unknown as string}}}
+    const schema = {properties: {a: {$ref: 'x.json'}, b: {$ref: 'y.json'}}}
+    expect(await declared(schema, {$refOptions})).toEqual(['Root', 'S'])
+  })
 })
 
 // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.2
@@ -412,6 +431,26 @@ suite('unusual documents', () => {
     const shared = object(Object.fromEntries([...Array(10)].map((_, i) => [`p${i}`, {type: 'string'}])))
     const properties = Object.fromEntries([...Array(100)].map((_, i) => [`b${i}`, shared]))
     expect(await declared({properties})).toEqual(['Root'])
+  })
+
+  test('a root with a $ref that leads to nothing but itself', () => {
+    const root = {$ref: '#a', $defs: {a: {$anchor: 'a', $ref: '#b'}, b: {$anchor: 'b', $ref: '#a'}}}
+    for (const _ of [root, byPath(root), {$anchor: 'a', $ref: '#a'}]) {
+      expect(compiled(_)).rejects.toThrow('Failed to resolve $ref')
+    }
+  })
+
+  test('a union that has itself in one member, and anything in another, is declared once', async () => {
+    const schema = {
+      properties: {e: {$ref: '#E'}, c: {$ref: '#C'}},
+      $defs: {
+        C: {$anchor: 'C', $ref: '#E', description: 'd'},
+        E: {$anchor: 'E', oneOf: [{}, {type: 'array', items: {$ref: '#C'}}]},
+      },
+    }
+    for (const _ of [schema, byPath(schema)]) {
+      expect((await declared(_)).filter(_ => _ === 'E')).toEqual(['E'])
+    }
   })
 
   const recursive = {$dynamicAnchor: 'node', ...object({child: {$dynamicRef: '#node'}})}

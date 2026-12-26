@@ -1,5 +1,4 @@
 import {
-  ClosedByOption,
   copyExternalName,
   DefinitionKey,
   ExternalName,
@@ -9,7 +8,6 @@ import {
   markShared,
   NormalizedJSONSchema,
   Shared,
-  Source,
 } from './types/JSONSchema'
 import {
   formatTypeOf,
@@ -25,6 +23,8 @@ import {
   traverse,
   unwrapType,
 } from './utils'
+import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -207,7 +207,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   constrain(schema, 'oneOf', seen)
 })
 
-/** An `anyOf`/`oneOf`/`extends` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
+/** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
 rules.set('Add empty `required` property if none is defined', schema => {
@@ -290,18 +290,39 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-rules.set('Default additionalProperties', (schema, _, options, _key, parent, dereferencedPaths) => {
-  if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
-    schema.additionalProperties = options.additionalProperties
-    // Only for a base that nothing else uses, or that would accept anything there. And not with `imports`,
-    // where each file has to decide this alike but can't see what the others use
-    const bases = parent?.extends as LinkedJSONSchema | SharedMembers | undefined
-    const isBase = bases === schema || (Array.isArray(bases) && bases.includes(schema))
-    const isUsedElsewhere = bases?.[Shared] || schema[Shared] || schema[Source] || dereferencedPaths.has(schema)
-    if (isBase && Object.keys(parent!.properties ?? {}).length > 0 && !isUsedElsewhere) {
-      Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
+/** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
+const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const bases = new Set<unknown>()
+  const others = new Set<unknown>([rootSchema])
+  traverse(rootSchema, schema => {
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      const held: unknown = schema[keyword]
+      if (keyword === 'extends' && !Array.isArray(held)) {
+        bases.add(held)
+      } else {
+        const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
+        schemas.forEach(_ => others.add(_))
+      }
     }
+  })
+  others.forEach(_ => bases.delete(_))
+  return bases
+})
+
+rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
+  if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
+    return
   }
+  // Closed, a base without properties would be `{[k: string]: never}`, which rejects every property that
+  // another schema adds to it. So one that is only a base stays open.
+  const isEmptyObject = [schema.properties, schema.required, schema.extends].every(
+    _ => Object.keys(_ ?? {}).length === 0,
+  )
+  if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
+    delete schema.required // (without it, `{type: 'object'}` is `object`)
+    return
+  }
+  schema.additionalProperties = options.additionalProperties
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
@@ -702,6 +723,9 @@ export function normalize(
   filename: string,
   options: Options,
 ): NormalizedJSONSchema {
+  if (options.additionalProperties === false && !isBoolean(rootSchema)) {
+    onlyBases(rootSchema) // (before any rule drops or moves a schema)
+  }
   passes.forEach(pass =>
     traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {

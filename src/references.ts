@@ -794,8 +794,13 @@ export function connectReferences(
   }
   while (typeof root[REFERENCE] === 'string') {
     // As the prenormalizer does for a pointer
-    const target = targetOf(root[REFERENCE])
+    const id = root[REFERENCE]
+    const target = targetOf(id)
     delete root[REFERENCE]
+    if (texts.has(id) && (target === root || passed.has(target))) {
+      root.$ref = texts.get(id) // to nothing but itself: the parser says so
+      break
+    }
     if (isPlainObject(target) && target !== root && !passed.has(target)) {
       passed.add(target)
       const schema = target as JSONSchema
