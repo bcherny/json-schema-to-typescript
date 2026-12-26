@@ -1,0 +1,55 @@
+import {describe, expect, test} from 'bun:test'
+import {compile, JSONSchema, Options} from '../src'
+import {hasOnly} from './e2eCases'
+
+const suite = hasOnly() ? describe.skip : describe
+
+const tupleOf = (length: number, items: object, rest: object = {}) => ({
+  type: 'array',
+  items: Array(length).fill(items),
+  ...rest,
+})
+const compiled = (schema: object, options: Partial<Options> = {}) =>
+  compile(schema as JSONSchema, 'Test', {bannerComment: '', ...options})
+
+// Listing every length of a tuple repeats its items, and tuples in tuples multiply
+suite('a tuple whose union of lengths would be too long has optional items instead', () => {
+  const matrix = tupleOf(30, tupleOf(30, {type: 'number'}))
+
+  test.each([{}, {ignoreMinAndMaxItems: true}])('nested tuples stay small: %j', async options => {
+    expect((await compiled(matrix, {...options, format: false})).length).toBeLessThan(500_000)
+  })
+
+  test('the items that must be there are not optional, and the rest item stays', async () => {
+    const long = 'x'.repeat(110_000)
+    const schema = tupleOf(3, {enum: [long, 1]}, {minItems: 1, additionalItems: {type: 'string'}})
+    const output = (await compiled(schema)).split(long).join('x')
+    expect(output.replace(/\s+/g, '')).toContain('[(|"x"|1),(|"x"|1)?,(|"x"|1)?,...string[]]')
+  })
+
+  test('the `maxItems` option alone limits the tuples listed for a `maxItems`', async () => {
+    const schema = {type: 'array', items: {enum: ['x'.repeat(2000)]}, maxItems: 20}
+    expect(await compiled(schema)).not.toContain('?')
+  })
+
+  test('without a rest item the tuple stays closed', async () => {
+    const long = 'x'.repeat(110_000)
+    const schema = tupleOf(2, {enum: [long]}, {additionalItems: false})
+    const output = (await compiled(schema)).split(long).join('x')
+    expect(output.replace(/\s+/g, '')).toContain('["x"?,"x"?]')
+  })
+
+  // `undefined` is not a JSON value, and only the union rejects it
+  test('a long item that the union would not repeat leaves it a union', async () => {
+    const long = 'x'.repeat(110_000)
+    const output = (await compiled(tupleOf(1, {enum: [long]}))).split(long).join('x')
+    expect(output.replace(/\s+/g, '')).toContain('[]|["x",...unknown[]]')
+  })
+
+  test('a `tsType` that ends in a comment', async () => {
+    const items = [{enum: ['x'.repeat(110_000)]}, {tsType: 'Foo // note'}]
+    const output = await compiled({type: 'array', items, additionalItems: {tsType: 'Bar // note'}})
+    expect(output).toContain('Foo?, // note')
+    expect(output).toContain('...Bar[] // note')
+  })
+})

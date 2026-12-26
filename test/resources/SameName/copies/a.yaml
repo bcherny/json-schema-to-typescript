@@ -1,0 +1,5 @@
+type: object
+properties:
+  b:
+    type: string
+additionalProperties: false

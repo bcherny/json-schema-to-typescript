@@ -21,7 +21,6 @@ const VARIANTS = {
       ['date', 'date-time', 'email', 'hostname', 'ipv4', 'ipv6', 'time', 'uri', 'uuid'].map(f => [f, 'string']),
     ),
   },
-  // a known bug, to be fixed in 18.0.0: requires every item of a tuple
   ignoreMinAndMaxItems: {ignoreMinAndMaxItems: true},
   inferStringEnumKeysFromValues: {inferStringEnumKeysFromValues: true},
   'maxItems=-1': {maxItems: -1},

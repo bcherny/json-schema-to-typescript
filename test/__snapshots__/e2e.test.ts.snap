@@ -389438,7 +389438,8 @@ export interface ArrayMaxMinItems {
     /**
      * @minItems 2
      */
-    withMinItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength?:
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      */
@@ -389446,21 +389447,25 @@ export interface ArrayMaxMinItems {
     /**
      * @maxItems 2
      */
-    withMaxItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItemsLessThanItemLength?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @maxItems 8
      */
-    withMaxItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItemsGreaterThanItemLength?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 4
      * @maxItems 8
      */
-    withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?:
+      [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 2
      * @maxItems 4
      */
-    withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?:
+      [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      * @maxItems 10
@@ -389469,16 +389474,17 @@ export interface ArrayMaxMinItems {
     /**
      * @maxItems 0
      */
-    withMaxItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMaxItems0?: [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 0
      */
-    withMinItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinItems0?: [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 0
      * @maxItems 0
      */
-    withMinMaxItems0?: [1, 2, 3, 4, 5, 6, ...unknown[]];
+    withMinMaxItems0?:
+      [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
   };
 }
 "

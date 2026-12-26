@@ -22,6 +22,9 @@ import {
 } from './types/AST'
 import {log, toSafeString} from './utils'
 
+/** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
+const MAX_TUPLE_REPETITION = 100_000
+
 /**
  * Hooks for compiling a set of files into a set of modules (`imports` mode): the linker
  * decides which named types this file imports rather than declares, and hears about
@@ -234,16 +237,19 @@ function generateRawType(ast: AST, options: Options): string {
           spreadParam = options.unknownAny ? T_UNKNOWN : T_ANY
         }
 
+        // `type` with a `[]` or `?` to go after it: in parentheses, unless it plainly needs none (a
+        // `tsType` can say anything, on its own or at the end of a `T[]`)
+        function grouped(param: AST, type: string): string {
+          const atomic =
+            TYPE_REFERENCE.test(type) ||
+            isStringLiteral(type) ||
+            (param.type === 'INTERFACE' && !bareSetOperations.has(param))
+          return atomic ? type : param.type === 'CUSTOM_TYPE' ? operand(param, type) : parenthesize(type)
+        }
+
         function addSpreadParam(params: string[]): string[] {
           if (spreadParam) {
-            // the rest type keeps the parentheses it has always had here unless it plainly needs
-            // none: a `tsType` can say anything, on its own or at the end of a `T[]`
-            const rest = generateType(spreadParam, options)
-            const atomic =
-              TYPE_REFERENCE.test(rest) ||
-              isStringLiteral(rest) ||
-              (spreadParam.type === 'INTERFACE' && !bareSetOperations.has(spreadParam))
-            params.push('...' + (atomic ? rest : parenthesize(rest)) + '[]')
+            params.push('...' + grouped(spreadParam, generateType(spreadParam, options)) + '[]')
           }
           return params
         }
@@ -253,8 +259,9 @@ function generateRawType(ast: AST, options: Options): string {
         }
 
         // a union on lines of its own goes in parentheses, as prettier puts it
-        const paramsList = astParams.map(param => {
-          const type = generateType(param, options)
+        const types = astParams.map(param => generateType(param, options))
+        const paramsList = types.map((type, i) => {
+          const param = astParams[i]
           return type.includes('\n') && bareSetOperations.has(param) ? parenthesize(type) : type
         })
 
@@ -270,7 +277,19 @@ function generateRawType(ast: AST, options: Options): string {
         // union of tuples
         type B = [string] | [string, string] | [string, string, string]
         const b: B = ['a', undefined, 'c'] // TS error
+
+        The union repeats each item once per tuple that has it, and tuples of tuples multiply: 30
+        tuples of 30 numbers took 4 MB. So a union that would repeat too much uses the operator. (One
+        for a `maxItems` doesn't: the option of that name says how long it may get.)
         */
+          const repetition = paramsList.reduce(
+            (total, type, i) => total + type.length * (paramsList.length - 1 - Math.max(i, minItems - 1)),
+            0,
+          )
+          if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {
+            const items = paramsList.map((type, i) => (i < minItems ? type : grouped(astParams[i], types[i]) + '?'))
+            return paramsToString(addSpreadParam(items))
+          }
 
           const cumulativeParamsList: string[] = paramsList.slice(0, minItems)
           const typesToUnion: string[] = []
