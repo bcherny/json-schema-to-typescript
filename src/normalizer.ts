@@ -9,6 +9,7 @@ import {
   isBoolean,
   isCompound,
   isPrimitive,
+  JSONSchemaTypeName,
   LinkedJSONSchema,
   markShared,
   NormalizedJSONSchema,
@@ -34,7 +35,17 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {impliedTypes, namedTypes, orOtherTypes, saidTypes, typeOfValue, without} from './saidTypes'
+import {
+  anyOfTypes,
+  arrayHolderOf,
+  impliedTypes,
+  namedTypes,
+  orOtherTypes,
+  partsOfOtherTypes,
+  saidTypes,
+  typeOfValue,
+  without,
+} from './saidTypes'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -130,6 +141,32 @@ const OBJECT_AND_ARRAY_KEYWORDS = [
   'items',
   'prefixItems',
 ] as const
+/** The members of an `allOf` on `holder`, which is for `types`, so that those which are only read as others allow them */
+function withOtherTypes(members: LinkedJSONSchema[], types: readonly JSONSchemaTypeName[], holder: LinkedJSONSchema) {
+  const rest: LinkedJSONSchema[] = []
+  // `(A & B) | string`, not `(A | string) & (B | string)`: TypeScript works out every combination of those
+  const groups = new Map<string, {members: LinkedJSONSchema[]; others: JSONSchemaTypeName[]}>()
+  for (const member of members) {
+    const said = saidTypes(member)
+    const others = said?.isImplied ? without(types, said.types) : []
+    const key = others.join()
+    if (!others.length) {
+      rest.push(member)
+    } else if (groups.has(key)) {
+      groups.get(key)!.members.push(member)
+    } else {
+      groups.set(key, {members: [member], others})
+    }
+  }
+  if (!groups.size) {
+    return members
+  }
+  const grouped = [...groups.values()].map(({members, others}) =>
+    orOtherTypes(members.length === 1 ? members[0] : ({allOf: members} as LinkedJSONSchema), others, holder),
+  )
+  return [...rest, ...grouped]
+}
+
 rules.set(
   'Keep the types that a schema names next to `properties` or `items`',
   (schema, _fileName, _options, _key, parent) => {
@@ -139,11 +176,7 @@ rules.set(
     saidTypes(schema) // (before anything here or below changes it)
     const named = namedTypes(schema)
     if (Array.isArray(schema.allOf) && named?.length) {
-      schema.allOf = schema.allOf.map(member => {
-        const said = saidTypes(member)
-        const others = said?.isImplied ? without(named, said.types) : []
-        return others.length ? orOtherTypes(member, others) : member
-      })
+      schema.allOf = withOtherTypes(schema.allOf, named, schema)
     }
     if (schema.type !== undefined || schema.extends !== undefined) {
       return
@@ -152,7 +185,7 @@ rules.set(
     const implied = own.length
       ? own
       : [schema.anyOf, schema.oneOf].flatMap(_ => (Array.isArray(_) ? _.flatMap(_ => saidTypes(_)?.types ?? []) : []))
-    const isPrimitiveDefault = !isCompound(schema) && schema.default != null && isPrimitive(schema.default)
+    const isPrimitiveDefault = !isCompound(schema) && ['boolean', 'number', 'string'].includes(typeof schema.default)
     const types = named?.length ? named : isPrimitiveDefault ? [...own, typeOfValue(schema.default)] : own
     if (!implied.length || (!without(types, implied).length && own.length < 2)) {
       return
@@ -455,8 +488,7 @@ rules.set('Default additionalItems', schema => {
 
 /** The properties that others need, by which ones: `[['card', ['address']]]` */
 function requiredDependencies(schema: LinkedJSONSchema): [string, string[]][] {
-  // (other types can be valid without any property)
-  if (schema.type !== 'object' && !(schema.type === undefined && isPlainObject(schema.properties))) {
+  if (!hasType(schema, 'object') && !(schema.type === undefined && isPlainObject(schema.properties))) {
     return []
   }
   const {dependencies, dependentRequired} = schema as {dependencies?: object; dependentRequired?: object}
@@ -473,8 +505,11 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
   const tooMany = new Set<unknown>()
   traverse(rootSchema, schema => {
     const together = new Set([schema])
-    for (const {allOf, extends: bases} of together) {
-      ;[allOf, bases].flat().forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
+    for (const one of together) {
+      const {allOf, extends: bases} = one
+      ;[allOf, bases, partsOfOtherTypes(one)?.member]
+        .flat()
+        .forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
     }
     if ([...together].flatMap(requiredDependencies).length > MAX_DEPENDENCIES) {
       together.forEach(_ => tooMany.add(_))
@@ -504,13 +539,22 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
     return
   }
   const unions: LinkedJSONSchema[] = []
+  const otherTypes = Array.isArray(schema.type) ? without(schema.type, ['object']) : []
   for (const [key, needed] of lists) {
     const others = needed.filter(_ => _ !== key && !required.has(_))
-    if (others.length) {
+    // (with several types, an undeclared one would be `unknown`, though something else may say what it is)
+    const isKnown =
+      !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
+    if (others.length && isKnown) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
-      const or = {additionalProperties: false, required: others}
-      unions.push({anyOf: [either, or]} as unknown as LinkedJSONSchema)
+      const or = {
+        ...(otherTypes.length && {properties: Object.fromEntries(others.map(_ => [_, schema.properties![_]]))}),
+        additionalProperties: false,
+        required: others,
+      }
+      const orOther = otherTypes.length ? [anyOfTypes(otherTypes, schema)] : []
+      unions.push({anyOf: [either, or, ...orOther]} as unknown as LinkedJSONSchema)
     }
   }
   if (unions.length) {
@@ -647,9 +691,11 @@ rules.set('Remove maxItems if it is big enough to likely cause OOMs', (schema, _
   // A named `items` type is printed once, however many arrays hold it: it counts alone.
   let multiplier = 1
   if (parent !== null && parent.items === schema && isArrayType(parent) && !schema.$id && !schema.title) {
-    const {maxItems, minItems} = parent
+    // (a copy of the array without its length may be the first to lead here)
+    const array = arrayHolderOf(parent)
+    const {maxItems, minItems} = array
     multiplier =
-      (itemsMultipliers.get(parent) ?? 1) * (typeof maxItems === 'number' ? maxItems : (minItems as number) || 1)
+      (itemsMultipliers.get(array) ?? 1) * (typeof maxItems === 'number' ? maxItems : (minItems as number) || 1)
   }
   itemsMultipliers.set(schema, multiplier)
   const {maxItems, minItems} = schema
