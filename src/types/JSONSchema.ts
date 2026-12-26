@@ -86,6 +86,11 @@ export interface SchemaSource {
  * ./externalTypes
  */
 export const ExternalName = Symbol('ExternalName')
+export interface ExternalOrigin {
+  name: string
+  /** Its key, if it is one of that file's `definitions` or `$defs` */
+  definitionKey?: string
+}
 export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
   if (from[ExternalName] !== undefined) {
     Object.defineProperty(to, ExternalName, {
@@ -102,7 +107,7 @@ export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
-  [ExternalName]?: string
+  [ExternalName]?: ExternalOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema

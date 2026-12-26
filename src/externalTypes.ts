@@ -1,5 +1,5 @@
 import {isEqual} from 'lodash'
-import {ExternalName, JSONSchema} from './types/JSONSchema'
+import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {isPlainObject, rootNameFromFile} from './utils'
 
@@ -17,12 +17,14 @@ import {isPlainObject, rootNameFromFile} from './utils'
  */
 
 const TAG = '\0json-schema-to-typescript:external'
+/** On a `$ref` in a document being compiled that has a `type` beside it */
+const TYPED = '\0json-schema-to-typescript:typed'
 
 type Node = Record<string, unknown>
 
 export class ExternalTags {
   /** By tag: the name of an object's type in its own file, and its `type` there (unless its `$ref` has a say in it) */
-  private readonly origins = new Map<string, {name: string; type?: unknown}>()
+  private readonly origins = new Map<string, ExternalOrigin & {type?: unknown}>()
 
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
@@ -32,7 +34,7 @@ export class ExternalTags {
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
       if (!isRef || makesOwnType(node) || node.type !== undefined) {
         const tag = String(this.origins.size)
-        this.origins.set(tag, {name: nameInFile(node, path, file), ...(isRef ? {} : {type: node.type})})
+        this.origins.set(tag, {...nameInFile(node, path, file), ...(isRef ? {} : {type: node.type})})
         node[TAG] = tag
       }
     })
@@ -51,6 +53,8 @@ export class ExternalTags {
             _[TAG] = ''
           }
         })
+      } else if (typeof node.$ref === 'string' && node.type !== undefined) {
+        node[TYPED] = true
       }
     })
   }
@@ -59,12 +63,14 @@ export class ExternalTags {
   settle(schema: unknown): void {
     eachObject(schema, node => {
       const origin = this.origins.get(node[TAG] as string)
+      const isTyped = node[TYPED] === true
       delete node[TAG]
-      if (origin && (!('type' in origin) || isEqual(origin.type, node.type))) {
+      delete node[TYPED]
+      if (origin && ('type' in origin ? isEqual(origin.type, node.type) : !isTyped)) {
         Object.defineProperty(node, ExternalName, {
           configurable: true,
           enumerable: false,
-          value: origin.name,
+          value: {name: origin.name, definitionKey: origin.definitionKey},
           writable: false,
         })
       }
@@ -78,19 +84,20 @@ function makesOwnType(node: Node): boolean {
 }
 
 /** What compiling `file` on its own calls the type of `node`, which is at `path` in it; empty if it has no name there */
-function nameInFile(node: Node, path: string[], file: string): string {
+function nameInFile(node: Node, path: string[], file: string): ExternalOrigin {
+  const [container, key] = path.slice(-2)
+  const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined
   const {title, $id, id} = node as JSONSchema
   const written = [title, $id, id].find(_ => typeof _ === 'string' && _ !== '')
   if (written !== undefined) {
-    return written
+    return {name: written, definitionKey}
   }
   if (path.length === 0) {
-    return rootNameFromFile(file)
+    return {name: rootNameFromFile(file)}
   }
-  const [container, key] = path.slice(-2)
-  const isDefinition = path.length === 2 && (container === 'definitions' || container === '$defs')
-  // (an `enum` may become a TypeScript enum, which is also named after its property)
-  return isDefinition || (container === 'properties' && 'enum' in node) ? key : ''
+  // (a TypeScript enum is also named after its property)
+  const isNamed = definitionKey !== undefined || (container === 'properties' && 'tsEnumNames' in node)
+  return {name: isNamed ? key : '', definitionKey}
 }
 
 /** Calls `visit` once with each object in `document`, and the keys that first led to it */

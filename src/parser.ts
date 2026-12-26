@@ -397,8 +397,8 @@ function parseAsTypeWithCache(
     ast.source = schema[Source]
   }
   if (schema[ExternalName] !== undefined) {
-    const name = schema[ExternalName]
-    ast.externalName = options.customName?.(schema, name) || name
+    const {name, definitionKey} = schema[ExternalName]
+    ast.externalName = options.customName?.(schema, definitionKey) || name
     ast.isExternal = isDeclaredExternally(ast)
   }
   return ast

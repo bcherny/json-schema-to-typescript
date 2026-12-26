@@ -6,7 +6,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
-import {dirname, resolve} from 'path'
+import {dirname, extname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
@@ -254,7 +254,16 @@ export function compile(
   return compileDocument(schema, name, options, name)
 }
 
-/** @param file the path `schema` was read from, or its name, which the CLI makes the path (JavaScript callers can leave it out) */
+/** Where a schema called `file` may have been read from: that path, or without an extension one of the usual ones */
+function pathsFor(file: string | undefined, cwd = ''): string[] {
+  if (file === undefined) {
+    return [] // (JavaScript callers can leave the name out)
+  }
+  const names = extname(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+}
+
+/** @param file the path `schema` was read from, or its name, which the CLI makes the path */
 async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
@@ -272,12 +281,7 @@ async function compileDocument(
     hasCustomTypes,
     options: _options,
     time,
-  } = await compileToAST(
-    _schema,
-    name,
-    options,
-    file === undefined ? [] : [resolve(file), resolve(options.cwd ?? '', file)],
-  )
+  } = await compileToAST(_schema, name, options, pathsFor(file, options.cwd))
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {

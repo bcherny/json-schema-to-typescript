@@ -154,8 +154,7 @@ export async function dereference(
         for (const {path, value} of Object.values(parser.$refs._$refs)) {
           const file = fileKey(path!)
           // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
-          const isSelf =
-            value === schema || (schema.$id !== undefined && (value as JSONSchema | null)?.$id === schema.$id)
+          const isSelf = value === schema || (idOf(schema) !== undefined && idOf(value) === idOf(schema))
           if (isSelf || isCompiled(file)) {
             externalTags.markOwn(value)
           } else {
@@ -265,6 +264,11 @@ export class IdScopeMask {
   restore(): void {
     this.restorers.forEach(restore => restore())
   }
+}
+
+/** A document's `$id`, which was `id` until draft 6 */
+function idOf(document: unknown): string | undefined {
+  return isPlainObject(document) ? ((document as JSONSchema).$id ?? (document as JSONSchema).id) : undefined
 }
 
 /** `other.json`, `other.json#`, `http://x/y.json#/`: a $ref to a separate document as a whole */
@@ -640,7 +644,7 @@ type Prepare = <T>(document: T, file: FileInfo) => T
 export function fileKey(urlOrPath: string): string {
   let key = urlOrPath.replace(/^file:\/\//i, '')
   try {
-    key = decodeURI(key)
+    key = decodeURI(key).replace(/%23/g, '#').replace(/%3F/gi, '?') // (which `decodeURI` leaves encoded)
   } catch {}
   key = key.replace(/\\/g, '/')
   // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'

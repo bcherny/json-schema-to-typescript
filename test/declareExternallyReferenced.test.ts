@@ -27,6 +27,7 @@ test('a `$ref` to the file being compiled by its own name leads to its own types
     properties: {self: {$ref: 'order.json#/definitions/Item'}},
   } as const
   expect(declaredIn(await compile(own, `${cwd}/order.json`, {...options, cwd}))).toEqual(['Item', 'Order'])
+  expect(declaredIn(await compile(own, 'order', {...options, cwd}))).toEqual(['Item', 'Order'])
   expect(declaredIn(await compile(own, 'other', {...options, cwd}))).toEqual(['Order'])
 })
 
@@ -126,6 +127,11 @@ test('declares a type of another file under a name that only this file gives it'
   expect(await declaredWith({'ext.json': {properties: {address: untitled}}}, {properties: {address}})).toEqual([
     'Address',
   ])
+  // so is an `enum` that is no TypeScript enum
+  const Status = {$ref: 'ext.json#/properties/status'}
+  const ext = {properties: {status: {enum: ['open', 'closed']}}}
+  const status = {$ref: '#/definitions/Status'}
+  expect(await declaredWith({'ext.json': ext}, {definitions: {Status}, properties: {status}})).toEqual(['Status'])
   // numbered here
   const twoPeople = {'a.json': person, 'b.json': {...person, required: ['name']}}
   const people = {a: {$ref: 'a.json'}, b: {$ref: 'b.json'}}
@@ -153,10 +159,44 @@ test('declares what this file makes of a type of another file', async () => {
   const additionalProperties = {title: 'Extra', type: 'string'}
   const dictionary = {title: 'Dictionary', type: 'object', additionalProperties: {type: 'string'}}
   const properties = {a: {$ref: 'dictionary.json', additionalProperties}}
+  // `type` beside a `$ref` to what is a `$ref` itself
+  const alias = {'person.json': person, 'alias.json': {title: 'Alias', $ref: 'person.json'}}
+  expect(await declaredWith(alias, {properties: {a: {$ref: 'alias.json'}}})).toEqual([])
+  expect(await declaredWith(alias, {properties: {a: {$ref: 'alias.json', type}}})).toEqual(['Alias'])
   expect(await declaredWith({'dictionary.json': dictionary}, {properties})).toEqual(['Dictionary', 'Extra'])
 })
 
 test('works without a name', async () => {
   // @ts-expect-error for JavaScript callers
   expect(declaredIn(await compile({title: 'X', type: 'string'}, undefined, options))).toEqual(['X'])
+})
+
+test('asks `customName` what the other file calls a type', async () => {
+  const files = {'types.json': {definitions: {person_def: person, Color: {enum: ['r'], tsEnumNames: ['R']}}}}
+  const a = {$ref: 'types.json#/definitions/person_def'}
+  const customName: Options['customName'] = (schema, key) => 'I' + (schema.title ?? key ?? '')
+  expect(await declaredWith(files, {properties: {a}}, {customName})).toEqual(['IRoot'])
+  const bg = {$ref: 'types.json#/definitions/Color'}
+  expect(await declaredWith(files, {properties: {bg}}, {customName})).toEqual(['IRoot', 'Ibg'])
+})
+
+test('recognizes itself by the URL in its `$id`, and in a folder with `#` in its name', async () => {
+  const url = 'https://example.com/order.json'
+  for (const id of ['id', '$id']) {
+    const definitions = {Item: {type: 'object', properties: {sku: {type: 'string'}}}} as const
+    const schema = {[id]: url, title: 'Root', properties: {item: {$ref: `${url}#/definitions/Item`}}, definitions}
+    const http = {order: 1, canRead: true, read: () => JSON.stringify(schema)}
+    const output = await compile(schema, 'other', {...options, $refOptions: {resolve: {http}}})
+    expect(declaredIn(output)).toEqual(['Item', 'Root'])
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts#'))
+  try {
+    writeFileSync(
+      join(dir, 'order.json'),
+      JSON.stringify({title: 'Order', $defs: {X: person}, items: {$ref: 'order.json#/$defs/X'}}),
+    )
+    expect(declaredIn(await compileFromFile(join(dir, 'order.json'), options))).toEqual(['Order', 'Person'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
 })
