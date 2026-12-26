@@ -268,7 +268,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
 | `$defs` | supported | same as `definitions` (using both in one schema errors) | |
-| `$anchor` | errors | a `$ref: "#name"` to it fails with "Failed to resolve $ref"; `$id: "#name"` or a JSON pointer works | |
+| `$anchor` | supported | `$ref: "#name"` resolves to the schema with `$anchor: "name"`, same as draft-07 `$id: "#name"` | |
 | `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
 | `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, `Foo1` | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
 | `$recursiveRef` / `$recursiveAnchor` | ignored | typed `unknown`, not the recursive type | |

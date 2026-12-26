@@ -885,7 +885,8 @@ function isAnchorRef($ref: string): boolean {
  * declares `$id: "#name"` and other parts of the document reference it via
  * `$ref: "#name"` -- those `$ref`s are left completely untouched by the parser
  * (@see https://github.com/APIDevTools/json-schema-ref-parser/issues/97), and would
- * otherwise crash the parser downstream.
+ * otherwise crash the parser downstream. Draft 2019-09 `$anchor: "name"` is the
+ * same fragment without the `#`, and `$ref: "#name"` to it fails the same way.
  *
  * Find every such anchor in the already-dereferenced schema, and rewrite any matching
  * `$ref` in place to point at the same schema node -- the same substitution the
@@ -898,6 +899,10 @@ function resolveNamedAnchors(schema: JSONSchema): JSONSchema {
   eachSchemaNode(schema, node => {
     if (typeof node.$id === 'string' && isAnchorRef(node.$id) && !anchors.has(node.$id)) {
       anchors.set(node.$id, node)
+    }
+    // `$anchor` is the plain name; `$ref`s to it are written `"#" + name`
+    if (typeof node.$anchor === 'string' && node.$anchor !== '' && !anchors.has('#' + node.$anchor)) {
+      anchors.set('#' + node.$anchor, node)
     }
   })
   if (!anchors.size) {

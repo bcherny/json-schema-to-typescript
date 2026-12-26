@@ -46,6 +46,11 @@ export interface JSONSchema extends JSONSchema4 {
    */
   readOnly?: boolean
   /**
+   * draft 2019-09 plain-name fragment: `$ref: "#name"` resolves to the schema with `$anchor: "name"`
+   * @see https://json-schema.org/draft/2019-09/json-schema-core.html#rfc.section.8.2.2
+   */
+  $anchor?: string
+  /**
    * The name the parser declares this schema under: the (first) key it is held under in
    * the root schema's `$defs`, set by the normalizer once the definitions are final; or,
    * failing that, the key it had in the `definitions`/`$defs` of the separate file it was
