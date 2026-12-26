@@ -93,6 +93,9 @@ export interface TArray extends AbstractAST {
   params: AST
   /** The array schema is annotated `readOnly: true` */
   isReadOnly?: boolean
+  // It is one of the schema's own `properties` and matches none of its `patternProperties`,
+  // so the schemas folded into the index signature don't apply to it
+  isIndexExempt?: boolean
 }
 
 export interface TBoolean extends AbstractAST {
@@ -125,6 +128,7 @@ export interface TNever extends AbstractAST {
 }
 
 export interface TInterfaceParam {
+  isIndexExempt?: boolean
   ast: AST
   keyName: string
   isRequired: boolean
