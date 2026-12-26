@@ -111,13 +111,10 @@ suite('invalid schemas', () => {
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3
   // Published schemas also hold a text: what to use instead
   test('deprecated: a boolean or a text', async () => {
-    const log = spyOn(console, 'error').mockImplementation(() => undefined)
     for (const deprecated of [12, null, ['a'], 'false', 'True', 'no']) {
-      const error = await compileInvalid(property({type: 'string', deprecated})).catch(_ => _)
-      expect(error).toBeInstanceOf(ValidationError)
-      expect(error.message).toContain('deprecated must be a boolean')
+      expect(await errorOf(property({type: 'string', deprecated}))).toContain('deprecated must be a boolean')
+      expect(await errorOf(property({extends: {type: 'object', deprecated}}))).toContain('deprecated must be a boolean')
     }
-    log.mockRestore()
     const compiled = (deprecated: unknown) => compileInvalid(property({type: 'string', deprecated}))
     expect(await compiled('Use `b`.\n*/ Not `a`.')).toContain(
       ['  /**', '   * @deprecated Use `b`.', '   * * / Not `a`.', '   */', '  a?: string;'].join('\n'),
@@ -125,6 +122,7 @@ suite('invalid schemas', () => {
     expect(await compiled('')).toBe(await compiled(false))
     // TypeScript would read `@nx/js` as another tag
     expect(await compiled('Use @nx/js, or `npx @nx/js`.')).toContain('@deprecated Use `@nx/js`, or `npx @nx/js`.')
+    expect(await compiled('Use @Input() instead.')).toContain('@deprecated Use `@Input`() instead.')
     expect(await compiled('Replaced by\n@nx/js')).toContain('* `@nx/js`')
     expect(await compileInvalid({title: 'Port', type: 'string', deprecated: 'Use `Socket`.'})).toBe(
       '/**\n * @deprecated Use `Socket`.\n */\nexport type Port = string;\n',
@@ -229,6 +227,15 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(grouped('string'), options)).toContain('a?: string;')
     const more = {enum: {type: 'number'}, items: {type: 'string'}, properties: {type: 'object'}}
     expect(await compileInvalid(grouped('string', more), options)).toContain('a?: string;')
+    const nested = {items: {type: {type: 'string'}, label: {type: 'string'}}}
+    expect(await compileInvalid(grouped('string', nested), options)).toContain('a?: string;')
+    // used, if only after it was declared
+    const Bad = {type: {type: 'string'}}
+    const usedLater = {type: 'object', additionalProperties: {$ref: '#/definitions/Bad'}, definitions: {Bad}}
+    expect(await errorOf(usedLater, options)).toContain('type must be')
+    // the definitions are parsed once per type of the root, but declared once
+    const twice = await compileInvalid({...grouped('string'), type: ['object', 'null']}, options)
+    expect(twice.match(/Common/g)).toHaveLength(1)
     expect(await errorOf(grouped('asd'), options)).toContain('(at key "a" in file "Test")')
     // used, so its `type` has to be one, wherever the definitions stand
     const used = {definitions: {Bad: {type: {type: 'string'}}}, ...property({$ref: '#/definitions/Bad'})}

@@ -333,8 +333,11 @@ export function parseUnreachableDefinitions(
   )
 }
 
-/** The definitions parsed only for `unreachableDefinitions`, as far as was known then */
-const unusedDefinitions = new WeakSet<LinkedJSONSchema>()
+/**
+ * The definition that is being parsed for `unreachableDefinitions` alone, and what it holds at
+ * keywords that groups of definitions have as names too: see `checkKeywords`
+ */
+const maybeGroups = new WeakSet<object>()
 
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
@@ -343,10 +346,13 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  if (isPlainObject(schema)) {
-    unusedDefinitions.add(schema)
-  }
+  const groups = isPlainObject(schema)
+    ? [schema, schema.items, schema.additionalProperties].filter((_): _ is NormalizedJSONSchema => isPlainObject(_))
+    : []
+  groups.forEach(_ => maybeGroups.add(_))
   const ast = parse(schema, options, key, processed, usedNames)
+  // (anything else that refers to them uses them as schemas)
+  groups.forEach(_ => maybeGroups.delete(_))
   ast.isUnreachableDefinition = true
   return ast
 }
@@ -368,6 +374,9 @@ function parseAsTypeWithCache(
   /** The schema `applySchemaTyping` split `schema` off of, when `schema` is such an intersection */
   owner?: NormalizedJSONSchema,
 ): AST {
+  // (each time, as what a definition may hold depends on whether it is used)
+  checkSchema(schema, keyName)
+
   // If we've seen this node before, return it.
   let cachedTypeMap = processed.get(schema)
   if (!cachedTypeMap) {
@@ -378,8 +387,6 @@ function parseAsTypeWithCache(
   if (cachedAST) {
     return cachedAST
   }
-
-  checkSchema(schema, keyName)
 
   // Cache processed ASTs before they are actually computed, then update
   // them in place using set(). This is to avoid cycles.
@@ -405,7 +412,7 @@ function parseAsTypeWithCache(
 
 /** Has `checkKeywords` look at a schema about to be turned into a type */
 function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
-  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || unusedDefinitions.has(schema))
+  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || maybeGroups.has(schema))
 }
 
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {

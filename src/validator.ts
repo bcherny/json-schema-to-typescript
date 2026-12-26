@@ -43,17 +43,6 @@ rules.set('When minItems exists, minItems >= 0', schema => {
   }
 })
 
-// The spec asks for a boolean (https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3).
-// Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead. A boolean
-// in quotes is not such a text, nor is one of YAML 1.1's booleans (`no`), which is read as a string.
-rules.set('deprecated must be a boolean, or a text that says what to use instead', ({deprecated}) => {
-  return (
-    deprecated === undefined ||
-    typeof deprecated === 'boolean' ||
-    (typeof deprecated === 'string' && !/^\s*(true|false|y|n|yes|no|on|off)\s*$/i.test(deprecated))
-  )
-})
-
 export function validate(schema: LinkedJSONSchema, filename: string): string[] {
   // All rules share one walk over the schema; errors are still listed rule by rule
   const checks = [...rules].map(([ruleName, rule]) => ({ruleName, rule, errors: [] as string[]}))
@@ -83,6 +72,17 @@ const EXPECTED: ReadonlyArray<{
 }> = [
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1
   {keyword: 'description', expected: 'a string', isValid: _ => _ == null || typeof _ === 'string'},
+  // The spec asks for a boolean: https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3
+  // Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead. A boolean
+  // in quotes is not such a text, nor is one of YAML 1.1's booleans (`no`), which is read as a string.
+  {
+    keyword: 'deprecated',
+    expected: 'a boolean, or a text that says what to use instead',
+    isValid: _ =>
+      _ === undefined ||
+      typeof _ === 'boolean' ||
+      (typeof _ === 'string' && !/^\s*(true|false|y|n|yes|no|on|off)\s*$/i.test(_)),
+  },
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
   {keyword: 'enum', expected: 'an array', isValid: () => false, isValidItem: () => true},
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1
@@ -142,7 +142,7 @@ export function checkKeywords(
   // `tsType` says what the type is, whatever the keywords next to it hold; next to a schema for a `type` they say nothing
   const isTyped = schema.tsType || (typeMayBeSchema && isPlainObject(schema.type))
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
-    if (!(keyword in schema) || (isTyped && keyword !== 'description')) {
+    if (!(keyword in schema) || (isTyped && keyword !== 'description' && keyword !== 'deprecated')) {
       continue
     }
     if (keyword === 'tsEnumNames' && !('enum' in schema)) {
