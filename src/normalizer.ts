@@ -21,6 +21,7 @@ import {
   rootNameFromFile,
   toSafeString,
   traverse,
+  unwrapType,
 } from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
@@ -78,9 +79,7 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 
 rules.set('Destructure unary types', schema => {
   if (Array.isArray(schema.type) && schema.type.length === 1) {
-    const [type] = schema.type as unknown[]
-    // Draft 3 allows a schema in the list. All that is read of it is its `type`: with none, anything goes
-    schema.type = (isPlainObject(type) ? (type as LinkedJSONSchema).type : type) as LinkedJSONSchema['type']
+    schema.type = unwrapType(schema.type)
     if (schema.type === undefined) {
       delete schema.type
     }

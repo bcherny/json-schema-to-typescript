@@ -148,6 +148,10 @@ suite('invalid schemas', () => {
     const anyOf = [{properties: {b: {type: 'string'}}}, {properties: {c: {type: 'string'}}}]
     expect(await compiled({type: [{type: 'object'}], anyOf})).toBe(await compiled({type: 'object', anyOf}))
     expect(await compiled({type: [{type: 'string'}], enum: ['a']})).toBe(await compiled({type: 'string', enum: ['a']}))
+    const oneOf = (type: unknown) => ['b', 'c'].map(key => ({type, properties: {[key]: {type: 'string'}}}))
+    expect(await compiled({type: [{type: 'object'}], oneOf: oneOf([{type: 'object'}])})).toBe(
+      await compiled({type: 'object', oneOf: oneOf('object')}),
+    )
     expect(await compiled({type: [{type: null}]})).toBe(await compiled({type: 'null'}))
     expect(await compiled({type: [{enum: ['a']}]})).toBe(await compiled({}))
     expect(await compiled({type: [{}], anyOf: [{type: 'string'}]})).toBe(await compiled({anyOf: [{type: 'string'}]}))
