@@ -23,7 +23,7 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 ### Breaking: types that change
 
-- **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the array's length before you read an item, or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
+- **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 
   ```ts
   // {"items": [{"type": "string"}, {"type": "number"}]}
@@ -31,7 +31,7 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   type After = [] | [string] | [string, number, ...unknown[]]
   ```
 
-- **Very long tuples have optional items.** Listing every length of a tuple with many or large items could take megabytes. Such a tuple is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
+- **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 
 ## 17.0.1
 

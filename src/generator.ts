@@ -24,8 +24,8 @@ import {
 import {malformedKeyword} from './resolver'
 import {log, toSafeString} from './utils'
 
-/** Characters in a union of tuples, about, above which it is one tuple with optional items instead */
-const MAX_TUPLE_UNION_LENGTH = 10_000
+/** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
+const MAX_TUPLE_REPETITION = 100_000
 
 /**
  * Hooks for compiling a set of files into a set of modules (`imports` mode): the linker
@@ -241,17 +241,17 @@ function generateRawType(ast: AST, options: Options): string {
 
         // `type` with a `[]` or `?` to go after it: in parentheses, unless it plainly needs none (a
         // `tsType` can say anything, on its own or at the end of a `T[]`)
-        function operand(param: AST, type: string): string {
+        function grouped(param: AST, type: string): string {
           const atomic =
             TYPE_REFERENCE.test(type) ||
             isStringLiteral(type) ||
             (param.type === 'INTERFACE' && !bareSetOperations.has(param))
-          return atomic ? type : parenthesize(type)
+          return atomic ? type : param.type === 'CUSTOM_TYPE' ? operand(param, type) : parenthesize(type)
         }
 
         function addSpreadParam(params: string[]): string[] {
           if (spreadParam) {
-            params.push('...' + operand(spreadParam, generateType(spreadParam, options)) + '[]')
+            params.push('...' + grouped(spreadParam, generateType(spreadParam, options)) + '[]')
           }
           return params
         }
@@ -281,15 +281,15 @@ function generateRawType(ast: AST, options: Options): string {
         const b: B = ['a', undefined, 'c'] // TS error
 
         The union repeats each item once per tuple that has it, and tuples of tuples multiply: 30
-        tuples of 30 numbers took 4 MB. So a union that would be too long uses the operator. (One
+        tuples of 30 numbers took 4 MB. So a union that would repeat too much uses the operator. (One
         for a `maxItems` doesn't: the option of that name says how long it may get.)
         */
-          const unionLength = paramsList.reduce(
-            (total, type, i) => total + type.length * (paramsList.length - Math.max(i, minItems - 1)),
+          const repetition = paramsList.reduce(
+            (total, type, i) => total + type.length * (paramsList.length - 1 - Math.max(i, minItems - 1)),
             0,
           )
-          if (ast.maxItems === undefined && unionLength > MAX_TUPLE_UNION_LENGTH) {
-            const items = paramsList.map((type, i) => (i < minItems ? type : operand(astParams[i], types[i]) + '?'))
+          if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {
+            const items = paramsList.map((type, i) => (i < minItems ? type : grouped(astParams[i], types[i]) + '?'))
             return paramsToString(addSpreadParam(items))
           }
 
