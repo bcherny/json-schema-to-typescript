@@ -198,9 +198,11 @@ export async function dereference(
         // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
         const id = idOf(schema)
         const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
-        // (or by its file's name, if that is in its `$id`; the same `$id` alone may be a copied one)
+        // (or by its file's name, if that is in its `$id`, where it often has no extension; the same `$id`
+        // alone may be a copied one)
+        const nameOf = (location: string) => basename(location).split('.')[0]
         const hasOwnId = ({root, path}: LoadedDocument) =>
-          ownLocation !== undefined && idOf(root) === id && basename(ownLocation) === basename(locationOf(path!))
+          ownLocation !== undefined && idOf(root) === id && nameOf(ownLocation) === nameOf(locationOf(path!))
         const own = loaded.filter(
           _ =>
             _.root === schema ||

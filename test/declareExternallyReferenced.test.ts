@@ -350,7 +350,7 @@ test('recognizes itself by its contents, and by a relative `$id`', async () => {
   const refers = {properties: {item: {$ref: 'order.json#/definitions/Item'}}, definitions: {Item: item}}
   const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
   try {
-    for (const $id of ['https://example.com/order.json', 'order.json']) {
+    for (const $id of ['https://example.com/order.json', 'https://example.com/order', 'order.json']) {
       const schema = {$id, title: 'Order', ...refers}
       const description = $id === 'order.json' ? 'Changed since' : undefined
       writeFileSync(join(dir, 'order.json'), JSON.stringify({...schema, description}))
@@ -386,4 +386,27 @@ test('declares a type that its own file only has through a third file', async ()
     'c.json': {title: 'C', properties: {thing}},
   }
   expect(await declaredWith(files, {properties: {thing}})).toEqual(['Thing'])
+})
+
+test('compiles only the files whose types it reaches', async () => {
+  const read: string[] = []
+  const next = (file: string) => ({title: file.toUpperCase(), type: 'object', properties: {next: {$ref: file}}})
+  const files = {'a.json': next('b.json'), 'b.json': next('c.json'), 'c.json': person}
+  const customName = (schema: {title?: string}) => {
+    read.push(schema.title ?? '')
+    return undefined
+  }
+  await declaredWith(files, {properties: {a: {$ref: 'a.json'}}}, {customName})
+  const all = read.length
+  expect(all).toBeGreaterThan(0)
+  expect(read.filter(_ => _ === 'Person').length).toBe(2)
+})
+
+test('a function that returns something else in the next compile is asked again', async () => {
+  const files = {'person.json': {...person, title: 'Person'}}
+  let prefix = ''
+  const customName = ({title}: {title?: string}) => title && prefix + title
+  for (prefix of ['A', 'B']) {
+    expect(await declaredWith(files, {properties: {a: {$ref: 'person.json'}}}, {customName})).toEqual([prefix + 'Root'])
+  }
 })

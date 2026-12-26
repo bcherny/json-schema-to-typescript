@@ -9,7 +9,6 @@ import {dirname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
-import {memoize} from './memoize'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
@@ -24,11 +23,12 @@ import {
   parseFileAsJSONSchema,
   readVerbose,
   UserError,
+  isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {isBoolean, JSONSchema as LinkedJSONSchema, JSONSchemaOrigin} from './types/JSONSchema'
+import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 
@@ -312,10 +312,20 @@ function withDefaults(options: Partial<Options>): Options {
   return {
     ...DEFAULT_OPTIONS,
     ...withoutUndefined(options),
-    // copied, since it is read after an `await`, when the caller may have changed it
+    // copied, since they are read after an `await`, when the caller may have changed them
+    $refOptions: copyRefOptions(options.$refOptions),
     formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
     style: {...DEFAULT_OPTIONS.style, ...withoutUndefined(options.style ?? {})},
   }
+}
+
+/** (each part, such as `dereference`, is copied too) */
+function copyRefOptions($refOptions: $RefOptions = {}): $RefOptions {
+  const copy = {...$refOptions} as Record<string, unknown>
+  for (const key in copy) {
+    copy[key] = isPlainObject(copy[key]) ? {...(copy[key] as object)} : copy[key]
+  }
+  return copy as $RefOptions
 }
 
 function withoutUndefined<T extends object>(options: T): Partial<T> {
@@ -442,32 +452,39 @@ async function findExternalNames(
   options: Options,
   set: SchemaSet['files'] = new Map(),
 ): Promise<void> {
-  const byFile = new Map<string, JSONSchemaOrigin[]>()
-  generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
-    imports: () => false,
-    declared({externalOrigin}) {
-      if (externalOrigin) {
-        const origins = byFile.get(externalOrigin.file)
-        if (origins) {
-          origins.push(externalOrigin)
-        } else {
-          byFile.set(externalOrigin.file, [externalOrigin])
-        }
-      }
-    },
-  })
   const contents = new Map([
     ...[...set].map(([file, contents]) => [fileKey(file), contents] as const),
     ...[...documents].map(([key, {contents}]) => [key, contents] as const),
   ])
   const textOf = textReader(contents)
-  // (one after another, as each may load many files)
-  for (const [key, origins] of byFile) {
-    const {path, document} = documents.get(key)!
-    const file: SchemaSet = {file: /^https?:/i.test(path) ? path : key, files: contents, externalKey: key}
-    const declared = await declaredTypes(document, file, options, textOf)
-    origins.forEach(({pointer, names}) => declared.get(pointer)?.forEach(_ => names.add(_)))
-  }
+  const forOptions = optionsKey(options)
+  const declaredBy = new Map<string, Declared>()
+  const toCompile = new Set<string>()
+  // One level at a time, since what is only in a type that is left out doesn't matter
+  do {
+    // (one after another, as each may load many files)
+    for (const key of toCompile) {
+      const {path, document} = documents.get(key)!
+      const file: SchemaSet = {file: /^https?:/i.test(path) ? path : key, files: contents, externalKey: key}
+      declaredBy.set(key, await declaredTypes(document, file, options, forOptions, textOf))
+    }
+    toCompile.clear()
+    generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
+      imports({externalOrigin, standaloneName}) {
+        if (!externalOrigin) {
+          return false
+        }
+        const {file, names, pointer} = externalOrigin
+        const declared = declaredBy.get(file)
+        if (!declared) {
+          toCompile.add(file)
+          return true
+        }
+        declared.get(pointer)?.forEach(_ => names.add(_))
+        return names.has(standaloneName)
+      },
+    })
+  } while (toCompile.size)
 }
 
 type Declared = ReadonlyMap<string, ReadonlySet<string>>
@@ -484,10 +501,10 @@ async function declaredTypes(
   document: unknown,
   file: SchemaSet,
   options: Options,
+  forOptions: string | undefined,
   textOf: (key: string) => string | undefined,
 ): Promise<Declared> {
   const key = file.externalKey!
-  const forOptions = optionsKey(options)
   const cacheKey = `${key}\0${forOptions}`
   const cached = declaredCache.get(cacheKey)
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
@@ -544,17 +561,20 @@ function textReader(contents: ReadonlyMap<string, unknown>): (key: string) => st
   }
 }
 
-let functionCount = 0
-const functionIds = memoize<object, [], number>(() => ++functionCount)
-
-/** The same for options that give the same types (so not `cwd`, or how those are printed), if it can tell */
+/**
+ * The same for options that give the same types (so not `cwd`, or how those are printed). Undefined if it can't
+ * tell: a function may return something else next time, and a plugin can hold anything, such as itself.
+ */
 function optionsKey(options: Options): string | undefined {
   try {
-    return JSON.stringify({...options, bannerComment: '', cwd: '', format: false, style: {}}, (_, value: unknown) =>
-      typeof value === 'function' ? `function ${functionIds(value)}` : value instanceof RegExp ? String(value) : value,
-    )
+    return JSON.stringify({...options, bannerComment: '', cwd: '', format: false, style: {}}, (_, value: unknown) => {
+      if (typeof value === 'function') {
+        throw new TypeError("Can't compare functions")
+      }
+      return value instanceof RegExp ? String(value) : value
+    })
   } catch {
-    return undefined // (a plugin can hold anything, such as a reference to itself)
+    return undefined
   }
 }
 
