@@ -148,7 +148,9 @@ suite('invalid schemas', () => {
     const anyOf = [{properties: {b: {type: 'string'}}}, {properties: {c: {type: 'string'}}}]
     expect(await compiled({type: [{type: 'object'}], anyOf})).toBe(await compiled({type: 'object', anyOf}))
     expect(await compiled({type: [{type: 'string'}], enum: ['a']})).toBe(await compiled({type: 'string', enum: ['a']}))
-    expect(await compiled({type: [{properties: {b: {type: 'string'}}}]})).toBe(await compiled({type: 'object'}))
+    expect(await compiled({type: [{type: null}]})).toBe(await compiled({type: 'null'}))
+    expect(await compiled({type: [{enum: ['a']}]})).toBe(await compiled({}))
+    expect(await compiled({type: [{}], anyOf: [{type: 'string'}]})).toBe(await compiled({anyOf: [{type: 'string'}]}))
     // next to no `enum`, there is nothing to name
     expect(await compiled({type: 'string', tsEnumNames: null})).toBe(await compiled({type: 'string'}))
     // built in code
