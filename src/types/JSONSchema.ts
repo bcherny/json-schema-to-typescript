@@ -85,8 +85,6 @@ export const Source = Symbol('Source')
 export interface SchemaSource {
   file: string
   pointer: string
-  /** Other places in the file with the same schema, which this one also stands for (see `mergeDefinitions`) */
-  aliases?: string[]
 }
 
 /** A dereferenced schema: every `$ref` is now the schema it pointed at */

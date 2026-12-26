@@ -161,7 +161,7 @@ export async function dereference(
     }
   }
   if (definitionKeywords.size === 2) {
-    mergeDefinitions(dereferencedSchema, dereferencedPaths)
+    mergeDefinitions(resolveNamedAnchors(dereferencedSchema), dereferencedPaths)
   }
   if (!targets) {
     tagExternalDefinitions(externalDocuments, dereferencedSchema)

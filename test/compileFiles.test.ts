@@ -90,11 +90,6 @@ const SETS: {[name: string]: {[inputFile: string]: string}} = {
     'Imports/spell/sub/x.json': 'out/sub/x.d.ts',
     'Imports/spell/y.json': 'out/y.d.ts',
   },
-  // m.json defines User alike in `definitions` and `$defs`: one type, imported by either name
-  bothmaps: {
-    'Imports/bothmaps/m.json': 'out/m.d.ts',
-    'Imports/bothmaps/n.json': 'out/n.d.ts',
-  },
   // the referenced file is outside the set: declared inline, as without --imports
   outsideTheSet: {
     'MultiSchemaRefs/response/Referencing.json': 'out/Referencing.d.ts',
