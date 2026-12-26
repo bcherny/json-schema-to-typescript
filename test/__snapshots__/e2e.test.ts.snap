@@ -49936,8 +49936,8 @@ export interface RuleOptions {
   deprecatedMember?:
     | "current"
     /**
-     * @deprecated
      * Use "current" instead.
+     * @deprecated
      */
     | "legacy";
   /**
@@ -51345,7 +51345,53 @@ exports[`deprecated.ts 1`] = `
 
 /**
  * @deprecated
+ */
+export type Nickname = string;
+/**
+ * comment on a type alias
+ * @deprecated
+ */
+export type Honorific = string;
+/**
+ * @deprecated
+ */
+export type Contact = Contact1 &
+  /**
+   * @deprecated
+   */
+  {
+    note?: string;
+  };
+/**
+ * @deprecated
+ */
+export type Contact1 =
+  | {
+      email: unknown;
+      [k: string]: unknown;
+    }
+  | {
+      phone: unknown;
+      [k: string]: unknown;
+    };
+/**
+ * @deprecated
+ */
+export type Tree = string | Tree[];
+/**
+ * @deprecated
+ */
+export type Pet = Animal &
+  /**
+   * @deprecated
+   */
+  {
+    name?: string;
+  };
+
+/**
  * comment
+ * @deprecated
  */
 export interface ExampleSchema {
   /**
@@ -51353,8 +51399,8 @@ export interface ExampleSchema {
    */
   firstName: string;
   /**
-   * @deprecated
    * Hi, my name's Doechii, this will be in a  comment
+   * @deprecated
    */
   middleName?: string;
   /**
@@ -51362,6 +51408,54 @@ export interface ExampleSchema {
    */
   lastName?: string;
   description?: string;
+  nickname?: Nickname;
+  title?: Honorific;
+  contact?: Contact;
+  /**
+   * @deprecated
+   * Where to look.
+   * Used to resolve @import declarations.
+   */
+  paths?: string;
+  /**
+   * @deprecated
+   * Use {@link Foo
+   */
+  link?: string;
+  /**
+   * @deprecated Use \`link\` instead.
+   */
+  reason?: string;
+  /**
+   * Use \`tree\` instead.
+   *
+   * @minItems 1
+   * @deprecated
+   */
+  list?: [string, ...string[]];
+  tree?: Tree;
+  pets?: Pet;
+  size?: (string & Size) | number;
+  branch?:
+    | ({
+        b?: string;
+      } & /**
+       * @deprecated
+       */
+      {
+        a?: string;
+      })
+    | string;
+}
+export interface Animal {
+  legs?: number;
+}
+
+/**
+ * @deprecated
+ */
+export const enum Size {
+  Small = "s"
 }
 "
 `;
@@ -388668,8 +388762,8 @@ export interface RefWithSiblingKeywords {
    */
   total: Money;
   /**
-   * @deprecated
    * Tax component
+   * @deprecated
    */
   tax?: Money;
   net?: Money;
@@ -392920,8 +393014,8 @@ export interface HerokuPlatformAPIKey {
    */
   created_at?: string;
   /**
-   * @deprecated
    * deprecated. Please refer to 'comment' instead
+   * @deprecated
    */
   email?: string;
   /**
@@ -394867,14 +394961,14 @@ export type Person = {
     name: string;
   };
   /**
-   * @deprecated
    * Use \`firstName\` instead.
+   * @deprecated
    */
   nickname?: string;
 };
 /**
- * @deprecated
  * A named nested object: its own type alias.
+ * @deprecated
  */
 export type Address = {
   street?: string;
