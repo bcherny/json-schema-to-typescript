@@ -407,28 +407,38 @@ function runAll(groups, variants, args) {
       const child = fork(__filename, ['--worker', args.suite, args.compiler], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']})
       let batch = [],
         current = null,
+        checking = false,
         timer = null
       const feed = () => {
         const [first] = queue
-        const large = first && /^(metaschemas|documents)\//.test(first.id) // takes seconds, so it goes alone
-        batch = queue.splice(0, large ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
+        const alone = first && (first.alone || /^(metaschemas|documents)\//.test(first.id)) // takes seconds
+        batch = queue.splice(0, alone ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
       const hung = () => {
         child.removeAllListeners('exit')
         child.kill('SIGKILL')
+        live--
+        // A batch is type-checked as a whole. If that hangs, check its groups one by one to find the one that does
+        if (checking && batch.some(g => g.id !== batch[0].id)) {
+          queue.unshift(...batch.map(g => ({...g, alone: true})))
+          return spawn()
+        }
         // Its other option sets likely hang too, and waiting for each would outlast the CI job
-        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while compiling this group with: ${current.variant}`
+        const message = `no answer within ${GROUP_TIMEOUT_MS / 1000} s while ${checking ? 'type-checking' : 'compiling'} this group with: ${current.variant}`
         for (const {id, variant, description} of batch.filter(g => g.id === current.id))
           rows.push({id, variant, description, state: 'timeout', detail: {message}})
         queue.unshift(...batch.filter(g => g.id !== current.id)) // the rest of its batch goes back on the queue
-        live--
         spawn()
       }
       child.on('message', m => {
         clearTimeout(timer)
         if (m.type === 'start') {
           current = batch[m.index]
+          checking = false
+          timer = setTimeout(hung, GROUP_TIMEOUT_MS)
+        } else if (m.type === 'check') {
+          checking = true
           timer = setTimeout(hung, GROUP_TIMEOUT_MS)
         } else if (m.type === 'rows') {
           rows.push(...m.rows)
@@ -509,7 +519,7 @@ function worker(suite, compiler) {
   if (compiler) {
     // Another library: `compiler` is "<module>#<export>", a function that takes a group and
     // returns TypeScript source that exports `Root`
-    const [file, name] = compiler.split('#')
+    const [file, name] = compiler.split(/#(?=[^#]*$)/) // the path may have a # too
     compileGroup = require(resolve(file))[name]
     if (!compileGroup) throw new Error(`${file} doesn't export ${name}`)
   }
@@ -554,6 +564,7 @@ function worker(suite, compiler) {
         [`import type {Root} from './out'; ${ENUM_VALUES}`, ...instances].join('\n'),
       )
     }
+    process.send({type: 'check'})
     const diagnostics = check(sources)
     for (const [n, row] of rows.entries()) {
       if (row.state !== 'ok') continue

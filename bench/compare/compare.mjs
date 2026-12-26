@@ -53,6 +53,10 @@ const COMPARED = [
 
 const SPEED_RUNS = 3
 
+// With VERBOSE, this library logs every step
+const env = {...process.env}
+delete env.VERBOSE
+
 function main({report}) {
   if (!existsSync(join(ROOT, 'dist', 'src'))) throw new Error('dist/ not found: run `bun run build:server` first')
   install()
@@ -96,6 +100,7 @@ function compliance(dir) {
     if (l.run !== 'ours') args.push('--compiler', `${LIBRARIES}#${l.run}`)
     const {status, stdout, stderr} = spawnSync(process.execPath, args, {
       cwd: ROOT,
+      env,
       encoding: 'utf8',
       maxBuffer: 1 << 28,
     })
@@ -233,6 +238,7 @@ function realSchemas(dir) {
     for (const [l, results] of runs) {
       const {status, stdout, stderr} = spawnSync(process.execPath, [SELF, '--worker', l.speed ?? l.run, l.run], {
         cwd: ROOT,
+        env,
         encoding: 'utf8',
         maxBuffer: 1 << 28,
       })
@@ -258,7 +264,7 @@ function realSchemas(dir) {
     const supported = results[0].rows.filter(r => !l.onlyDraft7 || r.draft7)
     const typed = `${supported.filter(r => !r.problem).length} of ${supported.length}`
     console.log(
-      `| ${l.name} | ${typed} | ${seconds(median(results.map(r => total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} | ${Math.round(median(results.map(r => r.memory)))} MB |`,
+      `| ${l.name} | ${typed} | ${seconds(median(results.map(r => r.load + total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} | ${Math.round(median(results.map(r => r.memory)))} MB |`,
     )
   }
   console.log('\nNot typed:\n')
@@ -272,6 +278,11 @@ function realSchemas(dir) {
  * `withRoot` is the function whose output is sure to export `Root`, if that takes more work than `library` does.
  */
 async function worker(library, withRoot) {
+  // Its first schema, however small, loads the library
+  const loading = performance.now()
+  await libraries[library]({schema: {type: 'object', properties: {a: {type: 'string'}}}})
+  const load = performance.now() - loading
+
   const generated = []
   for (const file of schemaFiles()) {
     const schema = JSON.parse(readFileSync(file, 'utf8'))
@@ -301,7 +312,7 @@ async function worker(library, withRoot) {
   }
   // json-schema-to-ts does its work while TypeScript checks
   if (library.startsWith('jsonSchemaToTs')) memory = process.resourceUsage().maxRSS / 1024
-  console.log(JSON.stringify({memory, rows: generated.map(g => g.row)}))
+  console.log(JSON.stringify({memory, load, rows: generated.map(g => g.row)}))
   process.exit(0)
 }
 
@@ -310,7 +321,7 @@ const NO_ROOT = 'no exported `Root`'
 /** Returns what is wrong with a module, if anything: its first error, or a `Root` that says nothing */
 function typeChecker(ts) {
   const options = {strict: true, noEmit: true, types: [], lib: ['lib.es5.d.ts']}
-  const FILE = join(HERE, 'generated.ts') // only in memory
+  const FILE = join(HERE, 'generated.ts').replaceAll('\\', '/') // only in memory, and TypeScript's paths have no \
   const host = ts.createCompilerHost(options)
   const {fileExists, getSourceFile} = host
   const parsed = new Map()
