@@ -96,6 +96,7 @@ suite('invalid schemas', () => {
         {$ref: '#/definitions/Bad', definitions: {Bad: bad}},
         {anyOf: [{type: 'string'}, bad]},
         {type: 'string', anyOf: [{minLength: 1}, bad]},
+        {type: 'string', anyOf: [{const: 'a'}, {type: {type: 'string'}}]},
         {type: ['string', 'number'], oneOf: [{type: 'number'}, bad]},
         {type: 'array', items: bad},
         {type: 'array', items: [bad]},
@@ -240,6 +241,8 @@ suite('invalid schemas', () => {
       }
       expect(await compileInvalid(schema, options)).toContain('a?: string;')
     }
+    const Mixed = {type: {type: 'string'}, enum: 'x', tsEnumNames: ['X']}
+    expect(await errorOf({...property({type: 'string'}), definitions: {Mixed}}, options)).toContain('enum must be')
     // used, if only after it was declared
     const Bad = {type: {type: 'string'}}
     const usedLater = {type: 'object', additionalProperties: {$ref: '#/definitions/Bad'}, definitions: {Bad}}

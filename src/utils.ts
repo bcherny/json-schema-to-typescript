@@ -404,7 +404,7 @@ export function narrowType(schema: JSONSchema | boolean, bound: TypeKeyword): Ty
   const narrowed = types.flatMap((type): JSONSchemaTypeName[] =>
     bounds.includes(type) ||
     (type === 'integer' && bounds.includes('number')) ||
-    !(TYPE_NAMES.has(type) || isPlainObject(type))
+    !(TYPE_NAMES.has(type) || (Array.isArray(schema.type) && isPlainObject(type)))
       ? [type]
       : type === 'number' && bounds.includes('integer')
         ? ['integer']

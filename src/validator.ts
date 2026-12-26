@@ -139,10 +139,16 @@ export function checkKeywords(
    */
   typeMayBeSchema = false,
 ): void {
-  // `tsType` says what the type is, whatever the keywords next to it hold; next to a schema for a `type` they say nothing
-  const isTyped = schema.tsType || (typeMayBeSchema && (isPlainObject(schema.type) || typeof schema.type === 'boolean'))
+  const isGroup = typeMayBeSchema && (isPlainObject(schema.type) || typeof schema.type === 'boolean')
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
-    if (!(keyword in schema) || (isTyped && keyword !== 'description' && keyword !== 'deprecated')) {
+    if (!(keyword in schema)) {
+      continue
+    }
+    // `tsType` says what the type is, whatever the keywords next to it hold, except for the ones printed as a comment
+    const isComment = keyword === 'description' || keyword === 'deprecated'
+    // Next to a schema for a `type` they say nothing, except that `enum` and `tsEnumNames` together make an enum
+    const isEnum = (keyword === 'enum' || keyword === 'tsEnumNames') && 'enum' in schema && 'tsEnumNames' in schema
+    if (!isComment && (schema.tsType || (isGroup && !isEnum))) {
       continue
     }
     if (keyword === 'tsEnumNames' && !('enum' in schema)) {
