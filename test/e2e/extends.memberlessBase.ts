@@ -22,7 +22,7 @@ export const input = {
     untyped: {title: 'Untyped', extends: {title: 'UntypedBase', properties: {}}, properties: {a: {type: 'string'}}},
     // (both hold the same base)
     held: {$ref: '#/definitions/Held'},
-    heldTwice: {$ref: '#/definitions/Held', type: 'object'},
+    heldTwice: {$ref: '#/definitions/Held', minItems: 0},
     closed: {
       title: 'Closed',
       type: 'object',

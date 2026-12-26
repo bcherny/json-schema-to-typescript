@@ -4,8 +4,8 @@
 // next to a `$ref` are composed with it -- `Base & {...}` -- instead of being merged into a
 // copy of the target that drops the target's own `properties`/`required` and takes its name.
 // `title` names the composite; `description`, `default` and unknown keys stay with the property.
-// Siblings that only restate or adjust the target (`type` alone, `enum`, `maxItems`) and
-// `tsType` keep the merged copy, as before.
+// A `type` that the target has too is dropped (see refWithSiblingType.ts). Siblings that only
+// adjust the target (`enum`, `maxItems`) and `tsType` keep the merged copy, as before.
 export const input = {
   title: 'RefWithExtendingSiblings',
   type: 'object',
@@ -84,8 +84,8 @@ export const input = {
     flagged: {$ref: '#/definitions/base', required: true},
     nothingRequired: {$ref: '#/definitions/base', required: []},
     noProperties: {$ref: '#/definitions/base', type: 'object', properties: {}},
-    // left to the merged copy
     typeOnly: {$ref: '#/definitions/base', type: 'object'},
+    // left to the merged copy
     atMostTwo: {$ref: '#/definitions/tags', maxItems: 2},
     overridden: {$ref: '#/definitions/base', properties: {age: {type: 'number'}}, tsType: 'Record<string, string>'},
   },

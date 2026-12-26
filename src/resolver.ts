@@ -150,7 +150,7 @@ export async function dereference(
     if (set?.externalKey !== undefined) {
       externalTags.tagExternal(schema, set.externalKey)
     }
-    dereferenceInDocument(schema, targets, onDereference)
+    completeCopies(schema, dereferenceInDocument(schema, targets, onDereference))
     if (set?.externalKey !== undefined) {
       externalTags.settle(schema)
       ExternalTags.remove([schema])
@@ -236,7 +236,9 @@ export async function dereference(
           }
         }
       }
+      const refs = findRefs(loaded.map(_ => _.root))
       dereferenceInternal(parser, options)
+      completeCopies(parser.schema, resolvedRefs(refs))
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
@@ -273,6 +275,51 @@ export async function dereference(
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
     externalDocuments: compiledFiles && files,
+  }
+}
+
+/*
+ * A `$ref` with siblings becomes a copy of its target. If the target is still being dereferenced -- it
+ * contains the `$ref` -- the `$ref`s right under its keywords (`items`, `additionalProperties`) are copied
+ * as they are, and only the target's own are replaced later. The parser would take such a leftover for a
+ * cycle that leads nowhere, so it gets what the same object was replaced with in the target.
+ */
+
+type RefPlace = {holder: Record<string, unknown>; key: string; ref: object}
+
+function findRefs(roots: unknown[]): RefPlace[] {
+  const refs: RefPlace[] = []
+  const seen = new Set<unknown>()
+  const visit = (node: unknown) => {
+    if (!isObjectLike(node) || seen.has(node) || ArrayBuffer.isView(node)) {
+      return
+    }
+    seen.add(node)
+    const holder = node as Record<string, unknown>
+    for (const key of Object.keys(holder)) {
+      const ref = holder[key]
+      if (isRef(ref)) {
+        refs.push({holder, key, ref})
+      }
+      visit(ref)
+    }
+  }
+  roots.forEach(visit)
+  return refs
+}
+
+function resolvedRefs(refs: RefPlace[]): Map<unknown, unknown> {
+  return new Map(refs.filter(_ => _.holder[_.key] !== _.ref).map(_ => [_.ref, _.holder[_.key]]))
+}
+
+function completeCopies(schema: unknown, resolved: Map<unknown, unknown> | undefined): void {
+  if (!resolved?.size) {
+    return
+  }
+  for (const {holder, key, ref} of findRefs([schema])) {
+    if (resolved.has(ref)) {
+      holder[key] = resolved.get(ref)
+    }
   }
 }
 
@@ -871,16 +918,20 @@ function pointerTarget(root: JSONSchema, pointer: string): object | undefined {
  * objects are done, which are on the path from the root, a cache per pointer that is bypassed while its
  * target is on that path -- because it decides which objects get shared and which copied. The report
  * says where the replacement sits, as $RefParser's does.
+ *
+ * Returns what each `$ref` was replaced with, for `completeCopies`, if any of the copies needs that.
  */
 export function dereferenceInDocument(
   root: JSONSchema,
   targets: Map<string, object>,
   onDereference: ($ref: string, schema: JSONSchema, holder: object, key: string) => void,
-): void {
+): Map<unknown, unknown> | undefined {
   type Resolution = {value: object; circular: boolean}
   const visited = new Set<unknown>()
   const parents = new Set<unknown>() // the objects on the path from the root to here
   const cache = new Map<string, Resolution>()
+  const resolved = new Map<unknown, unknown>()
+  let hasCopyOfAncestor = false
   const trail: string[] = [] // the keys from the root to here ($RefParser's `pathFromRoot`)
 
   /** Dereferences everything under `node`; true if something in there refers back to an ancestor */
@@ -899,6 +950,7 @@ export function dereferenceInDocument(
       if (isRef(value)) {
         const resolution = resolve(value)
         node[key] = resolution.value
+        resolved.set(value, resolution.value)
         onDereference(value.$ref, resolution.value, node, key)
         circular = resolution.circular || circular
       } else {
@@ -913,11 +965,12 @@ export function dereferenceInDocument(
   function resolve(ref: Ref): Resolution {
     const extended = Object.keys(ref).length > 1 // sibling keywords next to the `$ref`
     const cached = cache.get(ref.$ref)
-    if (cached && (!extended || cached.circular)) {
-      return cached // (sic) siblings and all, when the target turned out circular
+    if (cached && !extended) {
+      return cached
     }
     const target = targets.get(ref.$ref)!
     const value = extended ? extend(ref, target as Record<string, unknown>) : target
+    hasCopyOfAncestor ||= extended && parents.has(target)
     const resolution = {value, circular: parents.has(target) || crawl(value)}
     if (!extended) {
       cache.set(ref.$ref, resolution)
@@ -926,6 +979,7 @@ export function dereferenceInDocument(
   }
 
   crawl(root)
+  return hasCopyOfAncestor ? resolved : undefined
 }
 
 /**
@@ -950,13 +1004,13 @@ function extend(ref: Ref, target: {[key: string]: unknown}): object {
   return merged
 }
 
-/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged */
+/** $RefParser's: `source`'s members laid over a copy of `target`'s, recursively; arrays are copied, never merged, nor merged into */
 function deepMerge(target: unknown, source: object): object {
   if (!isObjectLike(target)) {
     return source
   }
-  if (Array.isArray(source)) {
-    return [...source]
+  if (Array.isArray(source) || Array.isArray(target)) {
+    return Array.isArray(source) ? [...source] : {...source}
   }
   const base = target as Record<string, unknown>
   const merged = {...base}

@@ -57,6 +57,15 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   {$ref: "#/$defs/Name"}  // after
   ```
 
+- **A `type` next to a `$ref` no longer copies the type it refers to.** Each such `$ref` to the same file could get its own copy, with a number in its name. Types for [Renovate](https://docs.renovatebot.com/renovate-schema.json) 36's schema go from 110 to 1. If you import a numbered type, import the one without a number ([#945](https://github.com/bcherny/json-schema-to-typescript/issues/945)):
+
+  ```ts
+  // {"title": "Config", "properties": {"major": {"$ref": "#", "type": "object"}, "minor": {"$ref": "#", "type": ["object", "null"]}}}
+  interface Config {major?: Config1; minor?: Config2}     // before, with Config1 and Config2 repeating Config
+  interface Config {major?: Config; minor?: Config | null} // after
+  ```
+
+- **An `additionalProperties` schema next to a `$ref` applies as well as the type it refers to,** if that is an object in the same file. The result is `Foo & {[k: string]: string}`, instead of a copy of `Foo` with a looser index signature. Values of the other properties must fit both, [as the specification says](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3) ([#945](https://github.com/bcherny/json-schema-to-typescript/issues/945)).
 - **Schemas under other keys, as in OpenAPI's `components.schemas`, get no made-up properties.** One with a property called `properties` could also get a `required` and an `additionalProperties` that it doesn't have ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
 - **`unknownAny: false` no longer rejects valid data.** For a property without a type, next to `additionalProperties` with one, the index signature now allows any value too. TypeScript checks every property against it ([#933](https://github.com/bcherny/json-schema-to-typescript/issues/933)):
 
