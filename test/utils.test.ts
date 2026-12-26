@@ -22,7 +22,7 @@ const suite = hasOnly() ? describe.skip : describe
 suite('utils', () => {
   test('VERBOSE logs carry their labels, colored only where colors belong', () => {
     // The built package under node: what VERBOSE and the color variables do is decided per process
-    const script = `require('./dist/src/index.js').compile({type: 'string'}, 'A', {format: false})`
+    const script = `require('./dist/src/index.js').compile({type: 'string'}, 'A')`
     const {FORCE_COLOR, NO_COLOR, ...env} = process.env
     const run = (extra: NodeJS.ProcessEnv, setup = '') =>
       execFileSync('node', ['-e', setup + script], {encoding: 'utf-8', env: {...env, VERBOSE: '1', ...extra}})

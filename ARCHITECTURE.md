@@ -9,8 +9,8 @@
 | 3. [Normalizer](src/normalizer.ts) | Rewrites the different ways to say the same thing into one, so that the parser has fewer cases. |
 | 4. [Parser](src/parser.ts) | Turns the schema into a [syntax tree](src/types/AST.ts) of the types to generate. |
 | 5. [Optimizer](src/optimizer.ts) | Simplifies the tree. For example, it removes duplicates from unions. |
-| 6. [Generator](src/generator.ts) | Prints the tree as TypeScript. |
-| 7. [Formatter](src/formatter.ts) | Formats the TypeScript with [Prettier](https://prettier.io). |
+| 6. [Generator](src/generator.ts) | Turns the tree into TypeScript, with [src/syntax.ts](src/syntax.ts). |
+| 7. [Layout](src/layout.ts) | Decides where lines break, as [Prettier](https://prettier.io) would. See [below](#how-the-output-is-laid-out). |
 
 To see what each phase does to a schema, build with `bun run build:server`, then run:
 
@@ -36,3 +36,12 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 `compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).
 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
+
+## How the output is laid out
+
+Generated files should pass a project's `prettier --check`, but Prettier would be two thirds of our install. So we print its layout ourselves:
+
+- [src/syntax.ts](src/syntax.ts) has a function for each piece of TypeScript, such as `union()` or `tuple()`. It returns the text and the places where a line may break.
+- [src/layout.ts](src/layout.ts) breaks the lines that are too long. It is a small version of [Prettier's own algorithm](https://github.com/prettier/prettier/blob/main/commands.md).
+
+[test/layout.test.ts](test/layout.test.ts) runs Prettier in four styles on the output for the cases in `test/e2e` that have no `tsType`, and fails if Prettier changes anything.

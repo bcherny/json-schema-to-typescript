@@ -96,4 +96,15 @@ suite('validateOptions', () => {
     )
     expect(validate({dereference: {circular: 'ignore'}})).toThrow('to be a boolean, but was given "ignore"')
   })
+
+  test('style', () => {
+    const validate = (style: object) => () => validateOptions({style})
+    expect(validate({printWidth: Infinity, semi: undefined, tabWidth: 0, parser: 'babel'})).not.toThrow()
+    expect(validate({semi: 'false'})).toThrow('Expected options.style.semi to be a boolean, but was given "false".')
+    expect(validate({tabWidth: 1.5})).toThrow('Expected options.style.tabWidth to be a whole number')
+    expect(validate({printWidth: -1})).toThrow('Expected options.style.printWidth to be a whole number')
+    expect(validate({trailingComma: true})).toThrow(
+      'Expected options.style.trailingComma to be one of all, es5, none, but was given true.',
+    )
+  })
 })

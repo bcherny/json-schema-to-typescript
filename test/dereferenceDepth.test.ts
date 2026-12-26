@@ -52,9 +52,7 @@ suite('dereference', () => {
   })
 
   test('schemas that merely nest deeply still compile, up to $refOptions.dereference.maxDepth', async () => {
-    expect(await compile(nested(120), 'Deep', {format: false})).toContain('next?: string')
-    await expect(compile(nested(120), 'Deep', {format: false, ...withMaxDepth(60)})).rejects.toThrow(
-      'deeper than 60 levels',
-    )
+    expect(await compile(nested(120), 'Deep')).toContain('next?: string')
+    await expect(compile(nested(120), 'Deep', withMaxDepth(60))).rejects.toThrow('deeper than 60 levels')
   })
 })

@@ -5,9 +5,8 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import {dirname, resolve} from 'path'
-import type {Options as PrettierOptions} from 'prettier'
-import {format} from './formatter'
-import {forgetGeneratedTypes, generate} from './generator'
+import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
+import {Style, toFile} from './layout'
 import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
@@ -80,11 +79,6 @@ export interface Options {
    */
   inferStringEnumKeysFromValues: boolean
   /**
-   * Format the output with Prettier? With `false` it is still indented and readable, and large
-   * schemas compile two to three times faster in about half the memory.
-   */
-  format: boolean
-  /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
    * emitted verbatim (and `tsType`, `enum` and `const` take precedence). Formats not listed here
@@ -123,9 +117,10 @@ export interface Options {
    */
   strictIndexSignatures: boolean
   /**
-   * A [Prettier](https://prettier.io/docs/en/options.html) configuration.
+   * How to lay out the generated code. The settings have the names and values that
+   * [Prettier](https://prettier.io/docs/options) gives them, and give the same result.
    */
-  style: PrettierOptions
+  style: Partial<Style>
   /**
    * Generate code for `definitions` that aren't referenced by the schema?
    */
@@ -155,7 +150,6 @@ export const DEFAULT_OPTIONS: Options = {
   declareExternallyReferenced: true,
   enableConstEnums: true,
   inferStringEnumKeysFromValues: false,
-  format: true,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
   maxItems: 20,
@@ -165,7 +159,10 @@ export const DEFAULT_OPTIONS: Options = {
   strictIndexSignatures: false,
   style: {
     bracketSpacing: false,
+    endOfLine: 'lf',
+    objectWrap: 'preserve',
     printWidth: 120,
+    quoteProps: 'as-needed',
     semi: true,
     singleQuote: false,
     tabWidth: 2,
@@ -220,7 +217,6 @@ export async function compileFiles(
       const {
         ast,
         unreachableDefinitions,
-        hasCustomTypes,
         options: full,
       } = await compileToAST(
         schema,
@@ -229,7 +225,7 @@ export async function compileFiles(
         {paths: [...contents.keys()], areKnown: true},
         set,
       )
-      return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
+      return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
   return generateModules(modules)
@@ -294,21 +290,14 @@ async function compileDocument(
   const {
     ast,
     unreachableDefinitions,
-    hasCustomTypes,
     options: _options,
     time,
   } = await compileToAST(_schema, file === undefined ? stripSchemaExtension(name ?? '') : name, options, compiledFiles)
 
-  const generated = generate(ast, _options, unreachableDefinitions)
-  if (process.env.VERBOSE) {
-    // (the guard spares joining the whole file when nobody is reading)
-    log('magenta', 'generator', time(), '✅ Result:', generated.join(''))
-  }
+  const generated = toFile([_options.bannerComment, ...generate(ast, _options, unreachableDefinitions)], _options.style)
+  log('magenta', 'generator', time(), '✅ Result:', generated)
 
-  const formatted = await format(generated, _options, {hasCustomTypes})
-  log('white', 'formatter', time(), '✅ Result:', formatted)
-
-  return formatted
+  return generated
 }
 
 /** An option that is `undefined` counts as not given, one of `style`'s included */
@@ -357,7 +346,6 @@ async function compileToAST(
 ): Promise<{
   ast: AST
   unreachableDefinitions: AST[]
-  hasCustomTypes: boolean
   options: Options
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
   externalDocuments?: ExternalDocuments
@@ -450,7 +438,6 @@ async function compileToAST(
   return {
     ast: optimized,
     unreachableDefinitions: optimizedUnreachableDefinitions,
-    hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
     options: _options,
     externalDocuments,
     time,
@@ -488,7 +475,7 @@ async function findExternalNames(
       declaredBy.set(key, await declaredTypes(document, file, options, forOptions, textOf))
     }
     toCompile.clear()
-    generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
+    findDeclarations(ast, unreachableDefinitions, {
       imports(ast) {
         const origins = originsOf(ast)
         // (this file is to declare a type if it has it too)
@@ -548,7 +535,7 @@ async function declaredTypes(
         {paths: [], areKnown: true},
         file,
       )
-      generate(compiled.ast, {...compiled.options, bannerComment: ''}, compiled.unreachableDefinitions, {
+      findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
         // (what is only in a type of a third file is not in this one's output, with this option)
         imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
         declared(ast) {
@@ -603,11 +590,11 @@ function textReader(contents: ReadonlyMap<string, unknown>): (key: string) => st
 
 /**
  * The same for options that give the same types (so not `cwd`, or how those are printed). Undefined if it can't
- * tell: a function may return something else next time, and a plugin can hold anything, such as itself.
+ * tell: a function may return something else next time.
  */
 function optionsKey(options: Options): string | undefined {
   try {
-    return JSON.stringify({...options, bannerComment: '', cwd: '', format: false, style: {}}, (_, value: unknown) => {
+    return JSON.stringify({...options, bannerComment: '', cwd: '', style: {}}, (_, value: unknown) => {
       if (typeof value === 'function') {
         throw new TypeError("Can't compare functions")
       }

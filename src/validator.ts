@@ -1,5 +1,5 @@
 import {describeValue} from './resolver'
-import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
+import {JSONSchema, LinkedJSONSchema, Unresolved} from './types/JSONSchema'
 import {isPlainObject, traverse, TYPE_NAMES, UserError} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
@@ -125,6 +125,17 @@ export class MalformedKeywordError extends UserError {
 }
 
 /**
+ * Throws if there is a `$ref` that couldn't be followed in place of a keyword's value. The parser notices those in
+ * place of a schema, but would read this one as a map or a list: `{properties: {$ref: "address.json#/properties"}}`
+ */
+export function throwIfUnresolved(value: unknown): void {
+  const error = (value as LinkedJSONSchema | null | undefined)?.[Unresolved]
+  if (error) {
+    throw error
+  }
+}
+
+/**
  * Throws if one of the schema's own keywords holds what it can't. The parser asks this of each
  * schema that it turns into a type, rather than `validate` of everything that looks like a schema:
  * a custom keyword or an unused definition may hold anything.
@@ -168,6 +179,7 @@ export function checkKeywords(
       if (isValid(value)) {
         continue
       }
+      throwIfUnresolved(value)
       found = describeValue(value)
     }
     throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, name)

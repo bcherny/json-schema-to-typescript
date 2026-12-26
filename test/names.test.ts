@@ -10,7 +10,6 @@ async function typesOf(schema: object, options: Partial<Options> = {}): Promise<
   const output = await compile(schema as JSONSchema, 'config', {
     additionalProperties: false,
     bannerComment: '',
-    format: false,
     ...options,
   })
   return Object.fromEntries(
