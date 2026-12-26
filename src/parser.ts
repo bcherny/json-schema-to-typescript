@@ -29,6 +29,16 @@ import {
   isPrimitive,
 } from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS} from './keywords'
+import {
+  ANYTHING,
+  isAnyKey,
+  isWithin,
+  type KeyTemplate,
+  keysOfPattern,
+  mayOverlap,
+  onlyKey,
+  type PatternKeys,
+} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
@@ -1280,15 +1290,18 @@ function parseSchema(
     keyName: key,
   }))
 
-  // rendered through the index signature (below), not as params of their own
-  const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => ({
-    ast: parse(value, options, key, processed),
-    isIndexSignature: false,
-    isPatternProperty: true,
-    isReadOnly: isReadOnly(value),
-    isRequired: isRequired(schema, key, value),
-    isUnreachableDefinition: false,
-    keyName: key,
+  // rendered through index signatures (below), not as params of their own
+  const patternProperties: PatternParam[] = Object.entries(schema.patternProperties ?? {}).map(([pattern, value]) => ({
+    ...keysOfPattern(pattern),
+    param: {
+      ast: parse(value, options, pattern, processed),
+      isIndexSignature: false,
+      isPatternProperty: true,
+      isReadOnly: isReadOnly(value),
+      isRequired: isRequired(schema, pattern, value),
+      isUnreachableDefinition: false,
+      keyName: pattern,
+    },
   }))
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
@@ -1301,31 +1314,6 @@ function parseSchema(
         isUnreachableDefinition: true,
         keyName: key,
       }))
-
-  // TypeScript cannot constrain keys by regex, so patternProperties are folded into the one
-  // string index signature, typed as the union of their value types:
-  let declaredOnly: TInterfaceParam[] = [] // listed only so that their named types get declared
-  let indexSignatureMembers: TInterfaceParam[]
-  switch (schema.additionalProperties) {
-    case true: // already admits every value; the patterns are listed only to get their named types declared
-      declaredOnly = patternProperties
-      indexSignatureMembers = []
-      break
-    case undefined: // validate against the patterns alone, as if it were `false`
-    case false:
-      indexSignatureMembers = patternProperties
-      break
-    default:
-      indexSignatureMembers = patternProperties.concat({
-        ast: parse(schema.additionalProperties, options, INDEX_SIGNATURE_KEY, processed),
-        isIndexSignature: false,
-        isPatternProperty: true,
-        isReadOnly: isReadOnly(schema.additionalProperties),
-        isRequired: false,
-        isUnreachableDefinition: false,
-        keyName: '[k: string]',
-      })
-  }
 
   // A key that is `required` but has no `properties` entry is a member all the same (`required`
   // doesn't depend on `properties`, in any draft), typed by whatever does apply to a value at that
@@ -1343,50 +1331,188 @@ function parseSchema(
     }),
   )
 
-  if (!indexSignatureMembers.length && schema.additionalProperties === false) {
-    return {params: asts.concat(unreachableDefinitions)}
-  }
+  const rest = typeOfOtherKeys(schema, patternProperties, options, processed)
+  const {named, signatures, declaredOnly, inKeyTypes} = parsePatterns(patternProperties, rest)
+  // A pattern for certain keys only, such as `^(in|ex)clude$`, gives properties: TypeScript has no index signature for them
+  const isListed = new Set(asts.map(_ => _.keyName))
+  asts.push(...named.filter(_ => !isListed.has(_.keyName)))
 
-  const members = indexSignatureMembers.map(_ => _.ast)
-  let indexSignature: AST
-  if (!members.length) {
-    indexSignature = options.unknownAny ? T_UNKNOWN_ADDITIONAL_PROPERTIES : T_ANY_ADDITIONAL_PROPERTIES
-  } else if (members.length === 1) {
-    indexSignature = members[0]
-  } else {
-    indexSignature = {
-      isOfPatterns: true,
-      keyName: '[k: string]',
-      type: 'UNION',
-      params: members,
-    }
-  }
-
-  // pass "true" for isRequired because in TS, properties
-  // defined via index signatures are already optional
-  const indexSignatureParam: TInterfaceParam = {
-    ast: indexSignature,
-    isIndexSignature: true,
-    isPatternProperty: false,
-    // nothing writable may come in through a readonly index signature
-    isReadOnly: indexSignatureMembers.length > 0 && indexSignatureMembers.every(_ => _.isReadOnly),
-    isRequired: true,
-    isUnreachableDefinition: false,
-    keyName: '[k: string]',
-  }
-
-  // The members of a union are also listed as non-rendered params, so that their named types are
-  // still declared when the optimizer collapses it (e.g. `X | unknown` to `unknown`). They go
-  // after the index signature: the optimizer rewrites only the first param that holds a given AST.
-  if (indexSignatureMembers.length > 1) {
-    declaredOnly = indexSignatureMembers
-  }
   // Declaration order as on master: types from patternProperties before unreachable definitions,
   // a signature that comes from additionalProperties alone after them.
   return patternProperties.length
     ? {
-        params: asts.concat(indexSignatureParam, declaredOnly, unreachableDefinitions),
-        patternProperties: patternProperties.map(({ast, keyName}) => ({ast, pattern: keyName})),
+        params: asts.concat(signatures, declaredOnly, unreachableDefinitions),
+        patternProperties: patternProperties.map(({param: {ast, keyName}}, i) => ({
+          ast,
+          pattern: keyName,
+          isInKeyType: inKeyTypes.has(patternProperties[i]),
+        })),
       }
-    : {params: asts.concat(unreachableDefinitions, indexSignatureParam)}
+    : {params: asts.concat(unreachableDefinitions, signatures)}
+}
+
+/** One of the `patternProperties`, and its keys as TypeScript can tell them */
+interface PatternParam extends PatternKeys {
+  param: TInterfaceParam
+}
+
+/**
+ * What a key that no `properties` or `patternProperties` are for can hold: nothing (`undefined`), or a type.
+ *
+ * A schema without `additionalProperties` allows anything there. But if TypeScript can't tell which keys match a pattern,
+ * to say so would give `[k: string]: unknown`, without a word of the pattern's type. So the pattern then counts as the
+ * only keys that there are.
+ */
+function typeOfOtherKeys(
+  {additionalProperties}: SchemaSchema,
+  patterns: PatternParam[],
+  options: Options,
+  processed: Processed,
+): TInterfaceParam | undefined {
+  const isForAnyKey = patterns.some(({isExact, keys}) => isExact && keys.some(isAnyKey))
+  const isOpen =
+    additionalProperties ??
+    (!patterns.length ||
+      (options.additionalProperties && patterns.every(_ => _.isExact || _.param.ast.type === 'NEVER')))
+  if (isForAnyKey || isOpen === false) {
+    return undefined
+  }
+  const isSchema = isOpen !== true
+  return {
+    ast: isSchema
+      ? parse(isOpen, options, INDEX_SIGNATURE_KEY, processed)
+      : options.unknownAny
+        ? T_UNKNOWN_ADDITIONAL_PROPERTIES
+        : T_ANY_ADDITIONAL_PROPERTIES,
+    isIndexSignature: false,
+    isPatternProperty: true,
+    isReadOnly: isSchema && isReadOnly(isOpen),
+    isRequired: false,
+    isUnreachableDefinition: false,
+    keyName: INDEX_SIGNATURE_KEY,
+  }
+}
+
+/**
+ * The index signatures for `patternProperties` and for the keys that they leave (`rest`):
+ *
+ *     {patternProperties: {'^x-': {type: 'string'}}, additionalProperties: {type: 'number'}}
+ *     {[k: `x-${string}`]: string; [k: string]: string | number}
+ *
+ * TypeScript wants the second to allow what the first does (see `generateIndexSignatureType`), and checks a value
+ * against every index signature that is for its key, as JSON Schema does with patterns.
+ *
+ * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.2
+ */
+function parsePatterns(
+  patterns: PatternParam[],
+  rest: TInterfaceParam | undefined,
+): {
+  /** The properties whose names patterns list */
+  named: TInterfaceParam[]
+  signatures: TInterfaceParam[]
+  /** Listed only so that their named types get declared */
+  declaredOnly: TInterfaceParam[]
+  /** The patterns that need no comment to say which keys they are for */
+  inKeyTypes: Set<PatternParam>
+} {
+  const named = new Map<string, TInterfaceParam>()
+  const inKeyTypes = new Set<PatternParam>()
+  const allowsAnything = ({ast}: TInterfaceParam) => ast.type === 'ANY' || ast.type === 'UNKNOWN'
+  const hasRest = rest !== undefined || patterns.some(_ => _.keys.some(isAnyKey))
+  const forAnyKey: TInterfaceParam[] = []
+  const forSomeKeys: (PatternParam & {members: TInterfaceParam[]})[] = []
+  for (const pattern of patterns) {
+    const {isExact, keys, param} = pattern
+    if (!hasRest && param.ast.type === 'NEVER' && !patterns.some(_ => _ !== pattern && shareKeys(pattern, _))) {
+      continue // (no other key is allowed either)
+    }
+    const names = keys.map(onlyKey).filter(_ => _ !== undefined)
+    const types = keys.filter(_ => _.includes(ANYTHING))
+    // Where all keys have an index signature, one for some of them is only of use if it says more, and is only right
+    // if it isn't for more of them than the pattern
+    if (hasRest && (!isExact || (types.length > 0 && allowsAnything(param)))) {
+      forAnyKey.push(param)
+      continue
+    }
+    if (isExact) {
+      inKeyTypes.add(pattern)
+    }
+    if (types.some(isAnyKey)) {
+      forAnyKey.push(param)
+      continue
+    }
+    for (const keyName of names) {
+      const other = named.get(keyName)
+      named.set(keyName, {
+        ...param,
+        // (both apply)
+        ...(other && {
+          ast: {params: [other.ast, param.ast], type: 'INTERSECTION'},
+          isReadOnly: other.isReadOnly && param.isReadOnly,
+        }),
+        isPatternProperty: false,
+        isRequired: false,
+        keyName,
+      })
+    }
+    if (types.length) {
+      forSomeKeys.push({...pattern, keys: types, members: [param]})
+    }
+  }
+
+  // A key type that is for more keys than its pattern also has to allow what other patterns say about those
+  for (const pattern of forSomeKeys) {
+    for (const other of forSomeKeys) {
+      const isSame = sameKeys(pattern, other)
+      if (other !== pattern && (isSame || (!pattern.isExact && shareKeys(pattern, other)))) {
+        pattern.members.push(other.param)
+      }
+    }
+  }
+  const ofSomeKeys = forSomeKeys.filter((_, i) => forSomeKeys.findIndex(other => sameKeys(_, other)) === i)
+
+  // (next to `unknown`, the patterns' types are only there to be declared)
+  const isOpen = rest !== undefined && allowsAnything(rest)
+  const ofAnyKey = isOpen ? [rest] : rest ? [...forAnyKey, rest] : forAnyKey
+  const declaredOnly = [
+    ...(isOpen ? forAnyKey : []),
+    ...[...ofSomeKeys.map(_ => _.members), ofAnyKey].filter(_ => _.length > 1).flat(),
+  ]
+  return {
+    declaredOnly: [...new Set(declaredOnly)],
+    inKeyTypes,
+    named: [...named.values()],
+    signatures: [
+      ...ofSomeKeys.map(({keys, members}) => indexSignatureOf(members, keys)),
+      ...(ofAnyKey.length ? [indexSignatureOf(ofAnyKey)] : []),
+    ],
+  }
+}
+
+function shareKeys({keys: a}: PatternKeys, {keys: b}: PatternKeys): boolean {
+  return a.some(key => b.some(_ => mayOverlap(key, _)))
+}
+
+function sameKeys({keys: a}: PatternKeys, {keys: b}: PatternKeys): boolean {
+  return a.every(key => b.some(_ => isWithin(key, _))) && b.every(key => a.some(_ => isWithin(key, _)))
+}
+
+/** The index signature that is for the keys of all of `members` */
+function indexSignatureOf(members: TInterfaceParam[], keyTypes?: KeyTemplate[]): TInterfaceParam {
+  return {
+    ast:
+      members.length === 1
+        ? members[0].ast
+        : {isOfPatterns: true, keyName: INDEX_SIGNATURE_KEY, type: 'UNION', params: members.map(_ => _.ast)},
+    isIndexSignature: true,
+    isPatternProperty: false,
+    // nothing writable may come in through a readonly index signature
+    isReadOnly: members.every(_ => _.isReadOnly),
+    // (it already says that a key may be missing)
+    isRequired: true,
+    isUnreachableDefinition: false,
+    keyName: INDEX_SIGNATURE_KEY,
+    keyTypes,
+  }
 }

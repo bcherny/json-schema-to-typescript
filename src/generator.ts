@@ -24,6 +24,7 @@ import {
 } from './types/AST'
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
+import {isWithin, matchesKey} from './keyPatterns'
 import {hasTag, log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
@@ -376,8 +377,8 @@ function withUndefined(ast: AST, type: TypeText): TypeText {
 }
 
 /**
- * Named properties (own and inherited) that TypeScript checks against an interface's
- * index signature.
+ * Named properties (own and inherited) and other index signatures that TypeScript checks
+ * against an interface's index signature: those whose keys are all keys of it.
  */
 function getIndexSignatureSiblings(
   params: TInterfaceParam[],
@@ -404,7 +405,12 @@ function getIndexSignatureSiblings(
     }
   }
   collectInherited(superTypes)
-  return siblings
+  const {keyTypes} = indexSignature
+  return siblings.filter(sibling =>
+    sibling.isIndexSignature
+      ? sibling.keyTypes?.some(key => !keyTypes || keyTypes.some(_ => isWithin(key, _)))
+      : !keyTypes || keyTypes.some(_ => matchesKey(_, sibling.keyName)),
+  )
 }
 
 // Types that render without recursing into other ASTs.
@@ -541,7 +547,6 @@ function generateIndexSignatureType(
 
 function generateInterface(ast: TInterface, options: Options, isDeclaration = false): TypeText {
   const params = ast.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
-  const indexSignature = params.find(_ => _.isIndexSignature)
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
@@ -550,8 +555,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   function propertyType(param: TInterfaceParam): TypeText {
     const type = typeText(param.ast, options)
     if (param.isIndexSignature) {
-      const widened =
-        param === indexSignature ? generateIndexSignatureType(param, params, ast.superTypes, options) : undefined
+      const widened = generateIndexSignatureType(param, params, ast.superTypes, options)
       // the widened type handles strictIndexSignatures itself
       return widened ?? (options.strictIndexSignatures ? withUndefined(param.ast, type) : type)
     }
@@ -560,7 +564,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
 
   const members = params.map((param): MemberText => {
     const {isRequired, isIndexSignature} = param
-    const name = isIndexSignature ? syntax.indexSignature() : names.shift()!
+    const name = isIndexSignature ? syntax.indexSignature(param.keyTypes) : names.shift()!
     // (a named type has its comment where it is declared, and maybe more to say about this property)
     const commented = param.ast.standaloneName
       ? {...param.ast, comment: param.comment, deprecated: param.deprecated}

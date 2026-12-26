@@ -309,8 +309,8 @@ export interface Use {
   either?: Either;
   str?: Str;
   nullable?: MaybeObj;
+  [k: \`x-\${string}\`]: Named;
   [k: string]:
-    | Named
     | Obj
     | Obj[]
     | [Named, MaybeObj, ...unknown[]]
@@ -322,6 +322,7 @@ export interface Use {
     | Either
     | Str
     | MaybeObj
+    | Named
     | undefined;
 }
 "

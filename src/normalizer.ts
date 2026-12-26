@@ -287,8 +287,18 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   return (
     !UNEMITTED_APPLICATORS.some(key => key in schema) &&
     INTERSECTED_APPLICATORS.every(
-      key => !schema[key] || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
+      key =>
+        !schema[key] || schema[key].every(member => !isVacuousButOpen(member) && emitsWhatItEvaluates(member, seen)),
     )
+  )
+}
+
+/** `{additionalProperties: true}` evaluates every key there is, but gives no type to intersect with */
+function isVacuousButOpen(schema: LinkedJSONSchema | boolean): boolean {
+  return (
+    !isBoolean(schema) &&
+    (schema.additionalProperties === true || schema.unevaluatedProperties === true) &&
+    isShapeless(schema)
   )
 }
 
@@ -324,7 +334,8 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
-  schema.additionalProperties = options.additionalProperties
+  const isOpened = INTERSECTED_APPLICATORS.some(key => schema[key]?.some(isVacuousButOpen))
+  schema.additionalProperties = options.additionalProperties || isOpened
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
