@@ -1160,8 +1160,9 @@ function nameFor(
   const wish = nameOf(whole, definitionKey ?? (takesKey ? keyName : undefined), options)
   const isByKey = wish?.source === 'definition' && definitionKey === undefined
   return {
-    // (an enum can't do without a name, whatever its key)
-    standaloneName: wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName) : undefined),
+    // (an enum can't do without a name, whatever its key or title)
+    standaloneName:
+      wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName ?? (whole.title || undefined)) : undefined),
     naming: {
       source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
       definitionKey,

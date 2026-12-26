@@ -86,6 +86,51 @@ describe('names', () => {
     expect(after.B).toEqual(before.B)
   })
 
+  test('a definition keeps its key as its name, whatever a title says', async () => {
+    const definitions = {Home: address('street'), Work: address('floor')}
+    const properties = {a: {$ref: '#/definitions/Home'}, b: {$ref: '#/definitions/Work'}}
+    const before = await typesOf({definitions, properties})
+    expect(Object.keys(before).sort()).toEqual(['Config', 'Home', 'Work'])
+    const after = await typesOf({definitions, properties: {...properties, c: object('z', {title: 'Home'})}})
+    expect(after.Home).toEqual(before.Home)
+    expect(Object.keys(after).sort()).toEqual(['CHome', 'Config', 'Home', 'Work'])
+  })
+
+  test('a definition whose key is a number is declared, used or not', async () => {
+    const definitions = {200: {enum: ['a', 'b']}, 404: object('b')}
+    const properties = {a: {$ref: '#/definitions/200'}, b: {$ref: '#/definitions/404'}}
+    expect(await namesOf({definitions, properties})).toEqual(['Config', '_200', '_404'])
+    expect(await namesOf({definitions, properties: {}}, {unreachableDefinitions: true})).toEqual([
+      'Config',
+      '_200',
+      '_404',
+    ])
+  })
+
+  test('an enum is declared, even if its title is a number', async () => {
+    const level = {title: '1', enum: ['a', 'b'], tsEnumNames: ['A', 'B']}
+    expect(await namesOf({properties: {a: {anyOf: [level, {type: 'number'}]}}})).toEqual(['Config', '_1'])
+  })
+
+  test('two definitions that customName calls the same keep that in their names', async () => {
+    const customName = ({title}: {title?: string}) => title && `Api${title}`
+    const definitions = {X: address('x'), Y: address('y')}
+    const properties = {a: {$ref: '#/definitions/X'}, b: {$ref: '#/definitions/Y'}}
+    expect(await namesOf({title: 'T', definitions, properties}, {customName})).toEqual([
+      'ApiT',
+      'XApiAddress',
+      'YApiAddress',
+    ])
+  })
+
+  test('a nullable enum that is a definition keeps its name', async () => {
+    const Size = {type: 'string', enum: ['s', 'l'], nullable: true}
+    const a = {$ref: '#/components/schemas/Size'}
+    const properties = {a, b: object('x', {title: 'Size'})}
+    const names = await namesOf({properties, components: {schemas: {Size}}}, {inferStringEnumKeysFromValues: true})
+    expect(names).toEqual(['BSize', 'Config', 'Size'])
+  })
+
   test('what is kept under a key of its own is a definition, whatever that is called', async () => {
     const id = {title: 'Id', type: 'object', properties: {inline: {type: 'string'}}}
     const properties = {a: {$ref: '#/types/Id'}, b: id}
@@ -432,7 +477,7 @@ describe('names', () => {
     expect(output).toContain('Where they work')
   })
 
-  test('the comment about a pattern names no type if there is none', async () => {
+  test('the comment about a pattern names a definition whose key is a number', async () => {
     const patternProperties = {'^x-': object('v', {title: 'Extension'})}
     const schema = {
       properties: {ok: {$ref: '#/definitions/200'}},
@@ -440,7 +485,7 @@ describe('names', () => {
     }
     expect((await typesOf(schema)).Extension).toBeDefined()
     const output = await compile({type: 'object', ...schema} as JSONSchema, 'config')
-    expect(output).toContain('This interface was referenced via the `patternProperty` "^x-"')
+    expect(output).toContain("This interface was referenced by `_200`'s")
   })
 
   test('a deprecated type is one of its own where only it can say so', async () => {
@@ -469,9 +514,6 @@ describe('names', () => {
   })
 
   test('what has no name gets no placeholder', async () => {
-    const definitions = {200: object('a'), 404: object('b')}
-    const properties = {a: {$ref: '#/definitions/200'}, b: {$ref: '#/definitions/404'}}
-    expect(await namesOf({definitions, properties})).toEqual(['Config'])
     const extending = {...object('x'), extends: object('b', {title: 'Base'}), allOf: [object('q', {title: 'Q'})]}
     expect(await namesOf({anyOf: [extending, {type: 'string'}]})).toEqual(['Base', 'Config', 'Q'])
   })
@@ -786,7 +828,8 @@ describe('names', () => {
       })
     })
 
-    test('the path of a file can have a colon in it', async () => {
+    // (Windows has no such paths)
+    test.skipIf(process.platform === 'win32')('the path of a file can have a colon in it', async () => {
       const files = {'g:h/main.json': {properties: {a: {$ref: 'b.json'}}}, 'g:h/b.json': object('b')}
       await inFolder(files, async folder => {
         const before = process.cwd()

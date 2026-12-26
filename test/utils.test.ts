@@ -47,9 +47,10 @@ suite('utils', () => {
     expect(['a', 'abc', 'ABcd', '$Abc_123', 'Abc-de-f', 'foo_bar', '_foo', 'v1beta'].map(toSafeString)).toEqual(
       ['A', 'Abc', 'ABcd', '$Abc_123', 'AbcDeF', 'FooBar', '_Foo', 'V1Beta'], // prettier-ignore
     )
+    expect(toSafeString('მისამართი')).toBe('მისამართი') // its capitals are none in ES5
     // letters of every script are letters: https://tc39.es/ecma262/#prod-IdentifierName
     expect(['呵呵', 'имя пользователя', 'foo_бар', 'हिन्दी', '𠮷野家', 'おはよう!'].map(toSafeString)).toEqual(
-      ['呵呵', 'ИмяПользователя', 'FooБар', 'हिन्दी', '𠮷野家', 'おはよう'], // prettier-ignore
+      ['呵呵', 'ИмяПользователя', 'FooБар', 'हिन्दी', '野家', 'おはよう'], // prettier-ignore
     )
     // accents go, however they are encoded
     expect(['café', 'cafe\u0301', 'Größe', 'naïve'].map(toSafeString)).toEqual(['Cafe', 'Cafe', 'Grosse', 'Naive'])

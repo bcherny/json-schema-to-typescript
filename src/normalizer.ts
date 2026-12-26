@@ -650,6 +650,9 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
     // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
     copyExternalOrigin(schema, inner)
     delete schema[ExternalOrigin]
+    if (schema[Origin] !== undefined) {
+      Object.defineProperty(inner, Origin, {configurable: true, enumerable: false, value: schema[Origin]})
+    }
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {

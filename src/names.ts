@@ -19,6 +19,7 @@ import {basename} from 'path'
  *     isn't enough. If none has a better claim than the rest, none of them gets the plain name: code that
  *     imports it had better stop compiling than find another type there. Definitions that nothing refers to
  *     come last, so that declaring them (`unreachableDefinitions`) changes no other name.
+ *     A title is meant as a name, so it comes before the key of a property, which only an `enum` is named after.
  *  3. A number is for types that no name of a place tells apart, such as two members of one `anyOf`.
  *
  * The `title` of a type that is written in a word or two (`string`, `string | null`, `number[]`) is a label
@@ -180,7 +181,7 @@ function reachableFrom(roots: AST[], next = membersOf): AST[] {
 export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames): AST[] {
   const roots = [root, ...definitions]
   const found = reachableFrom(roots)
-  nameUnusedDefinitions(root, found)
+  nameDefinitions(found)
   labelPlainTypes(root, found)
   const merged = mergeSameTypes(root, roots, found)
   const types = reachableFrom(merged)
@@ -212,12 +213,11 @@ function usedBy(ast: AST): AST[] {
     : membersOf(ast)
 }
 
-/** A definition that nothing refers to is there to be declared, even if its key can't be a name (`404`) */
-function nameUnusedDefinitions(root: AST, types: AST[]): void {
-  const used = findUsed(root)
+/** A definition is there to be declared, even if its key can't be a name (`404`) */
+function nameDefinitions(types: AST[]): void {
   for (const ast of types) {
     const {definitionKey} = ast.naming ?? {}
-    if (definitionKey !== undefined && !hasStandaloneName(ast) && !used.has(ast)) {
+    if (definitionKey !== undefined && !hasStandaloneName(ast)) {
       ast.standaloneName = typeName(`_${definitionKey}`) || NO_NAME
     }
   }
@@ -748,9 +748,12 @@ function startLikeName(part: string): string {
  * it: `ResponsesError` for one in `components.responses`.
  */
 function ownNames(ast: AST): string[] {
-  const {definitionKey, origin} = ast.naming ?? {}
-  const key = typeName(isOwnDefinition(ast.naming ?? {}) ? definitionKey : origin?.key)
-  const part = partOfName(origin?.key ?? '')
+  const {definitionKey, origin, source} = ast.naming ?? {}
+  // (what `customName` returns stays in the name)
+  const withCustom = (name: string) =>
+    name && source === 'customName' ? joinNames(name, ast.standaloneName ?? '') : name
+  const key = withCustom(typeName(isOwnDefinition(ast.naming ?? {}) ? definitionKey : origin?.key))
+  const part = withCustom(partOfName(origin?.key ?? ''))
   const names = [key, key && startLikeName(part)]
   const own = key || ast.standaloneName || part
   if (origin && own) {
@@ -807,17 +810,30 @@ const BY_KEY = 6
 const BY_PLACE = 7
 
 function rankOf(ast: ASTWithStandaloneName, root: AST): number {
-  const {definitionKey, isDefinitionCopy, origin, source} = ast.naming ?? {}
+  const {isDefinitionCopy, origin, source} = ast.naming ?? {}
   if (ast === root) {
     return 0
   }
+  const byOwnKey = rankByOwnKey(ast, ast.standaloneName)
+  if (byOwnKey !== undefined) {
+    return byOwnKey
+  }
   if (isOwnDefinition(ast.naming ?? {})) {
-    return typeName(definitionKey) === ast.standaloneName ? 1 : 2
+    return 2
   }
   if (origin !== undefined) {
-    return origin.file !== undefined ? 4 : typeName(origin.key) === ast.standaloneName ? 2 : 3
+    return origin.file !== undefined ? 4 : 3
   }
   return source === 'key' || (source === '$ref' && !isDefinitionCopy) ? BY_KEY : 5
+}
+
+/** How good a claim a definition has to `name` if that is its key, whether or not it asked for its title first */
+function rankByOwnKey({naming}: AST, name: string): number | undefined {
+  const {definitionKey, origin} = naming ?? {}
+  if (isOwnDefinition(naming ?? {})) {
+    return typeName(definitionKey) === name ? 1 : undefined
+  }
+  return origin && typeName(origin.key) === name ? (origin.file !== undefined ? 4 : 2) : undefined
 }
 
 /** @param taken names that others have; those given here are added */
@@ -853,7 +869,7 @@ function settleClaims(
       if (claimants.length > 1 || contested.has(name) || isTaken || !claimants.every(isAllowed)) {
         claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
       }
-      const rank = (_: Claim) => (_.at === 0 ? _.rank : BY_PLACE)
+      const rank = (_: Claim) => (_.at === 0 ? _.rank : (rankByOwnKey(_.ast, name) ?? BY_PLACE))
       const best = Math.min(...claimants.filter(isAllowed).map(rank))
       const holders = claimants.filter(_ => isAllowed(_) && rank(_) === best)
       // Nothing tells them apart (`foo-bar` and `fooBar` in `definitions`, members of one union): one has it, the rest get a number

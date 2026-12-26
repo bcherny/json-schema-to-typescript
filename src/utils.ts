@@ -266,16 +266,17 @@ function deburr(string: string): string {
     .replace(/[\u0300-\u036f\u20d0-\u20ff\ufe20-\ufe2f]/g, '')
 }
 
-/** (`ẖ` has no capital of its own: it is an `H` with a mark after it) */
+/** (`ẖ` has no capital of its own: it is an `H` with a mark after it. The capitals of Georgian are no ES5 letters) */
 function upperCase(string: string): string {
-  return deburr(string.toUpperCase().normalize('NFC'))
+  return deburr(string.replace(/[^\u10d0-\u10ff]+/g, _ => _.toUpperCase()).normalize('NFC'))
 }
 
 /**
  * Convert a string that might contain spaces or special characters to one that
  * can safely be used as a TypeScript interface or enum name. Empty if nothing in it can.
  *
- * Letters of every script stay, as TypeScript allows: https://tc39.es/ecma262/#prod-IdentifierName.
+ * Letters of every script stay, as TypeScript allows: https://tc39.es/ecma262/#prod-IdentifierName. (Except those
+ * past U+FFFF, such as `𠮷`: with `target: ES5`, it takes none of them.)
  * Accented Latin ones become basic ones (`Café` => `Cafe`).
  */
 export function toSafeString(string: string): string {
@@ -284,7 +285,7 @@ export function toSafeString(string: string): string {
     deburr(String(string ?? '').normalize('NFC'))
       // replace chars which are not valid for typescript identifiers with whitespace
       // (and punctuation such as `·`, which is valid but no part of a word)
-      .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]/gu, ' ')
+      .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]|[\u{10000}-\u{10ffff}]/gu, ' ')
       // a mark is part of the letter before it. The one after an emoji is invisible
       .replace(/\p{Variation_Selector}/gu, '')
       .replace(/(^|[\s_$])\p{M}+/gu, '$1')
