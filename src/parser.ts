@@ -352,6 +352,16 @@ export function parseUnreachableDefinitions(
  */
 let isUnused = false
 
+function parseAs(unused: boolean, parseIt: () => AST): AST {
+  const wasUnused = isUnused
+  isUnused = unused
+  try {
+    return parseIt()
+  } finally {
+    isUnused = wasUnused
+  }
+}
+
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
   key: string,
@@ -359,14 +369,7 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  const wasUnused = isUnused
-  isUnused = true
-  let ast: AST
-  try {
-    ast = parse(schema, options, key, processed, usedNames)
-  } finally {
-    isUnused = wasUnused
-  }
+  const ast = parseAs(true, () => parse(schema, options, key, processed, usedNames))
   ast.isUnreachableDefinition = true
   return ast
 }
@@ -816,7 +819,8 @@ function parseMember(
   }
   // a member inlined here and only here hands `scope` on to members of its own (see `Scope`)
   const inlined = !isPrimitive(member) && !member[Shared] && !isNamed(member, options)
-  return parse(member, options, arrayKey(member, key), processed, usedNames, inlined ? scope : [])
+  // (what a list holds is a schema, never a group of definitions)
+  return parseAs(false, () => parse(member, options, arrayKey(member, key), processed, usedNames, inlined ? scope : []))
 }
 
 /**
