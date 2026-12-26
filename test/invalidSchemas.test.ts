@@ -112,7 +112,7 @@ suite('invalid schemas', () => {
   // Published schemas also hold a text: what to use instead
   test('deprecated: a boolean or a text', async () => {
     const log = spyOn(console, 'error').mockImplementation(() => undefined)
-    for (const deprecated of [12, null, ['a'], 'false', 'True']) {
+    for (const deprecated of [12, null, ['a'], 'false', 'True', 'no']) {
       const error = await compileInvalid(property({type: 'string', deprecated})).catch(_ => _)
       expect(error).toBeInstanceOf(ValidationError)
       expect(error.message).toContain('deprecated must be a boolean')
@@ -148,6 +148,10 @@ suite('invalid schemas', () => {
     expect(await compiled({type: [{type: 'object'}]})).toBe(await compiled({type: 'object'}))
     const anyOf = [{properties: {b: {type: 'string'}}}, {properties: {c: {type: 'string'}}}]
     expect(await compiled({type: [{type: 'object'}], anyOf})).toBe(await compiled({type: 'object', anyOf}))
+    expect(await compiled({type: [{type: 'string'}]})).toBe(await compiled({type: 'string'}))
+    expect(await compiled({type: [{}], anyOf: [{type: 'string'}]})).toBe(await compiled({anyOf: [{type: 'string'}]}))
+    // next to no `enum`, there is nothing to name
+    expect(await compiled({type: 'string', tsEnumNames: null})).toBe(await compiled({type: 'string'}))
     // built in code
     class Properties {
       b = {type: 'string'}

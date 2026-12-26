@@ -76,8 +76,12 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 
 rules.set('Destructure unary types', schema => {
   if (Array.isArray(schema.type) && schema.type.length === 1) {
-    // (draft 3 allows a schema in the list: it is read as any object)
-    schema.type = isPlainObject(schema.type[0]) ? 'object' : schema.type[0]
+    const [type] = schema.type as unknown[]
+    // Draft 3 allows a schema in the list, on its own here: its `type` is this one's
+    schema.type = (isPlainObject(type) ? (type as LinkedJSONSchema).type : type) as LinkedJSONSchema['type']
+    if (schema.type === undefined) {
+      delete schema.type
+    }
   }
 })
 
