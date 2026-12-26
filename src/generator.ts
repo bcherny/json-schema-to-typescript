@@ -943,13 +943,12 @@ function generateComment(comment?: string, deprecated?: boolean | string): strin
 }
 
 /**
- * The `@deprecated` tag with its text. TypeScript ends a tag's text at the next `@word`, unless it
- * is in backticks: a package's name (`Use @nx/js.`) gets them if it has none.
+ * The `@deprecated` tag with its text. TypeScript would end the text at a package's name (`Use
+ * @nx/js.`), as if that was the next tag, so the name gets backticks if it has none.
  */
 function deprecation(text: string): string {
-  return `@deprecated ${text}`.replace(
-    /`[^`]*`|([ \t])(@[\w-]+(?:[/.][\w-]+)*)/g,
-    (match, space?: string, name?: string) => (name ? `${space}\`${name}\`` : match),
+  return `@deprecated ${text}`.replace(/`[^`]*`|(\s)(@[\w.-]+\/[\w./-]*\w)/g, (match, space?: string, name?: string) =>
+    name ? `${space}\`${name}\`` : match,
   )
 }
 

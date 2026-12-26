@@ -1,6 +1,5 @@
-import {KEYWORDS} from './keywords'
 import {describeValue} from './resolver'
-import {Intersection, JSONSchema, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
+import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
 import {isPlainObject, traverse, TYPE_NAMES, UserError} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
@@ -70,9 +69,9 @@ export function validate(schema: LinkedJSONSchema, filename: string): string[] {
 
 /**
  * What a keyword's value has to be, for the keywords that would otherwise be read as something
- * they are not. Let through on purpose: `null`, which is what a key with nothing after it holds in
- * YAML (for `type` it reads as `"null"`), and an empty list for `properties`, which is how PHP
- * writes an empty map.
+ * they are not. Let through on purpose: `null` for `description`, `properties` and `type` (which
+ * reads it as `"null"`), as that is what a key with nothing after it holds in YAML, and an empty
+ * list for `properties`, which is how PHP writes an empty map.
  */
 const EXPECTED: ReadonlyArray<{
   keyword: string
@@ -133,12 +132,17 @@ export class MalformedKeywordError extends UserError {
 export function checkKeywords(
   schema: LinkedJSONSchema,
   name: string | undefined,
-  /** Whether this is a schema for one of the types in a list, which draft 3 allows to be a schema */
-  isPerTypeCopy = false,
+  /**
+   * Whether `type` may hold a schema. Draft 3 allows it for one of the types in a list, and in an
+   * unused definition it is one of a group: `{type: {…}, name: {…}}`, for `$ref`s to
+   * `#/definitions/common/type`.
+   */
+  typeMayBeSchema = false,
 ): void {
+  // `tsType` says what the type is, whatever the keywords next to it hold; next to a schema for a `type` they say nothing
+  const isTyped = schema.tsType || (typeMayBeSchema && isPlainObject(schema.type))
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
-    // `tsType` says what the type is, whatever the keywords next to it hold
-    if (!(keyword in schema) || (schema.tsType && keyword !== 'description')) {
+    if (!(keyword in schema) || (isTyped && keyword !== 'description')) {
       continue
     }
     const value: unknown = schema[keyword]
@@ -150,43 +154,11 @@ export function checkKeywords(
       }
       found = `a list with ${describeValue(value[wrong])} in it`
     } else {
-      if (isValid(value) || (isPerTypeCopy && keyword === 'type' && isPlainObject(value))) {
+      if (isValid(value)) {
         continue
       }
       found = describeValue(value)
     }
     throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, name)
   }
-}
-
-/**
- * True for a definition that is no schema itself, but a group of them under names that are
- * keywords too: `{type: {…}, name: {…}}`, for `$ref`s to `#/definitions/common/type`. Groups can
- * hold groups, under a name such as `items` too.
- */
-export function isDefinitionGroup(definition: unknown, seen = new Set<unknown>()): boolean {
-  if (!isPlainObject(definition) || seen.has(definition)) {
-    return false
-  }
-  seen.add(definition)
-  const group = definition as LinkedJSONSchema
-  // (`applySchemaTyping` may have moved the `description`)
-  const members: unknown[] = [
-    group.description ?? (group as NormalizedJSONSchema)[Intersection]?.description,
-    group.enum,
-    group.tsEnumNames,
-  ]
-  return (
-    !group.tsType &&
-    (members.concat(group.type).some(isSchema) ||
-      [group.items, group.additionalItems, group.additionalProperties, group.not].some(_ => isDefinitionGroup(_, seen)))
-  )
-}
-
-function isSchema(value: unknown): boolean {
-  if (!isPlainObject(value)) {
-    return false
-  }
-  const keywords = Object.keys(value as object)
-  return !keywords.length || keywords.some(_ => Object.prototype.hasOwnProperty.call(KEYWORDS, _))
 }

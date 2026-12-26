@@ -75,9 +75,9 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 })
 
 rules.set('Destructure unary types', schema => {
-  // (draft 3 allows a schema in the list, but not in place of it)
-  if (Array.isArray(schema.type) && schema.type.length === 1 && !isPlainObject(schema.type[0])) {
-    schema.type = schema.type[0]
+  if (Array.isArray(schema.type) && schema.type.length === 1) {
+    // (draft 3 allows a schema in the list: it is read as any object)
+    schema.type = isPlainObject(schema.type[0]) ? 'object' : schema.type[0]
   }
 })
 

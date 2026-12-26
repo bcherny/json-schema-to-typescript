@@ -28,7 +28,7 @@ import {
   rootNameFromFile,
   toSafeString,
 } from './utils'
-import {checkKeywords, isDefinitionGroup, MalformedKeywordError} from './validator'
+import {checkKeywords, MalformedKeywordError} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
 
@@ -333,6 +333,9 @@ export function parseUnreachableDefinitions(
   )
 }
 
+/** The definitions parsed only for `unreachableDefinitions`, as far as was known then */
+const unusedDefinitions = new WeakSet<LinkedJSONSchema>()
+
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
   key: string,
@@ -340,18 +343,12 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  // (a group whose members aren't called like keywords reads as an empty schema already)
-  const definition = isDefinitionGroup(schema) ? emptySchema(schema) : schema
-  const ast = parse(definition, options, key, processed, usedNames)
+  if (isPlainObject(schema)) {
+    unusedDefinitions.add(schema)
+  }
+  const ast = parse(schema, options, key, processed, usedNames)
   ast.isUnreachableDefinition = true
   return ast
-}
-
-/** A schema that says nothing, to declare under the name of `definition` */
-function emptySchema(definition: NormalizedJSONSchema): NormalizedJSONSchema {
-  const schema = {[DefinitionKey]: definition[DefinitionKey], [Source]: definition[Source]} as LinkedJSONSchema
-  applySchemaTyping(schema)
-  return schema as NormalizedJSONSchema
 }
 
 /** Whether `parse` renders this schema through `parseSchema` (which declares its definitions) */
@@ -408,7 +405,7 @@ function parseAsTypeWithCache(
 
 /** Has `checkKeywords` look at a schema about to be turned into a type */
 function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
-  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema))
+  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || unusedDefinitions.has(schema))
 }
 
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
