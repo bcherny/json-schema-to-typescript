@@ -5,7 +5,6 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
-import {endsWith, merge} from 'lodash'
 import {dirname, extname, resolve} from 'path'
 import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
@@ -16,8 +15,17 @@ import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Pro
 import {fileKey} from './pointer'
 import {dereference, describeValue, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
-import {validate} from './validator'
+import {
+  cloneDeepPlain,
+  error,
+  isOpaque,
+  stripExtension,
+  log,
+  parseFileAsJSONSchema,
+  readVerbose,
+  UserError,
+} from './utils'
+import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
@@ -193,6 +201,7 @@ export async function compileFiles(
   files: {filename: string; outputPath: string}[],
   options: Partial<Options> = {},
 ): Promise<string[]> {
+  validateOptions(options)
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -271,6 +280,8 @@ async function compileDocument(
   options: Partial<Options>,
   file: string | undefined,
 ): Promise<string> {
+  validateOptions(options)
+
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
@@ -296,6 +307,28 @@ async function compileDocument(
   return formatted
 }
 
+/** An option that is `undefined` counts as not given, one of `style`'s included */
+function withDefaults(options: Partial<Options>): Options {
+  return {
+    ...DEFAULT_OPTIONS,
+    ...withoutUndefined(options),
+    // copied, since it is read after an `await`, when the caller may have changed it
+    formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
+    style: {...DEFAULT_OPTIONS.style, ...withoutUndefined(options.style ?? {})},
+  }
+}
+
+function withoutUndefined<T extends object>(options: T): Partial<T> {
+  const given: Partial<T> = {}
+  // (inherited options count: a caller may derive one set from another with `Object.create`)
+  for (const key in options) {
+    if (options[key] !== undefined) {
+      given[key] = options[key]
+    }
+  }
+  return given
+}
+
 /**
  * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
  * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
@@ -314,14 +347,13 @@ async function compileToAST(
   options: Options
   time(): string
 }> {
-  validateOptions(options)
-  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
+  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
     throw new UserError(
       `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
     )
   }
 
-  const _options = merge({}, DEFAULT_OPTIONS, options)
+  const _options = withDefaults(options)
 
   readVerbose()
   const start = Date.now()
@@ -330,7 +362,7 @@ async function compileToAST(
   }
 
   // normalize options
-  if (!endsWith(_options.cwd, '/')) {
+  if (!_options.cwd.endsWith('/')) {
     _options.cwd += '/'
   }
 
@@ -356,7 +388,7 @@ async function compileToAST(
   const errors = validate(dereferencedSchema, name)
   if (errors.length) {
     errors.forEach(_ => error(_))
-    throw new ValidationError()
+    throw new ValidationError(errors.join('\n'))
   }
   log('green', 'validator', time(), '✅ No change')
 
@@ -365,11 +397,17 @@ async function compileToAST(
 
   const processed: Processed = new Map()
   const usedNames: UsedNames = new Set()
-  const parsed = parseRoot(normalized, name, _options, processed, usedNames)
-  // Definitions that aren't referenced anywhere in the schema still need to be
-  // declared. An object root declares them while its interface is parsed; for
-  // any other kind of root they are parsed here and handed to the generator.
-  const unreachableDefinitions = parseUnreachableDefinitions(normalized, _options, processed, usedNames)
+  let parsed: AST
+  let unreachableDefinitions: AST[]
+  try {
+    parsed = parseRoot(normalized, name, _options, processed, usedNames)
+    // Definitions that aren't referenced anywhere in the schema still need to be
+    // declared. An object root declares them while its interface is parsed; for
+    // any other kind of root they are parsed here and handed to the generator.
+    unreachableDefinitions = parseUnreachableDefinitions(normalized, _options, processed, usedNames)
+  } catch (e) {
+    throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
+  }
   nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
   log('blue', 'parser', time(), '✅ Result:', parsed)
 

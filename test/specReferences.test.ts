@@ -1,5 +1,4 @@
 import {describe, expect, test} from 'bun:test'
-import {cloneDeep} from 'lodash'
 import {compile, JSONSchema} from '../src'
 import {hasOnly} from './e2eCases'
 
@@ -25,7 +24,7 @@ function label(schema: any, at: string[]): void {
 
 /** The type a `$ref` to `uri` gives in `schema`, from a property that is added to it for the purpose */
 async function typeOf(schema: any, uri: string): Promise<string | undefined> {
-  const input: JSONSchema = {...cloneDeep(schema), type: 'object', properties: {ref: {$ref: uri}}}
+  const input: JSONSchema = {...structuredClone(schema), type: 'object', properties: {ref: {$ref: uri}}}
   const output = await compile(input, 'Root', {bannerComment: ''})
   const type = /^ {2}ref\?: (.*);$/m.exec(output)?.[1]
   // What it is, where it has a name; or its name, where that is an interface's
@@ -34,7 +33,7 @@ async function typeOf(schema: any, uri: string): Promise<string | undefined> {
 
 /** @param uris the URIs the specification lists for each schema, by where that is */
 function identifies(example: JSONSchema, uris: Record<string, string[]>): void {
-  const schema = cloneDeep(example)
+  const schema = structuredClone(example)
   const paths = Object.keys(uris).map(_ => _.split('/').slice(1))
   paths.filter(_ => _.length).forEach(_ => label(schema, _))
   for (const [pointer, list] of Object.entries(uris)) {

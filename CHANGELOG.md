@@ -21,6 +21,17 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
 
 - **An unknown flag is an error.** Before, a misspelled flag such as `--unknown-any` was ignored. The error names the flag: remove it, or find the right spelling with `json2ts --help` ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
 
+### Breaking: new errors
+
+- **An invalid `type` or `properties` is an error.** A typo such as `"type": "strng"` silently gave a type that accepts any object. The error names the value, its key and the file. Fix the value: `type` takes `array`, `boolean`, `integer`, `null`, `number`, `object`, `string` or a list of these, and `properties` takes an object ([#471](https://github.com/bcherny/json-schema-to-typescript/issues/471), [#893](https://github.com/bcherny/json-schema-to-typescript/issues/893) by @rishilifts, [#904](https://github.com/bcherny/json-schema-to-typescript/issues/904) by @chessing234, [#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **A malformed `description`, `enum` or `tsEnumNames` is always an error,** not only where it used to crash. Definitions that nothing uses are only checked with `unreachableDefinitions`, `--imports` or `compileFiles()` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **A malformed `tsEnumNames` or `deprecated` throws `UserError`** instead of `ValidationError`. The package exports both, and the `message` of both now says what is wrong ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+
+### Breaking: the package
+
+- **Lodash is no longer installed with it,** which saves 2.2 MB. If your own code imports `lodash` but `package.json` doesn't list it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+- **The `cwd` option must be a string.** `null` and a repeated `--cwd` used to be turned into a path that doesn't exist. Pass one path, or leave it out ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+
 ### Breaking: types that change
 
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
@@ -36,6 +47,10 @@ Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-
   - Enums from other files are no longer declared. Import them, as you do with the other types from those files.
 
 - **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
+
+### Not breaking
+
+- **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
 ## Unreleased
 

@@ -1,6 +1,5 @@
 import type {FileInfo} from '@apidevtools/json-schema-ref-parser'
 import {readdirSync} from 'fs'
-import {find, merge} from 'lodash'
 import {join} from 'path'
 import {JSONSchema, Options} from '../src'
 import {getWithCache} from './http'
@@ -13,7 +12,7 @@ export type TestCase = {
   error?: true | string | RegExp
   exclude?: boolean
   only?: boolean
-  options?: Options
+  options?: Partial<Options>
 }
 
 const httpWithCacheResolver = {
@@ -49,10 +48,11 @@ export function hasOnly(): boolean {
 // exporting `const exclude=true` will not run that test
 export function getTestCases(): [string, TestCase][] {
   const modules = getModules()
-  const only = find(modules, _ => Boolean(_[1].only))
+  const only = modules.find(_ => Boolean(_[1].only))
   return only ? [only] : modules.filter(_ => !_[1].exclude)
 }
 
-export function getOptions(testCase: TestCase): Options {
-  return merge(testCase.options, {$refOptions: {resolve: {http: httpWithCacheResolver}}})
+export function getOptions({options}: TestCase): Partial<Options> {
+  const $refOptions = options?.$refOptions
+  return {...options, $refOptions: {...$refOptions, resolve: {...$refOptions?.resolve, http: httpWithCacheResolver}}}
 }

@@ -9,10 +9,10 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {cloneDeep, isObjectLike} from 'lodash'
 import {ExternalTags} from './externalTypes'
 import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {DEFAULT_MAX_DEPTH, LoadedDocument, fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
+import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {
   connectReferences,
@@ -34,7 +34,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {deepMerge, isPlainObject, log, UserError} from './utils'
+import {cloneDeepPlain, deepMerge, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -183,7 +183,7 @@ export async function dereference(
         hideLiteralRefs(
           loaded,
           settledReferences(settled),
-          $refOptions.dereference?.externalReferenceResolution === 'root',
+          options.dereference?.externalReferenceResolution === 'root',
         ) || hasHiddenRefs
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
@@ -631,13 +631,6 @@ export function describeValue(value: unknown): string {
   }
 }
 
-/** The error for a keyword whose value is not what the spec says it has to be */
-export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
-  return new UserError(
-    `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
-  )
-}
-
 /**
  * A schema brought in by a $ref to a separate document keeps its own `definitions`/`$defs`,
  * but once dereferenced into the referencing document that map sits somewhere below the
@@ -700,7 +693,7 @@ function prenormalizingParsers(configured: $RefOptions['parse'] = {}, prepare: P
 
 /** A document that wasn't parsed from text is the caller's, who may use it again: this module changes it */
 function ownCopy<T>(document: T, {data}: FileInfo): T {
-  return typeof data === 'string' || Buffer.isBuffer(data) ? document : cloneDeep(document)
+  return typeof data === 'string' || Buffer.isBuffer(data) ? document : cloneDeepPlain(document)
 }
 
 type ParserCallback = (error: Error | null, data: any) => any

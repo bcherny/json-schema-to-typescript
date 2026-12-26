@@ -1,6 +1,6 @@
 import type {ParserOptions} from '@apidevtools/json-schema-ref-parser'
-import {cloneDeep, escapeRegExp, groupBy, isEqual, isEqualWith, last, omit, once} from 'lodash'
 import {basename} from 'path'
+import {isDeepStrictEqual} from 'util'
 import {JSON_DATA_KEYWORDS, REFERENCE, SCHEMA_HOLDING_KEYWORDS, TAG, TYPE_RELEVANT_KEYWORDS, TYPED} from './keywords'
 import {
   DEFAULT_MAX_DEPTH,
@@ -12,7 +12,7 @@ import {
   tooDeep,
 } from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
-import {deepMerge, isPlainObject, Merged, toSafeString} from './utils'
+import {deepMerge, cloneDeepPlain, isPlainObject, Merged, toSafeString} from './utils'
 
 /*
  * The ref-parser resolves a `$ref` that is a JSON Pointer or names a file or URL. JSON Schema has more
@@ -176,7 +176,8 @@ export function findReferences(root: JSONSchema | unknown[]): void {
   }
   const document = readDocument(root)
   documents.set(root, document)
-  document.rootRef = (root as JSONSchema).$ref
+  const {$ref: rootRef} = root as JSONSchema
+  document.rootRef = typeof rootRef === 'string' ? rootRef : undefined // (in a file that is a map, it may be a name)
   if (document.rootRef?.startsWith('#/')) {
     document.rootTarget = walk(document.resources[0], document.rootRef.slice(1))
   }
@@ -199,7 +200,11 @@ export function findReferences(root: JSONSchema | unknown[]): void {
       // What it is called to refer to it is known now, and has no say in its type
       delete node.$anchor
       delete node.$dynamicAnchor
-      for (const key of ['$id', 'id']) {
+      // (but `$id` is the name of its type, if it has one of its own)
+      const hasOwnType = Object.keys(node).some(
+        _ => TYPE_RELEVANT_KEYWORDS.has(_) && !['$ref', '$id', 'id'].includes(_),
+      )
+      for (const key of hasOwnType ? [] : ['$id', 'id']) {
         if (typeof node[key] === 'string' && node[key].startsWith('#')) {
           delete node[key]
         }
@@ -577,7 +582,7 @@ export function connectReferences(
   function combine(schema: JSONSchema, by: JSONSchema): JSONSchema {
     const target = by === root ? (rootTarget ?? root) : by // (without what the root has to say about itself)
     const siblings = Object.keys(schema).filter(_ => _ !== REFERENCE && _ !== '$ref')
-    if (siblings.every(_ => IGNORED.has(_) || isEqual(schema[_], target[_]))) {
+    if (siblings.every(_ => IGNORED.has(_) || isDeepStrictEqual(schema[_], target[_]))) {
       return target
     }
     const before = combined.get(target, schema)
@@ -589,7 +594,8 @@ export function connectReferences(
       Object.defineProperty(result, key, {value: schema[key], writable: true, enumerable: true, configurable: true})
     }
     // (a `tsType` is not the target's type, so doesn't go by its name)
-    overlay(result, 'tsType' in schema ? omit(target, ['title', '$id', 'id']) : target)
+    const {title, $id, id, ...unnamed} = target
+    overlay(result, 'tsType' in schema ? unnamed : target)
     combined.set(target, schema, result)
     for (const key of siblings) {
       if (target[key] && schema[key] && typeof schema[key] === 'object') {
@@ -631,7 +637,7 @@ export function connectReferences(
         extended.add(node)
         copySource(node, result as JSONSchema) // (for the files that import it)
       }
-    } else if (isPlainObject(value) && !siblings.every(_ => isEqual(node[_], (value as JSONSchema)[_]))) {
+    } else if (isPlainObject(value) && !siblings.every(_ => isDeepStrictEqual(node[_], (value as JSONSchema)[_]))) {
       result = combine(node, value as JSONSchema)
       extended.add(node)
     }
@@ -860,7 +866,7 @@ function standsFor(root: JSONSchema, target: JSONSchema): boolean {
   return (
     typeof name === 'string' &&
     toSafeString(name) === toSafeString(String(root.title ?? target.title ?? root.$id ?? root.id ?? name)) &&
-    Object.keys(root).every(_ => !hasSay(_) || isEqual(root[_], target[_]))
+    Object.keys(root).every(_ => !hasSay(_) || isDeepStrictEqual(root[_], target[_]))
   )
 }
 
@@ -1004,8 +1010,14 @@ function reachable(
  */
 function unify(root: unknown, parts: ReadonlyMap<object, number[]>): void {
   const same = new Map<unknown, object>()
-  const byName = groupBy([...parts.keys()], (_: JSONSchema) => _.title ?? _.$id ?? last(parts.get(_)))
-  for (const schemas of Object.values(byName)) {
+  const byName = new Map<unknown, JSONSchema[]>()
+  for (const [schema, made] of parts as ReadonlyMap<JSONSchema, number[]>) {
+    const name = schema.title ?? schema.$id ?? made[made.length - 1]
+    const namesakes = byName.get(name) ?? []
+    byName.set(name, namesakes)
+    namesakes.push(schema)
+  }
+  for (const schemas of byName.values()) {
     const different: object[] = []
     for (const schema of schemas) {
       const known = parts.get(schema)!.length > 1 && different.find(_ => isSame(schema, _))
@@ -1036,9 +1048,14 @@ function unify(root: unknown, parts: ReadonlyMap<object, number[]>): void {
 }
 
 /** Whether two values say the same, as far as one can see from either, also if they lead back to themselves */
-function isSame(a: unknown, b: unknown, assumed = new Map<unknown, Set<unknown>>()): boolean {
+function isSame(
+  a: unknown,
+  b: unknown,
+  isSameValue = (a: unknown, b: unknown) => a === b,
+  assumed = new Map<unknown, Set<unknown>>(),
+): boolean {
   if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') {
-    return a === b
+    return isSameValue(a, b)
   }
   const others = assumed.get(a) ?? new Set()
   if (others.has(b)) {
@@ -1050,7 +1067,9 @@ function isSame(a: unknown, b: unknown, assumed = new Map<unknown, Set<unknown>>
     Array.isArray(a) === Array.isArray(b) &&
     keys.length === Object.keys(b).length &&
     keys.every(
-      _ => hasOwn(b, _) && isSame((a as Record<string, unknown>)[_], (b as Record<string, unknown>)[_], assumed),
+      _ =>
+        hasOwn(b, _) &&
+        isSame((a as Record<string, unknown>)[_], (b as Record<string, unknown>)[_], isSameValue, assumed),
     )
   )
 }
@@ -1352,7 +1371,7 @@ function readDocument(root: JSONSchema | unknown[]): Document {
       }
     })
     if (differs && !isInItself) {
-      place.holder![place.key] = place.node = cloneDeep(place.node)
+      place.holder![place.key] = place.node = cloneDeepPlain(place.node)
       visitSchema(place, outer, known)
     } else {
       again = new Set()
@@ -1485,34 +1504,42 @@ function walk(
   return current
 }
 
-/** The files compiled together with others that may lead to those, by their text: all but the ones loaded already */
+/**
+ * The text of the files compiled together with this one that may be the outermost schema for a reference in the
+ * loaded ones: those that lead to one of these, and what is loaded already if it leads back to this one
+ */
 function overriders({files}: {files: ReadonlyMap<string, string>}, loaded: Array<{path?: string}>): string[] {
-  const inPlay = new Set(loaded.map(_ => fileKey(_.path!)))
-  const names = [...inPlay].map(_ => basename(_))
-  const texts: string[] = []
-  // (a path can have a `%20` of its own)
-  const rest = new Map(
-    [...files].filter(([file]) => !inPlay.has(file.replace(/\\/g, '/')) && !inPlay.has(fileKey(file))),
-  )
-  // One that leads to a file outside the set may lead anywhere from there
+  const inPlay = loaded.map(_ => fileKey(_.path!))
+  const isAmong = (paths: string[], file: string) =>
+    paths.includes(file.replace(/\\/g, '/')) || paths.includes(fileKey(file)) // (a path can have a `%20` of its own)
+  const others = [...files].filter(([file]) => !isAmong(inPlay, file))
+  const back = [...files].filter(([file]) => !isAmong(inPlay.slice(0, 1), file))
   const inSet = new Set([...files.keys()].map(_ => basename(fileKey(_))))
+  return [...leadingTo(inPlay, others, inSet), ...leadingTo(inPlay.slice(0, 1), back, inSet)]
+}
+
+/** The texts of the files that may lead to one of `paths`, judging by the names in them */
+function leadingTo(paths: string[], files: Array<[file: string, text: string]>, inSet: Set<string>): string[] {
+  const names = paths.map(_ => basename(_))
+  const texts: string[] = []
+  const rest = new Map(files)
+  const add = (file: string, text: string) => {
+    rest.delete(file)
+    texts.push(text)
+    names.push(basename(file))
+  }
+  // One that leads to a file outside the set may lead anywhere from there
   for (const [file, text] of rest) {
-    const others = [...text.matchAll(/\$(?:ref|dynamicRef)["']?\s*:\s*["']?([^"'#\s]+)/g)].map(_ =>
-      basename(fileKey(_[1])),
-    )
-    if (others.some(_ => !inSet.has(_) && !names.includes(_))) {
-      rest.delete(file)
-      texts.push(text)
-      names.push(basename(file))
+    const $refs = [...text.matchAll(/\$(?:ref|dynamicRef)["']?\s*:\s*["']?([^"'#\s]+)/g)].map(_ => _[1])
+    if ($refs.map(_ => basename(fileKey(_))).some(_ => !inSet.has(_) && !names.includes(_))) {
+      add(file, text)
     }
   }
   for (const name of names) {
     // (grows as it goes: what leads to one of those may be led to in turn)
     for (const [file, text] of rest) {
       if (text.includes(name) || text.includes(encodeURI(name)) || text.includes(encodeURIComponent(name))) {
-        rest.delete(file)
-        texts.push(text)
-        names.push(basename(file))
+        add(file, text)
       }
     }
   }
@@ -1537,7 +1564,9 @@ function dynamicScope(
   const resources = read.flatMap(_ => _.resources)
 
   function choose(has: (_: Resource) => Place | undefined, keyword: string, value: string): Place | undefined {
-    const declaration = new RegExp(`\\${keyword}["']?\\s*:\\s*["']?${escapeRegExp(value)}(?![-\\w.])`)
+    const declaration = new RegExp(
+      `\\${keyword}["']?\\s*:\\s*["']?${value.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![-\\w.])`,
+    )
     if (others().some(_ => declaration.test(_))) {
       return undefined
     }
@@ -1570,8 +1599,10 @@ function isSameFile(a: Place, b: Place): boolean {
   const isId = (_: unknown) => typeof _ === 'string' && isReferenceId(_)
   return (
     a.path === b.path &&
-    isEqualWith(a.document.resources[0].place.node, b.document.resources[0].place.node, (x, y) =>
-      isId(x) && isId(y) ? true : undefined,
+    isSame(
+      a.document.resources[0].place.node,
+      b.document.resources[0].place.node,
+      (x, y) => x === y || (isId(x) && isId(y)),
     )
   )
 }
@@ -1595,4 +1626,10 @@ function resolveUri(uri: string, base: string): string | undefined {
 
 function hasOwn(object: unknown, key: string): boolean {
   return !!object && typeof object === 'object' && Object.prototype.hasOwnProperty.call(object, key)
+}
+
+/** A function that does its work the first time only */
+function once<T>(work: () => T): () => T {
+  let result: {value: T} | undefined
+  return () => (result ??= {value: work()}).value
 }

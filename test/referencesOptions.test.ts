@@ -153,6 +153,20 @@ suite('options and references by name', () => {
     })
   })
 
+  test('compileFiles, for two files with one $dynamicAnchor that refer to each other', () => {
+    const node = {$dynamicAnchor: 'node', type: 'object'}
+    const kids = {type: 'array', items: {$dynamicRef: '#node'}}
+    const files = {
+      'a.json': {...node, title: 'A', properties: {tag: {type: 'string'}, b: {$ref: 'b.json'}}},
+      'b.json': {...node, title: 'B', properties: {kids, origin: {$ref: 'a.json'}}},
+    }
+    return withFiles(files, async cwd => {
+      const set = ['a', 'b'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+      const [, b] = await compileFiles(set, {cwd})
+      expect(b).toContain('kids?: unknown[];')
+    })
+  })
+
   test('excludedPathMatcher', () =>
     withFiles({'f.json': {title: 'F', ...object()}}, async cwd => {
       const legacy = {$id: '#legacy', ...object({self: {$ref: '#legacy'}, bad: {$ref: '#/nope'}})}
@@ -313,5 +327,54 @@ suite('a definition that is another one by another name', () => {
     const schema = {properties: {a: {$ref: '#/$defs/g/Foo'}, b: {$ref: 'Foo'}}, $defs: {g: {Foo}}}
     expect(await declared(schema)).toEqual(['Root', 'Foo'])
     expect(await compiled(schema)).toContain('  x?: Foo;')
+  })
+})
+
+suite('unusual documents', () => {
+  test('a file that is a map with a schema called $ref', () =>
+    withFiles({'props.json': {$ref: {type: 'string'}, name: {$id: 'Name', type: 'string'}}}, async cwd => {
+      const properties = {a: {$ref: 'props.json#/name'}, b: {$ref: 'props.json#/$ref'}}
+      expect(await compiled({properties}, {cwd})).toContain('  a?: Name;\n  b?: string;\n')
+    }))
+
+  test('a definition with an $id beside a $ref keeps its name if it adjusts the other one', async () => {
+    const definitions = {
+      Base: {$id: '#Base', ...object({x: {type: 'number'}})},
+      Closed: {$id: '#Closed', $ref: '#/definitions/Base', additionalProperties: false},
+    }
+    const properties = {a: {$ref: '#/definitions/Closed'}, b: {$ref: '#/definitions/Base'}}
+    for (const _ of [properties, {a: {$ref: '#Closed'}, b: {$ref: '#Base'}}]) {
+      expect(await compiled({properties: _, definitions}, {additionalProperties: true})).toContain(
+        '  a?: Closed;\n  b?: Base;\n',
+      )
+    }
+  })
+
+  test('recursive schemas that are combined in many ways are not written out over and over', async () => {
+    const ref = (name: string, more: object = {}) => ({$ref: `#${name}`, ...more})
+    const all = (properties: object, more: object = {}) => ({properties, ...more})
+    const $defs = {
+      N0: {$anchor: 'N0', ...all({x: ref('N3'), y: ref('N1')})},
+      N1: {$anchor: 'N1', ...all({x: ref('N2')}, {additionalProperties: ref('N4')})},
+      N2: {
+        $anchor: 'N2',
+        ...all({x: all({y: ref('N3')}), y: all({x: ref('N0')}, {additionalProperties: ref('N3')})}),
+      },
+      N3: {
+        $anchor: 'N3',
+        ...all(
+          {x: all({x: all({x: ref('N1'), y: ref('N0')})}, {additionalProperties: ref('N0')})},
+          {additionalProperties: ref('N1')},
+        ),
+      },
+      N4: {
+        $anchor: 'N4',
+        ...all({x: ref('N1', {additionalProperties: all({x: {}, y: ref('N2')})}), y: all({x: ref('N0')})}),
+      },
+    }
+    const schema = {properties: {x: ref('N4')}, $defs}
+    for (const _ of [schema, byPath(schema)]) {
+      expect((await compiled(_, {additionalProperties: true})).length).toBeLessThan(50_000)
+    }
   })
 })

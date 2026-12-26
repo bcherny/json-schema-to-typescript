@@ -1,5 +1,5 @@
 import {JSONSchema4, JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {isPlainObject} from 'lodash'
+import {isPlainObject} from '../objects'
 
 export type SchemaType =
   | 'ALL_OF'
@@ -38,8 +38,9 @@ export interface JSONSchema extends JSONSchema4 {
   tsType?: string
   /**
    * property exists at least in https://json-schema.org/draft/2019-09/json-schema-validation.html#rfc.section.9.3
+   * (the spec asks for a boolean; a text says what to use instead)
    */
-  deprecated?: boolean
+  deprecated?: boolean | string
   /**
    * draft 7+ annotation (also OpenAPI): the value is managed by the owning authority
    * @see https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3
@@ -61,6 +62,12 @@ export const Shared = Symbol('Shared')
 export function markShared(node: object): void {
   Object.defineProperty(node, Shared, {enumerable: false, value: true, writable: false})
 }
+/**
+ * Set on a schema that one with properties `extends`, if its `additionalProperties` come from the option of that name.
+ * The schema itself doesn't rule out the properties that the other one adds.
+ */
+export const ClosedByOption = Symbol('ClosedByOption')
+
 /**
  * Set on a document (the schema being compiled, or a file loaded for it) in which a keyword
  * that holds a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`) holds a `$ref`
@@ -106,6 +113,7 @@ export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
+  [ClosedByOption]?: true
   [Source]?: SchemaSource
   [ExternalName]?: ExternalOrigin
 

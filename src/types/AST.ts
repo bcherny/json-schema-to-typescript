@@ -27,7 +27,8 @@ export interface AbstractAST {
   keyName?: string
   standaloneName?: string
   type: AST_TYPE
-  deprecated?: boolean
+  /** A text says what to use instead */
+  deprecated?: boolean | string
   /**
    * Set on ASTs produced from `unreachableDefinitions`, so the generator knows to declare
    * them even though they aren't the root type and aren't reachable via `$ref`.
@@ -51,9 +52,7 @@ export type ASTWithStandaloneName = AST & {standaloneName: string}
 
 export function hasComment(ast: AST): ast is ASTWithComment {
   return (
-    ('comment' in ast && ast.comment != null && ast.comment !== '') ||
-    // Compare to true because ast.deprecated might be undefined
-    ('deprecated' in ast && ast.deprecated === true)
+    ('comment' in ast && ast.comment != null && ast.comment !== '') || ('deprecated' in ast && Boolean(ast.deprecated))
   )
 }
 
@@ -93,9 +92,6 @@ export interface TArray extends AbstractAST {
   params: AST
   /** The array schema is annotated `readOnly: true` */
   isReadOnly?: boolean
-  // It is one of the schema's own `properties` and matches none of its `patternProperties`,
-  // so the schemas folded into the index signature don't apply to it
-  isIndexExempt?: boolean
 }
 
 export interface TBoolean extends AbstractAST {
@@ -128,7 +124,6 @@ export interface TNever extends AbstractAST {
 }
 
 export interface TInterfaceParam {
-  isIndexExempt?: boolean
   ast: AST
   keyName: string
   isRequired: boolean
@@ -140,6 +135,9 @@ export interface TInterfaceParam {
   // The property schema is annotated `readOnly: true` (for the index signature: every
   // schema folded into it is)
   isReadOnly?: boolean
+  // For one of the schema's own `properties`: the patterns of its `patternProperties`. The schemas
+  // folded into the index signature apply to this property only if it matches one of these.
+  siblingPatterns?: string[]
 }
 
 export interface TIntersection extends AbstractAST {
