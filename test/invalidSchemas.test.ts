@@ -227,8 +227,19 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(grouped('string'), options)).toContain('a?: string;')
     const more = {enum: {type: 'number'}, items: {type: 'string'}, properties: {type: 'object'}}
     expect(await compileInvalid(grouped('string', more), options)).toContain('a?: string;')
-    const nested = {items: {type: {type: 'string'}, label: {type: 'string'}}}
-    expect(await compileInvalid(grouped('string', nested), options)).toContain('a?: string;')
+    const group = {type: {type: 'string'}, label: {type: 'string'}}
+    for (const more of [
+      {items: group},
+      {items: {items: group}},
+      {properties: {type: 'object', properties: group}},
+      {additionalProperties: {...group, type: true}},
+    ]) {
+      const schema = {
+        ...property({$ref: '#/definitions/common/name'}),
+        definitions: {common: {name: {type: 'string'}, ...more}},
+      }
+      expect(await compileInvalid(schema, options)).toContain('a?: string;')
+    }
     // used, if only after it was declared
     const Bad = {type: {type: 'string'}}
     const usedLater = {type: 'object', additionalProperties: {$ref: '#/definitions/Bad'}, definitions: {Bad}}

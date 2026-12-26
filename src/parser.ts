@@ -347,10 +347,10 @@ export function parseUnreachableDefinitions(
 }
 
 /**
- * The definition that is being parsed for `unreachableDefinitions` alone, and what it holds at
- * keywords that groups of definitions have as names too: see `checkKeywords`
+ * Whether what is being parsed is parsed for `unreachableDefinitions` alone. It may be no schema then,
+ * but a group of definitions, at any level: see `checkKeywords`.
  */
-const maybeGroups = new WeakSet<object>()
+let isUnused = false
 
 function parseUnreachableDefinition(
   schema: NormalizedJSONSchema,
@@ -359,13 +359,14 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  const groups = isPlainObject(schema)
-    ? [schema, schema.items, schema.additionalProperties].filter((_): _ is NormalizedJSONSchema => isPlainObject(_))
-    : []
-  groups.forEach(_ => maybeGroups.add(_))
-  const ast = parse(schema, options, key, processed, usedNames)
-  // (anything else that refers to them uses them as schemas)
-  groups.forEach(_ => maybeGroups.delete(_))
+  const wasUnused = isUnused
+  isUnused = true
+  let ast: AST
+  try {
+    ast = parse(schema, options, key, processed, usedNames)
+  } finally {
+    isUnused = wasUnused
+  }
   ast.isUnreachableDefinition = true
   return ast
 }
@@ -430,7 +431,7 @@ function parseAsTypeWithCache(
 
 /** Has `checkKeywords` look at a schema about to be turned into a type */
 function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
-  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || maybeGroups.has(schema))
+  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || isUnused)
 }
 
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
