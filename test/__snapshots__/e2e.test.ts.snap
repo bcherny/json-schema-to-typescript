@@ -51426,6 +51426,13 @@ export interface ExampleSchema {
    * @deprecated Use \`link\` instead.
    */
   reason?: string;
+  /**
+   * Use \`tree\` instead.
+   *
+   * @minItems 1
+   * @deprecated
+   */
+  list?: [string, ...string[]];
   tree?: Tree;
   pets?: Pet;
   size?: (string & Size) | number;
@@ -394948,8 +394955,8 @@ export type Person = {
     name: string;
   };
   /**
-   * @deprecated
    * Use \`firstName\` instead.
+   * @deprecated
    */
   nickname?: string;
 };

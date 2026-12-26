@@ -54,6 +54,7 @@ export const input = {
     link: {type: 'string', deprecated: true, description: 'Use {@link Foo'},
     // Already says so, with a reason
     reason: {type: 'string', deprecated: true, description: '@deprecated Use `link` instead.'},
+    list: {type: 'array', items: {type: 'string'}, minItems: 1, deprecated: true, description: 'Use `tree` instead.'},
     // Gets a name only because it refers to itself
     tree: {
       deprecated: true,
