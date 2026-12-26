@@ -28,7 +28,7 @@ import {
   isBoolean,
   isPrimitive,
 } from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS, KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
@@ -852,6 +852,7 @@ function isObjectSchema(schema: NormalizedJSONSchema, seen = new Set<NormalizedJ
 
 /** The keys `schema` lists as `required` (draft 4+ style) but has no `properties` entry for */
 function undeclaredRequired(schema: NormalizedJSONSchema): string[] {
+  throwIfUnresolved(schema.required)
   return Array.isArray(schema.required) ? schema.required.filter(key => !hasProperty(schema, key)) : []
 }
 
@@ -1262,10 +1263,8 @@ function parseSchema(
   options: Options,
   processed: Processed,
 ): Pick<TInterface, 'params' | 'patternProperties'> {
-  // (an unused definition with other keys may be a group of them, one of which is called `required`)
-  if (!isUnused || Object.keys(schema).every(key => key in KEYWORDS)) {
-    ;[schema.properties, schema.patternProperties, schema.required].forEach(throwIfUnresolved)
-  }
+  throwIfUnresolved(schema.properties)
+  throwIfUnresolved(schema.patternProperties)
   const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
     ast: parse(value, options, key, processed),

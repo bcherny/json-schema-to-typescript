@@ -967,18 +967,23 @@ suite('found in review', () => {
     }
   })
 
+  test('such a $ref for what is required of a union or an intersection', async () => {
+    const members = [object({a: {type: 'string'}}), object({b: {type: 'string'}})]
+    for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
+      const schema = {[keyword]: members, required: {$ref: '#nope'}}
+      await expect(compiled(schema)).rejects.toThrow('Failed to resolve $ref "#nope"')
+      await expect(compiled({...schema, type: 'object'})).rejects.toThrow('Failed to resolve $ref "#nope"')
+    }
+  })
+
   test('such a $ref where it has no effect', async () => {
     const options = {$refOptions: {resolve: {external: false}}, unreachableDefinitions: true}
     const $ref = 'x.json'
     const list = {type: 'array', items: {type: 'string'}, required: {$ref}}
     expect(await compiled({properties: {a: list}}, options)).toContain('  a?: string[];')
     // a group of definitions, that nobody refers to as a whole
-    for (const called of ['patternProperties', 'properties', 'required', 'type']) {
-      const $defs = {common: {[called]: {$ref}, name: {type: 'string'}}}
-      const schema = {properties: {a: {$ref: '#/$defs/common/name'}}, $defs}
-      expect(await compiled(schema, options)).toMatch(/ {2}a\?: \w+;/)
-    }
-    await expect(compiled({$defs: {A: {properties: {$ref}}}}, options)).rejects.toThrow('external is off')
+    const $defs = {common: {type: {$ref}, name: {type: 'string'}}}
+    expect(await compiled({properties: {a: {$ref: '#/$defs/common/name'}}, $defs}, options)).toMatch(/ {2}a\?: \w+;/)
   })
 
   test('a cwd with a scheme of your own, and a file name with a ~', async () => {
