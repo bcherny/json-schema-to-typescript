@@ -1,0 +1,6 @@
+type: object
+x-common:
+  address: &address {$id: address, title: Address, type: object}
+properties:
+  home: *address
+  work: {$ref: address}

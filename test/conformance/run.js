@@ -6,7 +6,7 @@
  * generated type rejects and how many spec-invalid ones it accepts, and compare
  * with test/conformance/baseline.json. The same groups are then compiled under each
  * option set in variants.js; the groups an option set changes are compared with
- * test/conformance/baseline-options.json. See README.md.
+ * test/conformance/baseline-options.json. The same goes for the metaschemas and documents/. See README.md.
  *
  *   bun run build:server
  *   node test/conformance/run.js               # check against the baselines (exit 1 on any difference)
@@ -38,11 +38,15 @@ const $SCHEMAS = {
   'draft2019-09': 'https://json-schema.org/draft/2019-09/schema',
   'draft2020-12': 'https://json-schema.org/draft/2020-12/schema',
 }
+// The suite's optional tests that say something about types. README.md says why the others are left out.
+const OPTIONAL = ['anchor', 'cross-draft', 'dynamicRef', 'id', 'refOfUnknownKeyword', 'unknownKeyword']
 const MUTATION_SEED = 1
 const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
 const OPTIONS_BASELINE = join(__dirname, 'baseline-options.json')
 const DEFAULT = 'default' // the variant that baseline.json records
+// TypeScript takes seconds to check these, so they run with the default options only
+const onlyWithDefaults = id => id.startsWith('metaschemas/')
 const COLUMNS = ['valid instances rejected', 'valid instances', 'invalid instances accepted', 'invalid instances']
 
 const ROOT = join(__dirname, '..', '..')
@@ -97,14 +101,15 @@ function fetchSuite() {
   return dir
 }
 
-/** Every top-level test file of every draft, one entry per group, in a stable order. */
-function loadSuite(suite) {
+/** Every top-level test file of every draft, or those in OPTIONAL, one entry per group, in a stable order. */
+function loadSuite(suite, optional = false) {
   const groups = []
   for (const draft of DRAFTS) {
     const dir = join(suite, 'tests', draft)
-    for (const file of readdirSync(dir)
-      .filter(f => f.endsWith('.json'))
-      .sort()) {
+    const files = optional
+      ? OPTIONAL.map(name => `optional/${name}.json`).filter(f => existsSync(join(dir, f)))
+      : readdirSync(dir).filter(f => f.endsWith('.json'))
+    for (const file of files.sort()) {
       JSON.parse(readFileSync(join(dir, file), 'utf8')).forEach((g, index) =>
         groups.push({
           id: `${draft}/${file}#${index}`,
@@ -119,6 +124,27 @@ function loadSuite(suite) {
     }
   }
   return groups
+}
+
+/** Each draft's metaschema, which describes schemas, with every schema that the suite has for that draft as a valid value. */
+function loadMetaschemas(suite) {
+  return DRAFTS.map(draft => ({
+    id: `metaschemas/${draft}`,
+    description: `the suite's schemas are valid ${draft} schemas`,
+    schema: {$ref: $SCHEMAS[draft]},
+    tests: suite.filter(g => g.draft === draft).map(g => ({data: g.schema, valid: true})),
+  }))
+}
+
+/** Published schemas, with the example documents of the projects that publish them: see update-fixtures.js */
+function loadDocuments() {
+  const dir = join(__dirname, 'documents')
+  return readdirSync(dir)
+    .sort()
+    .map(file => {
+      const {description, schema, tests} = JSON.parse(readFileSync(join(dir, file), 'utf8'))
+      return {id: `documents/${description}`, description: `${description} documents`, schema, tests}
+    })
 }
 
 /**
@@ -138,11 +164,16 @@ async function main() {
   const suite = loadSuite(args.suite)
   const {mutate} = require('./mutate')
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
+  const optional = loadSuite(args.suite, true)
+  const metaschemas = loadMetaschemas([...suite, ...optional])
+  const documents = loadDocuments()
   const own = loadOwnGroups()
-  const groups = [...suite, ...mutations, ...own].map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
+  const all = args.compiler ? suite : [...metaschemas, ...documents, ...suite, ...optional, ...mutations, ...own]
+  const groups = all.map(declareDraft).filter(g => !args.filter || g.id.includes(args.filter))
   const variants = args.compiler ? [DEFAULT] : args.variant ? [...new Set([DEFAULT, args.variant])] : Object.keys(VARIANTS)
   console.log(
-    `${suite.length} suite groups + ${mutations.length} recombinations + ${own.length} of our own` +
+    `${suite.length} suite groups + ${optional.length} optional + ${mutations.length} recombinations + ` +
+      `${metaschemas.length} metaschemas + ${documents.length} document sets + ${own.length} of our own` +
       `${args.filter ? `, ${groups.length} selected` : ''}; ${variants.length} option sets; ${args.jobs} workers`,
   )
 
@@ -301,7 +332,7 @@ function compare(expected, rows, totalsMatch, {filter, variant}) {
   if (!filter)
     for (const [v, {was, ids}] of seen)
       for (const id of Object.keys(was))
-        if (!ids.has(id)) gone.push(`${label({id, variant: v})}: in the baseline but not in this run`)
+        if (!ids.has(id) && (v === DEFAULT || !onlyWithDefaults(id))) gone.push(`${label({id, variant: v})}: in the baseline but not in this run`)
 
   if (!worse.length && !better.length && !gone.length) {
     // the rows all match, so totals that do not were edited or merged by hand
@@ -363,11 +394,11 @@ function describe(row, was, now) {
 }
 
 /**
- * Hand every group under every variant to `jobs` worker processes, BATCH groups at a time; a
+ * Hand every group under every variant to `jobs` worker processes, BATCH groups or one large one at a time; a
  * worker that goes quiet is killed and replaced.
  */
 function runAll(groups, variants, args) {
-  const queue = groups.flatMap(g => variants.map(variant => ({...g, variant})))
+  const queue = groups.flatMap(g => (onlyWithDefaults(g.id) ? [DEFAULT] : variants).map(variant => ({...g, variant})))
   const rows = []
   let live = 0
   return new Promise(done => {
@@ -378,7 +409,9 @@ function runAll(groups, variants, args) {
         current = null,
         timer = null
       const feed = () => {
-        batch = queue.splice(0, BATCH * variants.length)
+        const [first] = queue
+        const large = first && /^(metaschemas|documents)\//.test(first.id) // takes seconds, so it goes alone
+        batch = queue.splice(0, large ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
       const hung = () => {
@@ -427,7 +460,14 @@ function worker(suite, compiler) {
   const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
   const {normalize} = normalizer
   const {Intersection} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
+  // `customName` gets a copy of such a root, in one piece again: one with all that both halves have.
   const roots = new Set()
+  let halves = []
+  const isRoot = schema =>
+    roots.has(schema) ||
+    (halves.length > 0 &&
+      halves[1].$id === schema.$id &&
+      Object.keys(halves[0]).every(key => schema[key] === halves[0][key]))
   normalizer.normalize = (root, ...rest) => {
     roots.add(root)
     const normalized = normalize(root, ...rest)
@@ -435,29 +475,38 @@ function worker(suite, compiler) {
       roots.clear()
       roots.add(normalized[Intersection])
     }
+    halves = normalized[Intersection] ? [normalized, normalized[Intersection]] : []
     return normalized
   }
   const check = typeChecker(ts)
 
-  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory. Nothing else is served.
+  // Remote $refs in the suite point at http://localhost:1234/, which is its remotes/ directory.
+  // Validators know the metaschemas; we are given them. Nothing else is served.
   const remotes = {
     order: 1,
     canRead: /^https?:\/\//i,
     read({url}) {
       const m = url.match(/^https?:\/\/localhost:1234\/([^#]*)/)
       if (m) return readFileSync(join(suite, 'remotes', decodeURIComponent(m[1])))
+      const metaschema = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/)
+      if (metaschema) return readFileSync(join(__dirname, 'metaschemas', `${metaschema[2] ?? metaschema[1]}.json`))
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
   const harnessOptions = {
     bannerComment: '',
     format: false,
-    customName: schema => (roots.has(schema) ? 'Root' : undefined),
+    customName: schema => (isRoot(schema) ? 'Root' : undefined),
     cwd: join(suite, 'remotes') + '/',
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
 
-  let compileGroup = g => compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
+  let compileGroup = g => {
+    // We resolve `$ref`s to files against where a schema is, not against its `$id`: say that it is there
+    const id = g.schema.$id ?? g.schema.id
+    const cwd = /^http:\/\/localhost:1234\//.test(id) ? new URL('.', id).href : harnessOptions.cwd
+    return compile(g.schema, 'Root', {...harnessOptions, cwd, ...VARIANTS[g.variant]})
+  }
   if (compiler) {
     // Another library: `compiler` is "<module>#<export>", a function that takes a group and
     // returns TypeScript source that exports `Root`

@@ -12,9 +12,10 @@ Version 18 names types so that editing a schema doesn't rename unrelated ones, a
 
 To upgrade:
 
-1. Run your build, and fix the schemas and flags that it now reports. See "New errors" and "The command line".
-2. Delete the old output, generate it again and read the diff.
-3. Fix imports of types that were renamed. See "Type names".
+1. If you use `$refOptions`, check it against "The package" below.
+2. Run your build, and fix the schemas, flags and options that it now reports. See "New errors" and "The command line".
+3. Delete the old output, generate it again and read the diff.
+4. Fix imports of types that were renamed. See "Type names".
 
 ### Breaking: the command line
 
@@ -39,6 +40,12 @@ To upgrade:
 
 - **Lodash is no longer installed with it,** which saves 2.2 MB. If your own code imports `lodash` but `package.json` doesn't list it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
 - **The `cwd` option must be a string.** `null` and a repeated `--cwd` used to be turned into a path that doesn't exist. Pass one path, or leave it out ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+- **json-schema-ref-parser is no longer installed with it.** We now read files and follow `$ref`s ourselves, which fixes the bugs below. If you use `$refOptions` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+  - `resolve`, `parse`, `dereference.circular`, `dereference.externalReferenceResolution` and `dereference.maxDepth` work as before. See [the options](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#refs-to-other-files).
+  - The others are gone, and are an error: `continueOnError`, and `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`. Remove them.
+  - So are `encoding` and `allowEmpty` of the built-in parsers in `parse`. Files are read as UTF-8, and an empty one is `undefined`.
+  - Your own `read` and `parse` functions return a value or a promise. They no longer get a callback. A file has a `url`, `extension` and `data`, and no longer `hash`, `reference` or `baseUrl`. The `url` of a local file is always its path, also for a `$ref` that starts with `file://`.
+  - A `$ref` that can't be followed throws `UserError`, with another message, and not one of the parser's own errors.
 
 ### Breaking: type names
 
@@ -52,7 +59,7 @@ Names used to depend on the order in which types are found, so a new property co
   {home?: HomeAddress; server?: ServerAddress}  // after
   ```
 
-- **Identical schemas with the same title share one type.** Before, a different description was enough to get a copy such as `Point1`. The descriptions are now on the properties. Import `Point` instead ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
+- **Identical schemas with the same title share one type.** Before, a different description was enough to get a copy such as `Point1`. The descriptions are now on the properties. Import `Point` instead. [Renovate's schema](https://docs.renovatebot.com/renovate-schema.json) gave 110 copies of one type, and now gives none ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
 - **The title of a plain type is a comment.** This covers `string`, `number`, `string | null`, `string[]` and the like. If you import such a type, move its schema to `definitions`, where it keeps its name ([#373](https://github.com/bcherny/json-schema-to-typescript/issues/373)):
 
   ```ts
@@ -74,6 +81,7 @@ Names used to depend on the order in which types are found, so a new property co
 
 ### Breaking: types that change
 
+- **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id` (or draft 4's `id`), `"$ref": "#"` is that definition and not the whole document. And a `$ref` to the `$id` of the file it is in leads to that file, not to one next to it with that name. If a type refers to itself where it didn't before, remove the `$id`, or use a `title` if you only want a name ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 
   ```ts
@@ -115,9 +123,17 @@ Names used to depend on the order in which types are found, so a new property co
   pet?: Animal & {barks?: boolean} // after
   ```
 
+- **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where there is only one that they can lead to. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
 ### Not breaking
+
+- **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+
+  ```js
+  {"$ref": "#address"}                          // an "$anchor": "address", also in another file
+  {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
+  ```
 
 - **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
