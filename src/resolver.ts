@@ -93,7 +93,7 @@ export async function dereference(
       nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
     }
   }
-  let prepareSource = <T>(document: T, _: string): T => document
+  let prepareSource = <T>(document: T, _location: string): T => document
   let resolve = $refOptions.resolve
   if (set) {
     const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
