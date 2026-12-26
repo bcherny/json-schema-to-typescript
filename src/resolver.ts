@@ -9,11 +9,21 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike, isPlainObject} from 'lodash'
-import {prenormalizeDocument} from './prenormalizer'
+import {isObjectLike} from 'lodash'
+import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
+import {LoadedDocument, followMoves, inDocumentPointerValue} from './pointer'
+import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
-import {DefinitionKey, JSONSchema, SchemaSource, Source} from './types/JSONSchema'
-import {eachSchemaNode, log} from './utils'
+import {
+  DefinitionKey,
+  JSONSchema,
+  LinkedJSONSchema,
+  ListsToJudge,
+  SchemaSource,
+  Source,
+  markShared,
+} from './types/JSONSchema'
+import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -40,25 +50,28 @@ export async function dereference(
    * from (its `Source`) before any `$ref` is inlined.
    */
   set?: SchemaSet,
-): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: JSONSchema}> {
+): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: LinkedJSONSchema}> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
-    // The target of a $ref need not be an object: it can be a boolean schema (`true`/`false`),
-    // or -- for a pointer into a keyword's value -- any JSON value. Only objects can be WeakMap
-    // keys, and only objects are named after the path they were referenced by.
+    // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
+    // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
+    // array included. Only objects can be WeakMap keys, and only objects are named after the
+    // path they were referenced by.
     if (schema !== null && typeof schema === 'object') {
       dereferencedPaths.set(schema, $ref)
       if (isWholeDocumentRef($ref)) {
         externalDocuments.add(schema)
       }
-    } else if (typeof schema !== 'boolean' && holder && key !== undefined) {
+    }
+    if (!isSchema(schema) && holder && key !== undefined) {
       nonSchemaTargets.push({$ref, holder, key, value: schema}) // fine or not depending on where it sits: see below
     }
   }
   let prepare: Prepare = prenormalizeDocument
+  let judgeLists = hasListsToJudge(schema)
   let resolve = $refOptions.resolve
   if (set) {
     stampSource(schema, fileKey(set.file))
@@ -76,10 +89,28 @@ export async function dereference(
   // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under
   // its own path, for the other members' `$ref`s to find.
   const optionsConcernOtherFiles = Object.keys($refOptions).every(_ => _ === 'resolve' || _ === 'parse')
+  // The root's own `$ref` into this document was resolved by `prenormalizeDocument` if it led to a
+  // schema. One that leads to a keyword's value instead (`#/definitions/unit/default`) is judged
+  // here, before either route: the ref-parser (16 on) follows the root's `$ref` while walking that
+  // very pointer's tokens, and so reports the pointer as missing when it is not.
+  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
+    const target = inDocumentPointerValue(schema, schema.$ref)
+    if (target !== undefined && !isSchema(target)) {
+      rejectNonSchemaTargets(schema, target, [], () => ({}))
+    }
+  }
+  // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
+  let hasHiddenRefs = !set && hideLiteralRefs([{root: schema}])
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
     dereferenceInDocument(schema, targets, onDereference)
+    if (nonSchemaTargets.length) {
+      rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
+    }
+    if (hasHiddenRefs) {
+      restoreLiteralRefs([schema])
+    }
   } else {
     const parser = new $RefParser()
     const documents = new IdScopeMask()
@@ -90,10 +121,15 @@ export async function dereference(
         ...$refOptions,
         mutateInputSchema: true, // `schema` is this module's own copy already
         resolve,
-        parse: prenormalizingParsers($refOptions.parse, (document, file) => documents.hide(prepare(document, file))),
+        parse: prenormalizingParsers($refOptions.parse, (document, file) => {
+          const prepared = prepare(document, file)
+          judgeLists = judgeLists || hasListsToJudge(prepared)
+          return documents.hide(prepared)
+        }),
         dereference: {...$refOptions.dereference, onDereference},
       },
     ])
+    let loaded: LoadedDocument[] = []
     try {
       // = parser.dereference(path, schema, options), with the documents' `$id`s out of the way while it
       // reads them in (which is when it decides what their `$ref`s are relative to) and back before it
@@ -103,12 +139,31 @@ export async function dereference(
       } finally {
         documents.restore()
       }
+      loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
+      followMoves(loaded)
+      hasHiddenRefs =
+        hideLiteralRefs(loaded, $refOptions.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
+      // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
+      // `definitions` a pointer into this document leads through) the ref-parser merges its target
+      // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
+      const rootTarget = typeof schema.$ref === 'string' ? rootRefTarget(parser, schema.$ref, options) : undefined
+      if (Array.isArray(rootTarget)) {
+        rejectNonSchemaTargets(schema, rootTarget, [], () => parser.$refs.values() as object)
+      } else if (typeof rootTarget === 'boolean') {
+        // The ref-parser would put the boolean in place of the root, and its title and definitions with it
+        joinBooleanTarget(schema, rootTarget)
+      }
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
     } catch (error) {
       throw tooDeepFromRefParser(error) ?? error
+    } finally {
+      if (hasHiddenRefs) {
+        // (all of them, because the objects may be the caller's: a `resolve` plugin can return any)
+        restoreLiteralRefs([parser.schema, ...loaded.map(_ => _.root)])
+      }
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
@@ -117,7 +172,40 @@ export async function dereference(
     }
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
   }
-  return {dereferencedPaths, dereferencedSchema: resolveNamedAnchors(dereferencedSchema)}
+  if (judgeLists) {
+    rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
+  }
+  return {dereferencedPaths, dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema))}
+}
+
+/**
+ * With every `$ref` replaced by its target, some nodes are held in more than one place (also: a
+ * YAML alias, or one object a caller passed twice). Mark them `[Shared]`, so that a rewrite meant
+ * for one of those places is made on a copy. An object met again under the object or array it was
+ * first found in (`{a: x, b: x}`) does not count.
+ */
+export function markSharedNodes(schema: JSONSchema): LinkedJSONSchema {
+  const holders = new Map<object, object | null>()
+  const visit = (node: object, holder: object | null) => {
+    if (!isPlainObject(node) && !Array.isArray(node)) {
+      return
+    }
+    if (holders.has(node)) {
+      if (holders.get(node) !== holder) {
+        markShared(node)
+      }
+      return
+    }
+    holders.set(node, holder)
+    for (const key in node) {
+      const held = (node as Record<string, unknown>)[key]
+      if (held && typeof held === 'object') {
+        visit(held, node)
+      }
+    }
+  }
+  visit(schema, null)
+  return schema as LinkedJSONSchema
 }
 
 /*
@@ -180,21 +268,43 @@ function isWholeDocumentRef($ref: string): boolean {
 
 /*
  * A `$ref` that stands where a schema is expected has to lead to one: an object or a boolean. One
- * that leads to an empty document, `null`, a string or a number instead -- a schema file saved
- * empty, a `.yaml` file that is really prose, a pointer onto a keyword's value -- would otherwise
- * surface as a crash somewhere in the parser, or as that value printed as a literal type. A `$ref`
- * anywhere else (`description: {$ref: "intro.md"}`, or under some key of the user's own) may lead
- * to anything, so the few suspects `onDereference` collects are only judged once dereferencing is
- * done, by where they ended up: in a subschema position -- under a keyword that holds subschemas,
- * of a schema that is itself in one -- or standing in for such a keyword's whole map or list of
- * them. None of this runs for a document whose `$ref`s all lead to objects and booleans.
+ * that leads to an empty document, `null`, a string, a number or an array instead -- a schema file
+ * saved empty, a `.yaml` file that is really prose, a pointer onto a keyword's value, an `enum` or
+ * `required` list among them -- would otherwise surface as a crash somewhere in the parser, or as
+ * that value printed as a literal type (a list as a tuple of its members). A `$ref` anywhere else
+ * (`description: {$ref: "intro.md"}`, `enum: {$ref: "#/definitions/x/enum"}`, or under some key of
+ * the user's own) may lead to anything, so the few suspects `onDereference` collects are only
+ * judged once dereferencing is done, by where they ended up: in a subschema position -- under a
+ * keyword that holds subschemas, of a schema that is itself in one -- or standing in for such a
+ * keyword's whole map or list of them, where a list of schemas is what an array may be. None of
+ * this runs for a document whose `$ref`s all lead to objects and booleans.
  */
 
-/** A `$ref` that resolved to `undefined` (an empty document), `null`, a string or a number */
+/** A `$ref` that resolved to `undefined` (an empty document), `null`, a string, a number or an array */
 type NonSchemaTarget = {$ref: string; holder: object; key: string; value: unknown}
 
+/** An object or a boolean: what a `$ref` in place of a schema must lead to (an array is a list, of values or of schemas) */
 function isSchema(value: unknown): boolean {
-  return typeof value === 'boolean' || (typeof value === 'object' && value !== null)
+  return typeof value === 'boolean' || (typeof value === 'object' && value !== null && !Array.isArray(value))
+}
+
+/** An array whose every item is a schema */
+function isSchemaList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isSchema)
+}
+
+/**
+ * What the root's own `$ref` leads to, once every document is read, as far as the ref-parser can
+ * tell without dereferencing: undefined when it cannot (a pointer it finds missing, which its own
+ * error reports once it dereferences -- so this lookup's failure is not to be collected as one
+ * more error under `continueOnError`).
+ */
+function rootRefTarget(parser: $RefParser, $ref: string, options: $RefOptions): unknown {
+  try {
+    return parser.$refs.get($ref, {...options, continueOnError: false})
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -222,6 +332,8 @@ function rejectNonSchemaTargets(
 
 type Misplaced = {where: string; $ref: string; value: unknown}
 
+const MAPS_THAT_MAY_HOLD_LISTS = new Set(['$defs', 'definitions', 'dependencies'])
+
 /** The suspects that sit in a subschema position, found by walking those positions from the root */
 function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced[] {
   const misplaced: Misplaced[] = []
@@ -244,19 +356,41 @@ function misplacedTargets(root: unknown, suspects: NonSchemaTarget[]): Misplaced
         continue
       }
       const held = node[keyword]
+      /** The suspect whose `$ref` stood in for the keyword's whole value, if that is what it did */
+      const whole = byHolder.get(node)?.filter(_ => _.key === keyword) ?? []
       if (
         holds === 'schemaMap' ||
         holds === 'schemaArray' ||
         (holds === 'schemaOrSchemaArray' && Array.isArray(held))
       ) {
         if (isObjectLike(held)) {
-          byHolder.get(held as object)?.forEach(_ => misplaced.push({where: `${keyword}/${_.key}`, ..._}))
+          // A map or list of schemas, judged entry by entry. A `$ref` that stood in for the whole
+          // of it led to an array (the one object that is no schema): fine as the list of schemas
+          // an `items` or `extends` may hold, otherwise as misplaced as at an entry. An array in
+          // place of an `allOf`, `anyOf`, `oneOf` or `prefixItems` list is left to
+          // `rejectNonSchemaLists`, which judges those keywords whatever stands there. An array at
+          // an entry of `dependencies` is that name's list of the properties it requires, and one
+          // at an entry of `definitions` or `$defs` is a list kept there for an `enum` or an `allOf`
+          // to refer to: neither is a schema, unless a `$ref` in place of one leads on to it.
+          if (holds !== 'schemaArray') {
+            whole.forEach(
+              _ =>
+                (holds !== 'schemaOrSchemaArray' || !isSchemaList(_.value)) && misplaced.push({where: keyword, ..._}),
+            )
+          }
+          byHolder
+            .get(held as object)
+            ?.forEach(
+              _ =>
+                (!MAPS_THAT_MAY_HOLD_LISTS.has(keyword) || !Array.isArray(_.value)) &&
+                misplaced.push({where: `${keyword}/${_.key}`, ..._}),
+            )
           Object.values(held as object).forEach(visit)
           continue
         }
         // else a `$ref` may have stood in for the whole map or list: judged like a single schema
       }
-      byHolder.get(node)?.forEach(_ => _.key === keyword && misplaced.push({where: keyword, ..._}))
+      whole.forEach(_ => misplaced.push({where: keyword, ..._}))
       visit(held)
     }
   }
@@ -271,7 +405,9 @@ function describeNonSchemaTarget({where, $ref, value}: Misplaced, files: Record<
       ? `the string ${JSON.stringify(value.length > 40 ? `${value.slice(0, 39)}…` : value)}`
       : typeof value === 'number'
         ? `the number ${value}`
-        : String(value) // null; or undefined, which no pointer reaches: then it is a whole, empty file
+        : Array.isArray(value)
+          ? `an array of ${value.length} item${value.length === 1 ? '' : 's'}`
+          : String(value) // null; or undefined, which no pointer reaches: then it is a whole, empty file
   const file = fileBehind($ref, value, files)
   const target =
     file !== undefined && isWholeDocumentRef($ref)
@@ -302,6 +438,130 @@ function fileBehind($ref: string, value: unknown, files: Record<string, unknown>
     candidates = holding.length > 1 ? holding.filter(file => named.includes(file)) : holding
   }
   return candidates.length === 1 ? candidates[0] : undefined
+}
+
+/*
+ * `allOf`, `anyOf`, `oneOf` and `prefixItems` hold a list of schemas, and a `$ref` may stand in for
+ * the whole list (`allOf: {$ref: "mixins.json"}`, `{$ref: "#/definitions/base/allOf"}`): the walks
+ * before dereferencing let it through, and what it led to is judged here, once dereferencing is
+ * done -- for the documents the prenormalizer marked as holding such a value (`ListsToJudge`),
+ * so that the rest pay nothing for it. An array of schemas is the list. Anything else -- a single schema, a boolean, an `enum`'s
+ * values -- would crash the parser or print as a type, as would a value that is no array written
+ * there directly; each is reported by position, with the `$ref` when one led there. (A `$ref`
+ * that led to no schema at all, a string or `null`, is reported by `rejectNonSchemaTargets`
+ * before this runs; a `$ref` at a member of a list written in place is judged where it sits.)
+ */
+function rejectNonSchemaLists(root: JSONSchema, dereferencedPaths: DereferencedPaths): void {
+  const visited = new Set<object>()
+  const trail: string[] = [] // the keys from the root to the node being visited
+  function visit(schema: unknown): void {
+    if (!isPlainObject(schema) || visited.has(schema as object)) {
+      return
+    }
+    const node = schema as Record<string, unknown>
+    visited.add(node)
+    for (const keyword of Object.keys(node)) {
+      const holds = SCHEMA_HOLDS.get(keyword)
+      if (holds === undefined) {
+        continue
+      }
+      const held = node[keyword]
+      if (held === undefined) {
+        continue // as good as absent
+      }
+      if (holds === 'schemaArray') {
+        // A list written in place is judged member by member downstream: only its shape is checked here
+        const $ref = isObjectLike(held) ? dereferencedPaths.get(held as JSONSchema) : undefined
+        if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
+          const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
+          const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, dereferencedPaths) : undefined
+          throw new ReferenceError(
+            wrapped
+              ? `${where}: $ref "${wrapped.$ref}" leads to one, but the keywords beside it${wrapped.beside} make an object of it ` +
+                  '(a $ref standing in for a whole list stands alone).'
+              : `${where}: ${$ref === undefined ? 'found' : `$ref "${$ref}" leads to`} ${describeNonSchemaList(held)}.`,
+          )
+        }
+      }
+      trail.push(keyword)
+      if (holds === 'schemaMap' || Array.isArray(held)) {
+        if (isObjectLike(held)) {
+          for (const key of Object.keys(held as object)) {
+            trail.push(key)
+            visit((held as Record<string, unknown>)[key])
+            trail.pop()
+          }
+        }
+      } else {
+        visit(held)
+      }
+      trail.pop()
+    }
+  }
+  visit(root)
+}
+
+/** What each schema-holding keyword holds, by name */
+const SCHEMA_HOLDS = new Map<string, string>(SCHEMA_HOLDING_KEYWORDS)
+
+/**
+ * Whether the prenormalizer found a list of schemas that is not a list in `document` (see
+ * `ListsToJudge`). An array document -- a file that is a list of schemas -- gets no prenormalizing,
+ * so what its members hold is judged whole.
+ */
+function hasListsToJudge(document: unknown): boolean {
+  return (
+    Array.isArray(document) || (isPlainObject(document) && (document as Record<symbol, unknown>)[ListsToJudge] === true)
+  )
+}
+
+/**
+ * The `$ref` that stood in for a list, and what stood beside it, when a keyword next to it made
+ * an object of the stand-in: the prenormalizer moves such a `$ref` into a one-member `allOf`
+ * (annotations stay beside it; assertions join it as a second member), so after dereferencing
+ * the list is that member.
+ */
+function standInWithSiblings(
+  held: JSONSchema,
+  dereferencedPaths: DereferencedPaths,
+): {$ref: string; beside: string} | undefined {
+  const list = Array.isArray(held.allOf) && Array.isArray(held.allOf[0]) ? held.allOf[0] : undefined
+  const $ref = list && dereferencedPaths.get(list)
+  if ($ref === undefined) {
+    return undefined
+  }
+  const beside = Object.keys(held).filter(key => key !== 'allOf')
+  return {$ref, beside: beside.length ? ` (${beside.join(', ')})` : ''}
+}
+
+/** `a list whose item 1 is the number 2`, `an object (one schema, not a list of them)`, `true` */
+function describeNonSchemaList(value: unknown): string {
+  if (Array.isArray(value)) {
+    const i = value.findIndex(_ => !isSchema(_))
+    return `a list whose item ${i} is ${describeValue(value[i])}`
+  }
+  return isObjectLike(value) ? 'an object (one schema, not a list of them)' : describeValue(value)
+}
+
+/** A value that is not what belongs there, for an error message */
+export function describeValue(value: unknown): string {
+  switch (typeof value) {
+    case 'string':
+      return `the string ${JSON.stringify(value.length > 40 ? `${value.slice(0, 39)}…` : value)}`
+    case 'number':
+      return `the number ${value}`
+    case 'undefined':
+      return 'nothing'
+    default:
+      return Array.isArray(value) ? 'a list' : isPlainObject(value) ? 'an object' : String(value) // a boolean, or null
+  }
+}
+
+/** The error for a keyword whose value is not what the spec says it has to be */
+export function malformedKeyword(keyword: string, expected: string, value: unknown, name: string | undefined) {
+  return new UserError(
+    `${keyword} must be ${expected}, but it is ${describeValue(value)}${name ? ` (at key "${name}")` : ''}`,
+  )
 }
 
 /**
@@ -513,12 +773,13 @@ function pointerTarget(root: JSONSchema, pointer: string): object | undefined {
  * dereference step would: a `$ref` with sibling keywords becomes a new object, the siblings laid over the
  * target; each replacement is reported to `onDereference`. The bookkeeping is $RefParser's too -- which
  * objects are done, which are on the path from the root, a cache per pointer that is bypassed while its
- * target is on that path -- because it decides which objects get shared and which copied.
+ * target is on that path -- because it decides which objects get shared and which copied. The report
+ * says where the replacement sits, as $RefParser's does.
  */
 export function dereferenceInDocument(
   root: JSONSchema,
   targets: Map<string, object>,
-  onDereference: ($ref: string, schema: JSONSchema) => void,
+  onDereference: ($ref: string, schema: JSONSchema, holder: object, key: string) => void,
 ): void {
   type Resolution = {value: object; circular: boolean}
   const visited = new Set<unknown>()
@@ -542,7 +803,7 @@ export function dereferenceInDocument(
       if (isRef(value)) {
         const resolution = resolve(value)
         node[key] = resolution.value
-        onDereference(value.$ref, resolution.value)
+        onDereference(value.$ref, resolution.value, node, key)
         circular = resolution.circular || circular
       } else {
         circular = parents.has(value) || crawl(value) || circular

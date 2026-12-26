@@ -1,22 +1,25 @@
 import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
+// The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
+// ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
+// instead is a syntax error before 5.3, with `skipLibCheck` or without.
+/** @ts-ignore */
 import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
 import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
-import {Options as PrettierOptions} from 'prettier'
+import type {Options as PrettierOptions} from 'prettier'
 import {format} from './formatter'
 import {generate} from './generator'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
-import {nameAnonymousRecursiveTypes, parse, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, SchemaSet} from './resolver'
+import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
+import {dereference, describeValue, SchemaSet} from './resolver'
 import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose} from './utils'
+import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
 import {validate} from './validator'
 import {isDeepStrictEqual} from 'util'
-import {link} from './linker'
 import {validateOptions} from './optionValidator'
-import {JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 
@@ -86,7 +89,7 @@ export interface Options {
    * Maximum number of unioned tuples to emit when representing bounded-size array types,
    * before falling back to emitting unbounded arrays. Increase this to improve precision
    * of emitted types, decrease it to improve performance, or set it to `-1` to ignore
-   * `minItems` and `maxItems`.
+   * `maxItems`.
    */
   maxItems: number
   /**
@@ -178,7 +181,9 @@ export function compileFromFile(filename: string, options: Partial<Options> = {}
  *
  * @param files each schema file to compile and the path its module will be written to (import
  * paths are computed between output paths); both relative to `options.cwd` (by default the
- * working directory), if not absolute
+ * working directory), if not absolute. An `outputPath` should end in `.d.ts`/`.ts`,
+ * `.d.mts`/`.mts` or `.d.cts`/`.cts`, which the other modules import as `.js`, `.mjs` or `.cjs`;
+ * any other ending is imported with `.js` appended
  * @returns the TypeScript for each file, in order. Writes nothing.
  */
 export async function compileFiles(
@@ -203,9 +208,10 @@ export async function compileFiles(
       const {
         ast,
         unreachableDefinitions,
+        hasCustomTypes,
         options: full,
       } = await compileToAST(schema, name, {...options, cwd: dirname(file), unreachableDefinitions: true}, set)
-      return {file, outputPath, ast, unreachableDefinitions, options: full}
+      return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
     }),
   )
   return generateModules(modules)
@@ -233,7 +239,7 @@ function readSchemaFile(filename: string): string {
 }
 
 export async function compile(
-  schema: JSONSchema4 | JSONSchema6 | JSONSchema7,
+  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
@@ -242,7 +248,13 @@ export async function compile(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   const _schema = cloneDeepPlain(schema) as JSONSchema4
-  const {ast, unreachableDefinitions, options: _options, time} = await compileToAST(_schema, name, options)
+  const {
+    ast,
+    unreachableDefinitions,
+    hasCustomTypes,
+    options: _options,
+    time,
+  } = await compileToAST(_schema, name, options)
 
   const generated = generate(ast, _options, unreachableDefinitions)
   if (process.env.VERBOSE) {
@@ -250,7 +262,7 @@ export async function compile(
     log('magenta', 'generator', time(), '✅ Result:', generated.join(''))
   }
 
-  const formatted = await format(generated, _options)
+  const formatted = await format(generated, _options, {hasCustomTypes})
   log('white', 'formatter', time(), '✅ Result:', formatted)
 
   return formatted
@@ -265,8 +277,19 @@ async function compileToAST(
   name: string,
   options: Partial<Options>,
   set?: SchemaSet,
-): Promise<{ast: AST; unreachableDefinitions: AST[]; options: Options; time(): string}> {
+): Promise<{
+  ast: AST
+  unreachableDefinitions: AST[]
+  hasCustomTypes: boolean
+  options: Options
+  time(): string
+}> {
   validateOptions(options)
+  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
+    throw new UserError(
+      `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
+    )
+  }
 
   const _options = merge({}, DEFAULT_OPTIONS, options)
 
@@ -294,22 +317,19 @@ async function compileToAST(
     }
   }
 
-  const linked = link(dereferencedSchema)
-  log('green', 'linker', time(), '✅ No change')
-
-  const errors = validate(linked, name)
+  const errors = validate(dereferencedSchema, name)
   if (errors.length) {
     errors.forEach(_ => error(_))
     throw new ValidationError()
   }
   log('green', 'validator', time(), '✅ No change')
 
-  const normalized = normalize(linked, dereferencedPaths, name, _options)
+  const normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
   log('yellow', 'normalizer', time(), '✅ Result:', normalized)
 
   const processed: Processed = new Map()
   const usedNames: UsedNames = new Set()
-  const parsed = parse(normalized, _options, undefined, processed, usedNames)
+  const parsed = parseRoot(normalized, name, _options, processed, usedNames)
   // Definitions that aren't referenced anywhere in the schema still need to be
   // declared. An object root declares them while its interface is parsed; for
   // any other kind of root they are parsed here and handed to the generator.
@@ -317,12 +337,20 @@ async function compileToAST(
   nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
-  const optimizerMemo = new Map<AST, AST>()
+  const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, _options, optimizerMemo)
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
-  return {ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions, options: _options, time}
+  return {
+    ast: optimized,
+    unreachableDefinitions: optimizedUnreachableDefinitions,
+    hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
+    options: _options,
+    time,
+  }
 }
 
 export class ValidationError extends Error {}
+
+export {UserError} from './utils'

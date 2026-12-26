@@ -65,8 +65,19 @@ export interface JSONSchema extends JSONSchema4 {
   [DefinitionKey]?: string
 }
 
-export const Parent = Symbol('Parent')
 export const Shared = Symbol('Shared')
+/** Marks a node held in more than one place (see `markSharedNodes`, resolver.ts) */
+export function markShared(node: object): void {
+  Object.defineProperty(node, Shared, {enumerable: false, value: true, writable: false})
+}
+/**
+ * Set on a document (the schema being compiled, or a file loaded for it) in which a keyword
+ * that holds a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`) holds a `$ref`
+ * standing in for the whole list, or no schema at all (`true`, `null`, a string), as the
+ * prenormalizer found it: what such a value leads to is judged by the resolver, once
+ * dereferencing is done, in a walk that only marked documents pay for.
+ */
+export const ListsToJudge = Symbol('ListsToJudge')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
  * JSON Pointer inside that file. Only stamped when compiling a set of files together
@@ -78,16 +89,9 @@ export interface SchemaSource {
   pointer: string
 }
 
+/** A dereferenced schema: every `$ref` is now the schema it pointed at */
 export interface LinkedJSONSchema extends JSONSchema {
-  /**
-   * A reference to this schema's parent node, for convenience.
-   * `null` when this is the root schema.
-   */
-  [Parent]: LinkedJSONSchema | null
-  /**
-   * Set on a schema that is reachable from more than one parent node (the
-   * target of a `$ref`, usually), whose `Parent` is just the first one found.
-   */
+  /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
 
@@ -131,7 +135,6 @@ export const Intersection = Symbol('Intersection')
  */
 export interface NormalizedJSONSchema extends Omit<LinkedJSONSchema, 'definitions' | 'id' | 'prefixItems'> {
   [Intersection]?: NormalizedJSONSchema
-  [Parent]: NormalizedJSONSchema | null
   [Types]: ReadonlySet<SchemaType>
 
   additionalItems?: boolean | NormalizedJSONSchema
