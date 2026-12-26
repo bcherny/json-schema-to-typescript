@@ -37,8 +37,6 @@ main(
       'declareExternallyReferenced',
       'enableConstEnums',
       'format',
-      'help',
-      'ignoreMaxItems',
       'ignoreMinAndMaxItems',
       'imports',
       'preserve-directory-structure',
@@ -474,7 +472,7 @@ Boolean values can be set to false using the 'no-' prefix.
       Maximum number of unioned tuples to emit when representing bounded-size
       array types, before falling back to emitting unbounded arrays. Increase
       this to improve precision of emitted types, decrease it to improve
-      performance, or set it to -1 to ignore minItems and maxItems.
+      performance, or set it to -1 to ignore maxItems.
   --preserve-directory-structure
     When IN_FILE is a glob and --output is a directory, mirror each
     matched file's path relative to the glob's static prefix under
