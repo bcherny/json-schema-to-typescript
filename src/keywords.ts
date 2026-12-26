@@ -147,13 +147,11 @@ function holdsSchemas(holds: Holds): holds is SchemaHolds {
  */
 const LEGACY = {
   /**
-   * Observable. `traverse` never visited `extends` as a subschema position: the definitions
-   * scan at its end reaches an `extends` array's members instead (and, for a single `extends`
-   * schema, that schema's children rather than the schema itself).
+   * `traverse` visits what is in `extends` at its end, along with what the definitions scan finds
    */
   notTraversed: new Set<KeywordName>(['extends']),
   /**
-   * ...so what is in it is only visited as if it were definitions
+   * ...so the scan has to go through it
    */
   scannedForDefinitions: new Set<KeywordName>(['extends']),
   /**

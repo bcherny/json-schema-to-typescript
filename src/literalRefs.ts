@@ -1,6 +1,6 @@
 import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SchemaHolds} from './keywords'
 import {LoadedDocument, decodeSegment, locationOf, splitRef, writtenRef} from './pointer'
-import {isPlainObject} from './utils'
+import {eachSchemaNode, isPlainObject} from './utils'
 
 /*
  * `$ref` is a keyword only where a schema is expected. In instance data (the value of a `const`, an
@@ -12,47 +12,49 @@ import {isPlainObject} from './utils'
  * @see https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.3 (`const`)
  *
  * But whatever dereferences here, $RefParser included, takes any object with a string under `$ref` for a
- * reference. So literal ones hold something else there while that goes on, and get their string back after.
+ * reference. So literal ones go by another key while that goes on, and get their own back after.
  */
 
-/** Stands in for the string under a literal `$ref`. (A key, not a symbol, to be there in a `structuredClone` too) */
+/** Stands in for the `$ref` key of a literal one. (Not a symbol, to be there in a `structuredClone` too) */
 const HIDDEN = 'json-schema-to-typescript: literal $ref'
 
 type JSONObject = Record<string, unknown>
+type Ref = JSONObject & {$ref: string}
 
-/** What a value is, going by the keyword or the reference that led to it. A `list` is an `enum`: an array of data */
-type Holds = SchemaHolds | 'json' | 'list'
+/** A place in one of the documents, and the path of that document */
+interface Place {
+  node: unknown
+  path: string | undefined
+}
+
+/**
+ * What a value is, going by the keyword or the reference that led to it. A `list` is an `enum`: an array
+ * of data. What is under a keyword that isn't known to hold either schemas or data is `unknown`.
+ */
+type Holds = SchemaHolds | 'json' | 'list' | 'unknown'
 
 /**
  * Hides the literal `$ref`s of these documents, in place. The first is the one being compiled.
  *
  * Whether something is data depends on what refers to it (`#/components/schemas/default` is a schema if a
- * `$ref` says so), so this follows the references, and leaves alone what it never gets to. Hides nothing if
- * there is a reference that it can't follow, unless `isComplete` says that these are all the documents.
+ * `$ref` says so), so this follows the references. It hides nothing if there is one that it can't follow:
+ * to a document that isn't loaded yet, say.
  *
  * @returns whether there is anything to `restore`
  */
-export function hideLiteralRefs(documents: LoadedDocument[], isComplete: boolean): boolean {
+export function hideLiteralRefs(documents: LoadedDocument[]): boolean {
   if (!documents.some(({root}) => mayHaveLiteralRefs(root))) {
     return false
   }
   const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
-  const literals = new Set<JSONObject & {$ref: unknown}>()
-  const actual = new Set<JSONObject>()
+  const literals = new Set<Ref>()
+  const actual = new Set<Ref>()
   const seen = new Map<Holds, Set<unknown>>()
-  // (a queue rather than recursion, because references lead anywhere and as deep as they like)
-  const queue: Array<{node: unknown; holds: Holds; path: string | undefined}> = []
+  // (a queue rather than recursion, because references lead anywhere, and as deep as they like)
+  const queue: Array<{node: JSONObject; holds: Holds; path: string | undefined}> = []
   const add = (node: unknown, holds: Holds, path: string | undefined) => {
     if (isContainer(node)) {
       queue.push({node, holds, path})
-    }
-  }
-  const addKeywords = (schema: JSONObject, path: string | undefined) => {
-    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
-      add(schema[keyword], holds, path)
-    }
-    for (const keyword of JSON_DATA_KEYWORDS) {
-      add(schema[keyword], keyword === 'enum' ? 'list' : 'json', path)
     }
   }
 
@@ -64,27 +66,27 @@ export function hideLiteralRefs(documents: LoadedDocument[], isComplete: boolean
     }
     seen.set(holds, seenAsThis.add(node))
 
-    const object = node as JSONObject
-    if (isRef(object)) {
+    if (isRef(node)) {
       if (holds === 'json') {
-        literals.add(object)
+        literals.add(node)
       } else {
         // (also in place of a map or a list, which isn't standard but has always worked here)
-        actual.add(object)
-        const target = follow(object.$ref, path, roots)
-        if (target) {
-          add(target.node, holds, target.path)
-        } else if (!isComplete && !isNamedAnchor(object.$ref)) {
+        actual.add(node)
+        const target = isNamedAnchor(node.$ref)
+          ? findAnchor(node.$ref, documents)
+          : follow(node.$ref, path, roots, actual)
+        if (!target) {
           return false
         }
+        add(target.node, holds === 'unknown' ? 'schema' : holds, target.path)
       }
     }
-    if (holds === 'json' || holds === 'list') {
-      Object.values(object).forEach(_ => add(_, 'json', path))
-    } else if (holds === 'schemaMap' || Array.isArray(node)) {
-      Object.values(object).forEach(_ => add(_, 'schema', path))
-    } else {
-      addKeywords(object, path)
+    for (const key of Object.keys(node)) {
+      // Under an unknown keyword, `default` may be a keyword or the name of something. So nothing in there is
+      // hidden, or taken for a reference that counts. If it's a schema that matters, a `$ref` leads to it.
+      if (holds !== 'unknown' || !JSON_DATA_KEYWORDS.has(key)) {
+        add(node[key], holdsUnder(key, node, holds), path)
+      }
     }
   }
 
@@ -92,59 +94,124 @@ export function hideLiteralRefs(documents: LoadedDocument[], isComplete: boolean
   for (const node of literals) {
     // (one object can be in both places: a YAML alias)
     if (!actual.has(node)) {
-      node.$ref = {[HIDDEN]: writtenRef(node as {$ref: string})}
+      renameKey(node, '$ref', HIDDEN, writtenRef(node))
       hasHidden = true
     }
   }
   return hasHidden
 }
 
-/** Puts back what `hideLiteralRefs` hid, wherever it is by now, and in copies that were made of it */
-export function restoreLiteralRefs(schema: unknown): void {
+const HOLDS = new Map<string, Holds>([
+  ...SCHEMA_HOLDING_KEYWORDS,
+  ...[...JSON_DATA_KEYWORDS].map(keyword => [keyword, keyword === 'enum' ? 'list' : 'json'] as const),
+])
+
+/** What is under a key of a value, given what that value is */
+function holdsUnder(key: string, node: JSONObject, holds: Holds): Holds {
+  switch (holds) {
+    case 'json':
+    case 'list':
+      return 'json'
+    case 'unknown':
+      return 'unknown'
+    case 'schemaMap':
+      return 'schema'
+    default:
+      return Array.isArray(node) ? 'schema' : (HOLDS.get(key) ?? 'unknown')
+  }
+}
+
+/** Puts back what `hideLiteralRefs` hid, wherever in these it is by now, and in copies that were made of it */
+export function restoreLiteralRefs(schemas: unknown[]): void {
   const seen = new Set<unknown>()
-  const queue = [schema]
+  const queue = [...schemas]
   for (const node of queue) {
     if (!isContainer(node) || seen.has(node)) {
       continue
     }
     seen.add(node)
-    const hidden = isPlainObject(node.$ref) ? (node.$ref as JSONObject)[HIDDEN] : undefined
-    if (typeof hidden === 'string') {
-      node.$ref = hidden
+    if (hasOwn(node, HIDDEN)) {
+      renameKey(node, HIDDEN, '$ref', node[HIDDEN])
     }
-    queue.push(...Object.values(node).filter(isContainer))
+    for (const key of Object.keys(node)) {
+      queue.push(node[key])
+    }
   }
 }
 
-/** What a reference leads to, through any other references on the way there. Undefined if that isn't in `roots` */
+/** In place, and without a change to the order of the keys: a literal type is printed in that order */
+function renameKey(node: JSONObject, from: string, to: string, value: unknown): void {
+  const entries = Object.entries(node)
+  for (const [key] of entries) {
+    delete node[key]
+  }
+  for (const [key, old] of entries) {
+    const entry = key === from ? {key: to, value} : {key, value: old}
+    // (not an assignment, which would set the prototype for a key called `__proto__`)
+    Object.defineProperty(node, entry.key, {value: entry.value, writable: true, enumerable: true, configurable: true})
+  }
+}
+
+/**
+ * What a reference leads to, by the rules of $RefParser: through other references on the way there, which are
+ * added to `passed`, and with a `/` in a key taken as is if need be. Undefined if that isn't in `roots`.
+ */
 function follow(
   $ref: string,
   from: string | undefined,
   roots: ReadonlyMap<string, unknown>,
+  passed: Set<Ref>,
   hops = 0,
-): {node: unknown; path: string | undefined} | undefined {
+): Place | undefined {
   const [file, pointer] = splitRef($ref)
   const path = file === '' ? from : locationOf(file, from)
   const location = path === undefined ? '' : locationOf(path)
   if (!roots.has(location) || (pointer !== '' && !pointer.startsWith('/')) || hops > 100) {
     return undefined
   }
-  let place: {node: unknown; path: string | undefined} = {node: roots.get(location), path}
-  for (const segment of pointer.split('/').slice(1)) {
-    const key = decodeSegment(segment)
-    while (isContainer(place.node) && !hasOwn(place.node, key) && isRef(place.node)) {
-      const next = follow(place.node.$ref, place.path, roots, ++hops)
-      if (!next) {
-        return undefined
-      }
-      place = next
-    }
-    if (!isContainer(place.node) || !hasOwn(place.node, key)) {
+  let place: Place | undefined = {node: roots.get(location), path}
+  const keys = pointer.split('/').slice(1).map(decodeSegment)
+  while (keys.length) {
+    const node: unknown = place.node
+    if (!isContainer(node)) {
       return undefined
     }
-    place = {node: place.node[key], path: place.path}
+    if (isRef(node)) {
+      passed.add(node)
+    }
+    let length = hasOwn(node, keys[0]) ? 1 : keys.length
+    while (length > 1 && !hasOwn(node, keys.slice(0, length).join('/'))) {
+      length--
+    }
+    const key = keys.slice(0, length).join('/')
+    if (hasOwn(node, key)) {
+      place = {node: node[key], path: place.path}
+      keys.splice(0, length)
+      continue
+    }
+    place = isRef(node) ? follow(node.$ref, place.path, roots, passed, ++hops) : undefined
+    if (!place) {
+      return undefined
+    }
   }
   return place
+}
+
+function isNamedAnchor($ref: string): boolean {
+  return /^#[^/]/.test($ref)
+}
+
+/** The schema with this name as its `$id`, which `resolveNamedAnchors` finds in any of the documents */
+function findAnchor($ref: string, documents: LoadedDocument[]): Place | undefined {
+  let found: Place | undefined
+  for (const {root, path} of documents) {
+    eachSchemaNode(root, node => {
+      if (node.$id === $ref) {
+        found ??= {node, path}
+      }
+    })
+  }
+  return found
 }
 
 /** Whether there is an object with a `$ref` under a key like `const`. Rare, and this is quicker than to follow references */
@@ -168,12 +235,8 @@ function isContainer(value: unknown): value is JSONObject {
   return Array.isArray(value) || isPlainObject(value)
 }
 
-function isRef(node: JSONObject): node is JSONObject & {$ref: string} {
+function isRef(node: JSONObject): node is Ref {
   return typeof node.$ref === 'string' && node.$ref !== ''
-}
-
-function isNamedAnchor($ref: string): boolean {
-  return /^#[^/]/.test($ref)
 }
 
 function hasOwn(object: object, key: string): boolean {

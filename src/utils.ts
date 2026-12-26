@@ -137,8 +137,12 @@ export function traverse(
 
   for (const key of otherKeys) {
     const child = schema[key]
-    // (`extends`: see `LEGACY` in ./keywords)
-    if (child && typeof child === 'object' && (scan || key === 'extends')) {
+    if (!child || typeof child !== 'object') {
+      continue
+    }
+    if (key === 'extends' && !Array.isArray(child)) {
+      traverse(child, callback, processed, null, schema, scan)
+    } else if (key === 'extends' || scan) {
       traverseObjectKeys(child, child, callback, processed, scan)
     }
   }

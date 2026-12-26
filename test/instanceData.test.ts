@@ -262,3 +262,65 @@ test('restores literal refs in the copies that `cloneReferences` makes', async (
   expect(output).toContain('{$ref: "#/$defs/B"}')
   expect(output).not.toContain('literal $ref')
 })
+
+for (const [route, $ref] of [
+  ['in the document', '#/$defs/Bar'],
+  ['by $RefParser', '#/%24defs/Bar'],
+]) {
+  test(`a schema under a data keyword is still one, however it is referred to (${route})`, async () => {
+    const Bar = closed({n: {type: 'number'}})
+    const Foo = closed({y: {$ref: '#/$defs/Bar'}})
+    const $defs = {Bar}
+    for (const [properties, rest] of [
+      // through another reference
+      [{x: {$ref: '#/examples/Alias/properties/y'}}, {examples: {Alias: {$ref: '#/examples/Foo'}, Foo}}],
+      // with a slash that isn't escaped
+      [{x: {$ref: '#/examples/c/d'}}, {examples: {'c/d': Foo}}],
+      // from a schema that is only found by its name
+      [{x: {$ref: '#name'}}, {'x-s': {S: {$id: '#name', ...closed({f: {$ref: '#/examples/Foo'}})}}, examples: {Foo}}],
+    ]) {
+      const output = await compileWith($ref, properties, {...rest, $defs})
+      expect(output).toMatch(/(x|y)\?: Bar/)
+      expect(output).not.toContain('$ref')
+    }
+  })
+
+  test(`a schema under a data keyword gets the same rewrites as any other (${route})`, async () => {
+    const Foo = closed({
+      nullable: {$ref: '#/$defs/Bar', nullable: true},
+      extended: {$ref: '#/$defs/Bar', properties: {q: {type: 'string'}}, required: ['q']},
+    })
+    const $defs = {Bar: closed({n: {type: 'number'}})}
+    const output = await compileWith($ref, {b: {$ref: '#/examples/Foo'}}, {examples: {Foo}, $defs})
+    expect(output).toContain('nullable?: Bar | null')
+    expect(output).toMatch(/extended\?: Bar & \{\s*q: string/)
+    expect(output).not.toContain('Bar1')
+  })
+
+  test(`a reference under a keyword that this tool doesn't know can lead into data (${route})`, async () => {
+    for (const keyword of ['propertyNames', 'contains', 'x-foo']) {
+      const m = {type: 'object', [keyword]: {$ref: '#/properties/a/const'}}
+      await compileWith($ref, {a: {const: {$ref: '#/$defs/Bar'}}, m}, {$defs: {Bar: {type: 'string'}}})
+    }
+  })
+}
+
+test('a document that a `resolve` plugin keeps is whole again after an error', async () => {
+  const kept: any = {
+    ...closed({literal: {const: {$ref: '#/$defs/L'}}, bad: {$ref: '#/$defs/L/enum'}}),
+    $defs: {L: {enum: [1]}},
+  }
+  const $refOptions = {
+    resolve: {mem: {order: 1, canRead: /^mem:/, read: () => kept}},
+    parse: {any: {order: 1, canParse: true, parse: ({data}: {data: any}) => data}},
+  }
+  const compileKept = () => compile({title: 'Root', $ref: 'mem://a/b.json'}, 'Root', {format: false, $refOptions})
+  await expect(compileKept()).rejects.toThrow('#/$defs/L/enum')
+  kept.properties.bad = {type: 'string'}
+  expect(await compileKept()).toContain('literal?: {$ref: "#/$defs/L"}')
+})
+
+test('a long list next to a literal `$ref`', async () => {
+  const examples = Array.from({length: 200_000}, () => ({}))
+  await compileWith('#/$defs/Bar', {a: {const: {$ref: '#'}}}, {examples, $defs: {Bar: {type: 'string'}}})
+})
