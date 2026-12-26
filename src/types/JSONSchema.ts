@@ -71,9 +71,8 @@ export function markShared(node: object): void {
 export const ListsToJudge = Symbol('ListsToJudge')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
- * JSON Pointer inside that file. Stamped when compiling a set of files together
- * (the `imports` mode) and, on the nodes of other files, with `declareExternallyReferenced:
- * false`; absent otherwise.
+ * JSON Pointer inside that file. Only stamped when compiling a set of files together
+ * (the `imports` mode); absent otherwise.
  */
 export const Source = Symbol('Source')
 export interface SchemaSource {
@@ -81,11 +80,24 @@ export interface SchemaSource {
   pointer: string
 }
 
+/**
+ * On a schema that comes from a file other than those being compiled, only with
+ * `declareExternallyReferenced: false`: the key it has in that file, or for a whole file the name
+ * its type would get. See ./externalTypes
+ */
+export const ExternalName = Symbol('ExternalName')
+export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
+  if (from[ExternalName] !== undefined) {
+    Object.defineProperty(to, ExternalName, {enumerable: false, value: from[ExternalName], writable: false})
+  }
+}
+
 /** A dereferenced schema: every `$ref` is now the schema it pointed at */
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
+  [ExternalName]?: string
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema

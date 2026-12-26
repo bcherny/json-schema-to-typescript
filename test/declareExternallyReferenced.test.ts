@@ -1,5 +1,8 @@
 import {expect, test} from 'bun:test'
-import {compile, compileFiles, compileFromFile} from '../src'
+import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {tmpdir} from 'os'
+import {join} from 'path'
+import {compile, compileFiles, compileFromFile, Options} from '../src'
 
 const cwd = 'test/resources/ExternallyReferenced'
 const options = {bannerComment: '', declareExternallyReferenced: false}
@@ -23,7 +26,7 @@ test('a `$ref` to the file being compiled by its own name leads to its own types
     type: 'object',
     properties: {self: {$ref: 'order.json#/definitions/Item'}},
   } as const
-  expect(declaredIn(await compile(own, 'order', {...options, cwd}))).toEqual(['Item', 'Order'])
+  expect(declaredIn(await compile(own, `${cwd}/order.json`, {...options, cwd}))).toEqual(['Item', 'Order'])
   expect(declaredIn(await compile(own, 'other', {...options, cwd}))).toEqual(['Order'])
 })
 
@@ -37,4 +40,90 @@ test('compileFiles still imports what another file of the set declares', async (
   const [order, customer] = await compileFiles(files, {...options, cwd})
   expect(order).toContain('import type {Customer, Status} from "./customer.js"')
   expect(declaredIn(customer)).toEqual(['Contact', 'Customer', 'Status'])
+})
+
+/** `properties` compiled in a folder with `files`, and what the output declares besides the root */
+async function declaredWith(files: Record<string, unknown>, schema: object, more: Partial<Options> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      writeFileSync(join(dir, name), JSON.stringify(content))
+    }
+    const output = await compile({title: 'Root', type: 'object', additionalProperties: false, ...schema}, 'root', {
+      ...options,
+      cwd: dir,
+      ...more,
+    })
+    return declaredIn(output).filter(_ => _ !== 'Root')
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+}
+
+const person = {title: 'Person', type: 'object', properties: {name: {type: 'string'}}}
+
+test('leaves out a type of another file however the `$ref` to it is written', async () => {
+  const files = {
+    'person.json': person,
+    'alias.json': {$schema: 'http://json-schema.org/draft-07/schema#', $ref: 'person.json'},
+  }
+  const properties = {
+    a: {$ref: 'person.json'},
+    b: {type: 'object', $ref: 'person.json'},
+    c: {$ref: 'alias.json'},
+    d: {$ref: 'person.json', nullable: true},
+  }
+  expect(await declaredWith(files, {properties})).toEqual([])
+  expect(await declaredWith(files, {properties}, {$refOptions: {dereference: {cloneReferences: true}}})).toEqual([])
+})
+
+test('leaves out a type of another file that a compiler phase replaces', async () => {
+  const files = {
+    'types.json': {
+      definitions: {
+        // the optimizer makes it `unknown`; the normalizer gives each member the `type`, and moves the enum into `anyOf`
+        Meta: {title: 'Metadata', anyOf: [{type: 'string'}, {}]},
+        ContactPoint: {
+          type: 'string',
+          oneOf: [
+            {title: 'Email', format: 'email'},
+            {title: 'Phone', pattern: '^[+]'},
+          ],
+        },
+        Size: {title: 'Size', type: 'string', enum: ['s'], nullable: true},
+      },
+    },
+  }
+  const properties = {
+    Metadata: {$ref: 'types.json#/definitions/Meta'},
+    b: {$ref: 'types.json#/definitions/ContactPoint'},
+    c: {$ref: 'types.json#/definitions/Size'},
+  }
+  expect(await declaredWith(files, {properties}, {inferStringEnumKeysFromValues: true})).toEqual([])
+})
+
+test('declares a type of another file under a name that only this file gives it', async () => {
+  const files = {
+    'types.json': {definitions: {Color: {enum: ['red'], tsEnumNames: ['Red']}, Code: {type: 'string'}}},
+  }
+  const color = {$ref: 'types.json#/definitions/Color'}
+  expect(await declaredWith(files, {properties: {bg: color}})).toEqual(['Bg'])
+  expect(await declaredWith(files, {properties: {color}})).toEqual([])
+  const Currency = {$ref: 'types.json#/definitions/Code'}
+  const properties = {currency: {$ref: '#/definitions/Currency'}}
+  expect(await declaredWith(files, {properties, definitions: {Currency}})).toEqual(['Currency'])
+  // the same name in both files
+  const code = {$ref: '#/definitions/Code'}
+  expect(await declaredWith(files, {properties: {code}, definitions: {Code: Currency}})).toEqual([])
+})
+
+test('tells files with the same name and another extension apart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    writeFileSync(join(dir, 'order.json'), JSON.stringify({title: 'Order', properties: {by: {$ref: 'order.yaml'}}}))
+    writeFileSync(join(dir, 'order.yaml'), JSON.stringify(person))
+    expect(declaredIn(await compileFromFile(join(dir, 'order.json'), options))).toEqual(['Order'])
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
 })

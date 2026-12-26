@@ -12,7 +12,16 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
-import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
+import {
+  DefinitionKey,
+  ExternalName,
+  Intersection,
+  Shared,
+  Source,
+  Types,
+  isBoolean,
+  isPrimitive,
+} from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {DereferencedPaths, malformedKeyword} from './resolver'
 import {
@@ -251,7 +260,9 @@ export function nameAnonymousRecursiveTypes(
       if (index > -1) {
         if (!path.slice(index).some(hasStandaloneName)) {
           const target = pickEnd(node, path[path.length - 1])
-          target.standaloneName = generateName(refNames.get(target) ?? target.keyName ?? closestName(path), usedNames)
+          const name = refNames.get(target) ?? target.keyName ?? closestName(path)
+          target.standaloneName = generateName(name, usedNames)
+          target.isExternal = isSameName(name, target.externalName)
           named = true
         }
         return
@@ -381,12 +392,34 @@ function parseAsTypeWithCache(
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
   Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
-  // Where the schema was read from (when stamped: see `Source`), so the generator can tell a
+  // Where the schema was read from (`imports` mode only), so the generator can tell a
   // type another file declares from one this file has to declare itself
   if (schema[Source]) {
     ast.source = schema[Source]
   }
+  if (schema[ExternalName] !== undefined) {
+    ast.externalName = schema[ExternalName]
+    ast.isExternal = isNamedExternally(schema, keyName, options)
+  }
   return ast
+}
+
+/**
+ * Whether the other file that `schema` is from gives its type the same name as this one: always,
+ * if the schema says it, and otherwise if it is under the same key there. A name that comes from
+ * a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}` names an
+ * `enum` there `Bg`) is known here only.
+ */
+function isNamedExternally(schema: NormalizedJSONSchema, keyName: string | undefined, options: Options): boolean {
+  if (nameOf(schema, undefined, options)) {
+    return true
+  }
+  const key = schema[DefinitionKey] ?? keyName
+  return key !== undefined && isSameName(key, schema[ExternalName])
+}
+
+function isSameName(name: string, externalName: string | undefined): boolean {
+  return externalName !== undefined && toSafeString(name) === toSafeString(externalName)
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {

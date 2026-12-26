@@ -34,11 +34,15 @@ export interface AbstractAST {
    */
   isUnreachableDefinition?: boolean
   /**
-   * The file and JSON Pointer this type's schema was read from. Set in `imports` mode,
-   * where the generator uses it to import a type its own file declares instead of declaring a
-   * copy, and with `declareExternallyReferenced: false`, for types from other files only.
+   * The file and JSON Pointer this type's schema was read from. Only set in `imports`
+   * mode, where the generator uses it to import a type its own file declares instead of
+   * declaring a copy.
    */
   source?: SchemaSource
+  /** The name another file gives this type, if it is from there: see `ExternalName` */
+  externalName?: string
+  /** Whether that other file declares this type under the name it has here, so that this one doesn't have to */
+  isExternal?: boolean
 }
 
 export type ASTWithComment = AST & {comment: string}

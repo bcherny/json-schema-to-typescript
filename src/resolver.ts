@@ -11,6 +11,7 @@ import {
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
 import {followMoves, inDocumentPointerValue} from './pointer'
+import {settleExternalTags, tagExternalSchemas, tagOwnVariants} from './externalTypes'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
@@ -50,10 +51,10 @@ export async function dereference(
    */
   set?: SchemaSet,
   /**
-   * Only with `declareExternallyReferenced: false`, outside of a set: tells whether a file is the
-   * one `schema` itself was read from. Every node of the other files is stamped with its `Source`.
+   * Only with `declareExternallyReferenced: false`: whether a file is one of those being compiled.
+   * The schemas of all others get the name they have there (their `ExternalName`).
    */
-  isOwnFile?: (file: string) => boolean,
+  isCompiled?: (file: string) => boolean,
 ): Promise<{dereferencedPaths: DereferencedPaths; dereferencedSchema: LinkedJSONSchema}> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
@@ -88,11 +89,6 @@ export async function dereference(
       read: ({url}) => files.get(fileKey(url))!,
     }
     resolve = {...resolve, set: inMemory}
-  } else if (isOwnFile) {
-    prepare = (document, file) => {
-      const key = fileKey(file.url)
-      return isOwnFile(key) ? prenormalizeDocument(document) : stampSource(prenormalizeDocument(document), key)
-    }
   }
   // `resolve` and `parse` settings only concern other files; any other option can change what
   // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under
@@ -153,6 +149,14 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
+      if (isCompiled) {
+        for (const {path: file, value} of Object.values(parser.$refs._$refs)) {
+          if (value !== schema && !isCompiled(fileKey(file!))) {
+            tagExternalSchemas(value, fileKey(file!))
+          }
+        }
+        tagOwnVariants(schema)
+      }
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
@@ -161,6 +165,9 @@ export async function dereference(
       throw tooDeepFromRefParser(error) ?? error
     }
     dereferencedSchema = parser.schema as JSONSchema
+    if (isCompiled) {
+      settleExternalTags(dereferencedSchema)
+    }
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)

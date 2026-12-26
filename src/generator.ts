@@ -30,8 +30,6 @@ import {log, toSafeString} from './utils'
  * every type it does declare.
  */
 export interface ModuleLinker {
-  /** The files of the set, by `SchemaSource.file` */
-  files: {has(file: string): boolean}
   /** True if `ast` is declared by another module; it is then neither declared nor descended into here */
   imports(ast: ASTWithStandaloneName): boolean
   declared?(ast: ASTWithStandaloneName): void
@@ -97,7 +95,7 @@ function collectDeclarations(
   processed: Set<AST>,
   declarations: Declarations,
 ): void {
-  if (processed.has(ast) || isDeclaredElsewhere(ast, options, scope)) {
+  if (processed.has(ast) || isDeclaredElsewhere(ast, scope)) {
     return
   }
   processed.add(ast)
@@ -150,16 +148,11 @@ function declared(ast: ASTWithStandaloneName, scope: Scope, declaration: string)
  * (`imports` mode), or one from another file with `declareExternallyReferenced: false`, which the
  * user provides. The root type is always declared.
  */
-function isDeclaredElsewhere(ast: AST, options: Options, scope: Scope): boolean {
+function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
     return false
   }
-  return scope.linker?.imports(ast) || (!options.declareExternallyReferenced && isFromOtherFile(ast, scope))
-}
-
-/** Whether `ast` is from a file outside the ones being compiled, whose own nodes only have a `source` in `imports` mode */
-function isFromOtherFile({source}: AST, {linker}: Scope): boolean {
-  return source !== undefined && !linker?.files.has(source.file)
+  return ast.isExternal === true || scope.linker?.imports(ast) === true
 }
 
 export const generateType = memoize(generateRawType)

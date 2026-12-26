@@ -45,7 +45,6 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
     const own = new Map<string, string | null>()
     exports.set(module, own)
     generate(module.ast, {...module.options, bannerComment: ''}, module.unreachableDefinitions, {
-      files: byKey,
       imports: ast => ownerOf(ast, module) !== undefined,
       declared(ast) {
         if (ast.source?.file === keys.get(module)) {
@@ -62,7 +61,6 @@ export async function generateModules(modules: Module[]): Promise<string[]> {
     modules.map(module => {
       const imports = new Map<Module, Map<string, string>>() // owner -> (its name -> our name)
       const linker: ModuleLinker = {
-        files: byKey,
         imports(ast) {
           const owner = ownerOf(ast, module)
           const theirs = owner && exports.get(owner)!.get(exportKey(ast))
