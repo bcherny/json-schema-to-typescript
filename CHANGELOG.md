@@ -8,11 +8,11 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
 
-Version 18 names types so that editing a schema doesn't rename unrelated ones, and reports mistakes that used to be ignored. Your output will change.
+Version 18 names types so that editing a schema doesn't rename unrelated ones, reports mistakes that used to be ignored, and is a much smaller install. Your output will change.
 
 To upgrade:
 
-1. If you use `$refOptions`, check it against "The package" below.
+1. If you use the `$refOptions`, `format` or `style` option, or Lodash or Prettier in your own project, read "The package" below.
 2. Run your build, and fix the schemas, flags and options that it now reports. See "New errors" and "The command line".
 3. Delete the old output, generate it again and read the diff.
 4. Fix imports of types that were renamed. See "Type names".
@@ -34,6 +34,7 @@ To upgrade:
 
 - **An invalid `type` or `properties` is an error.** A typo such as `"type": "strng"` silently gave a type that accepts any object. The error names the value, its key and the file. Fix the value: `type` takes `array`, `boolean`, `integer`, `null`, `number`, `object`, `string` or a list of these, and `properties` takes an object ([#471](https://github.com/bcherny/json-schema-to-typescript/issues/471), [#893](https://github.com/bcherny/json-schema-to-typescript/issues/893) by @rishilifts, [#904](https://github.com/bcherny/json-schema-to-typescript/issues/904) by @chessing234, [#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 - **A malformed `description`, `enum` or `tsEnumNames` is always an error,** not only where it used to crash. Definitions that nothing uses are only checked with `unreachableDefinitions`, `--imports` or `compileFiles()` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **A `$ref` in place of a whole `properties`, `patternProperties` or `required` is an error if it can't be followed,** as `$ref`s elsewhere are. With `$refOptions.resolve.external` off, `"properties": {"$ref": "address.json#/properties"}` gave a property called `$ref`. Turn the option on, or copy what the `$ref` leads to into the schema ([#952](https://github.com/bcherny/json-schema-to-typescript/issues/952)).
 - **A malformed `tsEnumNames` or `deprecated` throws `UserError`** instead of `ValidationError`. The package exports both, and the `message` of both now says what is wrong ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
 ### Breaking: the package
@@ -46,6 +47,17 @@ To upgrade:
   - So are `encoding` and `allowEmpty` of the built-in parsers in `parse`. Files are read as UTF-8, and an empty one is `undefined`.
   - Your own `read` and `parse` functions return a value or a promise. They no longer get a callback. A file has a `url`, `extension` and `data`, and no longer `hash`, `reference` or `baseUrl`. The `url` of a local file is always its path, also for a `$ref` that starts with `file://`.
   - A `$ref` that can't be followed throws `UserError`, with another message, and not one of the parser's own errors.
+
+- **Prettier is no longer installed with it.** We lay out the output ourselves, and it looks the same. That saves about 10 MB. Large schemas compile up to twice as fast with less memory, and `compile()` now gives its full layout in browsers and on edge runtimes too ([#189](https://github.com/bcherny/json-schema-to-typescript/issues/189), [#684](https://github.com/bcherny/json-schema-to-typescript/issues/684), [#954](https://github.com/bcherny/json-schema-to-typescript/pull/954)):
+  - If you run Prettier yourself and `package.json` doesn't list it, run `npm install --save-dev prettier`.
+  - The `format` option is gone. Remove `format: false` and `--no-format`: the output is always laid out, about as fast as it was without formatting.
+  - `style` takes the [Prettier options](https://prettier.io/docs/options) that affect types: `bracketSpacing`, `endOfLine`, `objectWrap`, `printWidth`, `quoteProps`, `semi`, `singleQuote`, `tabWidth`, `trailingComma` and `useTabs`. Others, such as `plugins`, have no effect.
+  - The command line follows your Prettier config if Prettier is installed next to the output or where you run the command. If not, install it there, or use flags such as `--style.singleQuote`.
+  - Your own code in `tsType`, `formatTypes` and `bannerComment` is printed as you wrote it, and mistakes in it are no longer an error here. TypeScript reports them instead. To format it, run Prettier on the output:
+
+    ```sh
+    json2ts -i foo.json -o foo.d.ts && prettier --write foo.d.ts
+    ```
 
 ### Breaking: type names
 
@@ -134,6 +146,8 @@ Names used to depend on the order in which types are found, so a new property co
   {"$ref": "#address"}                          // an "$anchor": "address", also in another file
   {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
   ```
+
+- **A relative `$ref` can lead to a URL next to the schema's `$id`,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. The official [2019-09 and 2020-12 metaschemas](https://json-schema.org/draft/2020-12/schema) need this. We still look for a file first, and download only if there is none. A `$ref` to a URL that a local schema has as its `$id` now leads to that schema. To switch downloads off, use `$refOptions: {resolve: {http: false}}` ([#955](https://github.com/bcherny/json-schema-to-typescript/issues/955)).
 
 - **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 

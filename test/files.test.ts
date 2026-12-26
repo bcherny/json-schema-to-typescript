@@ -1,9 +1,13 @@
+import {execFileSync} from 'child_process'
 import {pathToFileURL} from 'url'
 import {afterAll, describe, expect, test} from 'bun:test'
+import {mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {createServer, IncomingMessage, ServerResponse} from 'http'
 import {AddressInfo} from 'net'
+import {tmpdir} from 'os'
+import {join} from 'path'
 import {brotliCompressSync, deflateSync, gzipSync} from 'zlib'
-import {compile, JSONSchema, RefOptions} from '../src'
+import {compile, compileFiles, JSONSchema, RefOptions} from '../src'
 import {download} from '../src/download'
 import {hasOnly} from './e2eCases'
 
@@ -116,14 +120,21 @@ suite('download', () => {
 
   test('a schema from elsewhere cannot lead to local files', async () => {
     const secret = __filename
-    for (const $ref of [pathToFileURL(secret).href, pathToFileURL(secret).href.replace('file', 'FILE'), 'root.json']) {
+    for (const $ref of [pathToFileURL(secret).href, pathToFileURL(secret).href.replace('file', 'FILE')]) {
       const url = await serve((_, response) => response.end(JSON.stringify({properties: {x: {$ref}}})))
-      const externalReferenceResolution = $ref === 'root.json' ? ('root' as const) : undefined
-      const $refOptions = {resolve: {http: local}, dereference: {externalReferenceResolution}}
-      await expect(compiled({properties: {a: {$ref: url}}}, $refOptions)).rejects.toThrow(
+      await expect(compiled({properties: {a: {$ref: url}}}, {resolve: {http: local}})).rejects.toThrow(
         'to a local file, as it is in http',
       )
     }
+    // Nor to those in the working directory, which is where `root` looks for files
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end(url === '/a' ? '{"properties": {"x": {"$ref": "package.json"}}}' : '{"title": "Remote"}')
+    })
+    const $refOptions: RefOptions = {resolve: {http: local}, dereference: {externalReferenceResolution: 'root'}}
+    expect(await compiled({properties: {a: {$ref: `${url}/a`}}}, $refOptions)).toContain('x?: Remote')
+    expect(asked).toEqual(['/a', '/package.json'])
   })
 
   test('nor can one from a resolver of your own', async () => {
@@ -134,6 +145,209 @@ suite('download', () => {
       const db = {order: 1, canRead: /^(db|gh):/, read: () => ({$ref})}
       const compiling = compiled({properties: {a: {$ref: from}}}, {resolve: {db}})
       await expect(compiling).rejects.toThrow('to a local file, as it is in')
+    }
+  })
+
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
+  test('a $ref to a file that is not there is one relative to the $id', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const documents: Record<string, object> = {
+        '/v1/address': {title: 'Address', properties: {owner: {$ref: 'person'}, lives: {$ref: 'root'}}},
+        '/v1/person': {title: 'Person', properties: {name: {const: 'x'}}},
+        '/v2/address': {title: 'Other', properties: {zip: {const: 2}}},
+      }
+      response.writeHead(documents[url!] ? 200 : 404).end(JSON.stringify(documents[url!]))
+    })
+    const schema = {
+      $id: `${url}/v1/root`,
+      title: 'Main',
+      properties: {
+        a: {$ref: 'address'},
+        name: {$ref: 'address#/properties/owner/properties/name'},
+        nested: {$id: '../v2/nested', properties: {b: {$ref: 'address'}}},
+        file: {$ref: 'test/resources/References/address.json'},
+      },
+    }
+    expect(await compiled(schema, {resolve: {http: local}})).toMatchSnapshot()
+    // (neither what is a file, nor the schema itself, and the others once)
+    expect(asked.sort()).toEqual(['/v1/address', '/v1/person', '/v2/address'])
+  })
+
+  test('which has to be allowed, and is no way to local files', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end(JSON.stringify({$ref: url === '/leak' ? pathToFileURL(__filename).href : 'none'}))
+    })
+    const schema = ($ref: string, $id = `${url}/root`) => ({$id, properties: {a: {$ref}}})
+    for (const resolve of [{http: false}, {external: false, http: local}]) {
+      await expect(compiled(schema('address'), {resolve})).rejects.toThrow()
+    }
+    // (with the guard for private networks, as it is by default)
+    await expect(compiled(schema('address'), {})).rejects.toThrow('private')
+    // (an `$id` that is a name, or no HTTP URL, says nothing of where to look)
+    for (const $id of ['Root', 'urn:example:root', 'file:///root', 'ftp://example.com/root']) {
+      await expect(compiled(schema('address', $id), {resolve: {http: local}})).rejects.toThrow(/ENOENT[^.]*'$/)
+    }
+    expect(asked).toEqual([])
+    await expect(compiled(schema('leak'), {resolve: {http: local}})).rejects.toThrow(
+      'to a local file, as it is in http',
+    )
+  })
+
+  test('if it is neither a file nor at that URL, the error has both', async () => {
+    const url = await serve((_, response) => response.writeHead(404).end())
+    const compiling = compiled({$id: `${url}/root`, properties: {a: {$ref: 'adress.json'}}}, {resolve: {http: local}})
+    await expect(compiling).rejects.toThrow(
+      new RegExp(
+        `Unable to read "${process.cwd().replace(/\\/g, '/')}/adress.json".*ENOENT.*"${url}/adress.json".*404`,
+      ),
+    )
+  })
+
+  test('a schema that we have is not downloaded', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const documents: Record<string, object> = {
+        '/person': {title: 'Person', properties: {lives: {$ref: 'address.json'}, root: {$ref: 'root'}}},
+      }
+      response.writeHead(documents[url!] ? 200 : 404).end(JSON.stringify(documents[url!]))
+    })
+    const $refOptions: RefOptions = {resolve: {http: local}}
+    const schema = {
+      $id: `${url}/root`,
+      title: 'Main',
+      properties: {a: {$ref: 'person'}},
+      $defs: {address: {$id: 'address.json', title: 'Address', properties: {zip: {const: 1}}}},
+    }
+    const types = await compiled(schema, $refOptions)
+    expect(types).toMatchSnapshot()
+    expect(asked).toEqual(['/person'])
+    // (relative to the working directory is for files)
+    expect(await compiled(schema, {...$refOptions, dereference: {externalReferenceResolution: 'root'}})).toBe(types)
+
+    // To leave out what `person` declares, that is compiled too, and leads back to this schema
+    asked.length = 0
+    const declared = await compile(schema as JSONSchema, 'Root', {
+      bannerComment: '',
+      declareExternallyReferenced: false,
+      $refOptions,
+    })
+    expect(declared).toContain('a?: Person')
+    expect(declared).not.toContain('interface Person')
+    expect(asked).toEqual(['/person'])
+  })
+
+  test('nor is one that a downloaded schema leads back to, however it is reached', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const documents: Record<string, object> = {
+        '/person': {title: 'Person', properties: {root: {$ref: 'root'}, zip: {$ref: 'zip'}}},
+        '/zip': {title: 'Zip', properties: {code: {}}},
+        '/tree': {title: 'Tree', $dynamicAnchor: 'p', properties: {child: {$dynamicRef: '#p'}}},
+      }
+      response.writeHead(documents[url!] ? 200 : 404).end(JSON.stringify(documents[url!]))
+    })
+    const properties = {a: {$ref: 'person'}, b: {$ref: `${url}/person`}, tree: {$ref: 'tree'}}
+    for (const externalReferenceResolution of ['relative', 'root'] as const) {
+      asked.length = 0
+      const types = await compile({$id: `${url}/root`, title: 'Main', properties} as JSONSchema, 'Root', {
+        additionalProperties: false,
+        bannerComment: '',
+        declareExternallyReferenced: false,
+        $refOptions: {resolve: {http: local}, dereference: {externalReferenceResolution}},
+      })
+      expect(types).toBe('export interface Main {\n  a?: Person;\n  b?: Person;\n  tree?: Tree;\n}\n')
+      expect(asked.sort()).toEqual(['/person', '/tree', '/zip'])
+    }
+  })
+
+  test('nor is one in the files that are compiled together, whichever download is slow', async () => {
+    let slow = ''
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const properties = url === '/a2' ? {x: {$ref: 'x'}} : {old: {}}
+      setTimeout(() => response.end(JSON.stringify({title: url!.slice(1), properties})), url === slow ? 30 : 0)
+    })
+    const folder = mkdtempSync(join(tmpdir(), 'jstt-'))
+    const schemas = {
+      data: {default: {id: `${url}/item`}},
+      order: {$id: `${url}/order`, properties: {a1: {$ref: 'a1'}, a2: {$ref: 'a2'}, item: {$ref: 'item'}}},
+      item: {$id: `${url}/item`, title: 'Item', properties: {defs: {$ref: './defs.json#/$defs/y'}}},
+      defs: {$id: `${url}/defs`, $defs: {x: {$id: 'x', title: 'X', properties: {new: {}}}, y: {title: 'Y'}}},
+    }
+    for (const [name, schema] of Object.entries(schemas)) {
+      writeFileSync(join(folder, `${name}.json`), JSON.stringify(schema))
+    }
+    const files = Object.keys(schemas).map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+    try {
+      for (slow of ['/a1', '/a2']) {
+        const [, order] = await compileFiles(files, {
+          cwd: folder,
+          bannerComment: '',
+          $refOptions: {resolve: {http: local}},
+        })
+        expect(order).toMatch(/import .*Item.* from/)
+        expect(order).toMatch(/import .*X.* from/)
+      }
+    } finally {
+      rmSync(folder, {recursive: true})
+    }
+    expect([...new Set(asked)].sort()).toEqual(['/a1', '/a2'])
+  })
+
+  test('all $refs to a URL lead to the same schema', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end(JSON.stringify({title: 'Person', properties: {a: {$ref: 'address'}, root: {$ref: 'root'}}}))
+    })
+    const $id = `${url}/address`
+    const schema = {
+      $id: `${url}/root`,
+      title: 'Main',
+      properties: {absolute: {$ref: $id}, person: {$ref: `${url}/person`}, file: {$ref: './test/address.json'}},
+    }
+    const files = {order: 1, canRead: /address\.json$/, read: () => ({$id, title: 'Address', properties: {}})}
+    const types = await compiled(schema, {resolve: {http: local, files}})
+    for (const property of ['absolute?: Address;', 'file?: Address;', 'a?: Address;', 'root?: Main;']) {
+      expect(types).toContain(property)
+    }
+    // (also if the schema is itself from a URL)
+    const properties = {person: {$ref: 'person'}}
+    const options = {cwd: `${url}/`, $refOptions: {resolve: {http: local}}}
+    asked.length = 0
+    expect(await compile({...schema, properties} as JSONSchema, 'Root', options)).toContain('root?: Main;')
+    expect(asked.sort()).toEqual(['/address', '/person'])
+  })
+
+  test('nor does what has the $id of the schema that it is in lead to itself', async () => {
+    const own = {$id: 'http://example.com/address', anyOf: [{$ref: 'address'}, {type: 'string'}]}
+    for (const schema of [own, {properties: {a: own}}]) {
+      await expect(compiled(schema, {})).rejects.toThrow('ENOENT')
+    }
+  })
+
+  test('a resolver of your own that does not have the file makes no difference', async () => {
+    const url = await serve((_, response) => response.end('{"title": "There"}'))
+    const schema = {$id: `${url}/root`, properties: {a: {$ref: 'there'}}}
+    const read = () => undefined
+    for (const resolve of [{mine: {canRead: true, read}}, {file: {read}}] as RefOptions['resolve'][]) {
+      expect(await compiled(schema, {resolve: {http: local, ...resolve}})).toContain('There')
+    }
+  })
+
+  test('nor does one that is out of order lead to another schema', async () => {
+    const url = await serve((_, response) => response.end('{"title": "Public"}'))
+    for (const error of [Object.assign(new Error('refused'), {code: 'ECONNREFUSED'}), new Error('HTTP status 503')]) {
+      const mine = {order: 1, canRead: true, read: () => Promise.reject(error)}
+      const compiling = compiled({$id: `${url}/root`, properties: {a: {$ref: 'item'}}}, {resolve: {http: local, mine}})
+      await expect(compiling).rejects.toThrow('item')
     }
   })
 
@@ -242,5 +456,16 @@ suite('resolvers and parsers', () => {
     expect(await compiled(schema, {resolve: {http}})).toContain('  a?: Mine;')
     await expect(compiled(schema, {resolve: {http: false}})).rejects.toThrow('no resolver')
     await expect(compiled(schema, {resolve: {http, external: false}})).rejects.toThrow('external is off')
+  })
+
+  test.skipIf(process.platform === 'win32')('a file that never ends does not block the process', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'pipe-'))
+    const pipe = join(folder, 'pipe')
+    execFileSync('mkfifo', [pipe])
+    const output = compiled({properties: {a: {$ref: pipe}}}, {})
+    await new Promise(resolve => setTimeout(resolve, 20)) // (never fires if it does)
+    writeFileSync(pipe, 'title: Text\ntype: string')
+    expect(await output).toContain('  a?: Text;')
+    rmSync(folder, {recursive: true})
   })
 })

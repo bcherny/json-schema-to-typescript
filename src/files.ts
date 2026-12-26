@@ -1,4 +1,4 @@
-import {readFileSync} from 'fs'
+import {promises, readFileSync, statSync} from 'fs'
 import {sep} from 'path'
 import {fileURLToPath} from 'url'
 import type {DownloadOptions} from './download'
@@ -82,8 +82,15 @@ const RESOLVERS: Record<string, Resolver> = {
   file: {
     order: 100,
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
-    // (for hundreds of small files much faster than `promises.readFile`, and compiling takes up the thread anyway)
-    read: ({url}) => readFileSync(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
+    read({url}) {
+      if (!promises?.readFile || !fileURLToPath) {
+        throw new NoSuchFile('there are no files in a browser')
+      }
+      const path = fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)
+      // (much faster for hundreds of small files. But a pipe, or one of `/proc`, which has no size, may never end)
+      const stats = statSync(path, {throwIfNoEntry: false})
+      return stats?.isFile() && stats.size > 0 ? readFileSync(path) : promises.readFile(path)
+    },
   },
   http: {
     order: 200,
@@ -147,16 +154,23 @@ export async function readDocument(
 
   const resolvers = inUse(RESOLVERS, resolve).filter(_ => matches(_, _.canRead, file))
   if (!resolvers.length) {
-    throw new RefError(`Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`)
+    const message = `Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`
+    throw new RefError(message, path, undefined, true)
   }
-  const data = await firstOf(resolvers, async _ => {
-    const data = await call(_, _.read, file)
-    if (data === undefined) {
-      throw new Error('there is nothing')
-    }
-    return data
-  }).catch(error => {
-    throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error)
+  const failures: unknown[] = []
+  const data = await firstOf(
+    resolvers,
+    async _ => {
+      const data = await call(_, _.read, file)
+      if (data === undefined) {
+        throw new NoSuchFile('there is nothing')
+      }
+      return data
+    },
+    failures,
+  ).catch(error => {
+    const message = `Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`
+    throw new RefError(message, path, error, isMissing(failures))
   })
 
   const parsers = inUse(PARSERS, parse)
@@ -202,18 +216,34 @@ function call<F>(plugin: unknown, action: unknown, file: F): unknown {
 }
 
 /** What the first of `plugins` that doesn't fail gives */
-async function firstOf<T>(plugins: T[], run: (plugin: T) => unknown): Promise<unknown> {
-  let failure: unknown = new Error('nothing can')
+async function firstOf<T>(
+  plugins: T[],
+  run: (plugin: T) => unknown,
+  /** Gets why the others failed */
+  failures: unknown[] = [],
+): Promise<unknown> {
   for (const plugin of plugins) {
     try {
       return await run(plugin)
     } catch (error) {
-      failure = error
+      failures.push(error)
     }
   }
-  throw failure
+  throw failures.length ? failures[failures.length - 1] : new Error('nothing can')
 }
 
-function messageOf(error: unknown): string {
+class NoSuchFile extends Error {
+  readonly code = 'ENOENT'
+}
+
+/** (a path with an encoded slash can't be one) */
+const NO_SUCH_FILE = ['ENOENT', 'ENOTDIR', 'EISDIR', 'ERR_INVALID_FILE_URL_PATH']
+
+/** Whether all resolvers say that there is no file. Any other error may be an outage, say, of the user's own */
+function isMissing(failures: unknown[]): boolean {
+  return failures.every(_ => NO_SUCH_FILE.includes((_ as NodeJS.ErrnoException | undefined)?.code ?? ''))
+}
+
+export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

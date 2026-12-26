@@ -271,6 +271,11 @@ function upperCase(string: string): string {
 export function toSafeString(string: string): string {
   let name = safeStrings.get(string)
   if (name === undefined) {
+    if (typeof string !== 'string' || string.length > MAX_LENGTH) {
+      return makeSafe(string)
+    }
+    // (a new string, as one that is a part of another keeps all of that in memory: a whole YAML file)
+    string = string.split('').join('')
     name = makeSafe(string)
     if (safeStrings.size >= MAX_SAFE_STRINGS) {
       safeStrings.clear()
@@ -283,6 +288,7 @@ export function toSafeString(string: string): string {
 /** What `toSafeString` returned: a schema has the same few names in it many times over */
 const safeStrings = new Map<string, string>()
 const MAX_SAFE_STRINGS = 10_000
+const MAX_LENGTH = 200
 
 function makeSafe(string: string): string {
   const name =
@@ -551,6 +557,8 @@ export class RefError extends UserError {
     message: string,
     readonly file?: string,
     readonly cause?: unknown,
+    /** Whether that is because there is no such file */
+    readonly isMissing = false,
   ) {
     super(message)
   }

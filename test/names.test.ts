@@ -10,7 +10,6 @@ async function typesOf(schema: object, options: Partial<Options> = {}): Promise<
   const output = await compile(schema as JSONSchema, 'config', {
     additionalProperties: false,
     bannerComment: '',
-    format: false,
     ...options,
   })
   return Object.fromEntries(
@@ -1001,5 +1000,30 @@ describe('names', () => {
         }
       }
     })
+  })
+
+  test('one more property swaps no names of what an object extends and its other properties', async () => {
+    const schema = {
+      type: 'object',
+      extends: [object('a', {title: 'Foo'})],
+      additionalProperties: object('b', {title: 'Foo'}),
+    }
+    const before = await typesOf(schema)
+    const after = await typesOf({...schema, properties: {z: {type: 'string'}}})
+    expect(before.Foo.join()).toContain('a?: string')
+    expect([after.Foo, after.Foo1]).toEqual([before.Foo, before.Foo1])
+  })
+
+  test('types with different deprecation messages are different, whatever those end in', async () => {
+    const keys = Array.from({length: 11}, (_, i) => i)
+    const definitions = Object.fromEntries(keys.map(_ => [`v${_}`, object(`field${_}`, {title: 'Foo'})]))
+    Object.assign(definitions.v0, {deprecated: 'since 1.11'})
+    Object.assign(definitions.v10, {deprecated: 'since 1.1'})
+    const properties = Object.fromEntries(
+      keys.map(_ => [`p${_}`, {type: 'array', items: {$ref: `#/definitions/v${_}`}}]),
+    )
+    const types = await typesOf({properties, definitions})
+    expect(types.V10.join()).toContain('field10?: string')
+    expect(types.Config).toContain('  p10?: V10[];')
   })
 })

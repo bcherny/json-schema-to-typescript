@@ -41,7 +41,7 @@ import {
   narrowType,
   testPattern,
 } from './utils'
-import {checkKeywords, MalformedKeywordError} from './validator'
+import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
 /** What each schema became as each of its types. (By type first: most schemas have one, and a `Map` for each schema takes more memory than its type) */
 export type Processed = Map<SchemaType, Map<NormalizedJSONSchema, AST>>
@@ -855,6 +855,7 @@ function isObjectSchema(schema: NormalizedJSONSchema, seen = new Set<NormalizedJ
 
 /** The keys `schema` lists as `required` (draft 4+ style) but has no `properties` entry for */
 function undeclaredRequired(schema: NormalizedJSONSchema): string[] {
+  throwIfUnresolved(schema.required)
   return Array.isArray(schema.required) ? schema.required.filter(key => !hasProperty(schema, key)) : []
 }
 
@@ -1278,6 +1279,8 @@ function parseSchema(
   options: Options,
   processed: Processed,
 ): Pick<TInterface, 'params' | 'patternProperties'> {
+  throwIfUnresolved(schema.properties)
+  throwIfUnresolved(schema.patternProperties)
   const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
     ast: parse(value, options, key, processed),

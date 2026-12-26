@@ -30,8 +30,7 @@ suite('compile() accepts schemas from any supported JSON Schema draft', () => {
 // Draft 6 replaced `id` with `$id`: https://json-schema.org/draft-06/json-schema-release-notes.
 // In later drafts an `id` is an unknown keyword: https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
 suite('a schema can have both `id` and `$id`', () => {
-  const compileProperty = (a: object, rest = {}) =>
-    compile({type: 'object', properties: {a}, ...rest} as any, 'Test', {format: false})
+  const compileProperty = (a: object, rest = {}) => compile({type: 'object', properties: {a}, ...rest} as any, 'Test')
 
   test('and is named after `$id`', async () => {
     const both = {id: 'Old', $id: 'New', type: 'object'}

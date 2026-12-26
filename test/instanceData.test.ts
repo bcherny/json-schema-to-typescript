@@ -26,7 +26,7 @@ test('keeps `$ref`-shaped objects inside instance data literal', async () => {
       additionalProperties: false,
     },
     'LiteralRefs',
-    {format: false},
+    {},
   )
 
   expect(output).toContain('constValue?: {$ref: "#/$defs/Literal"}')
@@ -48,7 +48,7 @@ test('keeps literal refs when another ref selects the general resolver path', as
       additionalProperties: false,
     },
     'LiteralRefs',
-    {format: false},
+    {},
   )
 
   expect(output).toContain('literal?: {$ref: "#/$defs/Literal"}')
@@ -67,7 +67,7 @@ test('still resolves schemas whose property names are data keywords', async () =
       $defs: {Literal: {type: 'string'}},
     },
     'NamedProperties',
-    {format: false},
+    {},
   )
 
   expect(output).toContain('const?: Literal')
@@ -79,7 +79,7 @@ test('keeps literal refs in a file that the root refers to', async () => {
     {title: 'Root', type: 'object', properties: {child: {$ref: './child.json'}}, additionalProperties: false},
     {title: 'Root', $ref: './child.json'},
   ] as const) {
-    const output = await compile(schema, 'Root', {cwd: './test/resources/LiteralRefs', format: false})
+    const output = await compile(schema, 'Root', {cwd: './test/resources/LiteralRefs'})
 
     expect(output).toContain('constValue?: {$ref: "#/$defs/Literal"}')
     expect(output).toContain('enumValue?: {$ref: "#/$defs/Literal"}')
@@ -109,7 +109,7 @@ for (const [route, $ref] of [
         additionalProperties: false,
       },
       'Data',
-      {format: false},
+      {},
     )
 
     const literal = '{nested: [{$ref: "./no-such-file.json"}, {$ref: "#/nowhere"}]}'
@@ -134,7 +134,7 @@ for (const [route, $ref] of [
         additionalProperties: false,
       },
       'Lists',
-      {format: false},
+      {},
     )
 
     expect(output).toContain('unit?: "metres" | "feet"')
@@ -145,7 +145,7 @@ for (const [route, $ref] of [
 /** Compiles the definitions with `root` for properties, next to one `$ref` that decides the route */
 async function compileWith($ref: string, properties: object, rest: object): Promise<string> {
   const schema = {type: 'object', properties: {route: {$ref}, ...properties}, additionalProperties: false, ...rest}
-  return await compile(schema as never, 'Root', {cwd: './test/resources/LiteralRefs', format: false})
+  return await compile(schema as never, 'Root', {cwd: './test/resources/LiteralRefs'})
 }
 const closed = (properties: object) => ({type: 'object', properties, additionalProperties: false})
 
@@ -297,7 +297,7 @@ test('a document that a `resolve` plugin keeps is whole again after an error', a
     resolve: {mem: {order: 1, canRead: /^mem:/, read: () => kept}},
     parse: {any: {order: 1, canParse: true, parse: ({data}: {data: any}) => data}},
   }
-  const compileKept = () => compile({title: 'Root', $ref: 'mem://a/b.json'}, 'Root', {format: false, $refOptions})
+  const compileKept = () => compile({title: 'Root', $ref: 'mem://a/b.json'}, 'Root', {$refOptions})
   await expect(compileKept()).rejects.toThrow('#/$defs/L/enum')
   kept.properties.bad = {type: 'string'}
   expect(await compileKept()).toContain('literal?: {$ref: "#/$defs/L"}')
@@ -320,7 +320,6 @@ test('finds what a pointer with an encoded `~` leads to', async () => {
 
 test('keeps literal refs when references to files are relative to the working directory', async () => {
   const output = await compile({title: 'Root', $ref: './test/resources/LiteralRefs/nested/parent.json'}, 'Root', {
-    format: false,
     $refOptions: {dereference: {externalReferenceResolution: 'root'}},
   })
   expect(output).toContain('constValue?: {$ref: "#/$defs/Literal"}')

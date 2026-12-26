@@ -538,7 +538,7 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
     return [[...written[0], ...others], ...written.slice(1)]
   }
   // (what is deprecated where no comment can say so has a declaration for that)
-  const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}${compared(ast)}`
+  const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}\0${compared(ast)}`
   const replacements = new Map<AST, AST>()
   const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
   for (const group of groups) {
@@ -812,6 +812,9 @@ interface Place {
   parent?: Place
   depth: number
   key?: string
+  /** Which list of `parent` it is in: what an object `extends` comes before its index signature, however many properties it has */
+  list?: number
+  /** Its position in that */
   index: number
   /** Whether only a `$ref` leads there from the root or a definition */
   isByReference?: boolean
@@ -872,13 +875,14 @@ function addPlaces(
   while (level.length) {
     const next = new Map<number, Place>()
     for (const parent of level) {
-      graph.eachEdge(parent.type, (type, index, param) => {
+      graph.eachEdge(parent.type, (type, index, param, isPattern) => {
         const ast = graph.types[type]
         if (places[type] || !needsPlace(ast) || !isWay(ast, param)) {
           return
         }
         const key = param && !param.isIndexSignature && !param.isPatternProperty ? param.keyName : undefined
-        const place: Place = {ast, type, parent, depth: parent.depth + 1, key, index, isByReference}
+        const list = param ? 2 : isPattern ? 1 : 0
+        const place: Place = {ast, type, parent, depth: parent.depth + 1, key, list, index, isByReference}
         const other = next.get(type)
         if (!other || comparePlaces(place, other) < 0) {
           next.set(type, place)
@@ -925,7 +929,11 @@ function pathOf(place: Place): string {
 }
 
 function compareIndexes(a: Place, b: Place): number {
-  return (a.parent && b.parent && a.parent !== b.parent ? compareIndexes(a.parent, b.parent) : 0) || a.index - b.index
+  return (
+    (a.parent && b.parent && a.parent !== b.parent ? compareIndexes(a.parent, b.parent) : 0) ||
+    (a.list ?? 0) - (b.list ?? 0) ||
+    a.index - b.index
+  )
 }
 
 /** The names that a type could have by its place: `Address`, `ServerAddress`, `ConfigServerAddress`... */
