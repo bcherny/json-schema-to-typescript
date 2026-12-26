@@ -107,11 +107,11 @@ async function main(argv: minimist.ParsedArgs) {
     }
     if (argv['preserve-directory-structure'] && !argOut) {
       throw new UsageError(
-            '--preserve-directory-structure needs an output directory (--output): preserved paths are written under the output directory.'
-        )
-  }
+        '--preserve-directory-structure needs an output directory (--output): preserved paths are written under the output directory.',
+      )
+    }
 
-  // Process input as either glob, directory, or single file
+    // Process input as either glob, directory, or single file
     if (ISGLOB) {
       await processGlob(argIn, argOut, argv as Partial<Options>, argv['preserve-directory-structure'])
     } else if (ISDIR) {
@@ -141,18 +141,18 @@ function globBase(pattern: string): string {
     }
     staticSegments.push(segment)
   }
-    if (staticSegments.length === segments.length && staticSegments.length > 0) {
-      // A plain file path: mirror its directory, not the file itself.
-      staticSegments.pop()
-    }
-    return resolve(staticSegments.join(sep) || '.')
+  if (staticSegments.length === segments.length && staticSegments.length > 0) {
+    // A plain file path: mirror its directory, not the file itself.
+    staticSegments.pop()
+  }
+  return resolve(staticSegments.join(sep) || '.')
 }
 
 async function processGlob(
   argIn: string,
   argOut: string | undefined,
   argv: Partial<Options>,
-  preserveDirectoryStructure = false
+  preserveDirectoryStructure = false,
 ) {
   const files = await glob(argIn, {expandDirectories: false}) // execute glob pattern match
 
@@ -321,7 +321,7 @@ Boolean values can be set to false using the 'no-' prefix.
     matched file's path relative to the glob's static prefix under
     the output directory, instead of flattening all outputs into it.
     (off by default; requires --output.)
---readonly
+  --readonly
       Mark every property and index signature readonly, and every array type readonly T[]
   --readonlyKeyword
       Mark properties annotated readOnly: true as readonly, and emit readOnly
