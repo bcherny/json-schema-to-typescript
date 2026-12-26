@@ -51,7 +51,6 @@ main(
     ],
     default: {...defaultOptions, 'preserve-directory-structure': false},
 
-
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
   }),
