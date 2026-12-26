@@ -149,15 +149,20 @@ export async function readDocument(
     const message = `Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`
     throw new RefError(message, path, undefined, true)
   }
-  const data = await firstOf(resolvers, async _ => {
-    const data = await call(_, _.read, file)
-    if (data === undefined) {
-      throw new Error('there is nothing')
-    }
-    return data
-  }).catch(error => {
-    const isMissing = ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error?.code)
-    throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error, isMissing)
+  const failures: unknown[] = []
+  const data = await firstOf(
+    resolvers,
+    async _ => {
+      const data = await call(_, _.read, file)
+      if (data === undefined) {
+        throw new Error('there is nothing')
+      }
+      return data
+    },
+    failures,
+  ).catch(error => {
+    const message = `Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`
+    throw new RefError(message, path, error, isMissing(failures))
   })
 
   const parsers = inUse(PARSERS, parse)
@@ -203,16 +208,32 @@ function call<F>(plugin: unknown, action: unknown, file: F): unknown {
 }
 
 /** What the first of `plugins` that doesn't fail gives */
-async function firstOf<T>(plugins: T[], run: (plugin: T) => unknown): Promise<unknown> {
-  let failure: unknown = new Error('nothing can')
+async function firstOf<T>(
+  plugins: T[],
+  run: (plugin: T) => unknown,
+  /** Gets why the others failed */
+  failures: unknown[] = [],
+): Promise<unknown> {
   for (const plugin of plugins) {
     try {
       return await run(plugin)
     } catch (error) {
-      failure = error
+      failures.push(error)
     }
   }
-  throw failure
+  throw failures.length ? failures[failures.length - 1] : new Error('nothing can')
+}
+
+/** (a path with an encoded slash can't be one) */
+const NO_SUCH_FILE = ['ENOENT', 'ENOTDIR', 'EISDIR', 'ERR_INVALID_FILE_URL_PATH']
+
+/**
+ * Whether there is no file, going by why no resolver could read it. A user's own resolver has no code for that, and
+ * in browsers there is no `readFile` to give one
+ */
+function isMissing(failures: unknown[]): boolean {
+  const codes = failures.map(_ => (_ as NodeJS.ErrnoException | undefined)?.code)
+  return codes.some(_ => NO_SUCH_FILE.includes(_!)) || codes.every(_ => _ === undefined)
 }
 
 export function messageOf(error: unknown): string {

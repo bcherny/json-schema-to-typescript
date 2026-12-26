@@ -382,7 +382,7 @@ async function compileToAST(
     _options.cwd += '/'
   }
 
-  const {dereferencedPaths, dereferencedSchema, externalDocuments} = await dereference(
+  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
     schema,
     _options,
     set,
@@ -437,7 +437,14 @@ async function compileToAST(
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
   if (externalDocuments?.size && set?.externalKey === undefined) {
-    await findExternalNames(optimized, optimizedUnreachableDefinitions, externalDocuments, _options, set?.files)
+    await findExternalNames(
+      optimized,
+      optimizedUnreachableDefinitions,
+      externalDocuments,
+      documentsById,
+      _options,
+      set?.files,
+    )
   }
 
   return {
@@ -455,6 +462,7 @@ async function findExternalNames(
   ast: AST,
   unreachableDefinitions: AST[],
   documents: ExternalDocuments,
+  documentsById: SchemaSet['documentsById'],
   options: Options,
   set: SchemaSet['files'] = new Map(),
 ): Promise<void> {
@@ -471,7 +479,12 @@ async function findExternalNames(
     // (one after another, as each may load many files)
     for (const key of toCompile) {
       const {path, document} = documents.get(key)!
-      const file: SchemaSet = {file: /^https?:/i.test(path) ? path : key, files: contents, externalKey: key}
+      const file: SchemaSet = {
+        file: /^https?:/i.test(path) ? path : key,
+        files: contents,
+        externalKey: key,
+        documentsById,
+      }
       declaredBy.set(key, await declaredTypes(document, file, options, forOptions, textOf))
     }
     toCompile.clear()
@@ -517,7 +530,7 @@ async function declaredTypes(
   textOf: (key: string) => string | undefined,
 ): Promise<Declared> {
   const key = file.externalKey!
-  const cacheKey = `${key}\0${forOptions}`
+  const cacheKey = [key, forOptions, ...(file.documentsById ?? [])].join('\0')
   const cached = declaredCache.get(cacheKey)
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared

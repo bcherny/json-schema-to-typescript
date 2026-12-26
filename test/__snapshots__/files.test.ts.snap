@@ -25,3 +25,17 @@ export interface Address1 {
 }
 "
 `;
+
+exports[`download a schema that we have is not downloaded 1`] = `
+"export interface Main {
+  a?: Person;
+}
+export interface Person {
+  lives?: Address;
+  root?: Main;
+}
+export interface Address {
+  zip?: 1;
+}
+"
+`;

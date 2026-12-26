@@ -1,9 +1,12 @@
 import {pathToFileURL} from 'url'
 import {afterAll, describe, expect, test} from 'bun:test'
+import {mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {createServer, IncomingMessage, ServerResponse} from 'http'
 import {AddressInfo} from 'net'
+import {tmpdir} from 'os'
+import {join} from 'path'
 import {brotliCompressSync, deflateSync, gzipSync} from 'zlib'
-import {compile, JSONSchema, RefOptions} from '../src'
+import {compile, compileFiles, JSONSchema, RefOptions} from '../src'
 import {download} from '../src/download'
 import {hasOnly} from './e2eCases'
 
@@ -194,6 +197,80 @@ suite('download', () => {
         `Unable to read "${process.cwd().replace(/\\/g, '/')}/adress.json".*ENOENT.*"${url}/adress.json".*404`,
       ),
     )
+  })
+
+  test('a schema that we have is not downloaded', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      const documents: Record<string, object> = {
+        '/person': {title: 'Person', properties: {lives: {$ref: 'address.json'}, root: {$ref: 'root'}}},
+      }
+      response.writeHead(documents[url!] ? 200 : 404).end(JSON.stringify(documents[url!]))
+    })
+    const $refOptions: RefOptions = {resolve: {http: local}}
+    const schema = {
+      $id: `${url}/root`,
+      title: 'Main',
+      properties: {a: {$ref: 'person'}},
+      $defs: {address: {$id: 'address.json', title: 'Address', properties: {zip: {const: 1}}}},
+    }
+    const types = await compiled(schema, $refOptions)
+    expect(types).toMatchSnapshot()
+    expect(asked).toEqual(['/person'])
+    // (relative to the working directory is for files)
+    expect(await compiled(schema, {...$refOptions, dereference: {externalReferenceResolution: 'root'}})).toBe(types)
+
+    // To leave out what `person` declares, that is compiled too, and leads back to this schema
+    asked.length = 0
+    const declared = await compile(schema as JSONSchema, 'Root', {
+      bannerComment: '',
+      declareExternallyReferenced: false,
+      $refOptions,
+    })
+    expect(declared).toContain('a?: Person')
+    expect(declared).not.toContain('interface Person')
+    expect(asked).toEqual(['/person'])
+  })
+
+  test('nor is a file that is compiled along with it', async () => {
+    const asked: string[] = []
+    const url = await serve(({url}, response) => {
+      asked.push(url!)
+      response.end('{"title": "Item", "properties": {"old": {}}}')
+    })
+    const folder = mkdtempSync(join(tmpdir(), 'jstt-'))
+    const write = (name: string, schema: object) => writeFileSync(join(folder, name), JSON.stringify(schema))
+    write('order.json', {$id: `${url}/order`, title: 'Order', properties: {item: {$ref: 'item'}}})
+    write('item.json', {$id: `${url}/item`, title: 'Item', properties: {new: {}}})
+    try {
+      const files = ['order', 'item'].map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+      const [order] = await compileFiles(files, {cwd: folder, bannerComment: '', $refOptions: {resolve: {http: local}}})
+      expect(order).toMatch(/import .*Item.* from/)
+    } finally {
+      rmSync(folder, {recursive: true})
+    }
+    expect(asked).toEqual([])
+  })
+
+  test('nor does what has the $id of the schema that it is in lead to itself', async () => {
+    const own = {$id: 'http://example.com/address', anyOf: [{$ref: 'address'}, {type: 'string'}]}
+    for (const schema of [own, {properties: {a: own}}]) {
+      await expect(compiled(schema, {})).rejects.toThrow('ENOENT')
+    }
+  })
+
+  test('a resolver of your own that does not have the file makes no difference', async () => {
+    const url = await serve((_, response) => response.end('{"title": "There"}'))
+    const schema = {$id: `${url}/root`, properties: {a: {$ref: 'there'}}}
+    const failing = () => {
+      throw new Error('not here')
+    }
+    for (const read of [() => undefined, failing]) {
+      for (const resolve of [{mine: {canRead: true, read}}, {file: {read}}] as RefOptions['resolve'][]) {
+        expect(await compiled(schema, {resolve: {http: local, ...resolve}})).toContain('There')
+      }
+    }
   })
 
   test('follows a redirect whose body has no end, and reports an error with one', async () => {

@@ -33,6 +33,8 @@ export interface SchemaSet {
   files: ReadonlyMap<string, unknown>
   /** Its `fileKey`, if this file is only compiled to find out which types it declares; `files` go by theirs then too */
   externalKey?: string
+  /** What `dereference` found as `documentsById`, for that */
+  documentsById?: ReadonlyMap<string, string>
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
@@ -65,6 +67,8 @@ export async function dereference(
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
   externalDocuments?: ExternalDocuments
+  /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
+  documentsById: ReadonlyMap<string, string>
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -106,6 +110,8 @@ export async function dereference(
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
+  const documentsById = new Map<string, string>()
+
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
@@ -124,6 +130,16 @@ export async function dereference(
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
+    {
+      known: set?.documentsById,
+      onFound(id, {root, location}) {
+        documentsById.set(id, location)
+        const key = fileKey(location)
+        if (compiledFiles && !set && !files.has(key)) {
+          files.set(key, {path: key, contents: cloneDeepPlain(root), document: cloneDeepPlain(root)})
+        }
+      },
+    },
   )
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
@@ -173,6 +189,7 @@ export async function dereference(
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
+    documentsById,
   }
 }
 
