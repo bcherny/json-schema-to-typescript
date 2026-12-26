@@ -1,0 +1,14 @@
+{
+  "title": "A",
+  "type": "object",
+  "properties": {"b": {"$ref": "loopB.json"}, "wrap": {"$ref": "wrap"}},
+  "$defs": {
+    "wrap": {
+      "$id": "wrap",
+      "$dynamicAnchor": "node",
+      "title": "Wrap",
+      "type": "object",
+      "properties": {"next": {"$dynamicRef": "#node"}}
+    }
+  }
+}

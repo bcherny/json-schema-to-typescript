@@ -180,6 +180,9 @@ export function splitRef($ref: string): [file: string, fragment: string] {
 
 /** One spelling for a file or URL, given by a path the ref-parser uses or by a reference from there */
 export function locationOf(reference: string, from?: string): string {
+  if (from !== undefined && /^[a-z]:[\\/]/i.test(reference)) {
+    return locationOf(reference) // a path on Windows, not a URL with the scheme `c:`
+  }
   try {
     const {href} = new URL(
       from === undefined ? toUrl(reference) : reference,
@@ -194,4 +197,31 @@ export function locationOf(reference: string, from?: string): string {
 
 function toUrl(path: string): string {
   return /^[a-z][a-z\d+.-]+:/i.test(path) ? path : `file://${path.replace(/^(?!\/)/, '/')}`
+}
+
+/**
+ * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
+ * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
+ */
+export function fileKey(urlOrPath: string): string {
+  let key = urlOrPath.replace(/^file:\/\//i, '')
+  try {
+    key = decodeURI(key).replace(/%23/g, '#').replace(/%3F/gi, '?') // (which `decodeURI` leaves encoded)
+  } catch {}
+  key = key.replace(/\\/g, '/')
+  // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
+  return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
+}
+
+/** How deep the ref-parser goes, unless `$refOptions.dereference.maxDepth` says otherwise */
+export const DEFAULT_MAX_DEPTH = 500
+
+/** The error for a schema that has no end once every `$ref` is replaced by its target */
+export function tooDeep(maxDepth: number, path: string): ReferenceError {
+  const levels = path.split('/') // root (`#`) first
+  return new ReferenceError(
+    `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
+      'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
+      'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
+  )
 }

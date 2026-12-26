@@ -268,10 +268,10 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
 | `$defs` | supported | same as `definitions` (using both in one schema errors) | |
-| `$anchor` | errors | a `$ref: "#name"` to it fails with "Failed to resolve $ref"; `$id: "#name"` or a JSON pointer works | |
-| `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
+| [`$anchor`](https://json-schema.org/draft/2020-12/json-schema-core#anchor) | supported | `$ref: "#name"`, and `$ref: "other.json#name"` for one in another file | [#220](https://github.com/bcherny/json-schema-to-typescript/issues/220) |
+| [`$id` inside a subschema](https://json-schema.org/draft/2020-12/json-schema-core#id-keyword) as a base URI | supported | `{"$ref": "item"}` finds the subschema with `"$id": "item"`. If there is none, it is a file, relative to the file that the `$ref` is in | |
 | `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, `Foo1` | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
-| `$recursiveRef` / `$recursiveAnchor` | ignored | typed `unknown`, not the recursive type | |
+| [`$recursiveRef` / `$recursiveAnchor`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) | supported | the type it leads to; `unknown` if that can be more than one | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
 | `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
 | `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
@@ -279,7 +279,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `$vocabulary` | ignored | | |
 | **2020-12** | | | |
 | `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
-| `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
+| [`$dynamicRef` / `$dynamicAnchor`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) | supported | the type it leads to; `unknown` if that can be more than one, or if it names an anchor in a file that no `$ref` loads | |
 
 ## FAQ
 

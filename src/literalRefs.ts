@@ -1,6 +1,7 @@
-import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SchemaHolds} from './keywords'
+import {JSON_DATA_KEYWORDS, REFERENCE, SCHEMA_HOLDING_KEYWORDS, SchemaHolds} from './keywords'
 import {LoadedDocument, decodeSegment, locationOf, splitRef, writtenRef} from './pointer'
-import {eachSchemaNode, isPlainObject} from './utils'
+import type {References} from './references'
+import {isPlainObject} from './utils'
 
 /*
  * `$ref` is a keyword only where a schema is expected. In instance data (the value of a `const`, an
@@ -19,12 +20,12 @@ import {eachSchemaNode, isPlainObject} from './utils'
 const HIDDEN = 'json-schema-to-typescript: literal $ref'
 
 type JSONObject = Record<string, unknown>
-type Ref = JSONObject & {$ref: string}
+type Ref = JSONObject & ({$ref: string} | {[REFERENCE]: string})
 
 /** A place in one of the documents, and the path of that document */
 interface Place {
   node: unknown
-  path: string | undefined
+  path?: string
 }
 
 interface Loaded {
@@ -32,6 +33,7 @@ interface Loaded {
   roots: ReadonlyMap<string, unknown>
   /** What references to other files are relative to, if not to the document they are in */
   base: string | undefined
+  references: References
 }
 
 /**
@@ -47,18 +49,19 @@ type Holds = SchemaHolds | 'json' | 'list' | 'unknown'
  * `$ref` says so), so this follows the references. It hides nothing if there is one that it can't follow:
  * to a document that isn't loaded yet, say.
  *
+ * @param references those that references.ts has put an id in place of
  * @param isRelativeToCwd what `$refOptions.dereference.externalReferenceResolution: 'root'` asks for
  * @returns whether there is anything to `restore`
  */
-export function hideLiteralRefs(documents: LoadedDocument[], isRelativeToCwd = false): boolean {
+export function hideLiteralRefs(documents: LoadedDocument[], references: References, isRelativeToCwd = false): boolean {
   if (!documents.some(({root}) => mayHaveLiteralRefs(root))) {
     return false
   }
   const loaded: Loaded = {
     roots: new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root])),
     base: isRelativeToCwd ? `${process.cwd()}/` : undefined,
+    references,
   }
-  let anchors: Map<string, Place> | undefined
   const literals = new Set<Ref>()
   const actual = new Set<Ref>()
   const seen = new Map<Holds, Set<unknown>>()
@@ -84,13 +87,18 @@ export function hideLiteralRefs(documents: LoadedDocument[], isRelativeToCwd = f
       } else {
         // (also in place of a map or a list, which isn't standard but has always worked here)
         actual.add(node)
-        const target = isNamedAnchor(node.$ref)
-          ? (anchors ??= findAnchors(documents)).get(node.$ref)
-          : follow(node.$ref, path, loaded, actual)
-        if (!target) {
-          return false
+        const targets =
+          REFERENCE in node
+            ? references.leadingTo(node[REFERENCE] as string)
+            : isNamedAnchor(node.$ref as string)
+              ? [] // (it has been looked for, and isn't there)
+              : [follow(node.$ref as string, path, loaded, actual)]
+        for (const target of targets) {
+          if (!target) {
+            return false
+          }
+          add(target.node, holds === 'unknown' ? 'schema' : holds, target.path)
         }
-        add(target.node, holds === 'unknown' ? 'schema' : holds, target.path)
       }
     }
     for (const key of Object.keys(node)) {
@@ -106,8 +114,18 @@ export function hideLiteralRefs(documents: LoadedDocument[], isRelativeToCwd = f
   for (const node of literals) {
     // (one object can be in both places: a YAML alias)
     if (!actual.has(node)) {
-      renameKey(node, '$ref', HIDDEN, writtenRef(node))
       hasHidden = true
+      if (!(REFERENCE in node)) {
+        renameKey(node, '$ref', HIDDEN, writtenRef(node as {$ref: string}))
+        continue
+      }
+      const {$ref, ...others} = references.written(node[REFERENCE] as string)
+      if ($ref === undefined) {
+        delete node[REFERENCE]
+        Object.assign(node, others) // (nothing takes a `$dynamicRef` for a reference from here on)
+      } else {
+        renameKey(node, REFERENCE, HIDDEN, $ref)
+      }
     }
   }
   return hasHidden
@@ -195,7 +213,14 @@ function follow($ref: string, from: string | undefined, loaded: Loaded, passed: 
       keys.splice(0, length)
       continue
     }
-    place = isRef(node) ? follow(node.$ref, place.path, loaded, passed, ++hops) : undefined
+    if (!isRef(node) || ++hops > 100) {
+      return undefined
+    }
+    const id = node[REFERENCE]
+    place =
+      typeof id === 'string'
+        ? loaded.references.leadingTo(id)[0]
+        : follow(node.$ref as string, place.path, loaded, passed, hops)
     if (!place) {
       return undefined
     }
@@ -205,19 +230,6 @@ function follow($ref: string, from: string | undefined, loaded: Loaded, passed: 
 
 function isNamedAnchor($ref: string): boolean {
   return /^#[^/]/.test($ref)
-}
-
-/** Every schema that has a `#name` for its `$id`, which `resolveNamedAnchors` finds in any of the documents */
-function findAnchors(documents: LoadedDocument[]): Map<string, Place> {
-  const anchors = new Map<string, Place>()
-  for (const {root, path} of documents) {
-    eachSchemaNode(root, node => {
-      if (typeof node.$id === 'string' && isNamedAnchor(node.$id) && !anchors.has(node.$id)) {
-        anchors.set(node.$id, {node, path})
-      }
-    })
-  }
-  return anchors
 }
 
 /** Whether there is an object with a `$ref` under a key like `const`. Rare, and this is quicker than to follow references */
@@ -242,7 +254,7 @@ function isContainer(value: unknown): value is JSONObject {
 }
 
 function isRef(node: JSONObject): node is Ref {
-  return typeof node.$ref === 'string' && node.$ref !== ''
+  return (typeof node.$ref === 'string' && node.$ref !== '') || typeof node[REFERENCE] === 'string'
 }
 
 function hasOwn(object: object, key: string): boolean {

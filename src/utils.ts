@@ -651,6 +651,57 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
 }
 
 /**
+ * As $RefParser merges what is beside a `$ref` with its target: `source`'s members laid over a copy of
+ * `target`'s, recursively; arrays are copied, never merged
+ * @param merged by target and source, the results so far: both may be recursive, and lead back to themselves
+ */
+export function deepMerge(target: unknown, source: object, merged: Merged = new MergedByIdentity()): object {
+  if (!target || typeof target !== 'object' || target === source) {
+    return source
+  }
+  if (Array.isArray(source)) {
+    return [...source]
+  }
+  if (merged.isOverridden?.(target, source)) {
+    return source
+  }
+  const before = merged.get(target, source)
+  if (before) {
+    return before
+  }
+  const base = target as Record<string, unknown>
+  const result = {...base}
+  merged.set(target, source, result)
+  for (const key of Object.keys(source)) {
+    const value = (source as typeof result)[key]
+    result[key] = Array.isArray(value)
+      ? [...value]
+      : value && typeof value === 'object'
+        ? deepMerge(Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined, value, merged)
+        : value
+  }
+  return result
+}
+
+/** What has been merged, so that nothing that leads back to itself is merged without an end */
+export interface Merged {
+  get(target: object, source: object): object | undefined
+  set(target: object, source: object, result: object): void
+  /** Whether `source` takes the place of `target`, rather than be merged with it */
+  isOverridden?(target: object, source: object): boolean
+}
+
+class MergedByIdentity implements Merged {
+  private readonly results = new Map<object, Map<object, object>>()
+  get(target: object, source: object): object | undefined {
+    return this.results.get(target)?.get(source)
+  }
+  set(target: object, source: object, result: object): void {
+    this.results.set(target, (this.results.get(target) ?? new Map<object, object>()).set(source, result))
+  }
+}
+
+/**
  * Whether an object holds its data somewhere other than under its keys, as those of the language and
  * the platform do: a date, a `Map`, a `URL`... It can be a value in a schema, but not a schema.
  */

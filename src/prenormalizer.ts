@@ -1,5 +1,6 @@
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
+import {BESIDE, findReferences, hideReferences, isReferenceId} from './references'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
@@ -7,6 +8,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
   VALIDATION_KEYWORDS,
+  REFERENCE,
 } from './keywords'
 
 /**
@@ -124,7 +126,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref' && !isRequiredFlag(schema, key))
-  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key))) {
+  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key) || key === REFERENCE)) {
     return
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
@@ -140,11 +142,18 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
     }
   }
   if (Object.keys(assertions).length) {
+    if (isReferenceId(schema.$ref)) {
+      assertions[BESIDE] = schema.$ref
+    }
     members.push(assertions)
+  }
+  if (REFERENCE in schema) {
+    members.push({[REFERENCE]: schema[REFERENCE]}) // a `$dynamicRef` beside the `$ref`
+    delete schema[REFERENCE]
   }
   delete schema.$ref
   schema.allOf = members
-  markMoved(schema, {keys: Object.keys(assertions), to: members.length - 1, ownMembers})
+  markMoved(schema, {keys: Object.keys(assertions), to: members.indexOf(assertions), ownMembers})
 })
 
 /**
@@ -305,6 +314,7 @@ export function prenormalizeDocument<T>(document: T): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
+    findReferences(document as JSONSchema | unknown[])
     // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
@@ -320,6 +330,7 @@ export function prenormalizeDocument<T>(document: T): T {
     eachSchemaNode(document, apply)
     followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
+    hideReferences(document)
   }
   return document
 }

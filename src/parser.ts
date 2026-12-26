@@ -211,6 +211,9 @@ export function parse(
   throw new ReferenceError('Expected intersection schema. Please file an issue on GitHub.')
 }
 
+/** How many types may be written out where they are used, rather than given a name: that is megabytes, and still fits in memory */
+const MAX_WRITTEN = 2_000_000
+
 /**
  * A schema that refers back to itself can only be emitted as a named declaration:
  * an anonymous type has no way to mention itself, so the generator would try to
@@ -277,6 +280,46 @@ export function nameAnonymousRecursiveTypes(
       visit(roots.pop()!)
     }
   } while (named)
+  nameRepeatedTypes()
+
+  // What has no name is written out wherever it is used, with all that is in it. When a recursive schema is
+  // combined with itself in several ways that can be millions of times, so name what is used more than once
+  function nameRepeatedTypes(): void {
+    const sizes = new Map<AST, number>()
+    const repeated = new Set<AST>()
+    const roots = [...asts]
+    // (no end of cycles: each of those has a name in it by now)
+    const measure = (node: AST): number => {
+      let size = 1
+      // (the type of an index signature takes in those of the properties: they are written out again there)
+      const again = node.type === 'INTERFACE' && node.params.some(_ => _.isIndexSignature && !isUnknown(_.ast))
+      for (const _ of again ? [...subtrees(node), ...subtrees(node)] : subtrees(node)) {
+        if (hasStandaloneName(_)) {
+          roots.push(_)
+        } else if (sizes.has(_)) {
+          repeated.add(_)
+          size += sizes.get(_)!
+        } else {
+          size += measure(_)
+        }
+      }
+      sizes.set(node, size)
+      return size
+    }
+    let written = 0
+    while (roots.length) {
+      const root = roots.pop()!
+      written += sizes.has(root) ? 0 : measure(root)
+    }
+    if (written < MAX_WRITTEN) {
+      return
+    }
+    for (const node of repeated) {
+      if (subtrees(node).length > 1) {
+        node.standaloneName = generateName(refNames.get(node) ?? node.keyName ?? 'Shared', usedNames)
+      }
+    }
+  }
 
   // Prefer the end that was reached through a `$ref` (the resolver's copies share
   // their children with the original, so a cycle through a copy is often entered at
@@ -302,6 +345,10 @@ export function nameAnonymousRecursiveTypes(
 
 function isList(ast: AST): boolean {
   return ast.type === 'ARRAY' || ast.type === 'TUPLE'
+}
+
+function isUnknown({type}: AST): boolean {
+  return type === 'UNKNOWN' || type === 'ANY'
 }
 
 function subtrees(ast: AST): AST[] {

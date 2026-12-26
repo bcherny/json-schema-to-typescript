@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
-import {TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {REF, REFERENCE, TAG, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {decodeSegment, followPointer, inDocumentPointerValue} from './pointer'
 import {prenormalizeDocument} from './prenormalizer'
 import {ASTWithStandaloneName} from './types/AST'
@@ -19,13 +19,6 @@ import {cloneDeepPlain, isPlainObject} from './utils'
  * which TypeScript points out and which is easily removed, whereas a missing type may exist nowhere.
  */
 
-const TAG = '\0json-schema-to-typescript:external'
-/**
- * On a `$ref` with a `type` or more beside it, which get merged with the target: its own tag. (`TAG` is the target's,
- * unless what is beside it makes a type of its own.) Empty in a document being compiled.
- */
-const REF = '\0json-schema-to-typescript:ref'
-
 type Node = Record<string, unknown>
 
 export class ExternalTags {
@@ -41,7 +34,7 @@ export class ExternalTags {
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
     eachObject(document, (node, path) => {
-      const isRef = typeof node.$ref === 'string'
+      const isRef = isReference(node)
       // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
       const isOwn = !isRef || makesOwnType(node)
@@ -69,13 +62,13 @@ export class ExternalTags {
    */
   markOwn(document: unknown): void {
     eachObject(document, node => {
-      if (typeof node.$ref !== 'string') {
+      if (!isReference(node)) {
         return
       }
       const isOwn = makesOwnType(node)
       // (what definitions it has beside it are its own in any case)
       eachObject(isOwn ? node : [node.definitions, node.$defs], _ => {
-        if (typeof _.$ref !== 'string' || (isOwn && Object.keys(_).length > 1)) {
+        if (!isReference(_) || (isOwn && Object.keys(_).length > 1)) {
           _[TAG] = ''
         }
       })
@@ -85,8 +78,13 @@ export class ExternalTags {
     })
   }
 
-  /** Turns the tags in the dereferenced schema into `ExternalOrigin`s, with `names` left to fill in */
-  settle(schema: unknown): void {
+  /**
+   * Turns the tags in the dereferenced schema into `ExternalOrigin`s, with `names` left to fill in
+   * @param rebound what holds a `$dynamicRef` that leads elsewhere than in its own file: a type with it in
+   * it is not the one the other file has
+   */
+  settle(schema: unknown, rebound: ReadonlySet<unknown> = new Set()): void {
+    const isRebound = leadingTo(schema, rebound)
     eachObject(schema, node => {
       const target = this.origins.get(node[TAG] as string)
       const ref = this.origins.get(node[REF] as string)
@@ -95,7 +93,7 @@ export class ExternalTags {
         ref.origin.copyOf = target.origin
       }
       const tagged = ref ?? (isCopy || !(REF in node) ? target : undefined)
-      if (tagged) {
+      if (tagged && !isRebound(node)) {
         Object.defineProperty(node, ExternalOrigin, {
           configurable: true,
           enumerable: false,
@@ -113,6 +111,11 @@ export class ExternalTags {
       delete node[REF]
     })
   }
+}
+
+/** Whether it is a `$ref`, also one that isn't for the ref-parser to resolve */
+function isReference(node: Node): boolean {
+  return typeof node.$ref === 'string' || REFERENCE in node
 }
 
 /**
@@ -171,6 +174,15 @@ function makesOwnType(node: Node): boolean {
 
 /** Calls `visit` once with each object in `document`, and the keys that first led to it */
 function eachObject(document: unknown, visit: (node: Node, path: string[]) => void): void {
+  eachNode(document, (node, path) => {
+    if (isPlainObject(node)) {
+      visit(node, path)
+    }
+  })
+}
+
+/** The same for arrays too */
+function eachNode(document: unknown, visit: (node: Node, path: string[]) => void): void {
   const seen = new Set<unknown>()
   const path: string[] = []
   function go(value: unknown): void {
@@ -179,9 +191,7 @@ function eachObject(document: unknown, visit: (node: Node, path: string[]) => vo
     }
     seen.add(value)
     const entries = Object.entries(value)
-    if (isPlainObject(value)) {
-      visit(value as Node, path)
-    }
+    visit(value as Node, path)
     for (const [key, child] of entries) {
       path.push(key)
       go(child)
@@ -189,4 +199,25 @@ function eachObject(document: unknown, visit: (node: Node, path: string[]) => vo
     }
   }
   go(document)
+}
+
+/** Tells which objects in `document` lead to one of `targets` */
+function leadingTo(document: unknown, targets: ReadonlySet<unknown>): (node: unknown) => boolean {
+  const leading = new Set<unknown>()
+  if (targets.size) {
+    const holders = new Map<unknown, unknown[]>()
+    eachNode(document, node => {
+      for (const child of Object.values(node)) {
+        holders.set(child, [...(holders.get(child) ?? []), node])
+      }
+    })
+    const queue = [...targets]
+    for (const node of queue) {
+      if (!leading.has(node)) {
+        leading.add(node)
+        queue.push(...(holders.get(node) ?? []))
+      }
+    }
+  }
+  return node => leading.has(node)
 }
