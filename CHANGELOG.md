@@ -93,6 +93,19 @@ Names used to depend on the order in which types are found, so a new property co
 
 ### Breaking: types that change
 
+- **`patternProperties` only apply to the keys that match.** Before, a pattern's type was for every key, and with `additionalProperties: true` it was left out. Your project needs TypeScript 4.4 or later to read these types ([#518](https://github.com/bcherny/json-schema-to-typescript/issues/518)):
+
+  ```ts
+  // {"properties": {"name": {"type": "string"}}, "patternProperties": {"^x-": {"type": "number"}}}
+  {name?: string; [k: string]: number | string | undefined}          // before
+  {name?: string; [k: `x-${string}`]: number; [k: string]: unknown}  // after
+  ```
+
+  - A pattern that lists its keys, such as `^(get|put)$`, gives properties: `get?: Operation; put?: Operation`.
+  - Other keys are `unknown` if the schema doesn't say what they are. For an error on them, add `"additionalProperties": false`.
+  - A pattern that TypeScript can't express, such as `^[a-z]+$`, still applies to more keys than it should, and a comment still names it.
+
+- **`{"additionalProperties": true}` with nothing else is `unknown`,** not an object: [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) lets it be anything. For an object, add `"type": "object"`.
 - **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id` (or draft 4's `id`), `"$ref": "#"` is that definition and not the whole document. And a `$ref` to the `$id` of the file it is in leads to that file, not to one next to it with that name. If a type refers to itself where it didn't before, remove the `$id`, or use a `title` if you only want a name ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 
@@ -138,6 +151,27 @@ Names used to depend on the order in which types are found, so a new property co
 - **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where there is only one that they can lead to. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
+- **`propertyNames` with an `enum` or a `const` lists the keys.** They used to be ignored ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
+
+  ```jsonc
+  {"type": "object", "propertyNames": {"enum": ["monday", "tuesday"]}, "additionalProperties": {"type": "number"}}
+  ```
+
+  ```diff
+  - {[k: string]: number}
+  + {monday?: number; tuesday?: number}
+  ```
+
+- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
+
+- **`dependentRequired`, and `dependencies` that are lists, are part of the type.** They used to be ignored ([#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). The type is a union, so an `interface` can no longer extend it. Use `type Mine = Payment & {…}` instead:
+
+  ```ts
+  // {"title": "Payment", "properties": {"card": …, "address": …}, "dependentRequired": {"card": ["address"]}}
+  interface Payment {card?: number; address?: string}                                    // before
+  type Payment = ({card?: never} | {address: string}) & {card?: number; address?: string} // after
+  ```
+
 ### Not breaking
 
 - **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
@@ -146,6 +180,8 @@ Names used to depend on the order in which types are found, so a new property co
   {"$ref": "#address"}                          // an "$anchor": "address", also in another file
   {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
   ```
+
+- **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property.** The type was `User & Dated & {[k: string]: never}`, which only `{}` fits, and is now `User & Dated`. The official [Arazzo](https://spec.openapis.org/arazzo/latest.html) schema has this ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
 
 - **A relative `$ref` can lead to a URL next to the schema's `$id`,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. The official [2019-09 and 2020-12 metaschemas](https://json-schema.org/draft/2020-12/schema) need this. We still look for a file first, and download only if there is none. A `$ref` to a URL that a local schema has as its `$id` now leads to that schema. To switch downloads off, use `$refOptions: {resolve: {http: false}}` ([#955](https://github.com/bcherny/json-schema-to-typescript/issues/955)).
 

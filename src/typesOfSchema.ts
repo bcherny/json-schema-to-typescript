@@ -64,11 +64,17 @@ export function hasOwnType(schema: JSONSchema): boolean {
 }
 
 /**
- * No keyword of the schema gives it a shape (see `STRUCTURAL_KEYWORDS`). A `$ref` the resolver
+ * No keyword of the schema gives it a shape (see `STRUCTURAL_KEYWORDS`): `additionalProperties: true`
+ * doesn't either, as it allows what is allowed anyway. A `$ref` the resolver
  * could not resolve is still there and still stands for a type: the parser reports it.
  */
 export function isShapeless(schema: JSONSchema): boolean {
-  return !('$ref' in schema) && Object.keys(schema).every(key => !STRUCTURAL_KEYWORDS.has(key))
+  return (
+    !('$ref' in schema) &&
+    Object.keys(schema).every(
+      key => !STRUCTURAL_KEYWORDS.has(key) || (key === 'additionalProperties' && schema[key] === true),
+    )
+  )
 }
 
 /**

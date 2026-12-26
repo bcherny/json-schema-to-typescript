@@ -322,6 +322,48 @@ export function hasTag(comment: string): boolean {
 }
 
 /** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
+/**
+ * The only keys that an object can have, if its `propertyNames` lists them. Not if there are too many to print, since
+ * lists in each other's `additionalProperties` multiply, nor next to draft 3's `extends`, which may declare some
+ */
+export function allowedNames(schema: LinkedJSONSchema): string[] | undefined {
+  const names = hasOwn(schema, 'propertyNames') && !schema.extends ? stringsIn(schema.propertyNames) : undefined
+  return names && countNames(schema) <= MAX_NAMES ? names : undefined
+}
+
+const MAX_NAMES = 10_000
+
+function countNames(schema: unknown, seen = new Set<unknown>()): number {
+  if (!isPlainObject(schema) || seen.has(schema)) {
+    return 1
+  }
+  seen.add(schema)
+  const {propertyNames, additionalProperties} = schema as LinkedJSONSchema
+  return (stringsIn(propertyNames)?.length || 1) * countNames(additionalProperties, seen)
+}
+
+/** All strings that are valid, if a schema lists them */
+function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined {
+  if (schema === false) {
+    return []
+  }
+  if (!isPlainObject(schema) || seen.includes(schema)) {
+    return undefined
+  }
+  const {const: value, enum: values, type, allOf, anyOf} = schema as LinkedJSONSchema
+  if (value !== undefined || Array.isArray(values)) {
+    return [...new Set<unknown>(value === undefined ? values : [value])].filter(_ => typeof _ === 'string')
+  }
+  if (type === 'null') {
+    return []
+  }
+  const listsIn = (members: unknown) =>
+    Array.isArray(members) ? members.map(_ => stringsIn(_, [...seen, schema])) : [undefined]
+  // (`nullable` next to an `enum`, and a `description` next to a `$ref`, make these)
+  const lists = listsIn(anyOf)
+  return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
+}
+
 export function testPattern(pattern: string, key: string): boolean {
   for (const flags of ['u', '']) {
     try {

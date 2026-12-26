@@ -14,12 +14,13 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {
+  allowedNames,
   formatTypeOf,
-  leadsToDefinition,
   hasType,
   isPlainObject,
   isSchemaLike,
   justName,
+  leadsToDefinition,
   log,
   narrowType,
   toSafeString,
@@ -235,6 +236,26 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
 /** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
+// `{additionalProperties: true}` says nothing about a value, not even that it is an object (see `isShapeless`). But one of
+// the schemas for a value that others say more about has it for a reason: to allow the keys that they don't list.
+rules.set('Read `{additionalProperties: true}` as an object among other schemas', schema => {
+  if (schema.type !== undefined && schema.type !== 'object') {
+    return
+  }
+  for (const key of [...INTERSECTED_APPLICATORS, 'extends'] as const) {
+    for (const member of [schema[key] ?? []].flat() as (LinkedJSONSchema | boolean)[]) {
+      if (
+        typeof member === 'object' &&
+        (member.additionalProperties === true || member.unevaluatedProperties === true) &&
+        member.type === undefined &&
+        isShapeless(member)
+      ) {
+        member.type = 'object'
+      }
+    }
+  }
+})
+
 rules.set('Add empty `required` property if none is defined', schema => {
   if (isObjectType(schema) && !('required' in schema)) {
     schema.required = []
@@ -347,15 +368,101 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
-  schema.additionalProperties = options.additionalProperties
+  // (`propertyNames` may have closed it already, to all but some names)
+  schema.additionalProperties = options.additionalProperties || allowedNames(schema) !== undefined
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
 // array form of `items`) allows further items of any type. Next to a single `items` schema the
 // keyword means nothing; `Normalize schema.items` sets it itself on the tuples it builds.
+// `unevaluatedItems` (draft 2019-09+) is for the items that no keyword accounted for. In a tuple these are the additional
+// ones, unless there is a keyword beside it that can account for some of them too: then the tuple stays open.
+// https://json-schema.org/draft/2020-12/json-schema-core#section-11.2
+rules.set('Treat `unevaluatedItems` as `additionalItems`', schema => {
+  if (
+    Array.isArray(schema.items) &&
+    schema.additionalItems === undefined &&
+    (isBoolean(schema.unevaluatedItems) || isPlainObject(schema.unevaluatedItems)) &&
+    !ITEM_EVALUATING_KEYWORDS.some(_ => _ in schema)
+  ) {
+    schema.additionalItems = schema.unevaluatedItems
+  }
+})
+
+const ITEM_EVALUATING_KEYWORDS = [
+  ...['$dynamicRef', '$recursiveRef', 'allOf', 'anyOf', 'oneOf'],
+  ...['if', 'dependentSchemas', 'contains'],
+]
+
 rules.set('Default additionalItems', schema => {
   if (Array.isArray(schema.items) && schema.additionalItems === undefined) {
     schema.additionalItems = true
+  }
+})
+
+/** The properties that others need, by which ones: `[['card', ['address']]]` */
+function requiredDependencies(schema: LinkedJSONSchema): [string, string[]][] {
+  // (other types can be valid without any property)
+  if (schema.type !== 'object' && !(schema.type === undefined && isPlainObject(schema.properties))) {
+    return []
+  }
+  const {dependencies, dependentRequired} = schema as {dependencies?: object; dependentRequired?: object}
+  return [dependencies, dependentRequired]
+    .flatMap(_ => Object.entries(_ ?? {}))
+    .filter((_): _ is [string, string[]] => Array.isArray(_[1]) && _[1].every(_ => typeof _ === 'string'))
+}
+
+/** TypeScript works out every combination of the unions in an intersection, and fails if there are too many */
+const MAX_DEPENDENCIES = 5
+
+/** The schemas that together, through `allOf` or `extends`, have too many */
+const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const tooMany = new Set<unknown>()
+  traverse(rootSchema, schema => {
+    const together = new Set([schema])
+    for (const {allOf, extends: bases} of together) {
+      ;[allOf, bases].flat().forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
+    }
+    if ([...together].flatMap(requiredDependencies).length > MAX_DEPENDENCIES) {
+      together.forEach(_ => tooMany.add(_))
+    }
+  })
+  return tooMany
+})
+
+// `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
+// it has an `address`. Up to draft 7 the keyword is `dependencies`.
+// https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.4
+rules.set('Turn required dependencies into unions', (schema, _, _options, _key, _parent, _paths, rootSchema) => {
+  const lists = requiredDependencies(schema)
+  if (!lists.length) {
+    return
+  }
+  // What a required property needs is required too (and `required` grows as this goes over it)
+  const given = Array.isArray(schema.required) ? schema.required : []
+  const required = new Set<string>(given)
+  for (const key of required) {
+    lists.filter(_ => _[0] === key).forEach(_ => _[1].forEach(_ => required.add(_)))
+  }
+  if (required.size > given.length) {
+    schema.required = [...required]
+  }
+  if (withTooManyDependencies(rootSchema).has(schema)) {
+    return
+  }
+  const unions: LinkedJSONSchema[] = []
+  for (const [key, needed] of lists) {
+    const others = needed.filter(_ => _ !== key && !required.has(_))
+    if (others.length) {
+      // (whether other properties are allowed is for the schema itself to say)
+      const either = {properties: {[key]: false}, additionalProperties: false, required: []}
+      const or = {additionalProperties: false, required: others}
+      unions.push({anyOf: [either, or]} as unknown as LinkedJSONSchema)
+    }
+  }
+  if (unions.length) {
+    schema.properties ??= {} // (without any, only the `allOf` would count)
+    schema.allOf = [...(schema.allOf ?? []), ...unions]
   }
 })
 
