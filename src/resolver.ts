@@ -12,7 +12,7 @@ import {
 import {isObjectLike} from 'lodash'
 import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {LoadedDocument, followMoves, inDocumentPointerValue} from './pointer'
-import {joinBooleanTarget, prenormalizeDocument, prenormalizeSchemasInData} from './prenormalizer'
+import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -140,9 +140,9 @@ export async function dereference(
         documents.restore()
       }
       loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
-      prenormalizeSchemasInData(loaded)
       followMoves(loaded)
-      hasHiddenRefs = hideLiteralRefs(loaded) || hasHiddenRefs
+      hasHiddenRefs =
+        hideLiteralRefs(loaded, $refOptions.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first

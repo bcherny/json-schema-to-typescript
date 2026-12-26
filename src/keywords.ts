@@ -151,9 +151,10 @@ const LEGACY = {
    */
   notTraversed: new Set<KeywordName>(['extends']),
   /**
-   * ...so the scan has to go through it
+   * ...so the scan has to go through it. And through `examples`, where some keep schemas for `$ref`s to lead
+   * to: without the rewrites of the prenormalizer, those would come out wrong
    */
-  scannedForDefinitions: new Set<KeywordName>(['extends']),
+  scannedForDefinitions: new Set<KeywordName>(['extends', 'examples']),
   /**
    * `isSchemaLike` also counts these as containers whose direct children are not schemas, for
    * an object the definitions scan finds directly under one: they hold values and names.

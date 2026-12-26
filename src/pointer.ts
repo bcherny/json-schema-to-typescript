@@ -22,7 +22,7 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
 }
 
 export function decodeSegment(segment: string): string {
-  return safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+  return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may

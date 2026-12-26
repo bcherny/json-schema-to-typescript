@@ -27,6 +27,13 @@ interface Place {
   path: string | undefined
 }
 
+interface Loaded {
+  /** Each document by its location */
+  roots: ReadonlyMap<string, unknown>
+  /** What references to other files are relative to, if not to the document they are in */
+  base: string | undefined
+}
+
 /**
  * What a value is, going by the keyword or the reference that led to it. A `list` is an `enum`: an array
  * of data. What is under a keyword that isn't known to hold either schemas or data is `unknown`.
@@ -40,13 +47,18 @@ type Holds = SchemaHolds | 'json' | 'list' | 'unknown'
  * `$ref` says so), so this follows the references. It hides nothing if there is one that it can't follow:
  * to a document that isn't loaded yet, say.
  *
+ * @param isRelativeToCwd what `$refOptions.dereference.externalReferenceResolution: 'root'` asks for
  * @returns whether there is anything to `restore`
  */
-export function hideLiteralRefs(documents: LoadedDocument[]): boolean {
+export function hideLiteralRefs(documents: LoadedDocument[], isRelativeToCwd = false): boolean {
   if (!documents.some(({root}) => mayHaveLiteralRefs(root))) {
     return false
   }
-  const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
+  const loaded: Loaded = {
+    roots: new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root])),
+    base: isRelativeToCwd ? `${process.cwd()}/` : undefined,
+  }
+  let anchors: Map<string, Place> | undefined
   const literals = new Set<Ref>()
   const actual = new Set<Ref>()
   const seen = new Map<Holds, Set<unknown>>()
@@ -73,8 +85,8 @@ export function hideLiteralRefs(documents: LoadedDocument[]): boolean {
         // (also in place of a map or a list, which isn't standard but has always worked here)
         actual.add(node)
         const target = isNamedAnchor(node.$ref)
-          ? findAnchor(node.$ref, documents)
-          : follow(node.$ref, path, roots, actual)
+          ? (anchors ??= findAnchors(documents)).get(node.$ref)
+          : follow(node.$ref, path, loaded, actual)
         if (!target) {
           return false
         }
@@ -154,22 +166,16 @@ function renameKey(node: JSONObject, from: string, to: string, value: unknown): 
 
 /**
  * What a reference leads to, by the rules of $RefParser: through other references on the way there, which are
- * added to `passed`, and with a `/` in a key taken as is if need be. Undefined if that isn't in `roots`.
+ * added to `passed`, and with a `/` in a key taken as is if need be. Undefined if that isn't loaded.
  */
-function follow(
-  $ref: string,
-  from: string | undefined,
-  roots: ReadonlyMap<string, unknown>,
-  passed: Set<Ref>,
-  hops = 0,
-): Place | undefined {
+function follow($ref: string, from: string | undefined, loaded: Loaded, passed: Set<Ref>, hops = 0): Place | undefined {
   const [file, pointer] = splitRef($ref)
-  const path = file === '' ? from : locationOf(file, from)
+  const path = file === '' ? from : locationOf(file, loaded.base ?? from)
   const location = path === undefined ? '' : locationOf(path)
-  if (!roots.has(location) || (pointer !== '' && !pointer.startsWith('/')) || hops > 100) {
+  if (!loaded.roots.has(location) || (pointer !== '' && !pointer.startsWith('/')) || hops > 100) {
     return undefined
   }
-  let place: Place | undefined = {node: roots.get(location), path}
+  let place: Place | undefined = {node: loaded.roots.get(location), path}
   const keys = pointer.split('/').slice(1).map(decodeSegment)
   while (keys.length) {
     const node: unknown = place.node
@@ -189,7 +195,7 @@ function follow(
       keys.splice(0, length)
       continue
     }
-    place = isRef(node) ? follow(node.$ref, place.path, roots, passed, ++hops) : undefined
+    place = isRef(node) ? follow(node.$ref, place.path, loaded, passed, ++hops) : undefined
     if (!place) {
       return undefined
     }
@@ -201,17 +207,17 @@ function isNamedAnchor($ref: string): boolean {
   return /^#[^/]/.test($ref)
 }
 
-/** The schema with this name as its `$id`, which `resolveNamedAnchors` finds in any of the documents */
-function findAnchor($ref: string, documents: LoadedDocument[]): Place | undefined {
-  let found: Place | undefined
+/** Every schema that has a `#name` for its `$id`, which `resolveNamedAnchors` finds in any of the documents */
+function findAnchors(documents: LoadedDocument[]): Map<string, Place> {
+  const anchors = new Map<string, Place>()
   for (const {root, path} of documents) {
     eachSchemaNode(root, node => {
-      if (node.$id === $ref) {
-        found ??= {node, path}
+      if (typeof node.$id === 'string' && isNamedAnchor(node.$id) && !anchors.has(node.$id)) {
+        anchors.set(node.$id, {node, path})
       }
     })
   }
-  return found
+  return anchors
 }
 
 /** Whether there is an object with a `$ref` under a key like `const`. Rare, and this is quicker than to follow references */

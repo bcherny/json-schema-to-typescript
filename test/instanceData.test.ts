@@ -324,3 +324,21 @@ test('a long list next to a literal `$ref`', async () => {
   const examples = Array.from({length: 200_000}, () => ({}))
   await compileWith('#/$defs/Bar', {a: {const: {$ref: '#'}}}, {examples, $defs: {Bar: {type: 'string'}}})
 })
+
+test('finds what a pointer with an encoded `~` leads to', async () => {
+  const output = await compileWith(
+    '#/paths/%7E1pets/schema',
+    {a: {const: {$ref: '#/$defs/Bar'}}},
+    {paths: {'/pets': {schema: {type: 'number'}}}, $defs: {Bar: {type: 'string'}}},
+  )
+  expect(output).toContain('a?: {$ref: "#/$defs/Bar"}')
+  expect(output).toContain('route?: number')
+})
+
+test('keeps literal refs when references to files are relative to the working directory', async () => {
+  const output = await compile({title: 'Root', $ref: './test/resources/LiteralRefs/nested/parent.json'}, 'Root', {
+    format: false,
+    $refOptions: {dereference: {externalReferenceResolution: 'root'}},
+  })
+  expect(output).toContain('constValue?: {$ref: "#/$defs/Literal"}')
+})

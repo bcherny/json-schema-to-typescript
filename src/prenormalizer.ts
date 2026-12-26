@@ -1,10 +1,9 @@
 import {isEmpty} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
-import {LoadedDocument, followMoves, inDocumentPointerValue, locationOf, markMoved, splitRef} from './pointer'
+import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
   EXTENDING_KEYWORDS,
-  JSON_DATA_KEYWORDS,
   META_KEYWORDS,
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
@@ -319,39 +318,11 @@ export function prenormalizeDocument<T>(document: T): T {
       traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]), null, null, true)
     }
     eachSchemaNode(document, apply)
-    prenormalizeSchemasInData([{root: document}])
     followMoves([{root: document}])
     resolveRootRef(document as JSONSchema)
   }
   return document
 }
-
-/**
- * The walks above pass over instance data. But a `$ref` can lead to something in there (`#/examples/Foo`),
- * which makes that a schema: runs the rules on those. Within a document when given that alone, and between
- * them when given all.
- */
-export function prenormalizeSchemasInData(documents: LoadedDocument[]): void {
-  const roots = new Map(documents.map(({root, path}) => [path === undefined ? '' : locationOf(path), root]))
-  const done = new Set<unknown>()
-  const visit = (schema: unknown, path: string | undefined) =>
-    eachSchemaNode(schema, ({$ref}) => {
-      if (typeof $ref !== 'string' || !INTO_DATA.test($ref)) {
-        return
-      }
-      const [file, pointer] = splitRef($ref)
-      const targetPath = file === '' ? path : locationOf(file, path)
-      const document = roots.get(targetPath === undefined ? '' : locationOf(targetPath)) as JSONSchema
-      const target = inDocumentPointerValue(document, `#${pointer}`)
-      if (isPlainObject(target) && !done.has(target)) {
-        done.add(target)
-        eachSchemaNode(target, schema => rules.forEach(rule => rule(schema, document)))
-        visit(target, targetPath)
-      }
-    })
-  documents.forEach(({root, path}) => visit(root, path))
-}
-const INTO_DATA = new RegExp(`/(${[...JSON_DATA_KEYWORDS].join('|')})(/|$)`)
 
 /** The entry point for the schema being compiled: the same rewrites as a loaded file gets */
 export function prenormalize(schema: JSONSchema): void {
