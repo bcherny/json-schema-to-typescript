@@ -96,7 +96,7 @@ export const ExternalOrigin = Symbol('ExternalOrigin')
 export interface JSONSchemaOrigin {
   file: string
   pointer: string
-  /** The names of the types that compiling `file` on its own declares for it */
+  /** The types that compiling `file` on its own declares for it, as `nameEntry` gives them */
   names: Set<string>
   /** Where the type is from that this one is a copy of, if it is a `$ref` that only repeats the target's `type` */
   copyOf?: JSONSchemaOrigin

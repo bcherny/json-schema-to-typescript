@@ -1,8 +1,10 @@
 import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {decodeSegment, inDocumentPointerValue} from './pointer'
-import {isPlainObject} from './utils'
+import {decodeSegment, followPointer, inDocumentPointerValue} from './pointer'
+import {prenormalizeDocument} from './prenormalizer'
+import {ASTWithStandaloneName} from './types/AST'
+import {cloneDeepPlain, isPlainObject} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
@@ -113,34 +115,54 @@ export class ExternalTags {
   }
 }
 
+/**
+ * An entry of a `JSONSchemaOrigin`'s `names`. With the kind of type, because one schema can give two named types, as
+ * `Contact = Contact1 & {…}` for `properties` next to an `anyOf`.
+ */
+export function nameEntry({standaloneName, type}: ASTWithStandaloneName): string {
+  return `${standaloneName}|${type}`
+}
+
 /** If a file's root is just a `$ref` to one of its own definitions: the `pointer`s of that one and of those it leads to */
 export function rootTargetPointers(document: unknown): string[] {
   const pointers: string[] = []
   const seen = new Set<unknown>()
   let node = document
+  let prenormalized: unknown
   while (isPlainObject(node) && !seen.has(node)) {
     seen.add(node)
     const {$ref, type} = node as Node
     const target = typeof $ref === 'string' && $ref.startsWith('#/') && inDocumentPointerValue(document, $ref)
     if (
       !isPlainObject(target) ||
-      !isMereCopy(node as Node) ||
+      // (a name for the root is only that)
+      !isMereCopy(node === document ? withoutName(node as Node) : (node as Node)) ||
       (type !== undefined && !isDeepStrictEqual(type, (target as Node).type))
     ) {
       break
     }
     node = target
-    pointers.push(JSON.stringify(($ref as string).slice(2).split('/').map(decodeSegment)))
+    // (where the prenormalizer leaves it, which is when it gets its tag)
+    prenormalized ??= prenormalizeDocument(cloneDeepPlain(document))
+    const {followed} = followPointer(prenormalized, ($ref as string).slice(1))
+    pointers.push(JSON.stringify(followed.slice(1).split('/').map(decodeSegment)))
   }
   return pointers
 }
 
+function withoutName({$id, id, title, ...node}: Node): Node {
+  return node
+}
+
 /** Whether the siblings of a `$ref` can't change the type at all, if a `type` among them is the target's */
 function isMereCopy(node: Node): boolean {
-  return !makesOwnType(node) && node.nullable !== true && !Object.keys(node).some(_ => MAY_CHANGE_TARGET.has(_))
+  return !makesOwnType(node) && !Object.keys(node).some(_ => MAY_CHANGE_TARGET.has(_))
 }
+
 /** (`readOnly` with the `readonlyKeyword` option; the others where the target has `unevaluatedProperties`) */
-const MAY_CHANGE_TARGET = new Set(['readOnly', 'if', 'then', 'else', 'not', 'dependencies', 'dependentSchemas'])
+const MAY_CHANGE_TARGET = new Set(
+  'nullable readOnly if then else not dependencies dependentSchemas $dynamicRef $recursiveRef'.split(' '),
+)
 
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */
 function makesOwnType(node: Node): boolean {

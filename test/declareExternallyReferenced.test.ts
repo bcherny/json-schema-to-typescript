@@ -423,6 +423,7 @@ test('leaves out a type that its own file declares for a copy of it', async () =
   const files = {
     'typed.json': {title: 'E', properties: {a: {type: 'object', $ref}}, definitions: {X}},
     'copy.json': {$ref, definitions: {X: {title: 'X', ...X}}},
+    'titled.json': {title: 'X', $id: 'http://example.com/x', $ref, definitions: {X}},
     'long.json': {$ref, maxProperties: 9, 'x-by': 'me', definitions: {X: {title: 'X', ...X}}},
     'chain.json': {$ref, definitions: {X: {type: 'object', $ref: '#/definitions/Y'}, Y: {title: 'X', ...X}}},
     'own.json': {$ref, definitions: {X: {title: 'X', $ref: '#/definitions/Y', properties: {m: {}}}, Y: X}},
@@ -447,6 +448,24 @@ test('declares a type made of a type of another file, or that has another type t
   const a = {$ref: 'types.json#/definitions/Owner', additionalProperties: false}
   expect(await declaredWith(files, {properties: {a}})).toEqual(['Person'])
   expect(await declaredWith(files, {properties: {x: {$ref: 'nullable.json#/definitions/X'}}})).toEqual(['X'])
+})
+
+test('tells apart the two named types that one schema can give', async () => {
+  const properties = {note: {type: 'string'}}
+  const contact = {type: 'object', properties, anyOf: [{required: ['email']}, {required: ['phone']}]}
+  const files = {'types.json': {title: 'T', properties: {c: {$ref: '#/definitions/contact'}}, definitions: {contact}}}
+  const own = {title: 'Contact', type: 'object', properties: {id: {type: 'number'}}}
+  const theirs = {$ref: 'types.json#/definitions/contact'}
+  const declared = await declaredWith(files, {properties: {own, theirs}})
+  expect(declared).toContain('Contact1')
+})
+
+test('leaves out a type that the root of another file is, where a `$ref` beside it gets moved', async () => {
+  const Owner = {title: 'Owner', type: 'object', properties: {n: {type: 'string'}}}
+  const $ref = '#/definitions/Dog/properties/owner'
+  const definitions = {Animal: person, Dog: {$ref: '#/definitions/Animal', properties: {owner: Owner}}}
+  const files = {'types.json': {$ref, definitions}}
+  expect(await declaredWith(files, {properties: {o: {$ref: 'types.json' + $ref}}})).toEqual([])
 })
 
 test('leaves out a type that another file makes of one from a third file', async () => {

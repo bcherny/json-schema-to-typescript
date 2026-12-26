@@ -28,7 +28,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
-import {rootTargetPointers} from './externalTypes'
+import {nameEntry, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
@@ -474,18 +474,18 @@ async function findExternalNames(
     }
     toCompile.clear()
     generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
-      imports({externalOrigin, standaloneName}) {
-        if (!externalOrigin) {
+      imports(ast) {
+        if (!ast.externalOrigin) {
           return false
         }
-        const {file, names, pointer} = externalOrigin
+        const {file, names, pointer} = ast.externalOrigin
         const declared = declaredBy.get(file)
         if (!declared) {
           toCompile.add(file)
           return true
         }
         declared.get(pointer)?.forEach(_ => names.add(_))
-        return names.has(standaloneName)
+        return names.has(nameEntry(ast))
       },
     })
   } while (toCompile.size)
@@ -500,7 +500,7 @@ type Declared = ReadonlyMap<string, ReadonlySet<string>>
 const declaredCache = new Map<string, {texts: Map<string, string>; declared: Declared}>()
 const MAX_CACHED = 1000
 
-/** The names of the types that compiling `file` on its own declares, by the `pointer` of their schemas */
+/** The types that compiling `file` on its own declares, as `nameEntry` gives them, by the `pointer` of their schemas */
 async function declaredTypes(
   document: unknown,
   file: SchemaSet,
@@ -530,13 +530,13 @@ async function declaredTypes(
       generate(compiled.ast, {...compiled.options, bannerComment: ''}, compiled.unreachableDefinitions, {
         // (what is only in a type of a third file is not in this one's output, with this option)
         imports: ({externalOrigin}) => externalOrigin !== undefined && externalOrigin.file !== key,
-        declared({externalOrigin, standaloneName}) {
+        declared(ast) {
           // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
-          for (const origin of [externalOrigin, externalOrigin?.copyOf]) {
+          for (const origin of [ast.externalOrigin, ast.externalOrigin?.copyOf]) {
             if (origin?.file === key) {
               const {pointer} = origin
               const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
-              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(standaloneName)))
+              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
             }
           }
         },
