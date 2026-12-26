@@ -132,6 +132,9 @@ export interface TInterfaceParam {
   // The property schema is annotated `readOnly: true` (for the index signature: every
   // schema folded into it is)
   isReadOnly?: boolean
+  // For one of the schema's own `properties`: the patterns of its `patternProperties`. The schemas
+  // folded into the index signature apply to this property only if it matches one of these.
+  siblingPatterns?: string[]
 }
 
 export interface TIntersection extends AbstractAST {

@@ -49936,8 +49936,8 @@ export interface RuleOptions {
   deprecatedMember?:
     | "current"
     /**
-     * @deprecated
      * Use "current" instead.
+     * @deprecated
      */
     | "legacy";
   /**
@@ -50205,7 +50205,7 @@ export type Parameter = SchemaXORContent &
       [k: string]: Example | Reference;
     };
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
+     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
      * via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
@@ -50272,7 +50272,7 @@ export type MediaType = {
     [k: string]: Encoding;
   };
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -50294,7 +50294,7 @@ export type Header = SchemaXORContent & {
     [k: string]: Example | Reference;
   };
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`Header\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -50307,7 +50307,7 @@ export type HTTPSecurityScheme = {
   description?: string;
   type: "http";
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -50460,13 +50460,7 @@ export interface Schema {
   uniqueItems?: boolean;
   maxProperties?: number;
   minProperties?: number;
-  /**
-   * @minItems 1
-   */
   required?: [string, ...string[]];
-  /**
-   * @minItems 1
-   */
   enum?: [unknown, ...unknown[]];
   type?: "array" | "boolean" | "integer" | "number" | "object" | "string";
   not?: Schema | Reference;
@@ -50632,64 +50626,55 @@ export interface Callback {
 export interface Components {
   schemas?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Schema | Reference;
   };
   responses?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Response;
   };
   parameters?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Parameter;
   };
   examples?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Example;
   };
   requestBodies?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | RequestBody;
   };
   headers?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Header;
   };
   securitySchemes?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | SecurityScheme;
   };
   links?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Link;
   };
   callbacks?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Callback;
   };
@@ -50975,8 +50960,7 @@ export type JSONSchemaForNPMPackageJsonFiles = (
         /**
          * The module path that is resolved when the path component of the module specifier matches the property name.
          *
-         * This interface was referenced by \`undefined\`'s JSON-Schema definition
-         * via the \`patternProperty\` "^\\./".
+         * This interface was referenced via the \`patternProperty\` "^\\./".
          */
         [k: string]: PackageExportsEntryOrFallback | undefined;
       }
@@ -51014,13 +50998,11 @@ export type JSONSchemaForNPMPackageJsonFiles = (
       /**
        * Maps the file path matching the property key to the file paths specified in the array.
        *
-       * This interface was referenced by \`undefined\`'s JSON-Schema definition
-       * via the \`patternProperty\` "^[^*]+$".
+       * This interface was referenced via the \`patternProperty\` "^[^*]+$".
        *
        * Maps file paths matching the pattern specified in property key to file paths specified in the array.
        *
-       * This interface was referenced by \`undefined\`'s JSON-Schema definition
-       * via the \`patternProperty\` "^[^*]*\\*[^*]*$".
+       * This interface was referenced via the \`patternProperty\` "^[^*]*\\*[^*]*$".
        */
       [k: string]: string[] | undefined;
     };
@@ -51225,7 +51207,7 @@ export type JSONSchemaForNPMPackageJsonFiles = (
   /**
    * Any property starting with _ is valid.
    *
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`JSONSchemaForNPMPackageJsonFiles\`'s JSON-Schema definition
    * via the \`patternProperty\` "^_".
    */
   [k: string]: any;
@@ -51345,7 +51327,53 @@ exports[`deprecated.ts 1`] = `
 
 /**
  * @deprecated
+ */
+export type Nickname = string;
+/**
+ * comment on a type alias
+ * @deprecated
+ */
+export type Honorific = string;
+/**
+ * @deprecated
+ */
+export type Contact = Contact1 &
+  /**
+   * @deprecated
+   */
+  {
+    note?: string;
+  };
+/**
+ * @deprecated
+ */
+export type Contact1 =
+  | {
+      email: unknown;
+      [k: string]: unknown;
+    }
+  | {
+      phone: unknown;
+      [k: string]: unknown;
+    };
+/**
+ * @deprecated
+ */
+export type Tree = string | Tree[];
+/**
+ * @deprecated
+ */
+export type Pet = Animal &
+  /**
+   * @deprecated
+   */
+  {
+    name?: string;
+  };
+
+/**
  * comment
+ * @deprecated
  */
 export interface ExampleSchema {
   /**
@@ -51353,8 +51381,8 @@ export interface ExampleSchema {
    */
   firstName: string;
   /**
-   * @deprecated
    * Hi, my name's Doechii, this will be in a  comment
+   * @deprecated
    */
   middleName?: string;
   /**
@@ -51362,6 +51390,52 @@ export interface ExampleSchema {
    */
   lastName?: string;
   description?: string;
+  nickname?: Nickname;
+  title?: Honorific;
+  contact?: Contact;
+  /**
+   * @deprecated
+   * Where to look.
+   * Used to resolve @import declarations.
+   */
+  paths?: string;
+  /**
+   * @deprecated
+   * Use {@link Foo
+   */
+  link?: string;
+  /**
+   * @deprecated Use \`link\` instead.
+   */
+  reason?: string;
+  /**
+   * Use \`tree\` instead.
+   * @deprecated
+   */
+  list?: [string, ...string[]];
+  tree?: Tree;
+  pets?: Pet;
+  size?: (string & Size) | number;
+  branch?:
+    | ({
+        b?: string;
+      } & /**
+       * @deprecated
+       */
+      {
+        a?: string;
+      })
+    | string;
+}
+export interface Animal {
+  legs?: number;
+}
+
+/**
+ * @deprecated
+ */
+export const enum Size {
+  Small = "s"
 }
 "
 `;
@@ -51960,21 +52034,9 @@ export interface AdditionalItems {
   true?: [] | [string] | [string, number, ...unknown[]];
   false?: [] | [string] | [string, number];
   schema?: [] | [string] | [string, number, ...boolean[]];
-  /**
-   * @minItems 1
-   */
   absentMinItems1?: [string] | [string, number, ...unknown[]];
-  /**
-   * @minItems 1
-   */
   trueMinItems1?: [string] | [string, number, ...unknown[]];
-  /**
-   * @minItems 1
-   */
   falseMinItems1?: [string] | [string, number];
-  /**
-   * @minItems 1
-   */
   schemaMinItems1?: [string] | [string, number, ...boolean[]];
   /**
    * @minItems 3
@@ -51992,67 +52054,21 @@ export interface AdditionalItems {
    * @minItems 3
    */
   schemaMinItems3?: [string, number, ...boolean[]];
-  /**
-   * @maxItems 1
-   */
   absentMaxItems1?: [] | [string];
-  /**
-   * @maxItems 1
-   */
   trueMaxItems1?: [] | [string];
-  /**
-   * @maxItems 1
-   */
   falseMaxItems1?: [] | [string];
-  /**
-   * @maxItems 1
-   */
   schemaMaxItems1?: [] | [string];
-  /**
-   * @maxItems 4
-   */
   absentMaxItems4?: [] | [string] | [string, number] | [string, number, unknown] | [string, number, unknown, unknown];
-  /**
-   * @maxItems 4
-   */
   trueMaxItems4?: [] | [string] | [string, number] | [string, number, unknown] | [string, number, unknown, unknown];
-  /**
-   * @maxItems 4
-   */
   falseMaxItems4?: [] | [string] | [string, number];
-  /**
-   * @maxItems 4
-   */
   schemaMaxItems4?: [] | [string] | [string, number] | [string, number, boolean] | [string, number, boolean, boolean];
-  /**
-   * @minItems 1
-   * @maxItems 4
-   */
   absentMinItems1MaxItems4?:
     [string] | [string, number] | [string, number, unknown] | [string, number, unknown, unknown];
-  /**
-   * @minItems 1
-   * @maxItems 4
-   */
   trueMinItems1MaxItems4?: [string] | [string, number] | [string, number, unknown] | [string, number, unknown, unknown];
-  /**
-   * @minItems 1
-   * @maxItems 4
-   */
   falseMinItems1MaxItems4?: [string] | [string, number];
-  /**
-   * @minItems 1
-   * @maxItems 4
-   */
   schemaMinItems1MaxItems4?:
     [string] | [string, number] | [string, number, boolean] | [string, number, boolean, boolean];
-  /**
-   * @maxItems 2
-   */
   listTrueMaxItems2?: [] | [string] | [string, string];
-  /**
-   * @maxItems 2
-   */
   listSchemaMaxItems2?: [] | [string] | [string, string];
 }
 "
@@ -52567,9 +52583,6 @@ exports[`arrayOfSchema.2.ts 1`] = `
 export type ArrayOfSchema = {
   description: string;
   schema: unknown;
-  /**
-   * @minItems 1
-   */
   tests: [
     {
       description: string;
@@ -52895,20 +52908,11 @@ export type Step = {
   [k: string]: unknown;
 } & {
   name?: string;
-  /**
-   * @minItems 1
-   */
   parallel?: [Step, ...Step[]];
 };
 
 export interface AllOfReachedTwice {
-  /**
-   * @minItems 1
-   */
   build?: [Step, ...Step[]];
-  /**
-   * @minItems 1
-   */
   deploy?: [Step, ...Step[]];
 }
 "
@@ -53379,42 +53383,19 @@ exports[`prefixItems.ts 1`] = `
 export type Id = string;
 
 export interface PrefixItems {
-  /**
-   * @minItems 2
-   */
   closed?: [number, string];
   closedOptional?: [] | [number] | [number, string];
-  /**
-   * @minItems 1
-   */
   open?: [number] | [number, string, ...unknown[]];
-  /**
-   * @minItems 2
-   */
   openExplicit?: [number, string, ...unknown[]];
-  /**
-   * @minItems 2
-   */
   typedRest?: [Id, "a" | "b", ...boolean[]];
-  /**
-   * @minItems 1
-   * @maxItems 3
-   */
   bounded?: [number] | [number, string] | [number, string, string];
   /**
    * no \`type\`: \`prefixItems\` alone makes this an array
-   *
-   * @minItems 2
    */
   untyped?: [number, number];
-  /**
-   * @minItems 1
-   */
   nested?: [[boolean]];
   /**
    * the draft 4 spelling of \`closed\`, for comparison
-   *
-   * @minItems 2
    */
   draft4?: [number, string];
   /**
@@ -383077,18 +383058,8 @@ exports[`arrayMaxMinItems.ts 1`] = `
 
 export interface ArrayMaxMinItems {
   array?: {
-    /**
-     * @minItems 3
-     */
     withMinItems?: [string, string, string, ...string[]];
-    /**
-     * @maxItems 3
-     */
     withMaxItems?: [] | [string] | [string, string] | [string, string, string];
-    /**
-     * @minItems 3
-     * @maxItems 8
-     */
     withMinMaxItems?:
       | [string, string, string]
       | [string, string, string, string]
@@ -383096,33 +383067,13 @@ export interface ArrayMaxMinItems {
       | [string, string, string, string, string, string]
       | [string, string, string, string, string, string, string]
       | [string, string, string, string, string, string, string, string];
-    /**
-     * @maxItems 0
-     */
     withMaxItems0?: [];
-    /**
-     * @minItems 0
-     */
     withMinItems0?: string[];
-    /**
-     * @minItems 0
-     * @maxItems 0
-     */
     withMinMaxItems0?: [];
   };
   untyped?: {
-    /**
-     * @minItems 3
-     */
     withMinItems?: [unknown, unknown, unknown, ...unknown[]];
-    /**
-     * @maxItems 3
-     */
     withMaxItems?: [] | [unknown] | [unknown, unknown] | [unknown, unknown, unknown];
-    /**
-     * @minItems 3
-     * @maxItems 8
-     */
     withMinMaxItems?:
       | [unknown, unknown, unknown]
       | [unknown, unknown, unknown, unknown]
@@ -383130,37 +383081,18 @@ export interface ArrayMaxMinItems {
       | [unknown, unknown, unknown, unknown, unknown, unknown]
       | [unknown, unknown, unknown, unknown, unknown, unknown, unknown]
       | [unknown, unknown, unknown, unknown, unknown, unknown, unknown, unknown];
-    /**
-     * @maxItems 0
-     */
     withMaxItems0?: [];
-    /**
-     * @minItems 0
-     */
     withMinItems0?: unknown[];
-    /**
-     * @minItems 0
-     * @maxItems 0
-     */
     withMinMaxItems0?: [];
   };
   tuple?: {
-    /**
-     * @minItems 2
-     */
     withMinItemsLessThanItemLength?:
       [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
     /**
      * @minItems 8
      */
     withMinItemsGreaterThanItemLength?: [1, 2, 3, 4, 5, 6, ...unknown[]];
-    /**
-     * @maxItems 2
-     */
     withMaxItemsLessThanItemLength?: [] | [1] | [1, 2];
-    /**
-     * @maxItems 8
-     */
     withMaxItemsGreaterThanItemLength?:
       | []
       | [1]
@@ -383171,41 +383103,19 @@ export interface ArrayMaxMinItems {
       | [1, 2, 3, 4, 5, 6]
       | [1, 2, 3, 4, 5, 6, unknown]
       | [1, 2, 3, 4, 5, 6, unknown, unknown];
-    /**
-     * @minItems 4
-     * @maxItems 8
-     */
     withMinItemsLessThanItemLength_and_MaxItemsGreaterThanItemLength?:
       | [1, 2, 3, 4]
       | [1, 2, 3, 4, 5]
       | [1, 2, 3, 4, 5, 6]
       | [1, 2, 3, 4, 5, 6, unknown]
       | [1, 2, 3, 4, 5, 6, unknown, unknown];
-    /**
-     * @minItems 2
-     * @maxItems 4
-     */
     withMinItemsLessThanItemLength_and_MaxItemsLessThanItemLength?: [1, 2] | [1, 2, 3] | [1, 2, 3, 4];
-    /**
-     * @minItems 8
-     * @maxItems 10
-     */
     withMinItemsGreaterThanItemLength_and_MaxItemsGreaterThanItemLength?:
       | [1, 2, 3, 4, 5, 6, unknown, unknown]
       | [1, 2, 3, 4, 5, 6, unknown, unknown, unknown]
       | [1, 2, 3, 4, 5, 6, unknown, unknown, unknown, unknown];
-    /**
-     * @maxItems 0
-     */
     withMaxItems0?: [];
-    /**
-     * @minItems 0
-     */
     withMinItems0?: [] | [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6, ...unknown[]];
-    /**
-     * @minItems 0
-     * @maxItems 0
-     */
     withMinMaxItems0?: [];
   };
 }
@@ -383442,7 +383352,7 @@ export type Parameter = SchemaXORContent &
       [k: string]: Example | Reference;
     };
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
+     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
      * via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
@@ -383509,7 +383419,7 @@ export type MediaType = {
     [k: string]: Encoding;
   };
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -383531,7 +383441,7 @@ export type Header = SchemaXORContent & {
     [k: string]: Example | Reference;
   };
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`Header\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -383544,7 +383454,7 @@ export type HTTPSecurityScheme = {
   description?: string;
   type: "http";
   /**
-   * This interface was referenced by \`undefined\`'s JSON-Schema definition
+   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
    * via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
@@ -383697,13 +383607,7 @@ export interface Schema {
   uniqueItems?: boolean;
   maxProperties?: number;
   minProperties?: number;
-  /**
-   * @minItems 1
-   */
   required?: [string, ...string[]];
-  /**
-   * @minItems 1
-   */
   enum?: [unknown, ...unknown[]];
   type?: "array" | "boolean" | "integer" | "number" | "object" | "string";
   not?: Schema | Reference;
@@ -383869,64 +383773,55 @@ export interface Callback {
 export interface Components {
   schemas?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Schema | Reference;
   };
   responses?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Response;
   };
   parameters?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Parameter;
   };
   examples?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Example;
   };
   requestBodies?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | RequestBody;
   };
   headers?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Header;
   };
   securitySchemes?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | SecurityScheme;
   };
   links?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Link;
   };
   callbacks?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
+     * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9\\.\\-_]+$".
      */
     [k: string]: Reference | Callback;
   };
@@ -384263,13 +384158,7 @@ exports[`JSONSchema.ts 1`] = `
 
 export type PositiveInteger = number;
 export type PositiveIntegerDefault0 = PositiveInteger;
-/**
- * @minItems 1
- */
 export type SchemaArray = [HttpJsonSchemaOrgDraft04Schema, ...HttpJsonSchemaOrgDraft04Schema[]];
-/**
- * @minItems 1
- */
 export type StringArray = [string, ...string[]];
 export type SimpleTypes = "array" | "boolean" | "integer" | "null" | "number" | "object" | "string";
 
@@ -384311,9 +384200,6 @@ export interface HttpJsonSchemaOrgDraft04Schema {
   dependencies?: {
     [k: string]: HttpJsonSchemaOrgDraft04Schema | StringArray;
   };
-  /**
-   * @minItems 1
-   */
   enum?: [unknown, ...unknown[]];
   type?: SimpleTypes | [SimpleTypes, ...SimpleTypes[]];
   allOf?: SchemaArray;
@@ -384399,9 +384285,6 @@ export interface UndefinedOptionalProperties {
       }
     | undefined;
   list?: number[] | undefined;
-  /**
-   * @minItems 2
-   */
   pair?: [string, number, ...unknown[]] | undefined;
   union?: string | number | undefined;
   nullable?: string | null | undefined;
@@ -384457,8 +384340,7 @@ exports[`options.strictIndexSignatures.singlePatternProperty.ts 1`] = `
 export interface Experiment {
   pattern?: {
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "leaf|tree".
+     * This interface was referenced via the \`patternProperty\` "leaf|tree".
      */
     [k: string]: unknown[] | undefined;
   };
@@ -384836,9 +384718,6 @@ export interface RealWorld {
   AwsAccountId?: string;
   /**
    * <p>Groupings of columns that work together in certain QuickSight features. Currently, only geospatial hierarchy is supported.</p>
-   *
-   * @minItems 1
-   * @maxItems 8
    */
   ColumnGroups?:
     | [ColumnGroup]
@@ -384849,9 +384728,6 @@ export interface RealWorld {
     | [ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup]
     | [ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup]
     | [ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup, ColumnGroup];
-  /**
-   * @minItems 1
-   */
   ColumnLevelPermissionRules?: [ColumnLevelPermissionRule, ...ColumnLevelPermissionRule[]];
   /**
    * <p>The amount of SPICE capacity used by this dataset. This is 0 if the dataset isn't
@@ -384882,7 +384758,6 @@ export interface RealWorld {
   /**
    * <p>A list of resource permissions on the dataset.</p>
    *
-   * @minItems 1
    * @maxItems 64
    */
   Permissions?: [ResourcePermission, ...ResourcePermission[]];
@@ -384891,7 +384766,6 @@ export interface RealWorld {
   /**
    * <p>Contains a map of the key-value pairs for the resource tag or tags assigned to the dataset.</p>
    *
-   * @minItems 1
    * @maxItems 200
    */
   Tags?: [Tag, ...Tag[]];
@@ -384912,9 +384786,6 @@ export interface ColumnGroup {
 export interface GeoSpatialColumnGroup {
   /**
    * <p>Columns in this hierarchy.</p>
-   *
-   * @minItems 1
-   * @maxItems 16
    */
   Columns:
     | [string]
@@ -384974,12 +384845,8 @@ export interface GeoSpatialColumnGroup {
   [k: string]: unknown;
 }
 export interface ColumnLevelPermissionRule {
-  /**
-   * @minItems 1
-   */
   ColumnNames?: [string, ...string[]];
   /**
-   * @minItems 1
    * @maxItems 100
    */
   Principals?: [string, ...string[]];
@@ -384995,7 +384862,6 @@ export interface FieldFolderMap {
 export interface FieldFolder {
   Description?: string;
   /**
-   * @minItems 0
    * @maxItems 5000
    */
   Columns?: string[];
@@ -385021,7 +384887,6 @@ export interface LogicalTable {
   /**
    * <p>Transform operations that act on this logical table.</p>
    *
-   * @minItems 1
    * @maxItems 2048
    */
   DataTransforms?: [TransformOperation, ...TransformOperation[]];
@@ -385054,9 +384919,6 @@ export interface TagColumnOperation {
    *         <note>
    *             <p>This is not tags for the AWS tagging feature. .</p>
    *         </note>
-   *
-   * @minItems 1
-   * @maxItems 16
    */
   Tags:
     | [ColumnTag]
@@ -385219,7 +385081,6 @@ export interface CreateColumnsOperation {
   /**
    * <p>Calculated columns to create.</p>
    *
-   * @minItems 1
    * @maxItems 128
    */
   Columns: [CalculatedColumn, ...CalculatedColumn[]];
@@ -385267,7 +385128,6 @@ export interface ProjectOperation {
   /**
    * <p>Projected columns.</p>
    *
-   * @minItems 1
    * @maxItems 2000
    */
   ProjectedColumns: [string, ...string[]];
@@ -385331,9 +385191,6 @@ export interface OutputColumn {
 export interface ResourcePermission {
   /**
    * <p>The IAM action to grant or revoke permissions on.</p>
-   *
-   * @minItems 1
-   * @maxItems 16
    */
   Actions:
     | [string]
@@ -385433,7 +385290,6 @@ export interface RelationalTable {
   /**
    * <p>The column schema of the table.</p>
    *
-   * @minItems 1
    * @maxItems 2048
    */
   InputColumns: [InputColumn, ...InputColumn[]];
@@ -385477,7 +385333,6 @@ export interface CustomSql {
   /**
    * <p>The column schema from the SQL query result set.</p>
    *
-   * @minItems 1
    * @maxItems 2048
    */
   Columns: [InputColumn, ...InputColumn[]];
@@ -385498,7 +385353,6 @@ export interface S3Source {
   /**
    * <p>A physical table type for as S3 data source.</p>
    *
-   * @minItems 1
    * @maxItems 2048
    */
   InputColumns: [InputColumn, ...InputColumn[]];
@@ -388464,8 +388318,7 @@ export interface EntityObjectDefinition {
 /**
  * My example entity object definition
  *
- * This interface was referenced by \`undefined\`'s JSON-Schema definition
- * via the \`patternProperty\` "^[a-zA-Z0-9_. /]+$".
+ * This interface was referenced via the \`patternProperty\` "^[a-zA-Z0-9_. /]+$".
  */
 export interface EntityObject {
   EntityDataCategory: {
@@ -388657,9 +388510,6 @@ export type Tags = string[];
  * Money by another name
  */
 export type Price = Money;
-/**
- * @maxItems 2
- */
 export type Tags1 = [] | [string] | [string, string];
 
 export interface RefWithSiblingKeywords {
@@ -388668,8 +388518,8 @@ export interface RefWithSiblingKeywords {
    */
   total: Money;
   /**
-   * @deprecated
    * Tax component
+   * @deprecated
    */
   tax?: Money;
   net?: Money;
@@ -388823,9 +388673,6 @@ export type Info = Extensions & {
   version?: string;
 };
 export type Tags = string[];
-/**
- * @maxItems 2
- */
 export type Tags1 = [] | [string] | [string, string];
 export type Base4 = Record<string, string>;
 
@@ -389162,9 +389009,6 @@ export interface Composed {
   arrays?: Date[][];
   objects?: {a: string}[];
   named?: Handler[];
-  /**
-   * @minItems 2
-   */
   tuple?: [() => void, string | number, ...(() => void)[]];
   functionOrNull?: ((x: number) => string) | null;
   unionOfNamesOrNull?: Date | RegExp | null;
@@ -389776,9 +389620,6 @@ export interface Referencing {
   [k: string]: unknown;
 }
 export interface ExampleSchema {
-  /**
-   * @maxItems 5
-   */
   b?:
     | []
     | [number]
@@ -390201,9 +390042,6 @@ export type CoreSchemaMetaSchema =
       };
       propertyNames?: CoreSchemaMetaSchema;
       const?: unknown;
-      /**
-       * @minItems 1
-       */
       enum?: [unknown, ...unknown[]];
       type?: SimpleTypes | [SimpleTypes, ...SimpleTypes[]];
       format?: string;
@@ -390221,9 +390059,6 @@ export type CoreSchemaMetaSchema =
   | boolean;
 export type NonNegativeInteger = number;
 export type NonNegativeIntegerDefault0 = NonNegativeInteger;
-/**
- * @minItems 1
- */
 export type SchemaArray = [CoreSchemaMetaSchema, ...CoreSchemaMetaSchema[]];
 export type StringArray = string[];
 export type SimpleTypes = "array" | "boolean" | "integer" | "null" | "number" | "object" | "string";
@@ -390307,10 +390142,6 @@ exports[`arrayNestedMaxItems.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-/**
- * @minItems 1
- * @maxItems 10
- */
 export type ArrayNestedMaxItems =
   | [[[string, ...string[]], ...[string, ...string[]][]]]
   | [[[string, ...string[]], ...[string, ...string[]][]], [[string, ...string[]], ...[string, ...string[]][]]]
@@ -390473,11 +390304,9 @@ export interface UndeclaredKeys {
     s1: string;
     other: boolean;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^n".
+     * This interface was referenced via the \`patternProperty\` "^n".
      *
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^s".
+     * This interface was referenced via the \`patternProperty\` "^s".
      */
     [k: string]: number | string | boolean;
   };
@@ -390581,8 +390410,7 @@ export interface MinProperties {
     a?: number;
     b?: string;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
+     * This interface was referenced via the \`patternProperty\` "^x-".
      */
     [k: string]: string | number | undefined;
   };
@@ -390677,7 +390505,7 @@ export type Intersection = A &
     c: string;
     d: string;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
+     * This interface was referenced by \`Intersection\`'s JSON-Schema definition
      * via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
@@ -390725,13 +390553,7 @@ exports[`union.ts 1`] = `
 
 export interface Union {
   test?: {
-    /**
-     * @minItems 1
-     */
     test1?: boolean | [string, ...string[]];
-    /**
-     * @minItems 1
-     */
     test2?: boolean | [string, ...string[]];
     [k: string]: unknown;
   };
@@ -392914,8 +392736,8 @@ export interface HerokuPlatformAPIKey {
    */
   created_at?: string;
   /**
-   * @deprecated
    * deprecated. Please refer to 'comment' instead
+   * @deprecated
    */
   email?: string;
   /**
@@ -394481,8 +394303,6 @@ export interface Trip {
   /**
    * minItems expands items into a tuple type
    *
-   * @minItems 1
-   *
    * Items: Item desc
    */
   atLeastOne?: [string, ...string[]];
@@ -394514,8 +394334,6 @@ export interface Trip {
   nested?: string[][];
   /**
    * Distinct positional descriptions are not surfaced
-   *
-   * @minItems 2
    */
   positional?: [number, number, ...unknown[]];
 }
@@ -394548,10 +394366,11 @@ exports[`constObjectValue.ts 1`] = `
  */
 
 export interface ConstObjectValue {
-  tsconfig?: {cfg: {extends: ["./tsconfig.base.json"]; strict: true}};
-  presets?: [{extends: ["base"]}];
-  defs?: [{$defs: {a: 1}}];
-  nested?: {x: {$defs: {a: {type: "string"}}}};
+  tsconfig?: {cfg: {extends: "./tsconfig.base.json"; strict: true}};
+  presets?: [{extends: "base"}];
+  defs?: [{definitions: {a: 1}}];
+  nested?: {x: {definitions: {a: {type: "string"}}}};
+  schema?: {type: "object"; properties: {id: {type: "string"; required: false}}; minItems: 1};
   choice?: {extends: "base"} | {definitions: {a: 1}};
 }
 "
@@ -394663,9 +394482,6 @@ export interface FormatTypes {
   formatOnNumber?: number;
   nullable?: Date | null;
   array?: Date[];
-  /**
-   * @minItems 2
-   */
   tuple?: [Date, \`\${string}-\${string}-\${string}-\${string}-\${string}\`, ...unknown[]];
   viaRef?: Timestamp;
   anyOfMember?: Date | number;
@@ -394850,8 +394666,6 @@ export type Person = {
   address?: Address;
   /**
    * A tuple type (minItems): unchanged.
-   *
-   * @minItems 1
    */
   previousAddresses?: [Address, ...Address[]];
   /**
@@ -394861,14 +394675,14 @@ export type Person = {
     name: string;
   };
   /**
-   * @deprecated
    * Use \`firstName\` instead.
+   * @deprecated
    */
   nickname?: string;
 };
 /**
- * @deprecated
  * A named nested object: its own type alias.
+ * @deprecated
  */
 export type Address = {
   street?: string;
@@ -395168,10 +394982,6 @@ export interface ReadonlyConfiguredToTrue {
    */
   readonly c?: string;
   readonly d?: readonly string[];
-  /**
-   * @minItems 1
-   * @maxItems 2
-   */
   readonly pair?: readonly [string] | readonly [string, number];
   readonly list?: List;
   readonly byPattern?: ByPattern;
@@ -395253,14 +395063,7 @@ export interface ReadonlyKeyword {
    * A writable property holding a writable array of readOnly arrays
    */
   aliases?: (readonly string[])[];
-  /**
-   * @minItems 2
-   */
   readonly coordinates?: readonly [number, number, ...unknown[]];
-  /**
-   * @minItems 1
-   * @maxItems 3
-   */
   readonly boundedList?: readonly [string] | readonly [string, string] | readonly [string, string, string];
   readonly tags?: Tags;
   /**
@@ -395611,13 +395414,7 @@ export type Layout = {
   }[] | undefined;
   readonly arrayOfStringLiteral?: readonly "only"[] | undefined;
   readonly arrayOfArrays?: readonly (readonly (string | null)[])[] | undefined;
-  /**
-   * @minItems 2
-   */
   readonly tuple?: readonly [string, number | null] | undefined;
-  /**
-   * @minItems 0
-   */
   readonly tupleWithOptionalItems?: (
     | readonly []
     | readonly [string]
@@ -395646,17 +395443,11 @@ export type Layout = {
      * Two levels down
      */
     readonly deeper?: {
-      /**
-       * @minItems 1
-       */
       readonly deepest?: readonly [boolean, ...boolean[]] | undefined;
     } | undefined;
     readonly [k: string]:
       | number
       | {
-          /**
-           * @minItems 1
-           */
           readonly deepest?: readonly [boolean, ...boolean[]] | undefined;
         }
       | undefined;
@@ -395686,8 +395477,7 @@ third\`) | undefined;
   readonly widenedIndexSignature?: {
     readonly q?: string | undefined;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+     * This interface was referenced via the \`patternProperty\` "^p".
      */
     readonly [k: string]:
       /**
@@ -395714,8 +395504,7 @@ third\`) | undefined;
   readonly arrayInWidenedIndexSignature?: {
     readonly q?: string | undefined;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+     * This interface was referenced via the \`patternProperty\` "^p".
      */
     readonly [k: string]:
       | readonly
@@ -395729,9 +395518,6 @@ third\`) | undefined;
       | string
       | undefined;
   } | undefined;
-  /**
-   * @minItems 1
-   */
   readonly tupleOfSingleMemberFirst?: readonly [
     (
       | readonly
@@ -395828,13 +395614,7 @@ third\`) | undefined;
     | IntersectionMemberNumber5
     | IntersectionMemberNumber6
     | undefined;
-  /**
-   * @minItems 1
-   */
   readonly tupleWithCustomRest?: readonly [string, ...(keyof Named)[]] | undefined;
-  /**
-   * @minItems 1
-   */
   readonly tupleWithNamedRest?: readonly [string, ...Named[]] | undefined;
   readonly empty?: {
     readonly [k: string]: never | undefined;
@@ -395955,13 +395735,7 @@ export interface Layout {
   }[];
   arrayOfStringLiteral?: "only"[];
   arrayOfArrays?: (string | null)[][];
-  /**
-   * @minItems 2
-   */
   tuple?: [string, number | null];
-  /**
-   * @minItems 0
-   */
   tupleWithOptionalItems?:
     | []
     | [string]
@@ -395989,17 +395763,11 @@ export interface Layout {
      * Two levels down
      */
     deeper?: {
-      /**
-       * @minItems 1
-       */
       deepest?: [boolean, ...boolean[]];
     };
     [k: string]:
       | number
       | {
-          /**
-           * @minItems 1
-           */
           deepest?: [boolean, ...boolean[]];
         }
       | undefined;
@@ -396026,8 +395794,7 @@ third\`;
   widenedIndexSignature?: {
     q?: string;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+     * This interface was referenced via the \`patternProperty\` "^p".
      */
     [k: string]:
       /**
@@ -396052,8 +395819,7 @@ third\`;
   arrayInWidenedIndexSignature?: {
     q?: string;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^p".
+     * This interface was referenced via the \`patternProperty\` "^p".
      */
     [k: string]:
       /**
@@ -396066,9 +395832,6 @@ third\`;
       | string
       | undefined;
   };
-  /**
-   * @minItems 1
-   */
   tupleOfSingleMemberFirst?: [
     (
       /**
@@ -396157,13 +395920,7 @@ third\`;
     | IntersectionMemberNumber4
     | IntersectionMemberNumber5
     | IntersectionMemberNumber6;
-  /**
-   * @minItems 1
-   */
   tupleWithCustomRest?: [string, ...(keyof Named)[]];
-  /**
-   * @minItems 1
-   */
   tupleWithNamedRest?: [string, ...Named[]];
   empty?: {
     [k: string]: never;
@@ -396291,60 +396048,36 @@ exports[`arrayMaxItemsSharedDefinition.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type Row =
   | [string]
   | [string, string]
   | [string, string, string]
   | [string, string, string, string]
   | [string, string, string, string, string];
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type RowItemsFirst =
   | [string]
   | [string, string]
   | [string, string, string]
   | [string, string, string, string]
   | [string, string, string, string, string];
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type RowBigFirst =
   | [string]
   | [string, string]
   | [string, string, string]
   | [string, string, string, string]
   | [string, string, string, string, string];
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type RowSmallFirst =
   | [string]
   | [string, string]
   | [string, string, string]
   | [string, string, string, string]
   | [string, string, string, string, string];
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type RowUnderBoth =
   | [string]
   | [string, string]
   | [string, string, string]
   | [string, string, string, string]
   | [string, string, string, string, string];
-/**
- * @minItems 1
- * @maxItems 5
- */
 export type RowAlsoProperty =
   | [string]
   | [string, string]
@@ -396353,59 +396086,26 @@ export type RowAlsoProperty =
   | [string, string, string, string, string];
 
 export interface ArrayMaxItemsSharedDefinition {
-  /**
-   * @minItems 6
-   * @maxItems 6
-   */
   definitionsFirst?: [Row, Row, Row, Row, Row, Row];
-  /**
-   * @minItems 6
-   * @maxItems 6
-   */
   itemsFirst?: [RowItemsFirst, RowItemsFirst, RowItemsFirst, RowItemsFirst, RowItemsFirst, RowItemsFirst];
   bigFirst?: {
-    /**
-     * @minItems 6
-     * @maxItems 6
-     */
     big?: [RowBigFirst, RowBigFirst, RowBigFirst, RowBigFirst, RowBigFirst, RowBigFirst];
-    /**
-     * @maxItems 1
-     */
     small?: [] | [RowBigFirst];
     [k: string]: unknown;
   };
   smallFirst?: {
-    /**
-     * @maxItems 1
-     */
     small?: [] | [RowSmallFirst];
-    /**
-     * @minItems 6
-     * @maxItems 6
-     */
     big?: [RowSmallFirst, RowSmallFirst, RowSmallFirst, RowSmallFirst, RowSmallFirst, RowSmallFirst];
     [k: string]: unknown;
   };
   keywordOrderVsDocumentOrder?: {
-    /**
-     * @maxItems 1
-     */
     small?: [] | [RowUnderBoth];
-    /**
-     * @minItems 6
-     * @maxItems 6
-     */
     [k: string]:
       | [RowUnderBoth, RowUnderBoth, RowUnderBoth, RowUnderBoth, RowUnderBoth, RowUnderBoth]
       | ([] | [RowUnderBoth])
       | undefined;
   };
   manyFirst?: {
-    /**
-     * @minItems 6
-     * @maxItems 6
-     */
     many?: [RowAlsoProperty, RowAlsoProperty, RowAlsoProperty, RowAlsoProperty, RowAlsoProperty, RowAlsoProperty];
     one?: RowAlsoProperty;
     [k: string]: unknown;
@@ -396429,8 +396129,7 @@ export interface KeyNamedHasOwnProperty {
   nested?: {
     hasOwnProperty?: HasOwnProperty;
     /**
-     * This interface was referenced by \`undefined\`'s JSON-Schema definition
-     * via the \`patternProperty\` "hasOwnProperty".
+     * This interface was referenced via the \`patternProperty\` "hasOwnProperty".
      */
     [k: string]: boolean | HasOwnProperty | undefined;
   };
@@ -396720,5 +396419,318 @@ export const enum RolesItems1 {
 export const enum ColorsItems {
   B = "b"
 }
+"
+`;
+
+exports[`options.unknownAny.untypedProperty.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type OnlyRequires = {
+  a?: any;
+  [k: string]: any;
+} & {
+  a: any;
+  [k: string]: boolean;
+};
+
+export interface UntypedProperty {
+  a?: any;
+  b?: string;
+  [k: string]: any;
+}
+export interface MatchesPattern {
+  "x-a"?: any;
+  /**
+   * This interface was referenced by \`MatchesPattern\`'s JSON-Schema definition
+   * via the \`patternProperty\` "^x-".
+   */
+  [k: string]: string;
+}
+export interface Inherits extends Base {
+  [k: string]: boolean;
+}
+export interface Base {
+  a?: any;
+}
+"
+`;
+
+exports[`customKeywords.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface CustomKeywords {
+  pet?: Pet;
+}
+export interface Pet {
+  name?: string;
+  properties?: string[];
+}
+"
+`;
+
+exports[`extends.singleNested.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface Extending extends Base {}
+export interface Base {
+  pairs?: [string, string][];
+  named?: Named[];
+}
+export interface Named {
+  a?: string;
+}
+"
+`;
+
+exports[`patternProperties.parentCommentEscaping.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface PatternProperties {
+  "*/parent*/"?: {
+    /**
+     * This interface was referenced via the \`patternProperty\` "^x-".
+     */
+    [k: string]: string;
+  };
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`patternProperties.unnamedArrayItems.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type Root = {
+  /**
+   * This interface was referenced via the \`patternProperty\` "^x-".
+   */
+  [k: string]: string;
+}[];
+"
+`;
+
+exports[`patternProperties.unnamedParent.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface PatternProperties {
+  process_types?: {
+    /**
+     * This interface was referenced via the \`patternProperty\` "^[-\\w]{1,128}$".
+     */
+    [k: string]: string;
+  };
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`arrayLimitComments.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type Shared = Names | number;
+/**
+ * @maxItems 1000
+ */
+export type Names = [string, ...string[]] | string;
+export type Shared1 = Names1 & unknown[];
+/**
+ * @maxItems 1000
+ */
+export type Names1 = [string, ...string[]];
+
+export interface ArrayLimits {
+  /**
+   * A pair
+   */
+  pair?: [string, number];
+  atLeastOne?: [string, ...string[]];
+  upToTwo?: [] | [string] | [string, string];
+  anything?: [unknown, unknown, ...unknown[]];
+  empty?: [];
+  /**
+   * Only the minimum shows
+   *
+   * @maxItems 1000
+   */
+  maxTooBig?: [string, ...string[]];
+  /**
+   * @minItems 3
+   */
+  minBeyondItems?: [string, ...string[]];
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  any?: unknown;
+  shared?: Shared;
+  sharedNarrowed?: Shared1;
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  custom?: Set<string>;
+}
+"
+`;
+
+exports[`extends.memberlessBase.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type SingleBase = object;
+export type HeldBase = object;
+export type MemberlessBase = object;
+export type EnumBase = {a: "x"} & {
+  [k: string]: unknown;
+};
+
+export interface Extending {
+  single?: Single;
+  list?: List;
+  untyped?: Untyped;
+  held?: Held;
+  heldTwice?: Held1;
+  closed?: Closed;
+  memberless?: Memberless;
+  notABase?: NotABase;
+  copied?:
+    | {
+        [k: string]: never;
+      }
+    | {
+        a?: string;
+      };
+  enum?: Enum;
+  notJustABase?: NotJustABase;
+  another?: Another;
+}
+export type Single = SingleBase & {
+  a?: string;
+};
+export type List = ListBase & {
+  a?: string;
+};
+export interface ListBase {
+  [k: string]: never;
+}
+export interface Untyped extends UntypedBase {
+  a?: string;
+}
+export interface UntypedBase {
+  [k: string]: unknown;
+}
+export type Held = HeldBase & {
+  a?: string;
+};
+export type Held1 = HeldBase & {
+  a?: string;
+};
+export type Closed = ClosedBase & {};
+export interface ClosedBase {
+  [k: string]: never;
+}
+export type Memberless = MemberlessBase & {};
+export interface NotABase {
+  [k: string]: never;
+}
+export type Enum = EnumBase & {
+  a?: string;
+};
+export interface NotJustABase {
+  [k: string]: never;
+}
+export type Another = NotJustABase & {
+  a?: string;
+};
+"
+`;
+
+exports[`customKeywords.propertyNames.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export interface CustomKeywordsPropertyNames {
+  op?: Op;
+  data?: {description: "d"; nullable: true; $ref: "#/definitions/Foo"} | "z";
+  moreData?: {description: "d"; $ref: "#/definitions/Foo"};
+  [k: string]: unknown;
+}
+export interface Op {
+  /**
+   * Items: One of them
+   */
+  const?: Foo[];
+  default?: Foo | null;
+  /**
+   * Items: One of them
+   */
+  enum?: Foo[];
+  examples?: Foo | null;
+  /**
+   * Items: One of them
+   */
+  ok?: Foo[];
+  okToo?: Foo | null;
+  [k: string]: unknown;
+}
+export interface Foo {
+  a?: string;
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`options.additionalProperties.booleanRoot.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type OptionsAdditionalProperties = unknown;
 "
 `;

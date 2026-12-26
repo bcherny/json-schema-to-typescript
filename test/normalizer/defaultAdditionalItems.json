@@ -94,7 +94,6 @@
       },
       "listBounded": {
         "type": "array",
-        "description": "@maxItems 2",
         "items": [
           {
             "type": "string"

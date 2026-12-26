@@ -19,10 +19,13 @@ import {
   toSafeString,
   traverse,
 } from './utils'
+import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
+import {isEmpty} from 'lodash'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -62,6 +65,9 @@ function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
 
+// What `minItems` and `maxItems` said, for each array schema that has them, before any rule drops or defaults them
+const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
+
 rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
   if (
     Array.isArray(schema.enum) &&
@@ -98,6 +104,10 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
     made.add(copy)
+    const limits = itemLimits.get(member)
+    if (limits) {
+      itemLimits.set(copy, limits)
+    }
     return copy
   }
   const settle = (node: object) =>
@@ -271,10 +281,37 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-rules.set('Default additionalProperties', (schema, _, options) => {
-  if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
-    schema.additionalProperties = options.additionalProperties
+/** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
+const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const bases = new Set<unknown>()
+  const others = new Set<unknown>([rootSchema])
+  traverse(rootSchema, schema => {
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      const held: unknown = schema[keyword]
+      if (keyword === 'extends' && !Array.isArray(held)) {
+        bases.add(held)
+      } else {
+        const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
+        schemas.forEach(_ => others.add(_))
+      }
+    }
+  })
+  others.forEach(_ => bases.delete(_))
+  return bases
+})
+
+rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
+  if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
+    return
   }
+  // Closed, a base without properties would be `{[k: string]: never}`, which rejects every property that
+  // another schema adds to it. So one that is only a base stays open.
+  const isEmptyObject = [schema.properties, schema.required, schema.extends].every(isEmpty)
+  if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
+    delete schema.required // (without it, `{type: 'object'}` is `object`)
+    return
+  }
+  schema.additionalProperties = options.additionalProperties
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
@@ -358,17 +395,10 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Add JSDoc comments for minItems and maxItems', schema => {
-  if (!isArrayType(schema)) {
-    return
-  }
-  const commentsToAppend = [
-    'minItems' in schema ? `@minItems ${schema.minItems}` : '',
-    'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
-  ].filter(Boolean)
-  if (commentsToAppend.length) {
-    const tags = commentsToAppend.join('\n')
-    schema.description = schema.description ? `${schema.description}\n\n${tags}` : tags
+rules.set('Note minItems and maxItems', schema => {
+  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
+    const {minItems, maxItems} = schema
+    itemLimits.set(schema, {minItems, maxItems})
   }
 })
 
@@ -456,6 +486,31 @@ rules.set('Normalize schema.items', (schema, _fileName, options) => {
   }
 
   return schema
+})
+
+rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves out', schema => {
+  const limits = itemLimits.get(schema)
+  if (!limits) {
+    return
+  }
+  itemLimits.delete(schema)
+  const {items, minItems, maxItems, additionalItems} = schema
+  // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
+  const isArray =
+    !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
+  const showsMax = isArray && typeof maxItems === 'number'
+  const showsMin =
+    isArray &&
+    minItems !== undefined &&
+    minItems === limits.minItems && // (a malformed one became 0)
+    (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))
+  const tags = [
+    limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
+    limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
+  ].filter(Boolean)
+  if (tags.length) {
+    schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
+  }
 })
 
 rules.set('Remove extends, if it is empty', schema => {
@@ -646,6 +701,9 @@ export function normalize(
   filename: string,
   options: Options,
 ): NormalizedJSONSchema {
+  if (options.additionalProperties === false && !isBoolean(rootSchema)) {
+    onlyBases(rootSchema) // (before any rule drops or moves a schema)
+  }
   passes.forEach(pass =>
     traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {
