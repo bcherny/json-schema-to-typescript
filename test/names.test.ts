@@ -477,7 +477,7 @@ describe('names', () => {
   })
 
   test('the comment about a pattern names a definition whose key is a number', async () => {
-    const patternProperties = {'^x-': object('v', {title: 'Extension'})}
+    const patternProperties = {'^x-[a-z]+$': object('v', {title: 'Extension'})}
     const schema = {
       properties: {ok: {$ref: '#/definitions/200'}},
       definitions: {200: {type: 'object', patternProperties}},

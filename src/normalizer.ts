@@ -213,6 +213,26 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
 /** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
+// `{additionalProperties: true}` says nothing about a value, not even that it is an object (see `isShapeless`). But one of
+// the schemas for a value that others say more about has it for a reason: to allow the keys that they don't list.
+rules.set('Read `{additionalProperties: true}` as an object among other schemas', schema => {
+  if (schema.type !== undefined && schema.type !== 'object') {
+    return
+  }
+  for (const key of [...INTERSECTED_APPLICATORS, 'extends'] as const) {
+    for (const member of [schema[key] ?? []].flat() as (LinkedJSONSchema | boolean)[]) {
+      if (
+        typeof member === 'object' &&
+        (member.additionalProperties === true || member.unevaluatedProperties === true) &&
+        member.type === undefined &&
+        isShapeless(member)
+      ) {
+        member.type = 'object'
+      }
+    }
+  }
+})
+
 rules.set('Add empty `required` property if none is defined', schema => {
   if (isObjectType(schema) && !('required' in schema)) {
     schema.required = []

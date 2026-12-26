@@ -200,7 +200,8 @@ All options are optional.
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#custom-schema-properties)) |
 | `required` | a property without `?` |
-| `additionalProperties`, `patternProperties` | an index signature; key patterns are not checked |
+| `additionalProperties` | an index signature: `[k: string]: T` |
+| `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
 | `items: {…}` | `T[]` |
 | `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |

@@ -1,3 +1,4 @@
+import type {KeyTemplate} from '../keyPatterns'
 import {JSONSchema4Type} from 'json-schema'
 import type {Naming} from '../names'
 import type {JSONSchemaOrigin, SchemaSource} from './JSONSchema'
@@ -135,8 +136,11 @@ export interface TInterface extends AbstractAST {
   type: 'INTERFACE'
   params: TInterfaceParam[]
   superTypes: TNamedInterface[]
-  /** The types of its `patternProperties`, which are in `params` as part of the index signature */
-  patternProperties?: {ast: AST; pattern: string}[]
+  /**
+   * The types of its `patternProperties`, which are in `params` as part of an index signature. `isInKeyType`: the
+   * index signature or property is for the keys that match the pattern and no others
+   */
+  patternProperties?: {ast: AST; pattern: string; isInKeyType: boolean}[]
 }
 
 export interface TNamedInterface extends TInterface {
@@ -156,6 +160,8 @@ export interface TInterfaceParam {
   // True for the synthesized `[k: string]` index signature param, as opposed to a
   // named property that happens to be called "[k: string]".
   isIndexSignature: boolean
+  /** Of an index signature: the keys that it is for, if not all: ``[k: `x-${string}`]`` */
+  keyTypes?: readonly KeyTemplate[]
   // The property schema is annotated `readOnly: true` (for the index signature: every
   // schema folded into it is)
   isReadOnly?: boolean

@@ -930,7 +930,7 @@ function namesLeft({names, at}: Claim): string {
 
 ////////////////////////////////////////////     comments with names in them
 
-/** TypeScript can't say which keys a type is for, so the types of `patternProperties` say it in their comments */
+/** Where TypeScript can't say which keys a type is for, the types of `patternProperties` say it in their comments */
 function mentionPatterns(ast: TInterface, places: Map<AST, Place>): void {
   if (!ast.patternProperties) {
     return
@@ -939,18 +939,22 @@ function mentionPatterns(ast: TInterface, places: Map<AST, Place>): void {
   while (!hasStandaloneName(holder.ast) && holder.parent) {
     holder = holder.parent
   }
-  for (const {ast: member, pattern} of ast.patternProperties) {
+  for (const {ast: member, pattern, isInKeyType} of ast.patternProperties) {
+    if (isInKeyType) {
+      continue
+    }
     const by = hasStandaloneName(holder.ast) ? ` by \`${holder.ast.standaloneName}\`'s JSON-Schema definition\n` : ' '
     const comment = `This interface was referenced${by}via the \`patternProperty\` "${pattern.replace(/\*\//g, '*\\/')}".`
     member.comment = member.comment ? `${member.comment}\n\n${comment}` : comment
   }
   // Those with a name have the comment on their declaration; the others' go on the index signature that unites them
-  const united = ast.params.find(_ => _.isIndexSignature)?.ast
-  if (united?.type === 'UNION' && united.isOfPatterns) {
-    united.comment =
-      united.params
-        .filter(_ => !hasStandaloneName(_) && _.comment)
-        .map(_ => _.comment)
-        .join('\n\n') || undefined
+  for (const {ast: united, isIndexSignature} of ast.params) {
+    if (isIndexSignature && united.type === 'UNION' && united.isOfPatterns) {
+      united.comment =
+        united.params
+          .filter(_ => !hasStandaloneName(_) && _.comment)
+          .map(_ => _.comment)
+          .join('\n\n') || undefined
+    }
   }
 }
