@@ -11,6 +11,9 @@ name: Publish
 # tarball from the `package` job, unpacks and checks it, and publishes the files it
 # checked. When in doubt nothing is published.
 #
+# A prerelease version, such as 18.0.0-rc.1, goes out under npm's `next` tag, so a plain
+# `npm install` never gets it, and its GitHub release is marked as a prerelease.
+#
 # Actions are pinned by commit here and in package.yml, because a tag can be moved.
 
 on:
@@ -54,6 +57,19 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "$name@$version is already on npm: nothing to publish."
         elif [ -z "$found" ] && { [ ! -s "$log" ] || grep -q E404 "$log"; }; then
+          if [[ "$version" == *-* ]]; then
+            # npm doesn't stop a prerelease that is lower than what people have already
+            for tag in latest next; do
+              current=$(npm view "$name" "dist-tags.$tag")
+              if [ -n "$current" ] && ! node -e '
+                const semver = require(require("path").join(process.argv[1], "npm/node_modules/semver"))
+                process.exit(semver.gt(process.argv[2], process.argv[3]) ? 0 : 1)
+              ' "$(npm root -g)" "$version" "$current"; then
+                echo "::error::$version is not higher than $current, npm's \`$tag\`. Nothing was published."
+                exit 1
+              fi
+            done
+          fi
           echo "published=false" >> "$GITHUB_OUTPUT"
           echo "$name@$version is not on npm yet: publishing it."
         else
@@ -146,8 +162,13 @@ jobs:
     - name: Publish ${{ needs.check.outputs.version }}
       env:
         UNPACKED: ${{ runner.temp }}/unpacked
+        VERSION: ${{ needs.check.outputs.version }}
       run: |
-        npm publish "$UNPACKED/package" --provenance --access public --ignore-scripts || {
+        # Only a prerelease names its tag. Without one npm uses `latest`, but refuses to for a
+        # prerelease or a version lower than the highest stable one. `--tag latest` would skip that.
+        tag=()
+        if [[ "$VERSION" == *-* ]]; then tag=(--tag next); fi
+        npm publish "$UNPACKED/package" --provenance --access public --ignore-scripts "${tag[@]}" || {
           echo "::error::npm publish failed. E404 means npm has no trusted publisher for bcherny/json-schema-to-typescript + publish.yml + the npm-publish environment (CONTRIBUTING.md → Releasing): register it on npmjs.com and re-run this job."
           exit 1
         }
@@ -174,4 +195,6 @@ jobs:
         if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
           echo "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/master/CHANGELOG.md) and the [commit log](https://github.com/$GITHUB_REPOSITORY/commits/v$VERSION)." > "$RUNNER_TEMP/notes.md"
         fi
-        gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+        prerelease=()
+        if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
+        gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease[@]}"
