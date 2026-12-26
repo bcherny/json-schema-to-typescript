@@ -1,4 +1,3 @@
-import {uniqBy} from 'lodash'
 import {Options} from '.'
 import {generateType} from './generator'
 import {
@@ -110,7 +109,11 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
       }
 
       // [A, B, B] -> [A, B]
-      const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
+      const types = new Set<string>()
+      const params = optimizedAST.params.filter(_ => {
+        const {size} = types
+        return types.add(generateType(_, options)).size > size
+      })
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
         drop(optimizedAST, ...optimizedAST.params.filter(_ => !params.includes(_)))

@@ -1,4 +1,3 @@
-import {sortBy} from 'lodash'
 import * as path from 'path'
 import {format} from './formatter'
 import {generate, ModuleLinker} from './generator'
@@ -95,17 +94,22 @@ function exportKey(source: SchemaSource, ast: ASTWithStandaloneName): string {
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {
-  return sortBy(
-    [...imports].map(([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names] as const),
-    0,
-  )
+  return [...imports]
+    .map(([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names] as const)
+    .sort(byKey)
     .map(
       ([specifier, names]) =>
-        `import type {${sortBy([...names], 1, 0)
-          .map(([ours, theirs]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
+        `import type {${[...names]
+          .map(([ours, theirs]) => [theirs, ours] as const)
+          .sort((a, b) => byKey(a, b) || (a[1] < b[1] ? -1 : 1))
+          .map(([theirs, ours]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
           .join(', ')}} from ${JSON.stringify(specifier)};`,
     )
     .join('\n')
+}
+
+function byKey([a]: readonly [string, unknown], [b]: readonly [string, unknown]): number {
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 /** A TypeScript file extension, `.d` prefix and all; group 1 is the `m`/`c` of `.mts`/`.cts` */

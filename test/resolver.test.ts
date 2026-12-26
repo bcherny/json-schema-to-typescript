@@ -1,6 +1,5 @@
 import {describe, expect, test} from 'bun:test'
 import {$RefParser} from '@apidevtools/json-schema-ref-parser'
-import {cloneDeep} from 'lodash'
 import {prenormalize} from '../src/prenormalizer'
 import {IdScopeMask, dereferenceInDocument, inDocumentTargets, markSharedNodes} from '../src/resolver'
 import {JSONSchema, Shared} from '../src/types/JSONSchema'
@@ -72,7 +71,7 @@ suite('resolver', () => {
 
 /** A fresh copy of a test's input as `dereference()` gets it, and a record of what onDereference was told */
 function prepare(input: JSONSchema) {
-  const schema = cloneDeep(input)
+  const schema = structuredClone(input)
   prenormalize(schema)
   const reported = new Map<unknown, string>()
   return {schema, reported, onDereference: ($ref: string, target: unknown) => void reported.set(target, $ref)}

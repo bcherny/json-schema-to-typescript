@@ -301,9 +301,6 @@ exports[`compileFiles positions: test/resources/Imports/positions/use.json 1`] =
 
 export interface Use {
   items?: Obj[];
-  /**
-   * @minItems 2
-   */
   tuple?: [Named, MaybeObj, ...unknown[]];
   any?: Custom | ObjList;
   all?: Obj & {

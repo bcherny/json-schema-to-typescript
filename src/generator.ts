@@ -1,10 +1,9 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
-import {isPlainObject} from 'lodash'
+import {isPlainObject} from './objects'
 import {memoize} from './memoize'
 import {DEFAULT_OPTIONS, Options} from './index'
 import {
   AST,
-  ASTWithComment,
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
@@ -22,8 +21,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
-import {malformedKeyword} from './resolver'
-import {log, toSafeString} from './utils'
+import {log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -585,7 +583,7 @@ function setOperationMember(ast: AST): AST {
  */
 function memberComment(ast: AST): string | undefined {
   return (ast.type === 'INTERFACE' || isLiteralUnion(ast)) && hasComment(ast) && !hasStandaloneName(ast)
-    ? generateComment(commentOf(ast), ast.deprecated)
+    ? generateComment(ast.comment, ast.deprecated)
     : undefined
 }
 
@@ -772,7 +770,10 @@ function generateIndexSignatureType(
       // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
       // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
-      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
+      acceptsAnything ||=
+        params.includes(sibling) &&
+        sibling.siblingPatterns !== undefined &&
+        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
       continue
     }
     if (!sibling.isRequired) {
@@ -868,7 +869,7 @@ function generateInterface(ast: TInterface, options: Options): string {
       ? {...ast, comment: param.comment, deprecated: param.deprecated}
       : withItemsComment(ast)
     const member =
-      (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
+      (hasComment(commented) ? generateComment(commented.comment, commented.deprecated) + '\n' : '') +
       readonlyModifier(param.isReadOnly, options) +
       (isIndexSignature ? keyName : escapeKeyName(keyName)) +
       (isRequired ? '' : '?') +
@@ -930,39 +931,42 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
-/**
- * The text of the comment to print for `ast`: its schema's `description`, which has to be a string:
- * https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1
- *
- * Checked where it is printed rather than by the validator, so that a schema whose output doesn't
- * include the malformed `description` (one in an unused definition, say) still compiles.
- */
-function commentOf(ast: ASTWithComment): string | undefined {
-  const comment: unknown = ast.comment ?? undefined
-  if (comment === undefined || typeof comment === 'string') {
-    return comment
-  }
-  throw malformedKeyword('description', 'a string', comment, ast.keyName ?? ast.standaloneName)
-}
-
-function generateComment(comment?: string, deprecated?: boolean): string {
-  // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
-  // comment (the parts a description is put together from are not all escaped by the time they get here)
-  const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
+function generateComment(comment?: string | null, deprecated?: boolean | string): string {
+  const lines = comment == null ? [] : commentLines(comment)
   // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
   if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
     // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
     // link or code sample in the description could swallow it there: then it goes first, where nothing can.
     // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
     const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
-    lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, '@deprecated')
+    const tag = typeof deprecated === 'string' ? commentLines(deprecation(deprecated)) : ['@deprecated']
+    lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
   }
   return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }
 
+/**
+ * The `@deprecated` tag with its text. TypeScript would end the text at a name that starts with
+ * `@` (`Use @nx/js.`), as if that was the next tag, so the name gets backticks if it has none.
+ */
+function deprecation(text: string): string {
+  return `@deprecated ${text}`.replace(/`[^`]*`|(\s)(@\w(?:[\w./-]*\w)?)/g, (match, space?: string, name?: string) =>
+    name ? `${space}\`${name}\`` : match,
+  )
+}
+
+/**
+ * The lines of a comment that hold `text`. A line break is a line break however the schema's
+ * author's editor wrote it; and nothing in the text ends the comment (the parts a description is
+ * put together from are not all escaped by the time they get here)
+ */
+function commentLines(text: string): string[] {
+  return text.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
+}
+
 function generateStandaloneEnum(ast: TEnum, options: Options): string {
   return (
-    (hasComment(ast) ? generateComment(commentOf(ast), ast.deprecated) + '\n' : '') +
+    (hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : '') +
     'export ' +
     (options.enableConstEnums ? 'const ' : '') +
     `enum ${toSafeString(ast.standaloneName)} {` +
@@ -987,7 +991,7 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): string {
   const name = toSafeString(ast.standaloneName)
   const body = generateInterface(ast, options)
-  const comment = hasComment(ast) ? generateComment(commentOf(ast), ast.deprecated) + '\n' : ''
+  const comment = hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : ''
   // `extends` means an instance also validates against each base schema: an intersection. It is
   // printed as an `interface … extends` clause when every base is something an interface may
   // extend, and as the intersection itself otherwise (or when type aliases were asked for)
@@ -1032,7 +1036,7 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): string {
   const commented = withItemsComment(ast)
   return (
-    (hasComment(commented) ? generateComment(commentOf(commented), commented.deprecated) + '\n' : '') +
+    (hasComment(commented) ? generateComment(commented.comment, commented.deprecated) + '\n' : '') +
     typed(`export type ${toSafeString(ast.standaloneName)} =`, generateType(omitStandaloneName(ast), options))
   )
 }

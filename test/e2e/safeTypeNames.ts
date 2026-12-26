@@ -45,7 +45,7 @@ export const input = {
     },
     camelCase: {
       properties: {
-        a: {type: 'float'},
+        a: {type: 'number'},
       },
     },
     'kebab-case': {

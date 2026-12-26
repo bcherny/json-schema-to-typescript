@@ -1,4 +1,4 @@
-import {isEqual, omit} from 'lodash'
+import {isDeepStrictEqual} from 'util'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
 import type {Options} from '.'
@@ -74,7 +74,7 @@ export class ExternalTags {
       const isTyped = node[TYPED] === true
       delete node[TAG]
       delete node[TYPED]
-      if (origin && ('type' in origin ? isEqual(origin.type, node.type) : !isTyped)) {
+      if (origin && ('type' in origin ? isDeepStrictEqual(origin.type, node.type) : !isTyped)) {
         Object.defineProperty(node, ExternalName, {
           configurable: true,
           enumerable: false,
@@ -122,8 +122,8 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
       const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
       const holders = nodes.includes(document as Node) ? [document as Node] : byKey
       const rivals = holders.length ? holders : referrers.has(document) ? [...byFile.values()].flat() : nodes
-      const type = omit(rivals[0], ANNOTATIONS)
-      const isHolder = (node: Node) => node === rivals[0] || isEqual(omit(node, ANNOTATIONS), type)
+      const type = withoutAnnotations(rivals[0])
+      const isHolder = (node: Node) => node === rivals[0] || isDeepStrictEqual(withoutAnnotations(node), type)
       const isKnown = rivals.every(isHolder)
       nodes.filter(_ => !isKnown || !isHolder(_)).forEach(_ => (names.get(_)!.isContested = true))
     }),
@@ -137,7 +137,9 @@ function refersToFile(document: unknown): boolean {
   return isReferrer
 }
 
-const ANNOTATIONS = ['description', 'deprecated']
+function withoutAnnotations({description, deprecated, ...rest}: Node): Node {
+  return rest
+}
 
 /** Whether it is written as `string` or the like, so that its title is no name */
 function isKeyword({enum: values, tsType, type}: Node): boolean {

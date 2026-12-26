@@ -1,4 +1,3 @@
-import {isEmpty} from 'lodash'
 import {JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {followMoves, inDocumentPointerValue, markMoved} from './pointer'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
@@ -120,7 +119,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
   }
   for (const key of ['properties', 'patternProperties', 'required'] as const) {
     const value = schema[key]
-    if ((isPlainObject(value) || Array.isArray(value)) && isEmpty(value)) {
+    if ((isPlainObject(value) || Array.isArray(value)) && Object.keys(value as object).length === 0) {
       delete schema[key]
     }
   }
@@ -140,7 +139,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
       delete schema[key]
     }
   }
-  if (!isEmpty(assertions)) {
+  if (Object.keys(assertions).length) {
     members.push(assertions)
   }
   delete schema.$ref
