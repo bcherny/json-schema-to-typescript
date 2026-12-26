@@ -13,7 +13,6 @@ import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
-import {prenormalize} from './prenormalizer'
 import {
   cloneDeepPlain,
   error,
@@ -382,10 +381,6 @@ async function compileToAST(
   if (!_options.cwd.endsWith('/')) {
     _options.cwd += '/'
   }
-
-  // Rewrites that have to see the raw document, before dereferencing (see ./prenormalizer)
-  prenormalize(schema)
-  log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
   const {dereferencedPaths, dereferencedSchema, externalDocuments} = await dereference(
     schema,

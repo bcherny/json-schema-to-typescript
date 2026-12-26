@@ -1,0 +1,1 @@
+{"title": "B", "type": "object", "properties": {"a": {"$ref": "loopA.json"}}}

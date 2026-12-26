@@ -1,10 +1,10 @@
 import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {decodeSegment, followPointer, inDocumentPointerValue} from './pointer'
-import {prenormalizeDocument} from './prenormalizer'
+import {decodeSegment, inDocumentPointerValue} from './pointer'
+import type {PointerOf} from './references'
 import {ASTWithStandaloneName} from './types/AST'
-import {cloneDeepPlain, isPlainObject} from './utils'
+import {isPlainObject} from './utils'
 
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
@@ -38,6 +38,9 @@ export class ExternalTags {
   /** By file and pointer, because a file is loaded twice if it is referred to in two ways */
   private readonly names = new Map<string, Set<string>>()
 
+  /** @param pointerOf where an object was in its document, before anything moved */
+  constructor(private readonly pointerOf: PointerOf) {}
+
   /** Tags every object in `document`, a file that was loaded for those being compiled */
   tagExternal(document: unknown, file: string): void {
     eachObject(document, (node, path) => {
@@ -47,7 +50,7 @@ export class ExternalTags {
       const isOwn = !isRef || makesOwnType(node)
       if (isOwn || node.type !== undefined) {
         const tag = String(this.origins.size)
-        const pointer = JSON.stringify(path)
+        const pointer = JSON.stringify(this.pointerOf(node) ?? path)
         const names = this.names.get(file + pointer) ?? new Set<string>()
         this.names.set(file + pointer, names)
         const origin = {file, pointer, names}
@@ -128,7 +131,6 @@ export function rootTargetPointers(document: unknown): string[] {
   const pointers: string[] = []
   const seen = new Set<unknown>()
   let node = document
-  let prenormalized: unknown
   while (isPlainObject(node) && !seen.has(node)) {
     seen.add(node)
     const {$ref, type} = node as Node
@@ -142,10 +144,7 @@ export function rootTargetPointers(document: unknown): string[] {
       break
     }
     node = target
-    // (where the prenormalizer leaves it, which is when it gets its tag)
-    prenormalized ??= prenormalizeDocument(cloneDeepPlain(document))
-    const {followed} = followPointer(prenormalized, ($ref as string).slice(1))
-    pointers.push(JSON.stringify(followed.slice(1).split('/').map(decodeSegment)))
+    pointers.push(JSON.stringify(($ref as string).slice(2).split('/').map(decodeSegment)))
   }
   return pointers
 }
