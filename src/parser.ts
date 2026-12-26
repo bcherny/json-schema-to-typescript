@@ -12,16 +12,7 @@ import {
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
 import type {LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
-import {
-  ClosedByOption,
-  DefinitionKey,
-  Intersection,
-  Shared,
-  Source,
-  Types,
-  isBoolean,
-  isPrimitive,
-} from './types/JSONSchema'
+import {DefinitionKey, Intersection, Shared, Source, Types, isBoolean, isPrimitive} from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {DereferencedPaths, malformedKeyword} from './resolver'
 import {
@@ -1244,12 +1235,8 @@ function newInterface(
     // `Record<string, never>` desugars to. Unreachable definitions (with the
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
-    // Not for a base that only the option closed: nothing with a property could extend it.
     params:
-      params.every(_ => _.isUnreachableDefinition) &&
-      superTypes.length === 0 &&
-      schema.additionalProperties === false &&
-      !schema[ClosedByOption]
+      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     standaloneName: name,
