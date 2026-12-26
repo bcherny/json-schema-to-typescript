@@ -126,6 +126,7 @@ export async function dereference(
     toLocation(set?.file ?? (/^https?:/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
+    set && [...set.files.keys()].map(toLocation),
   )
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
@@ -204,6 +205,7 @@ function tagDocuments(
   const own = documents.filter(
     _ =>
       _.root === schema ||
+      _.isContextual ||
       compiledKeys.has(fileKey(_.location)) ||
       _.location === ownLocation ||
       hasOwnId(_) ||

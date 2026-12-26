@@ -116,6 +116,11 @@ export async function linkReferences(
   location: string,
   read: (location: string, written: string) => Promise<unknown>,
   base?: string,
+  /**
+   * The files that are compiled together, if they are. They import each other's types, so a type has to be the same
+   * for all of them
+   */
+  set?: string[],
 ): Promise<{links: Links; documents: Document[]; pointerOf: PointerOf}> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
@@ -158,7 +163,13 @@ export async function linkReferences(
   /** Finds the names and references in a value. What is data to JSON Schema is left out, until a reference leads there */
   function visit(value: unknown, resource: Resource, kind: Kind): void {
     const node = value as JSONSchema
-    if (!isContainer(node) || (seen.has(node) && (kind === 'unknown' || seen.get(node) !== 'unknown'))) {
+    if (!isContainer(node)) {
+      return
+    }
+    if (seen.has(node) && (kind === 'unknown' || seen.get(node) !== 'unknown')) {
+      if (kind === 'schema' && isPlainObject(node)) {
+        readNames(node, resource) // (one JavaScript object in two places can have a name in both)
+      }
       return
     }
     const isNew = !seen.has(node)
@@ -220,8 +231,12 @@ export async function linkReferences(
       document.byUri.set(uri, outer)
     } else if (uri && name && document.byUri.has(uri)) {
       resource = document.byUri.get(uri)! // only a name (or a path) in that one: `root.json#/properties/a`
-    } else if (uri && !document.resources.some(_ => _.node === schema)) {
-      resource = addResource(document, schema, uri, draft)
+    } else if (uri) {
+      const same = document.resources.find(_ => _.node === schema)
+      if (same) {
+        setNew(document.byUri, uri, same)
+      }
+      resource = same ?? addResource(document, schema, uri, draft)
     }
     for (const anchor of [isName(name) ? name : undefined, $anchor, $dynamicAnchor]) {
       if (typeof anchor === 'string') {
@@ -387,6 +402,9 @@ export async function linkReferences(
   }
 
   function link(node: JSONSchema, reference: Reference): void {
+    // (names have done their job, and don't make another type of it)
+    delete node.$anchor
+    delete node.$dynamicAnchor
     const id = `${PREFIX}${links.size}`
     links.set(id, reference)
     node.$ref = id
@@ -394,8 +412,9 @@ export async function linkReferences(
 
   /**
    * A dynamic reference leads to the outermost of the schemas being evaluated that has the anchor it names, so it
-   * can mean something else each time; a type cannot. The document being compiled is always the outermost, so there
-   * is one answer if that has the anchor, or if only one schema does. Otherwise it stays, and is `unknown`.
+   * can mean something else each time; a type cannot. The document being compiled is always the outermost, unless
+   * others import its types, so there is one answer if that has the anchor, or if only one schema does among those
+   * that can lead here. Otherwise it stays, and is `unknown`.
    */
   function followDynamic({$dynamicRef, $recursiveRef}: JSONSchema, resource: Resource): Target | undefined {
     const $ref = ($dynamicRef ?? $recursiveRef) as string
@@ -411,11 +430,48 @@ export async function linkReferences(
     if (!isContainer(target.node) || anchorIn(resourceOf.get(target.node)!) !== target.node) {
       return target
     }
-    const all = [...new Set(documents.values())].flatMap(_ => _.resources)
-    const candidates = anchorIn(all[0]) ? [all[0]] : all.filter(anchorIn)
+    const candidates =
+      !set && anchorIn(main.resources[0])
+        ? main.resources.slice(0, 1)
+        : [...new Set(documents.values())]
+            .filter(_ => leadsTo(_, resource.document) || _ === resourceOf.get(target.node as object)?.document)
+            .flatMap(_ => _.resources.filter(anchorIn))
     const node = anchorIn(candidates[0])
     const {document} = candidates[0]
+    if (node !== target.node || candidates.length > 1) {
+      resource.document.isContextual = true
+    }
     return candidates.length === 1 ? {node, path: nameOf(document, node)} : undefined
+  }
+
+  /** Whether one can get from a document to another by references */
+  function leadsTo(from: Document, to: Document, passed = new Set<Document>()): boolean {
+    passed.add(from)
+    return from === to || [...(ledTo.get(from) ?? [])].some(_ => !passed.has(_) && leadsTo(_, to, passed))
+  }
+
+  let linked = 0
+  async function linkAll(): Promise<void> {
+    // (`refs` grows, as what a reference leads to is a schema, even among data)
+    for (; linked < refs.length; linked++) {
+      const {node, reference} = refs[linked]
+      const {$ref, resource, kind} = reference
+      reference.target = follow($ref, resource, node)
+      if (reference.target) {
+        const {node: target} = reference.target
+        if (isContainer(target) && kind !== 'data') {
+          visit(target, resourceOf.get(target) ?? resource, kind === 'unknown' ? (seen.get(target) ?? 'schema') : kind)
+          await load()
+        }
+      } else {
+        const {location} = resource.document
+        const file = splitRef($ref)[0]
+        const source = file ? locationOf(file, base ?? location) : resource.document === main ? undefined : location
+        const path = source === undefined ? undefined : toPath(source)
+        reference.error = new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
+      }
+      link(node, reference)
+    }
   }
 
   const main = addDocument(root, location)
@@ -423,25 +479,22 @@ export async function linkReferences(
   const isMain = (other: unknown, at: string) =>
     locationOf('.', at) === locationOf('.', location) && isDeepStrictEqual(other, root)
   await load()
-  // (`refs` grows, as what a reference leads to is a schema, even among data)
-  for (const {node, reference} of refs) {
-    const {$ref, resource, kind} = reference
-    reference.target = follow($ref, resource, node)
-    if (reference.target) {
-      const {node: target} = reference.target
-      if (isContainer(target) && kind !== 'data') {
-        visit(target, resourceOf.get(target) ?? resource, kind === 'unknown' ? (seen.get(target) ?? 'schema') : kind)
-        await load()
-      }
-    } else {
-      const {location} = resource.document
-      const file = splitRef($ref)[0]
-      const source = file ? locationOf(file, base ?? location) : resource.document === main ? undefined : location
-      const path = source === undefined ? undefined : toPath(source)
-      reference.error = new RefError(`${missing(reference)}${path === undefined ? '' : ` (in ${path})`}`, path)
-    }
-    link(node, reference)
+  await linkAll()
+  if (dynamicRefs.length && set) {
+    const missing = set.filter(_ => !documents.has(_) && _ !== location)
+    await Promise.all(missing.map(async _ => addDocument(await read(_, _), _)))
+    await load()
+    await linkAll()
   }
+  const ledTo = new Map<Document, Set<Document>>()
+  const lead = ({document}: Resource, target?: Target) => {
+    const to = target && resourceOf.get(target.node as object)?.document
+    if (to && to !== document) {
+      ledTo.set(document, (ledTo.get(document) ?? new Set()).add(to))
+    }
+  }
+  links.forEach(_ => lead(_.resource, _.target))
+  dynamicRefs.forEach(({node, resource}) => lead(resource, follow((node.$dynamicRef ?? node.$recursiveRef)!, resource)))
   for (const {node, resource} of dynamicRefs) {
     const target = followDynamic(node, resource)
     if (!target) {
@@ -457,6 +510,11 @@ export async function linkReferences(
       link(member, reference)
       node.allOf = [...(Array.isArray(node.allOf) ? node.allOf : []), member]
     }
+  }
+  // What leads to a type that depends on the document being compiled does so too
+  const contextual = [...documents.values()].filter(_ => _.isContextual)
+  for (const document of documents.values()) {
+    document.isContextual = contextual.some(_ => leadsTo(document, _))
   }
   return {links, documents: [...new Set(documents.values())], pointerOf}
 }

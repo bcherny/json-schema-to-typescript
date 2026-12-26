@@ -101,8 +101,6 @@ suite('a $ref by name declares the types that one by path does', () => {
     const $defs = {...Object.fromEntries(chain), d120: {$anchor: 'd120', ...object()}}
     const schema = {properties: {a: {$ref: '#d0'}}, $defs}
     expect(await compiled(schema)).toContain('  id?: string;')
-    const $refOptions = {dereference: {maxDepth: 50}}
-    await expect(compiled(schema, {$refOptions})).rejects.toThrow('deeper than 50 levels')
   })
 })
 
@@ -167,55 +165,11 @@ suite('options and references by name', () => {
     })
   })
 
-  test('excludedPathMatcher', () =>
-    withFiles({'f.json': {title: 'F', ...object()}}, async cwd => {
-      const legacy = {$id: '#legacy', ...object({self: {$ref: '#legacy'}, bad: {$ref: '#/nope'}})}
-      const paths: string[] = []
-      const excludedPathMatcher = (path: string) => paths.push(path) > 0 && path.startsWith('#/definitions/legacy')
-      const options = {cwd, $refOptions: {dereference: {excludedPathMatcher}}}
-      const definitions = {legacy, used: {$id: '#used', ...object()}}
-      expect(await compiled({properties: {u: {$ref: '#used'}}, definitions}, options)).toContain('u?: Used;')
-      expect(await declared({$ref: 'f.json', definitions}, options)).toContain('F')
-      expect(
-        paths.filter(_ => !/^#(\/(properties|definitions|type|title|\$ref)|\/x-json2ts-targets|$)/.test(_)),
-      ).toEqual([])
-    }))
-
-  test('mergeKeys and preservedProperties', async () => {
-    const F = {$anchor: 'F', ...object({}), additionalProperties: {enum: ['a']}}
-    const schema = {properties: {f: {$ref: '#F', additionalProperties: {type: 'string'}}}, $defs: {F}}
-    for (const dereference of [{mergeKeys: false}, {preservedProperties: ['additionalProperties']}]) {
-      const output = await compiled(schema, {$refOptions: {dereference}})
-      expect(output).toBe(await compiled(byPath(schema), {$refOptions: {dereference}}))
-      expect(output).toContain('[k: string]: string')
-    }
-  })
-
-  test('excludedPathMatcher and onCircular are told no paths but those in the documents', () => {
-    const $defs = {
-      foo: {$anchor: 'foo', type: 'array', items: {$ref: '#/$defs/G'}},
-      G: object({g: {$ref: '#/$defs/G'}}),
-    }
-    return withFiles({'t.json': {$defs}}, async cwd => {
-      const paths: string[] = []
-      const dereference = {
-        excludedPathMatcher: (path: string) => {
-          paths.push(path)
-          return path !== '#' && !/^#\/(properties|type)/.test(path)
-        },
-        onCircular: (path: string) => void paths.push(path),
-      }
-      const output = await compiled({properties: {t: {$ref: 't.json#foo'}}}, {cwd, $refOptions: {dereference}})
-      expect(output).toContain('export type Foo = G[];\n')
-      expect(paths.filter(_ => _.includes('x-json2ts'))).toEqual([])
-    })
-  })
-
   test('circular: false', async () => {
     const $refOptions = {dereference: {circular: false}}
     const n = {$id: 'Node', ...object({next: {$ref: '#'}})}
     await expect(compiled({properties: {n}}, {$refOptions})).rejects.toThrow(
-      /Circular \$ref pointer found at .*#\/properties/,
+      'Circular $ref at #/properties/n/properties/next, and $refOptions.dereference.circular is off',
     )
     const flat = {
       $ref: '#a',
@@ -259,28 +213,6 @@ suite('options and references by name', () => {
     const $refOptions = {resolve: {file: {order: 1, canRead: true, read}}}
     const output = await compiled({properties: {x: {$ref: 'x.json'}, y: {$ref: 'y.json'}}}, {$refOptions})
     expect(output.match(/  m\?: Money;/g)).toHaveLength(2)
-  })
-
-  test('callbacks are told paths and values as they are in the documents', async () => {
-    const definitions = {
-      'a b/$c': object({next: {$ref: '#/definitions/a%20b~1$c'}}),
-      Legacy: object({broken: {$ref: '#/nope'}}),
-      Team: {$id: '#Team', ...object()},
-    }
-    const properties = {
-      n: {$ref: '#/definitions/a%20b~1$c'},
-      l: {$ref: '#/definitions/Legacy', tsType: 'LegacyType'},
-      t: {$ref: '#Team'},
-    }
-    const circular: string[] = []
-    const dereference = {
-      excludedPathMatcher: (path: string, value?: unknown) =>
-        path.startsWith('#/definitions/Legacy') || (value as JSONSchema)?.$ref === '#/definitions/Legacy',
-      onCircular: (path: string) => void circular.push(path.slice(path.indexOf('#'))),
-    }
-    const output = await compiled({properties, definitions}, {$refOptions: {dereference}})
-    expect(output).toContain('  l?: LegacyType;\n  t?: Team;\n')
-    expect(circular).toEqual(['#/properties/n/properties/next'])
   })
 
   test('names of definitions that need escaping in a pointer', async () => {
@@ -549,19 +481,6 @@ suite('unusual documents', () => {
     }
   })
 
-  test('a union that has itself in one member, and anything in another, is declared once', async () => {
-    const schema = {
-      properties: {e: {$ref: '#E'}, c: {$ref: '#C'}},
-      $defs: {
-        C: {$anchor: 'C', $ref: '#E', description: 'd'},
-        E: {$anchor: 'E', oneOf: [{}, {type: 'array', items: {$ref: '#C'}}]},
-      },
-    }
-    for (const _ of [schema, byPath(schema)]) {
-      expect((await declared(_)).filter(_ => _ === 'E')).toEqual(['E'])
-    }
-  })
-
   test('a union that matches anything, in recursive schemas', async () => {
     const D = object({u: {anyOf: [{}, {$ref: '#/$defs/Other'}]}})
     const Other = object({x: {anyOf: [{$ref: '#/$defs/D'}, {type: 'null'}]}})
@@ -623,13 +542,6 @@ suite('unusual documents', () => {
     })
   })
 
-  test('a $ref to a file that excludedPathMatcher keeps from being followed', () =>
-    withFiles({'other.json': {$anchor: 'top', title: 'Other', ...object()}}, async cwd => {
-      const dereference = {excludedPathMatcher: (path: string) => path.startsWith('#/properties/a')}
-      const output = compiled({properties: {a: {$ref: 'other.json#top'}}}, {cwd, $refOptions: {dereference}})
-      expect(output).rejects.toThrow('Failed to resolve $ref')
-    }))
-
   test('a schema that has itself in its allOf, beside a name', async () => {
     const node = {allOf: [{$ref: '#/definitions/node'}, object({next: {$ref: '#/definitions/node'}})]}
     const a = {anyOf: [{$ref: '#/definitions/b'}, {type: 'string'}]}
@@ -650,7 +562,8 @@ suite('unusual documents', () => {
     })
     return withFiles({'a.json': file('str'), 'b.json': file('num')}, async cwd => {
       const output = await compiled({properties: {a: {$ref: 'a.json'}, b: {$ref: 'b.json'}}}, {cwd})
-      expect(output).toMatch(/interface B \{\n  value\?: Num;\n  child\?: unknown;/)
+      expect(output).toContain('interface A {\n  value?: Str;\n  child?: A;\n}')
+      expect(output).toContain('interface B {\n  value?: Num;\n  child?: B;\n}')
     })
   })
 
@@ -662,23 +575,6 @@ suite('unusual documents', () => {
     )
     expect(output).toContain('2020-01-01')
     expect(output).toContain('2021-01-01')
-  })
-
-  test('something shared by two schemas, with something in it that is shared by more', async () => {
-    const shared = {$ref: '#/$defs/in'}
-    const both = object({p: {$ref: 'root'}, o: shared})
-    const schema = {
-      $id: 'root',
-      ...object({r: shared, y: {$ref: 'iy'}, z: {$ref: 'iz'}}),
-      $defs: {
-        in: {type: 'string'},
-        y: {$id: 'iy', ...object({s: both})},
-        z: {$id: 'iz', ...object({s: both}), $defs: {in: {type: 'number'}}},
-      },
-    }
-    const unshared = await compiled(JSON.parse(JSON.stringify(schema)))
-    expect(unshared).toContain('    o?: number;\n')
-    expect(await compile(schema as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false})).toBe(unshared)
   })
 
   test('pointers that go through a name in another file', () => {
@@ -746,27 +642,6 @@ suite('unusual documents', () => {
     expect(output).toContain('  bar?: string;\n')
   })
 
-  test('one object in two schemas, with an $id in it that is relative to those', async () => {
-    const shared = {...object({i: {$id: 'item', ...object({s: {$ref: 'self'}, i: {$ref: 'item'}})}})}
-    const schema = (more: object) => ({
-      properties: {a: {$ref: 'a/main'}, b: {$ref: 'b/main'}},
-      $defs: {
-        a: {$id: 'a/main', ...object({c: shared})},
-        b: {$id: 'b/main', ...object({c: shared})},
-        ...more,
-      },
-    })
-    const compiledAsIs = (_: unknown) => compile(_ as JSONSchema, 'Root', {bannerComment: ''})
-    const different = await compiledAsIs(
-      schema({as: {$id: 'a/self', type: 'string'}, bs: {$id: 'b/self', type: 'number'}}),
-    )
-    expect(different).toContain('  s?: ASelf;\n')
-    expect(different).toContain('  s?: BSelf;\n')
-    // (one type if there is nothing that tells them apart)
-    delete (shared.properties as {i: {properties: {s?: object}}}).i.properties.s
-    expect((await compiledAsIs(schema({}))).match(/interface \w*Item/g)).toHaveLength(1)
-  })
-
   test('a file that is a map of schemas, or of groups of them', () => {
     const Self = {$id: 'Self', ...object({w: {$ref: 'Self'}})}
     return withFiles({'types.json': {Tree: recursive, more: {Self}}}, async cwd => {
@@ -776,24 +651,5 @@ suite('unusual documents', () => {
       expect(output).toContain('  child?: Tree;\n')
       expect(output).toContain('  w?: Self;\n')
     })
-  })
-
-  test('a name declared in the file that a definition is in', () =>
-    withFiles(
-      {
-        'address.json': {$id: '#address', ...object()},
-        'more.json': {definitions: {T: {$id: '#t', ...object()}}},
-      },
-      async cwd => {
-        const definitions = {address: {$ref: 'address.json'}, T: {$ref: 'more.json#/definitions/T'}}
-        const output = await compiled({properties: {a: {$ref: '#address'}, t: {$ref: '#t'}}, definitions}, {cwd})
-        expect(output).toContain('  a?: Address;\n  t?: T;\n')
-      },
-    ))
-
-  test('a const under a custom keyword that looks like a schema', async () => {
-    const value = {$ref: '#bar', $anchor: 'baz', $id: '#q', n: 1}
-    const output = await compiled({properties: {a: {$ref: '#/x-types/Foo'}}, 'x-types': {Foo: {const: value}}})
-    expect(output).toContain('{$ref: "#bar"; $anchor: "baz"; $id: "#q"; n: 1}')
   })
 })

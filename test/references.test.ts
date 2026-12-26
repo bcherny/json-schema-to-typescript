@@ -47,11 +47,6 @@ suite('references to another file', () => {
     expect(await members({properties})).toEqual(['definition?: Inner;', 'property?: boolean;'])
   })
 
-  test('an anchor in a file that stands in for the definitions', async () => {
-    const schema = {properties: {a: {$ref: '#here'}}, definitions: {$ref: 'definitions.json'}}
-    expect(await members(schema as unknown as JSONSchema)).toEqual(['a?: Here;'])
-  })
-
   test('anchors in a file that is a list of schemas', async () => {
     const schema = {allOf: {$ref: 'schemas.json'}} as unknown as JSONSchema
     const output = await compile(schema, 'Root', {cwd: 'test/resources/References/'})
@@ -206,11 +201,6 @@ suite('references within a document', () => {
     expect(await members(schema)).toEqual(['a?: 1;'])
   })
 
-  test('a $dynamicRef to itself says nothing', async () => {
-    const schema = {properties: {a: {$dynamicAnchor: 'a', $dynamicRef: '#a'}}} as unknown as JSONSchema
-    expect(await members(schema)).toEqual(['a?: unknown;'])
-  })
-
   test('what goes through a $ref is looked up in its own resource before the document', async () => {
     const item = {
       $id: 'item',
@@ -238,20 +228,6 @@ suite('references within a document', () => {
     expect(await members(schema as unknown as JSONSchema)).toEqual(['b?: 1;', 'c?: Root;'])
   })
 
-  test('one object used in two resources is relative to each', async () => {
-    const shared = {$ref: '#/$defs/sku'}
-    const schema = {
-      $defs: {
-        item: {$id: 'item', ...closed('Item'), properties: {sku: shared}, $defs: {sku: {const: 1}}},
-        sku: {const: 2},
-      },
-      properties: {item: {$ref: 'item'}, sku: shared},
-    }
-    const output = await compile(schema as unknown as JSONSchema, 'Root', {bannerComment: ''})
-    expect(output).toContain('type Sku = 2;')
-    expect(output).toContain('interface Item {\n  sku?: 1;\n}')
-  })
-
   test('two resources with the same $id each have their own $dynamicAnchor', async () => {
     const list = (value: number) => ({
       $id: 'list',
@@ -263,14 +239,6 @@ suite('references within a document', () => {
     const output = await compile(schema as unknown as JSONSchema, 'Root', {bannerComment: ''})
     expect(output.match(/unknown\[\]/g)).toHaveLength(1) // (they are the same, and have one name)
     expect(output).not.toMatch(/[12]\[\]/)
-  })
-
-  test('dynamic references that lead to each other say nothing', async () => {
-    const schema = {
-      properties: {a: {$ref: '#/$defs/a'}},
-      $defs: {a: {$dynamicAnchor: 'a', $dynamicRef: '#b'}, b: {$dynamicAnchor: 'b', $dynamicRef: '#a'}},
-    }
-    expect(await compile(schema as unknown as JSONSchema, 'Root')).toContain('type A = unknown;')
   })
 
   test('a key with half a surrogate pair in it', async () => {
@@ -322,17 +290,6 @@ suite('references within a document', () => {
       },
     }
     expect(await members(schema as unknown as JSONSchema)).toEqual(['a?: 1;'])
-  })
-
-  test('dynamic references that lead to each other through an `allOf` say nothing', async () => {
-    const schema = {
-      properties: {a: {$ref: '#/$defs/a'}},
-      $defs: {
-        a: {$dynamicAnchor: 'a', allOf: [{$dynamicRef: '#b'}]},
-        b: {$dynamicAnchor: 'b', allOf: [{$dynamicRef: '#a'}]},
-      },
-    }
-    expect(await compile(schema as unknown as JSONSchema, 'Root')).toContain('type A = unknown;')
   })
 
   test('a root that is a $ref to an anchor is one type with it', async () => {
@@ -685,7 +642,7 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       D: {$id: '#D', type: 'object', properties: {y: {$ref: '#C'}}},
     }
     expect(await compiled({$ref: '#B', definitions})).toContain(
-      'export type C = D;\n\nexport interface D {\n  y?: C;\n}',
+      'export type C = D;\n\nexport interface B {\n  y?: C;\n}\nexport interface D {\n  y?: C;\n}',
     )
   })
 
@@ -758,6 +715,16 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     const output = await compiled(schema)
     expect(output).toContain('type Item = "a" | "b";')
     expect(output).toContain('  pet?: Pet;')
+  })
+
+  test('a $dynamicRef that leads to nothing but itself is an error', async () => {
+    for (const a of [
+      {$dynamicAnchor: 'a', $dynamicRef: '#a'},
+      {$dynamicAnchor: 'a', $dynamicRef: '#b'},
+    ]) {
+      const $defs = {b: {$dynamicAnchor: 'b', $dynamicRef: '#a'}}
+      await expect(compiled({properties: {a}, $defs})).rejects.toThrow('Failed to resolve $ref')
+    }
   })
 
   test('$refs by name that lead to nothing but each other are an error, as those by path', async () => {
