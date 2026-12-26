@@ -7,6 +7,7 @@ import {
   markShared,
   NormalizedJSONSchema,
   Shared,
+  Source,
 } from './types/JSONSchema'
 import {
   formatTypeOf,
@@ -283,9 +284,11 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
 rules.set('Default additionalProperties', (schema, _, options, _key, parent, dereferencedPaths) => {
   if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
     schema.additionalProperties = options.additionalProperties
-    // Only for one written in place: another file may have declared a `$ref`'s target already, as closed
+    // Only for a base that nothing else uses, or that would accept anything there. And not with `imports`,
+    // where each file has to decide this alike but can't see what the others use
     const bases = [parent?.extends].flat() as unknown[]
-    if (bases.includes(schema) && !isEmpty(parent!.properties) && !dereferencedPaths.has(schema)) {
+    const isUsedElsewhere = schema[Shared] || schema[Source] || dereferencedPaths.has(schema)
+    if (bases.includes(schema) && !isEmpty(parent!.properties) && !isUsedElsewhere) {
       Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
     }
   }
