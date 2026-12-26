@@ -160,6 +160,7 @@ export const DEFAULT_OPTIONS: Options = {
   style: {
     bracketSpacing: false,
     endOfLine: 'lf',
+    objectWrap: 'preserve',
     printWidth: 120,
     quoteProps: 'as-needed',
     semi: true,

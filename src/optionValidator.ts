@@ -44,6 +44,7 @@ const oneOf = (values: string[]) =>
 const STYLE: Record<keyof Style, readonly [string, (value: unknown) => boolean]> = {
   bracketSpacing: ['a boolean', isBoolean],
   endOfLine: oneOf(['auto', 'cr', 'crlf', 'lf']),
+  objectWrap: oneOf(['collapse', 'preserve']),
   printWidth: ['a whole number', _ => isWholeNumber(_) || _ === Infinity],
   quoteProps: oneOf(['as-needed', 'consistent', 'preserve']),
   semi: ['a boolean', isBoolean],

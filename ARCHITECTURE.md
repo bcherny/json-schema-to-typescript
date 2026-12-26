@@ -44,4 +44,4 @@ Generated files should pass a project's `prettier --check`, but Prettier would b
 - [src/syntax.ts](src/syntax.ts) has a function for each piece of TypeScript, such as `union()` or `tuple()`. It returns the text and the places where a line may break.
 - [src/layout.ts](src/layout.ts) breaks the lines that are too long. It is a small version of [Prettier's own algorithm](https://github.com/prettier/prettier/blob/main/commands.md).
 
-[test/layout.test.ts](test/layout.test.ts) runs Prettier on the output for every case in `test/e2e`, in four styles, and fails if Prettier changes anything.
+[test/layout.test.ts](test/layout.test.ts) runs Prettier in four styles on the output for the cases in `test/e2e` that have no `tsType`, and fails if Prettier changes anything.

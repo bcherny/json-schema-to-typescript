@@ -10,6 +10,8 @@ export interface Style {
   bracketSpacing: boolean
   /** `auto` is `lf` */
   endOfLine: 'auto' | 'cr' | 'crlf' | 'lf'
+  /** Print an object type on one line if it fits (`collapse`), or never. Interfaces always take more. */
+  objectWrap: 'collapse' | 'preserve'
   /** Break lines that are longer than this, where possible */
   printWidth: number
   /** Quote property names only where needed, or all of an object's if one of them needs it. `preserve` is `as-needed` */
@@ -271,8 +273,11 @@ function widthOf(text: string): number {
 const LINE_ENDINGS = {auto: '\n', cr: '\r', crlf: '\r\n', lf: '\n'}
 
 /** The finished file: a comment and the parts of the code, with a blank line between them */
-export function toFile([header, ...parts]: string[], {endOfLine = 'lf'}: Partial<Style>): string {
-  const text = [header.trim().replace(/\r\n?/g, '\n'), ...parts].filter(_ => _ !== '').join('\n\n') + '\n'
+export function toFile(
+  [header, ...parts]: [string | undefined, ...string[]],
+  {endOfLine = 'lf'}: Partial<Style>,
+): string {
+  const text = [(header || '').trim().replace(/\r\n?/g, '\n'), ...parts].filter(_ => _ !== '').join('\n\n') + '\n'
   const newline = LINE_ENDINGS[endOfLine]
   return newline === '\n' ? text : text.replace(/\n/g, newline)
 }

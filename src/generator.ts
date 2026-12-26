@@ -539,7 +539,7 @@ function generateIndexSignatureType(
   return members.length === 1 ? members[0] : syntax.union(members)
 }
 
-function generateInterface(ast: TInterface, options: Options): TypeText {
+function generateInterface(ast: TInterface, options: Options, isDeclaration = false): TypeText {
   const params = ast.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
   const indexSignature = params.find(_ => _.isIndexSignature)
   const names = syntax.propertyNames(
@@ -571,7 +571,8 @@ function generateInterface(ast: TInterface, options: Options): TypeText {
       type: propertyType(param),
     }
   })
-  return syntax.object(members, styleOf(options))
+  // (Prettier never puts the body of an `interface` on one line)
+  return syntax.object(members, styleOf(options), isDeclaration ? false : undefined)
 }
 
 /**
@@ -727,11 +728,12 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {
   const name = toSafeString(ast.standaloneName)
-  const body = generateInterface(ast, options)
+  const isInterface = isDeclaredAsInterface(ast, options)
+  const body = generateInterface(ast, options, isInterface)
   const bases = ast.superTypes.map(superType => toSafeString(superType.standaloneName))
   return withComment(
     ast,
-    isDeclaredAsInterface(ast, options)
+    isInterface
       ? syntax.interfaceDeclaration(name, bases, body)
       : syntax.typeAlias(name, intersectWithBases(ast, body, options), styleOf(options)),
   )

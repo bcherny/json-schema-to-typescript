@@ -12,7 +12,14 @@ suite('the output is laid out like Prettier would', () => {
   const STYLES: Options['style'][] = [
     {printWidth: 40},
     {bracketSpacing: true, printWidth: 80, semi: false, singleQuote: true, trailingComma: 'all'},
-    {printWidth: 60, quoteProps: 'consistent', tabWidth: 4, trailingComma: 'es5', useTabs: true},
+    {
+      objectWrap: 'collapse',
+      printWidth: 60,
+      quoteProps: 'consistent',
+      tabWidth: 4,
+      trailingComma: 'es5',
+      useTabs: true,
+    },
   ]
   // (these take Prettier seconds, and are made of the same things as the others)
   const LARGE = ['realWorld.azureDeploymentTemplate.ts', 'realWorld.fhir.ts']
@@ -23,7 +30,7 @@ suite('the output is laid out like Prettier would', () => {
 
   for (const [name, testCase] of getTestCases()) {
     // The user's own types are printed as they are
-    const hasCustomTypes = /^customType|"tsType"/.test(name + JSON.stringify(testCase.input))
+    const hasCustomTypes = /^(customType|layout\.custom)|"tsType"/.test(name + JSON.stringify(testCase.input))
     if (testCase.error || hasCustomTypes || LARGE.includes(name)) {
       continue
     }
@@ -53,6 +60,21 @@ suite('style', () => {
     expect(await compile(schema, 'A', {style: config as Options['style']})).toBe(
       await compile(schema, 'A', {style: {semi: false}}),
     )
+  })
+
+  test('strings are in the quotes that take the fewest escapes', async () => {
+    const values = ['a\\', "it's\\", 'say "hi"', `"it's"`, new Date(0)]
+    const schema = {enum: values} as unknown as JSONSchema
+    for (const singleQuote of [false, true]) {
+      const output = await compile(schema, 'A', {style: {singleQuote}})
+      expect(output).toBe(await format(output, {parser: 'typescript', ...DEFAULT_OPTIONS.style, singleQuote}))
+    }
+  })
+
+  test('a property name is only bare if it can be in every version of JavaScript', async () => {
+    const properties = {'col·lecció': {}, '℘': {}, '𝒳': {}, 'a-b': {}, é: {}, 住所: {}}
+    const output = await compile({type: 'object', properties, additionalProperties: false}, 'A')
+    expect(output.match(/^  .+(?=\?:)/gm)).toEqual(['  "col·lecció"', '  "℘"', '  "𝒳"', '  "a-b"', '  é', '  住所'])
   })
 
   test('endOfLine applies to the whole file, comments included', async () => {

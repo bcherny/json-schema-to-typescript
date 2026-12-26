@@ -351,17 +351,26 @@ suite('CLI', () => {
     ({stdout}) => expect(stdout).toContain("  fstype?: 'ext3' | 'ext4' | 'btrfs'\n"),
   )
 
-  // The config is read by the Prettier that is installed where the output goes, if any
+  for (const flag of ['--no-bannerComment', '--bannerComment=']) {
+    cliTest(`${flag} leaves out the banner`, `node dist/src/cli.js -i ./test/resources/Enum.json ${flag}`, ({stdout}) =>
+      expect(stdout).toStartWith('export interface Enum {'),
+    )
+  }
+
+  // The config is read by the Prettier that is installed where the output goes or the command runs, if any
   for (const [installed, line] of [
-    [false, '  fstype?: "ext3" | "ext4" | "btrfs";\n'],
-    [true, "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
+    ['nowhere', '  fstype?: "ext3" | "ext4" | "btrfs";\n'],
+    ['next to the output', "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
+    ['in the working directory', "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
   ] as const) {
-    test(`Prettier config, ${installed ? "read by the project's own Prettier" : 'without Prettier'}`, () => {
+    test(`Prettier config, with Prettier installed ${installed}`, () => {
       const project = mkdtempSync(join(tmpdir(), 'json2ts-'))
       try {
         writeFileSync(join(project, '.prettierrc'), '{"semi": false}')
-        if (installed) {
-          const prettier = join(project, 'node_modules/prettier')
+        mkdirSync(join(project, 'cwd'))
+        if (installed !== 'nowhere') {
+          const folder = installed === 'in the working directory' ? 'cwd' : '.'
+          const prettier = join(project, folder, 'node_modules/prettier')
           mkdirSync(prettier, {recursive: true})
           writeFileSync(
             join(prettier, 'index.js'),
@@ -371,6 +380,7 @@ suite('CLI', () => {
         const output = join(project, 'Enum.d.ts')
         execFileSync('node', [CLI, '-i', resolve('test/resources/Enum.json'), '-o', output], {
           env: {...process.env, NODE_PATH: ''}, // (where a global Prettier can be)
+          cwd: installed === 'in the working directory' ? join(project, 'cwd') : project,
         })
         expect(readFileSync(output, 'utf-8')).toContain(line)
       } finally {

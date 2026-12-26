@@ -369,15 +369,17 @@ async function styleFor(outputPath: string, argv: Partial<Options>): Promise<Opt
 
 type Prettier = {resolveConfig(path: string): Promise<Options['style'] | null>}
 
-/** The Prettier that a file at `path` can import, if any */
+/** The Prettier that a file at `path`, or else in the working directory, can import, if any */
 function loadPrettier(path: string): Prettier | undefined {
-  const projectRequire = createRequire(path)
-  try {
-    projectRequire.resolve('prettier')
-  } catch {
-    return undefined
+  for (const from of [path, join(process.cwd(), 'schema.json')]) {
+    const projectRequire = createRequire(from)
+    try {
+      projectRequire.resolve('prettier')
+    } catch {
+      continue
+    }
+    return projectRequire('prettier')
   }
-  return projectRequire('prettier')
 }
 
 function getPaths(path: string, paths: string[] = []) {
@@ -447,8 +449,8 @@ Boolean values can be set to false using the 'no-' prefix.
       Remove the optional modifier when a property has a default value
   --style.XXX=YYY
       How to lay out the output. XXX is one of these Prettier options:
-      bracketSpacing, endOfLine, printWidth, quoteProps, semi, singleQuote,
-      tabWidth, trailingComma, useTabs. By default, these come from the
+      bracketSpacing, endOfLine, objectWrap, printWidth, quoteProps, semi,
+      singleQuote, tabWidth, trailingComma, useTabs. By default, these come from the
       Prettier config for OUT_FILE, if Prettier is installed there.
   --$refOptions.XXX=YYY
       How to resolve $refs, eg.

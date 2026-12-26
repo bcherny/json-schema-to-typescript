@@ -165,7 +165,11 @@ export function indexSignature(): Doc {
 }
 
 /** `{a: A; b: B}`, on one line only if `mayFitOnLine` and it does */
-export function object(members: MemberText[], {bracketSpacing, semi}: Style, mayFitOnLine = false): TypeText {
+export function object(
+  members: MemberText[],
+  {bracketSpacing, objectWrap, semi}: Style,
+  mayFitOnLine = objectWrap === 'collapse',
+): TypeText {
   if (members.length === 0) {
     return {doc: '{}', kind: 'object'}
   }
@@ -204,19 +208,16 @@ export function literal(value: JSONSchema4Type, style: Style): TypeText {
     const members = entries.map(([, _], i) => ({head: names[i], type: literal(_ as JSONSchema4Type, style)}))
     return object(members.length ? members : [{head: indexSignature(), type: keyword('never')}], style, true)
   }
-  return keyword(typeof value === 'string' ? quote(value, style) : number(value))
-}
-
-/** A number (or boolean, or null) as Prettier writes it: `1e21`, where JSON has `1e+21` */
-function number(value: unknown): string {
-  return String(JSON.stringify(value)).replace('e+', 'e')
+  const json = String(JSON.stringify(value))
+  // (`1e+21` is `1e21` to Prettier. A date, as from YAML, is a string in JSON.)
+  return keyword(json.startsWith('"') ? quote(JSON.parse(json), style) : json.replace('e+', 'e'))
 }
 
 /** A string literal, in the quotes that take the fewest escapes */
 export function quote(text: string, {singleQuote}: Style): string {
   const json = JSON.stringify(text)
-  const double = json.split('\\"').length - 1
-  const single = json.split("'").length - 1
+  const double = text.split('"').length - 1
+  const single = text.split("'").length - 1
   if (singleQuote ? single > double : single >= double) {
     return json
   }
@@ -224,8 +225,8 @@ export function quote(text: string, {singleQuote}: Style): string {
   return `'${json.slice(1, -1).replace(/\\.|'/g, _ => (_ === '\\"' ? '"' : _ === "'" ? "\\'" : _))}'`
 }
 
-/** (without the characters beyond U+FFFF, which identifiers can't have in every version of JavaScript) */
-const IDENTIFIER = /^(?!.*[\u{10000}-\u{10ffff}])[\p{ID_Start}$_][\p{ID_Continue}$]*$/u
+/** What can be an identifier in every version of JavaScript: ES5 allows fewer characters than later ones */
+const IDENTIFIER = /^(?!.*[\u{10000}-\u{10ffff}])[\p{L}\p{Nl}$_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}$]*$/u
 
 /** The names of an object's properties (or an enum's members) as they are written: bare if they can be, else quoted */
 export function propertyNames(names: string[], style: Style): string[] {

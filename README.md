@@ -185,7 +185,7 @@ All options are optional.
 | readonlyKeyword | boolean | `false` | Make properties, arrays and tuples `readonly` where the schema says [`readOnly: true`](https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3) |
 | removeOptionalIfDefaultExists | boolean | `false` | Make properties that have a `default` required |
 | strictIndexSignatures | boolean | `false` | Add `\| undefined` to index signatures |
-| style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | How to lay out the output. These [Prettier options](https://prettier.io/docs/options) work as they do there, and so do `endOfLine` and `quoteProps`. Others have no effect |
+| style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | How to lay out the output. These [Prettier options](https://prettier.io/docs/options) work as they do there, and so do `endOfLine`, `objectWrap` and `quoteProps`. Others have no effect |
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |

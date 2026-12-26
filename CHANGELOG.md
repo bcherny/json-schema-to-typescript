@@ -50,8 +50,8 @@ To upgrade:
 - **Prettier is no longer installed with it.** We lay out the output ourselves, and it looks the same. That saves about 10 MB. Large schemas compile up to twice as fast with less memory, and `compile()` now gives its full layout in browsers and on edge runtimes too ([#189](https://github.com/bcherny/json-schema-to-typescript/issues/189), [#684](https://github.com/bcherny/json-schema-to-typescript/issues/684), [#954](https://github.com/bcherny/json-schema-to-typescript/pull/954)):
   - If you run Prettier yourself and `package.json` doesn't list it, run `npm install --save-dev prettier`.
   - The `format` option is gone. Remove `format: false` and `--no-format`: the output is always laid out, about as fast as it was without formatting.
-  - `style` takes the [Prettier options](https://prettier.io/docs/options) that affect types: `bracketSpacing`, `endOfLine`, `printWidth`, `quoteProps`, `semi`, `singleQuote`, `tabWidth`, `trailingComma` and `useTabs`. Others, such as `plugins`, have no effect.
-  - The command line follows your Prettier config if Prettier is installed in your project. If not, install it there, or use flags such as `--style.singleQuote`.
+  - `style` takes the [Prettier options](https://prettier.io/docs/options) that affect types: `bracketSpacing`, `endOfLine`, `objectWrap`, `printWidth`, `quoteProps`, `semi`, `singleQuote`, `tabWidth`, `trailingComma` and `useTabs`. Others, such as `plugins`, have no effect.
+  - The command line follows your Prettier config if Prettier is installed next to the output or where you run the command. If not, install it there, or use flags such as `--style.singleQuote`.
   - Your own code in `tsType`, `formatTypes` and `bannerComment` is printed as you wrote it, and mistakes in it are no longer an error here. TypeScript reports them instead. To format it, run Prettier on the output:
 
     ```sh
