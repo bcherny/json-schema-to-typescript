@@ -6,9 +6,7 @@
  * @see https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.3 (`const`)
  *
  * The official test suite covers it as "naive replacement of $ref with its destination is not correct"
- * (`ref.json`, every draft), which test/conformance scores. A schema like these can't be an e2e case:
- * test/resolver.test.ts compares each of those with a plain $RefParser, which does replace such a `$ref`.
- * @see src/literalRefs.ts
+ * (`ref.json`, every draft), which test/conformance scores.
  */
 import {expect, test} from 'bun:test'
 import {compile} from '../src'
@@ -89,10 +87,10 @@ test('keeps literal refs in a file that the root refers to', async () => {
   }
 })
 
-// A pointer with an escape in it is left to $RefParser; a plain one is resolved in the document
+// A pointer can have an escape in it
 for (const [route, $ref] of [
-  ['in the document', '#/$defs/Literal'],
-  ['by $RefParser', '#/%24defs/Literal'],
+  ['plain', '#/$defs/Literal'],
+  ['with an escape', '#/%24defs/Literal'],
 ]) {
   test(`leaves data under every data keyword alone, however deep (${route})`, async () => {
     const data = {nested: [{$ref: './no-such-file.json'}, {$ref: '#/nowhere'}]}
@@ -152,8 +150,8 @@ async function compileWith($ref: string, properties: object, rest: object): Prom
 const closed = (properties: object) => ({type: 'object', properties, additionalProperties: false})
 
 for (const [route, $ref] of [
-  ['in the document', '#/$defs/Bar'],
-  ['by $RefParser', '#/%24defs/Bar'],
+  ['plain', '#/$defs/Bar'],
+  ['with an escape', '#/%24defs/Bar'],
 ]) {
   test(`a schema under a key named like a data keyword is still a schema when something refers to it (${route})`, async () => {
     const output = await compileWith(
@@ -209,7 +207,7 @@ test('a reference to a file is found in a schema under a key named like a data k
   expect(output).toContain('file?: Child')
 })
 
-test('literal refs do not slow down a recursive schema that $RefParser resolves', async () => {
+test('literal refs do not slow down a recursive schema', async () => {
   const names = Array.from({length: 9}, (_, i) => `D${i}`)
   const properties = Object.fromEntries(names.map(_ => [_, {$ref: `#/$defs/${_}`}]))
   const start = Date.now()
@@ -218,7 +216,7 @@ test('literal refs do not slow down a recursive schema that $RefParser resolves'
     {d: {$ref: '#/$defs/D0'}},
     {examples: [{$ref: '#/$defs/D0'}], $defs: Object.fromEntries(names.map(_ => [_, closed(properties)]))},
   )
-  expect(Date.now() - start).toBeLessThan(5000) // minutes, when the ref-parser is given a `resolveExcludedPathMatcher`
+  expect(Date.now() - start).toBeLessThan(5000) // minutes once
 })
 
 test('an object that is both data and a schema (a YAML alias) is still resolved', async () => {
@@ -249,8 +247,8 @@ test('leaves an object with a `$ref` and other keys alone in data', async () => 
 })
 
 for (const [route, $ref] of [
-  ['in the document', '#/$defs/Bar'],
-  ['by $RefParser', '#/%24defs/Bar'],
+  ['plain', '#/$defs/Bar'],
+  ['with an escape', '#/%24defs/Bar'],
 ]) {
   test(`a schema under a data keyword is still one, however it is referred to (${route})`, async () => {
     const Bar = closed({n: {type: 'number'}})

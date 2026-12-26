@@ -72,7 +72,7 @@ suite('download', () => {
   })
 
   test('keeps headers from other sites', async () => {
-    const seen: (string | undefined)[] = []
+    const seen: unknown[] = []
     const other = await serve(({headers}, response) => {
       seen.push(headers['x-token'])
       response.end('there')
@@ -108,7 +108,7 @@ suite('download', () => {
   })
 
   test('stops after a time, also in the middle', async () => {
-    const silent = await serve(() => {})
+    const silent = await serve(() => undefined)
     const slow = await serve((_, response) => void response.write('{'))
     for (const url of [silent, slow]) {
       await expect(download(url, {...local, timeout: 100})).rejects.toThrow('took longer than 100 ms')

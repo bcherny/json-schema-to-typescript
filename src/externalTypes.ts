@@ -9,7 +9,7 @@ import {isPlainObject} from './utils'
 /*
  * With `declareExternallyReferenced: false`, the types that come from other files are referred to
  * but not declared. Once `$ref`s are replaced by their targets, nothing tells those apart, so each
- * object of the other files is tagged first. The tag is an ordinary key, because the ref-parser
+ * object of the other files is tagged first. The tag is an ordinary key, because `inlineReferences`
  * merges a `$ref` that has siblings with its target into a new object, and only ordinary keys
  * survive that. Afterwards it becomes a symbol, out of the way of everything that looks at a
  * schema's keys.
@@ -45,8 +45,8 @@ export class ExternalTags {
   tagExternal(document: unknown, file: string): void {
     eachObject(document, (node, path) => {
       const isRef = typeof node.$ref === 'string'
-      // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
-      // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
+      // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (A lone
+      // one stays alone.)
       const isOwn = !isRef || makesOwnType(node)
       if (isOwn || node.type !== undefined) {
         const tag = String(this.origins.size)

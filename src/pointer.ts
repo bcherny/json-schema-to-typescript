@@ -50,14 +50,14 @@ export function splitRef($ref: string): [file: string, fragment: string] {
   return hash < 0 ? [$ref, ''] : [$ref.slice(0, hash), $ref.slice(hash + 1)]
 }
 
-/** One spelling for a file or URL, given by a path the ref-parser uses or by a reference from there */
+/** One spelling for a file or URL, given by a path or by a reference from there */
 export function locationOf(reference: string, from?: string): string {
   try {
     const {href} = new URL(
       from === undefined ? toUrl(reference) : reference,
       from === undefined ? undefined : toUrl(from),
     )
-    // (the ref-parser makes `c:/x` of `C:/x` when it resolves something against it)
+    // (Windows has the drive in either case)
     return href.replace(/^(file:\/\/\/)([a-z]:)/, (_, scheme, drive) => scheme + drive.toUpperCase())
   } catch {
     return reference

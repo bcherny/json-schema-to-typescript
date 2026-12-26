@@ -11,7 +11,7 @@ import {
 } from './keywords'
 
 /**
- * Rewrites that have to happen on the raw document, before it goes to the ref-parser --
+ * Rewrites that have to happen on the document as it was written, before `inlineReferences` --
  * each rule below says why it cannot wait for the normalizer. Rules work on the plain JSON,
  * before dereferencing, and change the schema in place.
  */
@@ -65,7 +65,7 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
 
 /**
  * `nullable` next to a `$ref` has to be rewritten before dereferencing, while it still
- * visibly belongs to the referencing schema: the ref parser folds `$ref` siblings into a
+ * visibly belongs to the referencing schema: `inlineReferences` folds `$ref` siblings into a
  * copy of the target, where it would read as if the target itself were nullable (and
  * the copy would be emitted as a second, identical type). Everything else waits for the
  * normalizer's `nullable` rule, which also reaches schemas in other files, once
@@ -87,7 +87,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
 }
 
 /**
- * The ref parser replaces a `$ref` that has sibling keywords with a shallow copy of its target,
+ * `inlineReferences` replaces a `$ref` that has sibling keywords with a shallow copy of its target,
  * the siblings merged in, and a keyword both have keeps the sibling's value: `properties` next
  * to a `$ref` shadow every property of the target, `required` its required list, `oneOf` its
  * alternatives -- and the copy takes the target's `title`, for a second, different type of the
@@ -247,7 +247,7 @@ export function prenormalizeDocument<T>(document: T): T {
   // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
   // values, which have nothing to rewrite
   if (isPlainObject(document) || Array.isArray(document)) {
-    // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
+    // Every rule per node, wherever there can be a `$ref`: `traverse` knows where
     // subschemas live (a raw document is fine despite its parameter type) but not positions this
     // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
     // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --

@@ -50,7 +50,7 @@ export async function dereference(
   {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
-   * registered with the ref-parser under its own path rather than under `cwd` -- so a `$ref`
+   * known under its own path rather than under `cwd` -- so a `$ref`
    * in another file that leads back to this one resolves to this very object instead of a
    * second copy -- the other files of the set are served from memory rather than read again,
    * and every node of every document gets stamped with the file and JSON Pointer it was read
@@ -90,7 +90,7 @@ export async function dereference(
       nonSchemaTargets.push({$ref, holder, key, value}) // fine or not depending on where it sits: see below
     }
   }
-  let prepareSource = <T>(document: T, _location: string): T => document
+  let prepareSource: <T>(document: T, location: string) => T = _ => _
   let resolve = $refOptions.resolve
   if (set) {
     const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
@@ -568,8 +568,8 @@ function tagExternalDefinitions(documents: Set<JSONSchema>, rootSchema: JSONSche
 }
 
 /**
- * One spelling per file, whichever way it was addressed: the ref-parser hands parsers an
- * encoded, forward-slashed path (or a URL), the CLI hands us a filesystem path.
+ * One spelling per file, whichever way it was addressed: `readDocument` gives an encoded,
+ * forward-slashed path (or a URL), the CLI hands us a filesystem path.
  */
 export function fileKey(urlOrPath: string): string {
   let key = urlOrPath.replace(/^file:\/\//i, '')

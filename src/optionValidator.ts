@@ -6,7 +6,7 @@ import {UserError} from './utils'
 const REF_OPTIONS = ['dereference', 'parse', 'resolve']
 const DEREFERENCE_OPTIONS = ['circular', 'externalReferenceResolution', 'maxDepth']
 
-/** (The options were json-schema-ref-parser's until version 18, which had more) */
+/** (Until version 18 these were json-schema-ref-parser's options, of which there were more) */
 function validateRefOptions({dereference, ...rest}: Partial<RefOptions>): void {
   const unknown = [
     ...Object.keys(rest).filter(_ => !REF_OPTIONS.includes(_)),

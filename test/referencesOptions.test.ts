@@ -653,3 +653,58 @@ suite('unusual documents', () => {
     })
   })
 })
+
+// With `json-schema-ref-parser`, whether these made a copy of the target depended on its version and on which `$ref` came first
+suite('a $ref with a type beside it', () => {
+  const text = {type: 'string'}
+  const to = (name: string) => ({$ref: `#/definitions/${name}`})
+
+  test('in schemas that lead back to themselves', async () => {
+    const t = {
+      type: ['object', 'null'],
+      properties: {x: to('t'), kid: {...to('t'), additionalProperties: text}},
+      additionalProperties: to('leaf'),
+    }
+    expect(await compiled({properties: {t: to('t')}, definitions: {leaf: text, t}})).toContain('  x?: T;\n')
+  })
+
+  test('adjusts what an alias leads to', async () => {
+    const definitions = {
+      list: {type: 'array', items: text},
+      alias: {...to('list'), type: 'array', description: 'x'},
+      some: {...to('alias'), type: 'array', minItems: 1},
+      maybe: {...to('list'), type: ['array', 'null'], readOnly: true},
+    }
+    const output = await compiled(
+      {properties: {some: to('some'), maybe: to('maybe')}, definitions},
+      {readonlyKeyword: true},
+    )
+    expect(output).toContain('export type Some = [string, ...string[]];')
+    expect(output).toContain('export type Maybe = readonly string[] | null;')
+  })
+
+  test('gives the same type in whatever order the definitions are', async () => {
+    const person = {type: ['object', 'null'], properties: {name: text}}
+    const user = {...to('person'), properties: {email: text}}
+    const admin = {...to('user'), type: ['object', 'null']}
+    const properties = {a: to('admin')}
+    const one = await compiled({properties, definitions: {person, user, admin}})
+    expect(await compiled({properties, definitions: {admin, user, person}})).toBe(one)
+  })
+})
+
+test('a path from another file into an OpenAPI document, to a $ref by name', () => {
+  const schema = {type: 'array', items: {$ref: '#Pet'}}
+  const Pet = {$anchor: 'Pet', ...object({owner: {$ref: '#/components/schemas/Owner'}, friend: {$ref: '#Pet'}})}
+  const api = {
+    openapi: '3.1.0',
+    paths: {'/pets': {get: {responses: {200: {content: {'application/json': {schema}}}}}}},
+    components: {schemas: {Pet, Owner: object({name: {type: 'string'}})}},
+  }
+  return withFiles({'api.json': api}, async cwd => {
+    const $ref = 'api.json#/paths/~1pets/get/responses/200/content/application~1json/schema'
+    const output = await compiled({properties: {pets: {$ref}}}, {cwd})
+    expect(output).toContain('= Pet[];')
+    expect(output).toContain('interface Pet {\n  owner?: Owner;\n  friend?: Pet;\n}')
+  })
+})

@@ -190,7 +190,7 @@ All options are optional.
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |
-| $refOptions | object | `{}` | [`$RefParser` options](https://github.com/APIDevTools/json-schema-ref-parser), used to resolve `$ref`s. See [below](#why-is-my-localhost-ref-refused) for `$ref`s to localhost or a private network |
+| $refOptions | object | `{}` | How to read the files and URLs that `$ref`s lead to. See [`$ref`s to other files](#refs-to-other-files) |
 
 ## Features
 
@@ -273,6 +273,32 @@ These keywords are ignored, because a TypeScript type can't check them:
 - `not` and `disallow`
 - The "exactly one" part of `oneOf`, which is treated like `anyOf`
 
+## `$ref`s to other files
+
+A `$ref` can lead to a JSON or YAML file or to a URL, and is relative to the file it is in. `$refOptions` changes how these are read:
+
+```js
+await compileFromFile('order.json', {
+  $refOptions: {
+    resolve: {
+      http: {headers: {authorization: `Bearer ${token}`}, timeout: 5000}, // or `false`, to refuse URLs
+      // your own, for {"$ref": "db://address"}
+      db: {order: 1, canRead: /^db:/, read: ({url}) => loadSchema(url)},
+    },
+  },
+})
+```
+
+| Key | Description |
+|-|-|
+| resolve.external | `false` refuses all `$ref`s to other files and URLs |
+| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers`, `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#why-is-my-localhost-ref-refused) |
+| resolve.&lt;name> | Your own way to read files. `canRead` is a function, a pattern for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise. The lowest `order` goes first (`file` has 100, `http` 200), and the next one if it throws |
+| parse.&lt;name> | Your own way to parse files, with `canParse` and `parse({url, extension, data})`. `json` has the order 100, `yaml` 200, `text` 300 |
+| dereference.circular | `false` refuses schemas that refer back to themselves |
+| dereference.externalReferenceResolution | `'root'` makes `$ref`s to files relative to the working directory |
+| dereference.maxDepth | How deep schemas can nest (500) |
+
 ## JSON Schema draft support
 
 Draft 4 is the baseline: the sections above cover its keywords. This table covers what later drafts added. All of it works whatever your `$schema` says.
@@ -284,7 +310,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | **draft 6** | | | |
 | `const` | supported | literal types, including object literals | |
 | boolean schemas (`true` / `false`) | supported | as a property, `items`, `additionalProperties`, inside `allOf` / `anyOf`, as a `$ref` target, and as the whole document (`export type File = unknown` / `never`, named after the file) | [#725](https://github.com/bcherny/json-schema-to-typescript/issues/725), [#496](https://github.com/bcherny/json-schema-to-typescript/issues/496) |
-| `$id` | supported | for naming, and `$ref: "#name"` to an `$id: "#name"` | |
+| `$id` | supported | for naming, and as the address that `$ref`s are relative to and can lead to. `$id: "#name"` works as `$anchor: "name"`. A relative `$ref` that no `$id` matches is a file next to the one it is in | |
 | `examples` | ignored | not copied into the JSDoc comment | [#237](https://github.com/bcherny/json-schema-to-typescript/issues/237) |
 | `propertyNames` | ignored | `enum` / `const` names would be expressible | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
@@ -294,10 +320,9 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
 | `$defs` | supported | same as `definitions` (using both in one schema errors) | |
-| `$anchor` | errors | a `$ref: "#name"` to it fails with "Failed to resolve $ref"; `$id: "#name"` or a JSON pointer works | |
-| `$id` inside a subschema as a base URI | errors | `$ref`s resolve against the file's location, not against an enclosing `$id` | |
+| `$anchor` | supported | `$ref: "#name"` and `$ref: "file.json#name"` lead to it | |
 | `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, `Foo1` | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
-| `$recursiveRef` / `$recursiveAnchor` | ignored | typed `unknown`, not the recursive type | |
+| `$recursiveRef` / `$recursiveAnchor` | partial | as `$dynamicRef` | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
 | `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
 | `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
@@ -305,7 +330,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `$vocabulary` | ignored | | |
 | **2020-12** | | | |
 | `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
-| `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
+| `$dynamicRef` / `$dynamicAnchor` | partial | leads to the anchor in the schema that you compile, if it has one, or else to the only one there is. `unknown` if several would do | |
 
 ## FAQ
 
@@ -315,7 +340,7 @@ Turn off formatting, with `--no-format` in the CLI or `format: false` in code. P
 
 ### Why is my localhost `$ref` refused?
 
-For security, HTTP `$ref`s to localhost, private networks and internal hosts or ports (such as `*.internal` or `:8080`) fail with `Unable to resolve $ref pointer`. If you trust your schemas, allow them:
+For security, HTTP `$ref`s to localhost, private networks and internal hosts or ports (such as `*.internal` or `:8080`) fail with `… is in a private network`. If you trust your schemas, allow them:
 
 ```js
 await compileFromFile('foo.json', {

@@ -89,7 +89,9 @@ suite('validateOptions', () => {
     const validate = ($refOptions: object) => () => validateOptions({$refOptions})
     expect(validate({resolve: {http: false, db: {}}, parse: {}, dereference: {maxDepth: 9}})).not.toThrow()
     expect(validate({continueOnError: true})).toThrow('There is no option $refOptions.continueOnError.')
-    expect(validate({dereference: {onCircular() {}}})).toThrow('There is no option $refOptions.dereference.onCircular.')
+    expect(validate({dereference: {onCircular: () => undefined}})).toThrow(
+      'There is no option $refOptions.dereference.onCircular.',
+    )
     expect(validate({dereference: {circular: 'ignore'}})).toThrow('to be a boolean, but was given "ignore"')
   })
 })

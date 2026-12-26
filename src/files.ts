@@ -1,6 +1,7 @@
 import {readFile} from 'fs/promises'
+import {sep} from 'path'
 import {fileURLToPath} from 'url'
-import {download, DownloadOptions} from './download'
+import type {DownloadOptions} from './download'
 import {hasOwn, parseYAML, RefError} from './utils'
 
 /*
@@ -64,9 +65,9 @@ export interface Parser {
   parse: object | ((file: FileInfo & {data: unknown}) => unknown)
 }
 
-/** A file's path as people write it, or a URL */
+/** A file's path as people write it, with forward slashes on Windows too, or a URL */
 export function toPath(location: string): string {
-  return location.startsWith('file:') ? fileURLToPath(location) : location
+  return location.startsWith('file:') ? fileURLToPath(location).split(sep).join('/') : location
 }
 
 const RESOLVERS: Record<string, Resolver> = {
@@ -78,7 +79,9 @@ const RESOLVERS: Record<string, Resolver> = {
   http: {
     order: 200,
     canRead: /^https?:/i,
-    read(this: DownloadOptions, {url}: FileInfo) {
+    async read(this: DownloadOptions, {url}: FileInfo) {
+      // (only now, as it needs modules that not every platform has)
+      const {download} = await import('./download.js')
       return download(url, this)
     },
   },

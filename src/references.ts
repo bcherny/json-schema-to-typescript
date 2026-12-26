@@ -251,7 +251,8 @@ export async function linkReferences(
   }
 
   /** The schema with an `$id` in the same document that a reference leads to */
-  function embeddedIn({document, uri}: Resource, file: string, from: unknown): Resource | undefined {
+  function embeddedIn({document, uri}: Resource, $ref: string, from: unknown): Resource | undefined {
+    const [file, fragment] = splitRef($ref)
     const id = resolveUri(file, uri)!
     const node = document.unknownIds.get(id)
     if (node && !document.byUri.has(id)) {
@@ -259,13 +260,13 @@ export async function linkReferences(
     }
     const embedded = document.byUri.get(id)
     // (`{$id: "address.json", $ref: "address.json"}` is not itself)
-    return embedded && !isWithin(from, embedded.node) ? embedded : undefined
+    return embedded && (/[^/]/.test(fragment) || !isWithin(from, embedded.node)) ? embedded : undefined
   }
 
   /** Where the document is that a reference leads to, unless that is the one it is in */
   function locationOfFile($ref: string, resource: Resource, from: unknown): string | undefined {
     const [file] = splitRef($ref)
-    return !file || embeddedIn(resource, file, from) ? undefined : locationOf(file, base ?? resource.document.location)
+    return !file || embeddedIn(resource, $ref, from) ? undefined : locationOf(file, base ?? resource.document.location)
   }
 
   /** Reads what the references found so far lead to, all at once, and then what those lead to */
@@ -311,7 +312,7 @@ export async function linkReferences(
       location !== undefined
         ? documents.get(location)?.resources[0]
         : file
-          ? embeddedIn(resource, file, from)
+          ? embeddedIn(resource, $ref, from)
           : resource
     if (!target || hops > 100) {
       return undefined

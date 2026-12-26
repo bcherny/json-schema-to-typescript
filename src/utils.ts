@@ -171,7 +171,7 @@ export function traverse(
  * too) and per occurrence:
  *
  * the same node object can be reachable from more than one parent/key (eg. two
- * schemas sharing a `$ref` node via a YAML alias, or a node the ref-parser already
+ * schemas sharing a `$ref` node via a YAML alias, or one that dereferencing already
  * folded into a cycle), so `visit` runs for every occurrence. Only the recursion
  * into a node's children is guarded against repeating -- via `seen` -- to keep
  * cycles from looping forever.
