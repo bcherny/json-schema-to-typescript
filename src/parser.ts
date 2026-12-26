@@ -778,7 +778,7 @@ function parseBranches(
           : []
       }),
     )
-    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options)]
+    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
     return all.length ? {params: [ast, ...all], type: 'INTERSECTION'} : ast
   })
 }
@@ -844,44 +844,41 @@ function parseRequired(
     }
     return takesRest ? valueType(owner, key, options, processed) : undefined
   })
-  // With other types than objects, those that are declared nowhere are left (see `declarations`)
-  const said = saidTypes(owner)
-  if (
-    !takesRest &&
-    !ownTypes.length &&
-    !declaresInterface(owner) &&
-    said?.types.includes('object') &&
-    !said.isImplied
-  ) {
-    const others = said.types.filter(_ => _ !== 'object')
-    keys
-      .filter(_ => declarations.get(_) === undefined)
-      .forEach(key => partial.set(key, {type: valueType(owner, key, options, processed), others}))
-  }
-  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options)]
+  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
 }
 
 /** The type of a property of the objects among the values, which can also be of the `others` */
 interface PartialKeyType {
   type: KeyType
-  others: readonly JSONSchema4TypeName[]
+  others: readonly OtherType[]
 }
 
 /** `{a: A} | null`: the keys are required of objects, and any value of the other types is valid */
-function requiredOfObjects(types: ReadonlyMap<string, PartialKeyType>, options: Options): AST[] {
+function requiredOfObjects(types: ReadonlyMap<string, PartialKeyType>, options: Options, processed: Processed): AST[] {
   if (!types.size) {
     return []
   }
-  const others = new Set([...types.values()].flatMap(_ => _.others))
+  const others = new Map<JSONSchema4TypeName, NormalizedJSONSchema[]>()
+  for (const {type, holder} of [...types.values()].flatMap(_ => _.others)) {
+    others.set(type, [...(others.get(type) ?? []), holder])
+  }
   const params = requireKeys([...types.keys()], key => types.get(key)!.type)
-  return [{params: [interfaceOf(params), ...[...others].map(_ => astOfType(_, options))], type: 'UNION'}]
+  return [{params: [interfaceOf(params), ...[...others].map(_ => astOfType(..._, options, processed))], type: 'UNION'}]
 }
 
-/** Any value of the type */
-function astOfType(type: JSONSchema4TypeName, options: Options): AST {
+/** Any value of the type, with what one of the `holders` says of the items or the `format` */
+function astOfType(
+  type: JSONSchema4TypeName,
+  holders: readonly NormalizedJSONSchema[],
+  options: Options,
+  processed: Processed,
+): AST {
   switch (type) {
-    case 'array':
-      return {params: options.unknownAny ? T_UNKNOWN : T_ANY, type: 'ARRAY'}
+    case 'array': {
+      const items = holders.map(_ => _.items).find(_ => isPlainObject(_)) as NormalizedJSONSchema | undefined
+      const params = items ? parse(items, options, undefined, processed) : options.unknownAny ? T_UNKNOWN : T_ANY
+      return {params, type: 'ARRAY'}
+    }
     case 'boolean':
       return {type: 'BOOLEAN'}
     case 'integer':
@@ -889,8 +886,10 @@ function astOfType(type: JSONSchema4TypeName, options: Options): AST {
       return {type: 'NUMBER'}
     case 'null':
       return {type: 'NULL'}
-    case 'string':
-      return {type: 'STRING'}
+    case 'string': {
+      const formatType = holders.map(_ => formatTypeOf(_, options)).find(_ => _ !== undefined)
+      return formatType === undefined ? {type: 'STRING'} : {params: formatType, type: 'CUSTOM_TYPE'}
+    }
     default:
       return options.unknownAny ? T_UNKNOWN : T_ANY
   }
@@ -1106,7 +1105,13 @@ function findDeclarationIn(
 /** Of a property in a schema that is also for values of the `others`, so that a value doesn't have to be an object */
 interface PartialDeclaration {
   declaration: NormalizedJSONSchema
-  others: readonly JSONSchema4TypeName[]
+  others: readonly OtherType[]
+}
+
+/** A type that `holder` allows besides objects */
+interface OtherType {
+  type: JSONSchema4TypeName
+  holder: NormalizedJSONSchema
 }
 
 /** What `findDeclarationIn` passes over: a declaration in a schema for objects and other types */
@@ -1124,7 +1129,7 @@ function findPartialDeclaration(
     const member = parts.member as NormalizedJSONSchema
     const declaration = findDeclarationIn(member, key)
     const found = declaration ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
-    return found && {...found, others: [...parts.others, ...found.others]}
+    return found && {...found, others: [...othersOf(parts.others, parts.holder), ...found.others]}
   }
   const others = otherTypesThanObject(schema)
   if (!isObjectOnly(schema) && !others.length) {
@@ -1143,8 +1148,18 @@ function findPartialDeclaration(
 }
 
 /** If the `type` of `schema` lists `object`, the others that it lists */
-function otherTypesThanObject({type}: NormalizedJSONSchema): readonly JSONSchema4TypeName[] {
-  return Array.isArray(type) && type.includes('object') ? type.filter(_ => _ !== 'object') : []
+function otherTypesThanObject(schema: NormalizedJSONSchema): OtherType[] {
+  const {type} = schema
+  return Array.isArray(type) && type.includes('object')
+    ? othersOf(
+        type.filter(_ => _ !== 'object'),
+        schema,
+      )
+    : []
+}
+
+function othersOf(types: readonly JSONSchema4TypeName[], holder: LinkedJSONSchema): OtherType[] {
+  return types.map(type => ({type, holder: holder as NormalizedJSONSchema}))
 }
 
 /** True unless `schema`'s `type` says its instances may be something other than objects (`required` asks nothing of those) */

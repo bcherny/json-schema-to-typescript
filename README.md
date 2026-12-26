@@ -326,7 +326,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
 | `unevaluatedItems` | partial | like `additionalItems` for a tuple. One stays open if `contains`, `if`, or an `allOf` / `anyOf` / `oneOf` / `$ref` beside it can say more about its items | |
 | `dependentSchemas` | ignored | | |
-| `dependentRequired` | supported | as a union: `{card?: never} \| {address: string}` if a `card` needs an `address`. More than five in one schema are ignored. Draft 4's `dependencies` work the same way if they are lists | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
+| `dependentRequired` | supported | as a union: `{card?: never} \| {address: string}` if a `card` needs an `address`. More than five in one schema are ignored, as are those that need an undeclared property next to a `type` with more than `object`. Draft 4's `dependencies` work the same way if they are lists | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
 | `minContains` / `maxContains`, `contentSchema` | not expressible | | |
 | `deprecated` | supported | `@deprecated` in the JSDoc comment | |
 | `$vocabulary` | ignored | | |

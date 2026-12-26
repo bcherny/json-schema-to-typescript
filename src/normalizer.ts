@@ -37,6 +37,7 @@ import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
 import {
   anyOfTypes,
+  arrayHolderOf,
   impliedTypes,
   namedTypes,
   orOtherTypes,
@@ -541,10 +542,17 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
   const otherTypes = Array.isArray(schema.type) ? without(schema.type, ['object']) : []
   for (const [key, needed] of lists) {
     const others = needed.filter(_ => _ !== key && !required.has(_))
-    if (others.length) {
+    // (with several types, an undeclared one would be `unknown`, though something else may say what it is)
+    const isKnown =
+      !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
+    if (others.length && isKnown) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
-      const or = {additionalProperties: false, required: others}
+      const or = {
+        ...(otherTypes.length && {properties: Object.fromEntries(others.map(_ => [_, schema.properties![_]]))}),
+        additionalProperties: false,
+        required: others,
+      }
       const orOther = otherTypes.length ? [anyOfTypes(otherTypes, schema)] : []
       unions.push({anyOf: [either, or, ...orOther]} as unknown as LinkedJSONSchema)
     }
@@ -683,9 +691,11 @@ rules.set('Remove maxItems if it is big enough to likely cause OOMs', (schema, _
   // A named `items` type is printed once, however many arrays hold it: it counts alone.
   let multiplier = 1
   if (parent !== null && parent.items === schema && isArrayType(parent) && !schema.$id && !schema.title) {
-    const {maxItems, minItems} = parent
+    // (a copy of the array without its length may be the first to lead here)
+    const array = arrayHolderOf(parent)
+    const {maxItems, minItems} = array
     multiplier =
-      (itemsMultipliers.get(parent) ?? 1) * (typeof maxItems === 'number' ? maxItems : (minItems as number) || 1)
+      (itemsMultipliers.get(array) ?? 1) * (typeof maxItems === 'number' ? maxItems : (minItems as number) || 1)
   }
   itemsMultipliers.set(schema, multiplier)
   const {maxItems, minItems} = schema

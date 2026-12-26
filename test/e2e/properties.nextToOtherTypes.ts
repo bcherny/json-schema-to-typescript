@@ -39,7 +39,8 @@ export const input = {
       type: ['string', 'null'],
       anyOf: [{type: 'string', allOf: [{$ref: '#/definitions/Color'}]}, {type: 'null'}],
     },
-    // a required property that is declared nowhere
+    requiredNextToItems: {allOf: [{$ref: '#/definitions/ListOrMap'}], required: ['a']},
+    // a required property that is declared nowhere is left out: objects aren't all there is
     requiredUndeclared: {allOf: [maybe, {$ref: '#/definitions/Base'}], required: ['a', 'z']},
     // the `null` is not for each member
     nullable: {type: 'object', nullable: true, ...properties(), allOf: [{$ref: '#/definitions/Base'}], required: ['b']},
@@ -58,6 +59,7 @@ export const input = {
     Color: {enum: ['red', 'blue']},
     Base: {properties: {b: {type: 'number'}}},
     Letter: {type: ['string', 'null'], enum: ['a', null]},
+    ListOrMap: {type: ['array', 'object'], items: {type: 'string'}, properties: a},
     Named: {type: 'object', properties: a},
     Maybe: {type: ['object', 'null'], properties: a},
   },

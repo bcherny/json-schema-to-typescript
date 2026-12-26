@@ -111,7 +111,10 @@ export function typeOfValue(value: unknown): TypeName {
   return value === null ? 'null' : Array.isArray(value) ? 'array' : (typeof value as TypeName)
 }
 
-const madeOfOtherTypes = new WeakMap<object, {member: LinkedJSONSchema; others: readonly TypeName[]}>()
+const madeOfOtherTypes = new WeakMap<
+  object,
+  {member: LinkedJSONSchema; others: readonly TypeName[]; holder: LinkedJSONSchema}
+>()
 
 /** A schema for what `member` is for, and for any value of the `others`, as far as `holder` allows it */
 export function orOtherTypes(
@@ -120,24 +123,38 @@ export function orOtherTypes(
   holder: LinkedJSONSchema,
 ): LinkedJSONSchema {
   const schema = {anyOf: [member, anyOfTypes(others, holder)]} as LinkedJSONSchema
-  madeOfOtherTypes.set(schema, {member, others})
+  madeOfOtherTypes.set(schema, {member, others, holder})
   return schema
 }
 
-/** `{type: types}`, which doesn't make the items of an array or the properties of an object that `holder` allows `unknown` */
+/**
+ * `{type: types}`, with what `holder` says of a value of one of them, so that this doesn't make the items of a list
+ * `unknown`. The length isn't repeated, as every length is a member of a union.
+ */
 export function anyOfTypes(types: readonly TypeName[], holder: LinkedJSONSchema): LinkedJSONSchema {
   const schema: Record<string, unknown> = {type: unwrapType([...types])}
   if (types.includes('object')) {
     schema.additionalProperties = true
   }
   if (types.includes('array')) {
-    for (const key of ['items', 'prefixItems', 'additionalItems', 'minItems', 'maxItems'] as const) {
-      if (holder[key] !== undefined) {
-        schema[key] = holder[key]
-      }
+    // (nor are the items of a tuple: each length that it can have is a member too)
+    const isTuple = Array.isArray(holder.items) || holder.prefixItems !== undefined
+    if (!isTuple && holder.items !== undefined) {
+      schema.items = holder.items
     }
   }
+  if (types.includes('string') && holder.format !== undefined) {
+    schema.format = holder.format // (for the `formatTypes` option)
+  }
+  arrayHolders.set(schema, holder)
   return schema as LinkedJSONSchema
+}
+
+const arrayHolders = new WeakMap<object, LinkedJSONSchema>()
+
+/** The schema that `anyOfTypes` took the `items` of `schema` from, or `schema` itself */
+export function arrayHolderOf(schema: LinkedJSONSchema): LinkedJSONSchema {
+  return arrayHolders.get(schema) ?? schema
 }
 
 /** What `orOtherTypes` made `schema` of, if it did */

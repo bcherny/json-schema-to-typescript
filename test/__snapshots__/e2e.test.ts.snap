@@ -287142,7 +287142,7 @@ export interface DependentRequired {
         card?: never;
       }
     | {
-        address: unknown;
+        address: string;
       }
     | null
   ) &
@@ -287335,6 +287335,12 @@ export type Maybe = {
 } | null;
 export type Letter = "a" | null;
 export type Color = "red" | "blue";
+export type ListOrMap =
+  | string[]
+  | {
+      a?: string;
+      [k: string]: unknown;
+    };
 
 export interface Next {
   anyOf?:
@@ -287450,11 +287456,17 @@ export interface Next {
         [k: string]: unknown;
       };
   color?: ((Color & string) & string) | null;
+  requiredNextToItems?: ListOrMap &
+    (
+      | {
+          a: string;
+        }
+      | string[]
+    );
   requiredUndeclared?: Maybe &
     (Base | null) &
     ({
       a: string;
-      z: unknown;
     } | null);
   nullable?:
     | (Base & {
