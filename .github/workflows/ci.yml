@@ -146,12 +146,46 @@ jobs:
         path: conformance-report.json
         if-no-files-found: ignore
 
+  # Compile large schemas with the build of this change and with that of the commit it
+  # goes on top of, in turns on the same machine, and fail if this one is clearly slower
+  # or takes clearly more memory (bench/README.md). About 3 minutes.
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Build
+      run: bun install --frozen-lockfile && bun run build:server
+    - name: Build what it goes on top of
+      # (a pull request is checked out as a merge: its first parent is the base branch)
+      run: |
+        git worktree add ../before HEAD^1
+        cd ../before
+        bun install --frozen-lockfile && bun run build:server
+    - name: Compare the two
+      run: |
+        node bench/bench.mjs --against ../before && exit
+        git log --format=%B HEAD^1..HEAD | grep -F '[slower]' ||
+          { echo "::error::Clearly slower than before. See bench/README.md for what to do."; exit 1; }
+        echo "::warning::Clearly slower than before, which a commit message says is worth it."
+
   # Aggregate check. Branch protection requires this one job instead of each
   # matrix job by name, so the matrix can change without editing the required
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, newest-dependencies, bun, package, fuzz, output]
+    needs: [build, newest-dependencies, bun, package, fuzz, output, speed]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed
