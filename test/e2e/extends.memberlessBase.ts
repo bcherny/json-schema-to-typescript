@@ -1,7 +1,7 @@
 /**
  * The `additionalProperties` option doesn't close a base that has no properties: `{[k: string]: never}` would
- * reject every property of the types that extend it. (`Closed` says so itself, and is. And so is what is in
- * use as a type of its own, or as the only thing that a type is made of.)
+ * reject every property of the type that extends it. It does close one that is also a type of its own, or in a
+ * list of bases, as always. (And `Closed` says so itself.)
  */
 export const input = {
   title: 'Extending',
@@ -28,12 +28,17 @@ export const input = {
       type: 'object',
       extends: {title: 'ClosedBase', type: 'object', additionalProperties: false},
     },
-    memberless: {title: 'Memberless', type: 'object', extends: [{title: 'MemberlessBase', type: 'object'}]},
+    memberless: {title: 'Memberless', type: 'object', extends: {title: 'MemberlessBase', type: 'object'}},
     notABase: {title: 'NotABase', type: 'object'},
-    // (its first member is no base, though a copy of it is made)
+    // (a copy is made of its first member)
     copied: {
       type: 'object',
       anyOf: [{type: ['object', 'null']}, {type: 'object', properties: {a: {type: 'string'}}}],
+    },
+    enum: {
+      title: 'Enum',
+      extends: {title: 'EnumBase', properties: {}, enum: [{a: 'x'}]},
+      properties: {a: {type: 'string'}},
     },
     notJustABase: {$ref: '#/definitions/NotJustABase'},
     another: {

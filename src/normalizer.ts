@@ -281,21 +281,19 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-/**
- * The schemas that are in use only as a base. Those in a list of them don't count if what `extends` them adds no
- * properties, or if they have definitions, which `unreachableDefinitions` only finds in an interface.
- */
+/** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
 const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
   const bases = new Set<unknown>()
   const others = new Set<unknown>([rootSchema])
   traverse(rootSchema, schema => {
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
       const held: unknown = schema[keyword]
-      const isBase =
-        keyword === 'extends' &&
-        (!Array.isArray(held) || (!isEmpty(schema.properties) && !held.some(_ => _?.definitions || _?.$defs)))
-      const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
-      schemas.forEach(_ => (isBase ? bases : others).add(_))
+      if (keyword === 'extends' && !Array.isArray(held)) {
+        bases.add(held)
+      } else {
+        const schemas = Array.isArray(held) || holds === 'schemaMap' ? Object.values(held ?? {}) : [held]
+        schemas.forEach(_ => others.add(_))
+      }
     }
   })
   others.forEach(_ => bases.delete(_))
@@ -307,13 +305,10 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     return
   }
   // Closed, a base without properties would be `{[k: string]: never}`, which rejects every property that
-  // another schema adds to it. So one that is only a base becomes `object`.
-  const isEmptyObject =
-    (schema.type ?? 'object') === 'object' && [schema.properties, schema.required, schema.extends].every(isEmpty)
+  // another schema adds to it. So one that is only a base stays open.
+  const isEmptyObject = [schema.properties, schema.required, schema.extends].every(isEmpty)
   if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
-    schema.type = 'object'
-    delete schema.properties
-    delete schema.required
+    delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
   schema.additionalProperties = options.additionalProperties
@@ -706,6 +701,9 @@ export function normalize(
   filename: string,
   options: Options,
 ): NormalizedJSONSchema {
+  if (options.additionalProperties === false) {
+    onlyBases(rootSchema) // (before any rule drops or moves a schema)
+  }
   passes.forEach(pass =>
     traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {
