@@ -125,7 +125,7 @@ const PARSERS: Record<string, Parser> = {
 }
 
 function textOf(data: unknown): unknown {
-  return data instanceof Uint8Array ? new TextDecoder().decode(data) : data
+  return ArrayBuffer.isView(data) ? new TextDecoder().decode(data) : data
 }
 
 /** An empty file is `undefined`; data that isn't text is what a resolver parsed itself */

@@ -80,6 +80,7 @@ Names used to depend on the order in which types are found, so a new property co
 
 ### Breaking: types that change
 
+- **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id` (or draft 4's `id`), `"$ref": "#"` is that definition and not the whole document. And a `$ref` to the `$id` of the file it is in leads to that file, not to one next to it with that name. If a type refers to itself where it didn't before, remove the `$id`, or use a `title` if you only want a name ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
 
   ```ts

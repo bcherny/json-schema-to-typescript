@@ -2,7 +2,7 @@ import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
-import {Document, InlineOptions, inlineReferences, linkReferences, toLocation} from './references'
+import {Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -18,7 +18,6 @@ import {
   markShared,
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
-import {isDeepStrictEqual} from 'util'
 import {cloneDeepPlain, hasOwn, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
@@ -120,7 +119,7 @@ export async function dereference(
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const {links, documents, pointerOf} = await linkReferences(
     schema,
-    toLocation(set?.file ?? (/^(https?|file):/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
+    toLocation(set?.file ?? (isUrl(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
@@ -199,12 +198,7 @@ function tagDocuments(
     nameOf(ownLocation) === nameOf(location)
   const own = documents.filter(
     _ =>
-      _.root === schema ||
-      _.isContextual ||
-      compiledKeys.has(fileKey(_.location)) ||
-      _.location === ownLocation ||
-      hasOwnId(_) ||
-      isDeepStrictEqual(_.root, schema),
+      _.isMain || _.isContextual || compiledKeys.has(fileKey(_.location)) || _.location === ownLocation || hasOwnId(_),
   )
   for (const document of documents) {
     if (set?.externalKey === undefined && own.includes(document)) {

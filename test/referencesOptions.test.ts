@@ -916,4 +916,35 @@ suite('found in review', () => {
       expect(await home('common.json#/definitions/Line')).toContain('  home?: Line;')
     })
   })
+
+  test('a map of properties in a definition or a file of its own, with one called default', () => {
+    const Y = {title: 'Y', ...object()}
+    const common = {name: {type: 'string'}, default: {$ref: '#/definitions/Y'}}
+    const file = {default: {$ref: 'y.json'}}
+    return withFiles({'props.json': file, 'y.json': Y}, async cwd => {
+      const definitions = {common, Y}
+      const schema = {properties: {$ref: '#/definitions/common'}, definitions}
+      expect(await compiled(schema)).toContain('  default?: Y;')
+      expect(await compiled({properties: {$ref: 'props.json'}}, {cwd})).toContain('  default?: Y;')
+    })
+  })
+
+  test('a file that leads back to the document being compiled does not hide its types', () => {
+    const J = object({j: {type: 'string'}})
+    const main = {properties: {p: {$ref: 'b.json#/definitions/Alias'}}, definitions: {J}}
+    const b = {definitions: {Alias: {$ref: 'a.json#/definitions/J'}}}
+    return withFiles({'a.json': main, 'b.json': b}, async cwd => {
+      expect(await compiled(main, {cwd, declareExternallyReferenced: false})).toMatch(/p\?: (\w+);[^]*interface \1 /)
+    })
+  })
+
+  test('a cwd with a scheme of your own, and a file name with a ~', async () => {
+    const db = {order: 1, canRead: /^db:/, read: ({url}: {url: string}) => ({const: url})}
+    const $refOptions = {resolve: {db}}
+    const schema = {properties: {b: {$ref: 'b.json'}}}
+    expect(await compiled(schema, {cwd: 'db://h/dir/', $refOptions})).toContain('  b?: "db://h/dir/b.json";')
+    await withFiles({'backup~1.json': object()}, async cwd => {
+      expect(await compiled({properties: {b: {$ref: 'backup~1.json'}}}, {cwd})).toContain('  b?: Backup1;')
+    })
+  })
 })

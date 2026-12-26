@@ -53,12 +53,15 @@ export interface Document {
   /** The document itself first */
   resources: Resource[]
   byUri: Map<string, Resource>
+  byNode: Map<unknown, Resource>
   /** Those of all its resources */
   anchors: Map<string, object>
   /** What has an `$id` under an unknown keyword, such as OpenAPI's `components`: a schema if a reference leads there */
   unknownIds: Map<string, object>
   /** Whether a type in it depends on the document being compiled, by a `$dynamicRef` */
   isContextual: boolean
+  /** Whether it is the document being compiled, or says the same */
+  isMain: boolean
 }
 
 /** What is expected somewhere: a schema (or a list of them), a map of them, or anything, under an unknown keyword */
@@ -160,9 +163,11 @@ export async function linkReferences(
       location,
       resources: [],
       byUri: new Map(),
+      byNode: new Map(),
       anchors: new Map(),
       unknownIds: new Map(),
       isContextual: false,
+      isMain: false,
     }
     documents.set(location, document)
     const {$schema, definitions, $defs} = (isObject(root) ? root : {}) as JSONSchema
@@ -184,6 +189,7 @@ export async function linkReferences(
       draft,
     }
     document.resources.push(resource)
+    setNew(document.byNode, node, resource)
     if (!document.byUri.has(uri)) {
       document.byUri.set(uri, resource)
     }
@@ -197,7 +203,9 @@ export async function linkReferences(
       return
     }
     let place = places.get(node)
-    if (place?.kind && (kind === 'unknown' || place.kind !== 'unknown')) {
+    // (a file, or a definition, that turns out to be a map of schemas is read again: `default` is a name there)
+    const isMap = kind === 'map' && place?.kind === 'schema'
+    if (place?.kind && (kind === 'unknown' || place.kind !== 'unknown') && !isMap) {
       if (kind === 'schema' && isObject(node)) {
         readNames(node, resource) // (one JavaScript object in two places can have a name in both)
       }
@@ -288,7 +296,7 @@ export async function linkReferences(
     } else if (uri && name && document.byUri.has(uri)) {
       resource = document.byUri.get(uri)! // only a name (or a path) in that one: `root.json#/properties/a`
     } else if (uri) {
-      const same = document.resources.find(_ => _.node === schema)
+      const same = document.byNode.get(schema)
       if (same) {
         setNew(document.byUri, uri, same)
       }
@@ -331,7 +339,7 @@ export async function linkReferences(
       return 'to another file: $refOptions.resolve.external is off'
     }
     // Whoever serves a schema should not get to read the files of who compiles it
-    return !/^file:/i.test(document.location) && (/^file:/i.test(location) || !/^[a-z][a-z\d+.-]+:/i.test(location))
+    return !isLocal(document.location) && isLocal(location)
       ? `to a local file, as it is in ${document.location}`
       : undefined
   }
@@ -595,6 +603,9 @@ export async function linkReferences(
     await Promise.all(missing.map(async _ => addDocument(await read(_), _)))
     await load()
     await followAll()
+  }
+  for (const document of documents.values()) {
+    document.isMain = document === main || isDeepStrictEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
   const ledTo = new Map<Document, Set<Document>>()
@@ -920,9 +931,18 @@ function resolveUri(uri: string, base: string): string | undefined {
   return undefined
 }
 
+function isLocal(location: string): boolean {
+  return /^file:/i.test(location) || !isUrl(location)
+}
+
+/** (`c:/a.json` is a path) */
+export function isUrl(location: string): boolean {
+  return /^[a-z][a-z\d+.-]+:/i.test(location)
+}
+
 /** The URL of a file, or of what is one */
 export function toLocation(path: string): string {
-  if (/^[a-z][a-z\d+.-]+:/i.test(path)) {
+  if (isUrl(path)) {
     return path
   }
   // (not Node's `pathToFileURL`, which stand-ins for it in browsers don't have)
