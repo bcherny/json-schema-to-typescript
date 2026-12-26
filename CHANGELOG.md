@@ -147,6 +147,10 @@ Names used to depend on the order in which types are found, so a new property co
   {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
   ```
 
+- **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property.** The type was `User & Dated & {[k: string]: never}`, which only `{}` fits, and is now `User & Dated`. The official [Arazzo](https://spec.openapis.org/arazzo/latest.html) schema has this ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
+
+- **A relative `$ref` can lead to a URL next to the schema's `$id`,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. The official [2019-09 and 2020-12 metaschemas](https://json-schema.org/draft/2020-12/schema) need this. We still look for a file first, and download only if there is none. A `$ref` to a URL that a local schema has as its `$id` now leads to that schema. To switch downloads off, use `$refOptions: {resolve: {http: false}}` ([#955](https://github.com/bcherny/json-schema-to-typescript/issues/955)).
+
 - **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
 ## Unreleased

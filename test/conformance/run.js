@@ -126,12 +126,18 @@ function loadSuite(suite, optional = false) {
   return groups
 }
 
+/** Where the metaschema with a URL is, if it is one */
+function metaschemaFile(url) {
+  const [, name, path] = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/) ?? []
+  return name && join(__dirname, 'metaschemas', `${path ?? name}.json`)
+}
+
 /** Each draft's metaschema, which describes schemas, with every schema that the suite has for that draft as a valid value. */
 function loadMetaschemas(suite) {
   return DRAFTS.map(draft => ({
     id: `metaschemas/${draft}`,
     description: `the suite's schemas are valid ${draft} schemas`,
-    schema: {$ref: $SCHEMAS[draft]},
+    schema: JSON.parse(readFileSync(metaschemaFile($SCHEMAS[draft]), 'utf8')),
     tests: suite.filter(g => g.draft === draft).map(g => ({data: g.schema, valid: true})),
   }))
 }
@@ -498,8 +504,8 @@ function worker(suite, compiler) {
     read({url}) {
       const m = url.match(/^https?:\/\/localhost:1234\/([^#]*)/)
       if (m) return readFileSync(join(suite, 'remotes', decodeURIComponent(m[1])))
-      const metaschema = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/)
-      if (metaschema) return readFileSync(join(__dirname, 'metaschemas', `${metaschema[2] ?? metaschema[1]}.json`))
+      const metaschema = metaschemaFile(url)
+      if (metaschema) return readFileSync(metaschema)
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
@@ -510,12 +516,7 @@ function worker(suite, compiler) {
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }
 
-  let compileGroup = g => {
-    // We resolve `$ref`s to files against where a schema is, not against its `$id`: say that it is there
-    const id = g.schema.$id ?? g.schema.id
-    const cwd = /^http:\/\/localhost:1234\//.test(id) ? new URL('.', id).href : harnessOptions.cwd
-    return compile(g.schema, 'Root', {...harnessOptions, cwd, ...VARIANTS[g.variant]})
-  }
+  let compileGroup = g => compile(g.schema, 'Root', {...harnessOptions, ...VARIANTS[g.variant]})
   if (compiler) {
     // Another library: `compiler` is "<module>#<export>", a function that takes a group and
     // returns TypeScript source that exports `Root`
