@@ -1,0 +1,42 @@
+/**
+ * The only keys an object can have: https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.4
+ */
+const days = ['monday', 'tuesday', 'wednesday']
+
+export const input = {
+  title: 'PropertyNames',
+  type: 'object',
+  $defs: {
+    day: {enum: days},
+    hours: {title: 'Hours', type: 'object', properties: {from: {type: 'number'}}, additionalProperties: false},
+  },
+  properties: {
+    typed: {type: 'object', propertyNames: {enum: days}, additionalProperties: {type: 'number'}},
+    named: {type: 'object', propertyNames: {$ref: '#/$defs/day'}, additionalProperties: {$ref: '#/$defs/hours'}},
+    anything: {type: 'object', propertyNames: {enum: days}},
+    withProperties: {
+      type: 'object',
+      properties: {monday: {type: 'string'}},
+      propertyNames: {enum: days},
+      additionalProperties: {type: 'number'},
+      required: ['monday', 'tuesday'],
+    },
+    // each has the type of the patterns that it matches
+    withPatterns: {
+      type: 'object',
+      propertyNames: {enum: days},
+      patternProperties: {'^m': {type: 'string'}},
+      additionalProperties: {type: 'number'},
+    },
+    onlyPatterns: {
+      type: 'object',
+      propertyNames: {enum: days},
+      patternProperties: {'^m': {type: 'string'}},
+      additionalProperties: false,
+    },
+    const: {type: 'object', propertyNames: {const: 'monday'}, additionalProperties: {type: 'number'}},
+    none: {type: 'object', propertyNames: false},
+    // not names that can be listed
+    pattern: {type: 'object', propertyNames: {pattern: '^m'}, additionalProperties: {type: 'number'}},
+  },
+}

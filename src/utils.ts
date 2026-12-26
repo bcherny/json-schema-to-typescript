@@ -323,6 +323,19 @@ export function hasTag(comment: string): boolean {
 }
 
 /** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
+/** The only keys that an object can have, if its `propertyNames` lists them */
+export function allowedNames(schema: object): string[] | undefined {
+  const {propertyNames} = schema as {propertyNames?: false | {const?: unknown; enum?: unknown}}
+  if (propertyNames === false) {
+    return []
+  }
+  if (!isPlainObject(propertyNames)) {
+    return undefined
+  }
+  const names = 'const' in propertyNames! ? [propertyNames.const] : propertyNames!.enum
+  return Array.isArray(names) ? [...new Set(names.filter(_ => typeof _ === 'string'))] : undefined
+}
+
 export function testPattern(pattern: string, key: string): boolean {
   for (const flags of ['u', '']) {
     try {

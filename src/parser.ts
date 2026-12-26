@@ -32,6 +32,7 @@ import {ANNOTATION_KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
+  allowedNames,
   formatTypeOf,
   hasType,
   isOpaque,
@@ -907,6 +908,10 @@ function requiredKeyType(
     : declaredType(declaration, key, options, processed)
 }
 
+function matchingPatterns(schema: NormalizedJSONSchema, key: string): [string, NormalizedJSONSchema][] {
+  return Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+}
+
 /**
  * The type `schema` gives a value at `key`, its `properties` aside: that of the
  * `patternProperties` the key matches (all of them), else that of `additionalProperties` -- whose
@@ -916,7 +921,7 @@ function requiredKeyType(
  * `unknown`.
  */
 function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
-  const matching = Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+  const matching = matchingPatterns(schema, key)
   if (matching.length) {
     const params = matching.map(([, patternSchema]) => {
       const ast = parse(patternSchema, options, key, processed)
@@ -1202,6 +1207,7 @@ function newInterface(
   keyName?: string,
 ): TInterface {
   const {params, patternProperties} = parseSchema(schema, scope, options, processed)
+  const isClosed = schema.additionalProperties === false || allowedNames(schema) !== undefined
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed) as TNamedInterface,
@@ -1218,7 +1224,7 @@ function newInterface(
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
     params:
-      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
+      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && isClosed
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     patternProperties,
@@ -1331,8 +1337,9 @@ function parseSchema(
   // doesn't depend on `properties`, in any draft), typed by whatever does apply to a value at that
   // key: a declaration among the schemas that go with this one (see `findDeclaration`), else this
   // schema's `patternProperties`/`additionalProperties` (see `valueType`).
+  const undeclared = undeclaredRequired(schema)
   asts.push(
-    ...requireKeys(undeclaredRequired(schema), key => {
+    ...requireKeys(undeclared, key => {
       const declaration = findDeclaration(schema, key, scope)
       if (declaration === undefined) {
         return valueType(schema, key, options, processed)
@@ -1343,7 +1350,20 @@ function parseSchema(
     }),
   )
 
-  if (!indexSignatureMembers.length && schema.additionalProperties === false) {
+  // With `propertyNames: {enum: […]}` there are no other keys, and each one can be a member
+  const names = allowedNames(schema)
+  if (names) {
+    const others = names.filter(_ => !hasProperty(schema, _) && !undeclared.includes(_))
+    asts.push(
+      ...requireKeys(others, key =>
+        schema.additionalProperties !== false || matchingPatterns(schema, key).length
+          ? valueType(schema, key, options, processed)
+          : undefined,
+      ).map(_ => ({..._, isRequired: false})),
+    )
+  }
+
+  if (names || (!indexSignatureMembers.length && schema.additionalProperties === false)) {
     return {params: asts.concat(unreachableDefinitions)}
   }
 

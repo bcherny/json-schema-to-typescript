@@ -14,12 +14,13 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {
+  allowedNames,
   formatTypeOf,
-  leadsToDefinition,
   hasType,
   isPlainObject,
   isSchemaLike,
   justName,
+  leadsToDefinition,
   log,
   narrowType,
   toSafeString,
@@ -324,12 +325,32 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
-  schema.additionalProperties = options.additionalProperties
+  // (`propertyNames` may have closed it already, to all but some names)
+  schema.additionalProperties = options.additionalProperties || allowedNames(schema) !== undefined
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
 // array form of `items`) allows further items of any type. Next to a single `items` schema the
 // keyword means nothing; `Normalize schema.items` sets it itself on the tuples it builds.
+// `unevaluatedItems` (draft 2019-09+) is for the items that no keyword accounted for. In a tuple these are the additional
+// ones, unless there is a keyword beside it that can account for some of them too: then the tuple stays open.
+// https://json-schema.org/draft/2020-12/json-schema-core#section-11.2
+rules.set('Treat `unevaluatedItems` as `additionalItems`', schema => {
+  if (
+    Array.isArray(schema.items) &&
+    schema.additionalItems === undefined &&
+    (isBoolean(schema.unevaluatedItems) || isPlainObject(schema.unevaluatedItems)) &&
+    !ITEM_EVALUATING_KEYWORDS.some(_ => _ in schema)
+  ) {
+    schema.additionalItems = schema.unevaluatedItems
+  }
+})
+
+const ITEM_EVALUATING_KEYWORDS = [
+  ...['$ref', '$dynamicRef', '$recursiveRef', 'allOf', 'anyOf', 'oneOf'],
+  ...['if', 'dependentSchemas', 'contains'],
+]
+
 rules.set('Default additionalItems', schema => {
   if (Array.isArray(schema.items) && schema.additionalItems === undefined) {
     schema.additionalItems = true
