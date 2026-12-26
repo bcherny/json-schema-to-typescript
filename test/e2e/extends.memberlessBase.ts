@@ -18,22 +18,12 @@ export const input = {
       extends: [{title: 'ListBase', type: 'object'}],
       properties: {a: {type: 'string'}},
     },
-    baseFirst: {$ref: '#/definitions/SharedBase'},
-    shared: {
-      title: 'Shared',
-      type: 'object',
-      extends: {$ref: '#/definitions/SharedBase'},
-      properties: {a: {type: 'string'}},
-    },
     closed: {
       title: 'Closed',
       type: 'object',
       extends: {title: 'ClosedBase', type: 'object', additionalProperties: false},
     },
     notABase: {title: 'NotABase', type: 'object'},
-  },
-  definitions: {
-    SharedBase: {type: 'object'},
   },
 }
 

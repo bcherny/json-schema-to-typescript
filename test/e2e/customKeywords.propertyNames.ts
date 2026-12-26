@@ -10,12 +10,22 @@ export const input = {
   type: 'object',
   properties: {
     op: {$ref: '#/components/schemas/Op'},
+    data: {$ref: '#/components/schemas/properties'},
   },
   components: {
     schemas: {
+      // not a map of schemas, so its `enum` is data
+      properties: {enum: [{description: 'd', nullable: true, $ref: '#/definitions/Foo'}, 'z']},
       Op: {
         type: 'object',
-        properties: {const: list(), default: nullable(), enum: list(), examples: nullable(), ok: list(), okToo: nullable()},
+        properties: {
+          const: list(),
+          default: nullable(),
+          enum: list(),
+          examples: nullable(),
+          ok: list(),
+          okToo: nullable(),
+        },
       },
     },
   },

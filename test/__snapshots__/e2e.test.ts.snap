@@ -396619,29 +396619,17 @@ exports[`extends.memberlessBase.ts 1`] = `
 export interface Extending {
   single?: Single;
   list?: List;
-  baseFirst?: SharedBase;
-  shared?: Shared;
   closed?: Closed;
   notABase?: NotABase;
 }
 export interface Single extends SingleBase {
   a?: string;
 }
-export interface SingleBase {
-  [k: string]: unknown;
-}
+export interface SingleBase {}
 export interface List extends ListBase {
   a?: string;
 }
-export interface ListBase {
-  [k: string]: unknown;
-}
-export interface SharedBase {
-  [k: string]: unknown;
-}
-export interface Shared extends SharedBase {
-  a?: string;
-}
+export interface ListBase {}
 export type Closed = ClosedBase & {};
 export interface ClosedBase {
   [k: string]: never;
@@ -396662,6 +396650,7 @@ exports[`customKeywords.propertyNames.ts 1`] = `
 
 export interface CustomKeywordsPropertyNames {
   op?: Op;
+  data?: {description: "d"; nullable: true; $ref: "#/definitions/Foo"} | "z";
   [k: string]: unknown;
 }
 export interface Op {

@@ -148,7 +148,9 @@ export function traverse(
     }
     if (key === 'extends' && !Array.isArray(child)) {
       traverse(child, callback, processed, null, schema, scan)
-    } else if (key === 'extends' || scan) {
+    } else if (key === 'extends') {
+      traverseObjectKeys(child, schema, callback, processed, scan)
+    } else if (scan) {
       traverseObjectKeys(child, child, callback, processed, scan)
     }
   }
@@ -201,9 +203,17 @@ export function eachSchemaNode(
     }
     const child = (schema as any)[childKey]
     if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && SCHEMA_MAP_KEYWORDS.has(childKey))
+      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child))
     }
   }
+}
+
+/** Tells a map of schemas from a schema that is itself called `properties` (under a key like OpenAPI's `schemas`) */
+function isSchemaMap(key: string, value: object): boolean {
+  return (
+    SCHEMA_MAP_KEYWORDS.has(key) &&
+    Object.values(value).every(member => typeof member === 'boolean' || isPlainObject(member))
+  )
 }
 
 /**

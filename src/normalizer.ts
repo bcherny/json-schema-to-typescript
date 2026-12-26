@@ -1,4 +1,5 @@
 import {
+  ClosedByOption,
   DefinitionKey,
   isBoolean,
   isPrimitive,
@@ -10,7 +11,6 @@ import {
 import {
   formatTypeOf,
   hasType,
-  isPlainObject,
   isSchemaLike,
   justName,
   log,
@@ -24,7 +24,6 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {isEmpty} from 'lodash'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -280,33 +279,14 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   )
 }
 
-// Schemas that others extend, and those that only the `additionalProperties` option closed
-const bases = new WeakSet<LinkedJSONSchema>()
-const closedByOption = new WeakSet<LinkedJSONSchema>()
-
-/** Closed, this would be `{[k: string]: never}`, which nothing with a property can extend */
-function isMemberless({extends: base, properties, required}: LinkedJSONSchema): boolean {
-  return isEmpty(base) && isEmpty(properties) && isEmpty(required)
-}
-
-rules.set('Default additionalProperties', (schema, _, options) => {
-  // The walk may get to a base before what extends it, or after
-  for (const base of [schema.extends ?? []].flat() as unknown as LinkedJSONSchema[]) {
-    if (isPlainObject(base)) {
-      bases.add(base)
-      if (closedByOption.has(base) && isMemberless(base)) {
-        delete base.additionalProperties
-      }
-    }
-  }
+rules.set('Default additionalProperties', (schema, _, options, _key, parent, dereferencedPaths) => {
   if (isObjectType(schema) && !('additionalProperties' in schema) && schema.patternProperties === undefined) {
-    if (options.additionalProperties === false) {
-      if (bases.has(schema) && isMemberless(schema)) {
-        return
-      }
-      closedByOption.add(schema)
-    }
     schema.additionalProperties = options.additionalProperties
+    // Only for one written in place: another file may have declared a `$ref`'s target already, as closed
+    const bases = [parent?.extends].flat() as unknown[]
+    if (bases.includes(schema) && !schema[Shared] && !dereferencedPaths.has(schema)) {
+      Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
+    }
   }
 })
 
