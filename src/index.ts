@@ -1,4 +1,3 @@
-import {createHash} from 'crypto'
 import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
@@ -347,7 +346,7 @@ async function compileToAST(
   hasCustomTypes: boolean
   options: Options
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
-  files?: ExternalDocuments['files']
+  externalDocuments?: ExternalDocuments
   time(): string
 }> {
   if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
@@ -374,15 +373,12 @@ async function compileToAST(
   log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
 
   const compiledKeys = new Set(compiledFiles.map(fileKey))
-  const {dereferencedPaths, dereferencedSchema, external} = await dereference(
+  const {dereferencedPaths, dereferencedSchema, externalDocuments} = await dereference(
     schema,
     _options,
     set,
     _options.declareExternallyReferenced ? undefined : file => compiledKeys.has(file),
   )
-  if (external && set?.externalKey === undefined) {
-    await findExternalNames(external, _options, set?.files)
-  }
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -424,47 +420,63 @@ async function compileToAST(
   const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
+  if (externalDocuments?.size && set?.externalKey === undefined) {
+    await findExternalNames(optimized, optimizedUnreachableDefinitions, externalDocuments, _options, set?.files)
+  }
+
   return {
     ast: optimized,
     unreachableDefinitions: optimizedUnreachableDefinitions,
     hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
     options: _options,
-    files: external?.files,
+    externalDocuments,
     time,
   }
 }
 
-/** Compiles the other files that types are from, to find out under which names they declare those */
+/** Compiles the other files that named types are from, to find out under which names they declare those */
 async function findExternalNames(
-  {origins, files}: ExternalDocuments,
+  ast: AST,
+  unreachableDefinitions: AST[],
+  documents: ExternalDocuments,
   options: Options,
   set: SchemaSet['files'] = new Map(),
 ): Promise<void> {
+  const byFile = new Map<string, JSONSchemaOrigin[]>()
+  generate(ast, {...options, bannerComment: ''}, unreachableDefinitions, {
+    imports: () => false,
+    declared({externalOrigin}) {
+      if (externalOrigin) {
+        const origins = byFile.get(externalOrigin.file)
+        if (origins) {
+          origins.push(externalOrigin)
+        } else {
+          byFile.set(externalOrigin.file, [externalOrigin])
+        }
+      }
+    },
+  })
   const contents = new Map([
     ...[...set].map(([file, contents]) => [fileKey(file), contents] as const),
-    ...[...files].map(([key, {contents}]) => [key, contents] as const),
+    ...[...documents].map(([key, {contents}]) => [key, contents] as const),
   ])
-  const byFile = new Map<string, JSONSchemaOrigin[]>()
-  for (const origin of origins) {
-    byFile.set(origin.file, [...(byFile.get(origin.file) ?? []), origin])
-  }
-  const digests = memoizeDigests(contents)
+  const textOf = textReader(contents)
   // (one after another, as each may load many files)
-  for (const [key, wanted] of byFile) {
-    const {path, document} = files.get(key)!
+  for (const [key, origins] of byFile) {
+    const {path, document} = documents.get(key)!
     const file: SchemaSet = {file: /^https?:/i.test(path) ? path : key, files: contents, externalKey: key}
-    const declared = await declaredTypes(document, file, options, digests)
-    wanted.forEach(({pointer, names}) => declared.get(pointer)?.forEach(_ => names.add(_)))
+    const declared = await declaredTypes(document, file, options, textOf)
+    origins.forEach(({pointer, names}) => declared.get(pointer)?.forEach(_ => names.add(_)))
   }
 }
 
 type Declared = ReadonlyMap<string, ReadonlySet<string>>
 
 /**
- * What `declaredTypes` found, by file and options, and the digests of the files that it depends on. Without
+ * What `declaredTypes` found, by file and options, and the text of each file that it depends on. Without
  * it, compiling a folder of schemas that refer to each other would compile each of them for each other one.
  */
-const declaredCache = new Map<string, {digests: Map<string, string>; declared: Declared}>()
+const declaredCache = new Map<string, {texts: Map<string, string>; declared: Declared}>()
 const MAX_CACHED = 1000
 
 /** The names of the types that compiling `file` on its own declares, by the `pointer` of their schemas */
@@ -472,23 +484,24 @@ async function declaredTypes(
   document: unknown,
   file: SchemaSet,
   options: Options,
-  digestOf: (key: string) => string | undefined,
+  textOf: (key: string) => string | undefined,
 ): Promise<Declared> {
   const key = file.externalKey!
   const forOptions = optionsKey(options)
   const cacheKey = `${key}\0${forOptions}`
   const cached = declaredCache.get(cacheKey)
-  if (cached && [...cached.digests].every(([key, digest]) => digestOf(key) === digest)) {
+  if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared
   }
   // An unused definition that is malformed only gets in the way if all have to be declared
-  for (const unreachableDefinitions of new Set([true, options.unreachableDefinitions])) {
+  for (const unreachableDefinitions of [true, false]) {
     const declared = new Map<string, Set<string>>()
     try {
       const copy = cloneDeepPlain(document) as JSONSchema4
       const compiled = await compileToAST(copy, key, {...options, unreachableDefinitions}, [], file)
       generate(compiled.ast, {...compiled.options, bannerComment: ''}, compiled.unreachableDefinitions, {
-        imports: () => false,
+        // (what is only in a type of a third file is not in this one's output, with this option)
+        imports: ({externalOrigin}) => externalOrigin !== undefined && externalOrigin.file !== key,
         declared({externalOrigin, standaloneName}) {
           if (externalOrigin?.file === key) {
             const {pointer} = externalOrigin
@@ -496,12 +509,13 @@ async function declaredTypes(
           }
         },
       })
-      const digests = [key, ...compiled.files!.keys()].map(_ => [_, digestOf(_)] as const)
-      if (forOptions !== undefined && digests.every((_): _ is [string, string] => _[1] !== undefined)) {
+      const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
+      if (forOptions !== undefined && texts.every((_): _ is [string, string] => _[1] !== undefined)) {
         if (declaredCache.size >= MAX_CACHED) {
           declaredCache.clear()
+          lastTexts.clear()
         }
-        declaredCache.set(cacheKey, {digests: new Map(digests), declared})
+        declaredCache.set(cacheKey, {texts: new Map(texts), declared})
       }
       return declared
     } catch (e) {
@@ -511,26 +525,32 @@ async function declaredTypes(
   return new Map() // (such as a list of schemas)
 }
 
-/** Digests of the contents of files, by `fileKey`; undefined for a file that isn't there, or isn't text */
-function memoizeDigests(contents: ReadonlyMap<string, unknown>): (key: string) => string | undefined {
-  const digests = new Map<string, string | undefined>()
+/** Each file's text as last seen, so that comparing it to the same one again is instant */
+const lastTexts = new Map<string, string>()
+
+/** Reads the text of files, by `fileKey`; undefined for a file that isn't there, or isn't text */
+function textReader(contents: ReadonlyMap<string, unknown>): (key: string) => string | undefined {
+  const texts = new Map<string, string | undefined>()
   return key => {
-    if (!digests.has(key)) {
+    if (!texts.has(key)) {
       const data = contents.get(key)
-      const isText = typeof data === 'string' || Buffer.isBuffer(data)
-      digests.set(key, isText ? createHash('sha256').update(data).digest('base64') : undefined)
+      const text = data instanceof Uint8Array ? new TextDecoder().decode(data) : data
+      if (typeof text === 'string' && lastTexts.get(key) !== text) {
+        lastTexts.set(key, text)
+      }
+      texts.set(key, typeof text === 'string' ? lastTexts.get(key) : undefined)
     }
-    return digests.get(key)
+    return texts.get(key)
   }
 }
 
 let functionCount = 0
 const functionIds = memoize<object, [], number>(() => ++functionCount)
 
-/** The same for options that give the same types (but for `cwd`, which other files don't depend on), if it can tell */
+/** The same for options that give the same types (so not `cwd`, or how those are printed), if it can tell */
 function optionsKey(options: Options): string | undefined {
   try {
-    return JSON.stringify({...options, cwd: undefined}, (_, value: unknown) =>
+    return JSON.stringify({...options, bannerComment: '', cwd: '', format: false, style: {}}, (_, value: unknown) =>
       typeof value === 'function' ? `function ${functionIds(value)}` : value instanceof RegExp ? String(value) : value,
     )
   } catch {

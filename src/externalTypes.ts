@@ -11,8 +11,8 @@ import {isPlainObject} from './utils'
  * survive that. Afterwards it becomes a symbol, out of the way of everything that looks at a
  * schema's keys.
  *
- * A type is only left out if the other file declares it under the same name, which `compileToAST` finds
- * out by compiling that file too. When in doubt it is declared: at worst that clashes with an import,
+ * A type is only left out if the other file declares it under the same name, which `findExternalNames`
+ * finds out by compiling that file too. When in doubt it is declared: at worst that clashes with an import,
  * which TypeScript points out and which is easily removed, whereas a missing type may exist nowhere.
  */
 
@@ -70,18 +70,12 @@ export class ExternalTags {
     })
   }
 
-  /**
-   * Turns the tags in the dereferenced schema into `ExternalOrigin`s
-   *
-   * @returns those that it found, with `names` left to fill in
-   */
-  settle(schema: unknown): Set<JSONSchemaOrigin> {
-    const found = new Set<JSONSchemaOrigin>()
+  /** Turns the tags in the dereferenced schema into `ExternalOrigin`s, with `names` left to fill in */
+  settle(schema: unknown): void {
     eachObject(schema, node => {
       const tagged = this.origins.get(node[TAG] as string)
       const isTyped = node[TYPED] === true
       if (tagged && ('type' in tagged ? isDeepStrictEqual(tagged.type, node.type) : !isTyped)) {
-        found.add(tagged.origin)
         Object.defineProperty(node, ExternalOrigin, {
           configurable: true,
           enumerable: false,
@@ -90,7 +84,6 @@ export class ExternalTags {
         })
       }
     })
-    return found
   }
 
   /** Takes the tags off again. (Of all documents, because a `resolve` plugin can return the caller's own objects) */

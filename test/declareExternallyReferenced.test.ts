@@ -317,8 +317,12 @@ test('takes inherited options', async () => {
 })
 
 test('leaves out a type of another file that has a malformed definition', async () => {
-  const files = {'person.json': {...person, definitions: {Unused: {description: 12}}}}
-  expect(await declaredWith(files, {properties: {a: {$ref: 'person.json'}}})).toEqual([])
+  const properties = {owner: {$ref: '#/definitions/Person'}}
+  const files = {'types.json': {properties, definitions: {Person: person, Unused: {description: 12}}}}
+  const a = {$ref: 'types.json#/definitions/Person'}
+  for (const unreachableDefinitions of [false, true]) {
+    expect(await declaredWith(files, {properties: {a}}, {unreachableDefinitions})).toEqual([])
+  }
 })
 
 test('leaves out a type of a file that is referred to in two ways, or has an odd name', async () => {
@@ -350,8 +354,10 @@ test('recognizes itself by its contents, and by a relative `$id`', async () => {
       const schema = {$id, title: 'Order', ...refers}
       const description = $id === 'order.json' ? 'Changed since' : undefined
       writeFileSync(join(dir, 'order.json'), JSON.stringify({...schema, description}))
-      const output = await compile(schema, 'other', {...options, cwd: relative(process.cwd(), dir)})
-      expect(declaredIn(output)).toEqual(['Item', 'Order'])
+      for (const changed of [{}, {description: 'Changed here'}]) {
+        const output = await compile({...schema, ...changed}, 'other', {...options, cwd: relative(process.cwd(), dir)})
+        expect(declaredIn(output)).toEqual(['Item', 'Order'])
+      }
     }
   } finally {
     rmSync(dir, {recursive: true})
@@ -371,4 +377,13 @@ test('sees that another file has changed', async () => {
   } finally {
     rmSync(dir, {recursive: true})
   }
+})
+
+test('declares a type that its own file only has through a third file', async () => {
+  const thing = {$ref: 'b.json#/components/Thing'}
+  const files = {
+    'b.json': {title: 'B', properties: {c: {$ref: 'c.json'}}, components: {Thing: {...person, title: 'Thing'}}},
+    'c.json': {title: 'C', properties: {thing}},
+  }
+  expect(await declaredWith(files, {properties: {thing}})).toEqual(['Thing'])
 })

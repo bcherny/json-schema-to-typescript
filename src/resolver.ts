@@ -18,13 +18,13 @@ import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
   JSONSchema,
-  JSONSchemaOrigin,
   LinkedJSONSchema,
   ListsToJudge,
   SchemaSource,
   Source,
   markShared,
 } from './types/JSONSchema'
+import {basename} from 'path'
 import {isDeepStrictEqual} from 'util'
 import {cloneDeepPlain, eachSchemaNode, isPlainObject, log} from './utils'
 
@@ -43,13 +43,8 @@ export interface SchemaSet {
   externalKey?: string
 }
 
-/** The other files that a schema has types from, with `declareExternallyReferenced: false` */
-export interface ExternalDocuments {
-  /** Where those types are from, with `names` left to fill in */
-  origins: ReadonlySet<JSONSchemaOrigin>
-  /** All files that were loaded for the schema, by their `fileKey`: the path and contents, and what those were parsed into */
-  files: ReadonlyMap<string, {path: string; contents: unknown; document: unknown}>
-}
+/** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
+export type ExternalDocuments = ReadonlyMap<string, {path: string; contents: unknown; document: unknown}>
 
 export async function dereference(
   schema: JSONSchema,
@@ -71,11 +66,11 @@ export async function dereference(
 ): Promise<{
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
-  external?: ExternalDocuments
+  externalDocuments?: ExternalDocuments
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const dereferencedPaths: DereferencedPaths = new WeakMap()
-  const externalDocuments = new Set<JSONSchema>()
+  const wholeDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
@@ -85,7 +80,7 @@ export async function dereference(
     if (schema !== null && typeof schema === 'object') {
       dereferencedPaths.set(schema, $ref)
       if (isWholeDocumentRef($ref)) {
-        externalDocuments.add(schema)
+        wholeDocuments.add(schema)
       }
     }
     if (!isSchema(schema) && holder && key !== undefined) {
@@ -121,7 +116,6 @@ export async function dereference(
       return inner(document, file)
     }
   }
-  let origins: ReadonlySet<JSONSchemaOrigin> = new Set()
   // `resolve` and `parse` settings only concern other files; any other option can change what
   // $RefParser does. A member of a file set goes to $RefParser too: it is registered there under
   // its own path, for the other members' `$ref`s to find.
@@ -204,12 +198,16 @@ export async function dereference(
         // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
         const id = idOf(schema)
         const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], loaded[0].path) : undefined
+        // (or by its file's name, if that is in its `$id`; the same `$id` alone may be a copied one)
+        const hasOwnId = ({root, path}: LoadedDocument) =>
+          ownLocation !== undefined && idOf(root) === id && basename(ownLocation) === basename(locationOf(path!))
         const own = loaded.filter(
-          ({root, path}) =>
-            root === schema ||
-            isCompiled(fileKey(path!)) ||
-            locationOf(path!) === ownLocation ||
-            isDeepStrictEqual(root, schema),
+          _ =>
+            _.root === schema ||
+            isCompiled(fileKey(_.path!)) ||
+            locationOf(_.path!) === ownLocation ||
+            hasOwnId(_) ||
+            isDeepStrictEqual(_.root, schema),
         )
         for (const document of loaded) {
           if (set?.externalKey === undefined && own.includes(document)) {
@@ -227,7 +225,7 @@ export async function dereference(
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
       if (isCompiled) {
-        origins = externalTags.settle(parser.schema)
+        externalTags.settle(parser.schema)
       }
     } catch (error) {
       throw tooDeepFromRefParser(error) ?? error
@@ -245,7 +243,7 @@ export async function dereference(
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
-    tagExternalDefinitions(externalDocuments, dereferencedSchema)
+    tagExternalDefinitions(wholeDocuments, dereferencedSchema)
   }
   if (judgeLists) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
@@ -253,7 +251,7 @@ export async function dereference(
   return {
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(resolveNamedAnchors(dereferencedSchema)),
-    external: isCompiled && {origins, files},
+    externalDocuments: isCompiled && files,
   }
 }
 

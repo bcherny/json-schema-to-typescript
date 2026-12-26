@@ -42,8 +42,6 @@ export interface AbstractAST {
   source?: SchemaSource
   /** Where the schema is from, if from another file: see `ExternalOrigin` */
   externalOrigin?: JSONSchemaOrigin
-  /** Whether that file declares it by its `standaloneName`, so that this file doesn't have to */
-  isExternal?: boolean
 }
 
 export type ASTWithComment = AST & {comment: string}

@@ -153,7 +153,9 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
     return false
   }
-  return ast.isExternal === true || scope.linker?.imports(ast) === true
+  // (if that file doesn't have it under the name it got here, it has to be declared: the name can come from a key
+  // in this file, or be numbered)
+  return ast.externalOrigin?.names.has(ast.standaloneName) === true || scope.linker?.imports(ast) === true
 }
 
 export const generateType = memoize(generateRawType)
