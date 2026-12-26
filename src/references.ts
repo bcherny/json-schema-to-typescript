@@ -89,6 +89,11 @@ interface Place {
   resource?: Resource
 }
 
+/** (with all its keys from the start: added later, they take an object of their own) */
+function placeOf(holder?: object, key?: string): Place {
+  return {holder, key, kind: undefined, resource: undefined}
+}
+
 interface Target {
   node: unknown
   /** The `$ref` that leads straight to where it is written, whatever led there. Its end is a name for the type */
@@ -150,6 +155,7 @@ export async function linkReferences(
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const loading = new Set<string>()
+  const roots = new Set<unknown>()
   // (one map and not three, as a large schema has a million nodes)
   const places = new Map<object, Place>()
   const resourceOf = (node: unknown) => places.get(node as object)?.resource
@@ -172,6 +178,7 @@ export async function linkReferences(
       isMain: false,
     }
     documents.set(location, document)
+    roots.add(root)
     const {$schema, definitions, $defs} = (isObject(root) ? root : {}) as JSONSchema
     // (without a `$schema`, by the spelling)
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
@@ -215,7 +222,7 @@ export async function linkReferences(
       return
     }
     if (!place) {
-      places.set(node, (place = {}))
+      places.set(node, (place = placeOf()))
     }
     place.kind = kind
     if (kind === 'schema' && isObject(node)) {
@@ -263,7 +270,7 @@ export async function linkReferences(
         continue
       }
       if (!places.has(value)) {
-        places.set(value, {holder: node, key})
+        places.set(value, placeOf(node, key))
       }
       if (Array.isArray(node)) {
         visit(value, resource, kind)
@@ -278,7 +285,7 @@ export async function linkReferences(
   }
 
   function addReference(node: JSONSchema, resource: Resource, kind: Kind): Reference {
-    const reference = {$ref: node.$ref!, resource, kind}
+    const reference: Reference = {$ref: node.$ref!, resource, kind, target: undefined}
     referenceAt.set(node, reference)
     refs.push({node, reference})
     return reference
@@ -465,7 +472,9 @@ export async function linkReferences(
         i += key === keys[i] ? 0 : end - i - 1
         const value = node[key] as unknown
         if (isContainer(value) && !resourceOf(value)) {
-          places.set(value, {holder: node, key, ...places.get(value), resource}) // (it was taken for data)
+          // (it was taken for data)
+          const place = places.get(value)
+          places.set(value, {...(place?.holder ? place : placeOf(node, key)), kind: place?.kind, resource})
         }
         node = value
       } else if (typeof node.$ref === 'string') {
@@ -489,7 +498,7 @@ export async function linkReferences(
   }
 
   function pointerOf(node: object): string[] | undefined {
-    if (!places.get(node)?.holder && ![...documents.values()].some(_ => _.root === node)) {
+    if (!places.get(node)?.holder && !roots.has(node)) {
       return undefined
     }
     const keys: string[] = []
@@ -787,6 +796,10 @@ export function inlineReferences(
         throw tooDeep(maxDepth, `#/${trail.join('/')}`)
       }
       const value = node[key] as unknown
+      if (!isContainer(value)) {
+        trail.pop()
+        continue
+      }
       const reference = linkOf(value)
       const resolved = reference ? resolve(value as JSONSchema, reference) : value
       const result = standIns.get(resolved) ?? resolved

@@ -1,4 +1,4 @@
-import {promises} from 'fs'
+import {readFileSync} from 'fs'
 import {sep} from 'path'
 import {fileURLToPath} from 'url'
 import type {DownloadOptions} from './download'
@@ -82,7 +82,8 @@ const RESOLVERS: Record<string, Resolver> = {
   file: {
     order: 100,
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
-    read: ({url}) => promises.readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
+    // (for hundreds of small files much faster than `promises.readFile`, and compiling takes up the thread anyway)
+    read: ({url}) => readFileSync(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
   },
   http: {
     order: 200,

@@ -76,21 +76,24 @@ export function nameOf(
   definitionKey: string | undefined,
   options: Options,
 ): {name: string; source: NameSource} | undefined {
-  const defaults: [NameSource, unknown][] = [
-    ['title', schema.title],
-    // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
-    [schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id', schema.$id],
-    ['definition', definitionKey],
-  ]
+  const {title, $id} = schema
+  // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
+  const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)
-  // It may well return one of the others, which then is no more than that
-  // (but a title that it returns is to be a name, also for a `string`)
-  const source = defaults.find(([from, wish]) => wish === custom && from !== 'title')?.[0] ?? 'customName'
-  for (const [from, wish] of [[source, custom] as const, ...defaults]) {
-    const name = typeName(wish)
-    if (name) {
-      return {name, source: from}
-    }
+  let name = typeName(custom)
+  if (name) {
+    // It may well return one of the others, which then is no more than that
+    // (but a title that it returns is to be a name, also for a `string`)
+    return {name, source: custom === $id ? sourceOfId : custom === definitionKey ? 'definition' : 'customName'}
+  }
+  if ((name = typeName(title))) {
+    return {name, source: 'title'}
+  }
+  if ((name = typeName($id))) {
+    return {name, source: sourceOfId}
+  }
+  if ((name = typeName(definitionKey))) {
+    return {name, source: 'definition'}
   }
   return undefined
 }
@@ -211,12 +214,16 @@ class Graph {
   /** The types that `type` refers to, without definitions that it just lists */
   membersOf(type: number): number[] {
     const members: number[] = []
+    this.eachMember(type, _ => members.push(_))
+    return members
+  }
+
+  private eachMember(type: number, visit: (member: number) => void): void {
     for (let i = this.starts[type]; i < this.starts[type + 1]; i++) {
       if (!this.arePatterns[i] && isUse(this.params[i])) {
-        members.push(this.targets[i])
+        visit(this.targets[i])
       }
     }
-    return members
   }
 
   /** The types that `starts` refer to, and those that they do, and so on. With `starts` themselves */
@@ -229,7 +236,7 @@ class Graph {
       if (!isFound[type]) {
         isFound[type] = true
         found.push(type)
-        stack.push(...this.membersOf(type))
+        this.eachMember(type, _ => stack.push(_))
       }
     }
     return found
