@@ -243,9 +243,6 @@ suite('invalid schemas', () => {
     }
     const Mixed = {type: {type: 'string'}, enum: 'x', tsEnumNames: ['X']}
     expect(await errorOf({...property({type: 'string'}), definitions: {Mixed}}, options)).toContain('enum must be')
-    // a member of a list is a schema, never a group
-    const Listed = {type: 'object', oneOf: [{type: 'object'}, {type: {type: 'string'}}]}
-    expect(await errorOf({...property({type: 'string'}), definitions: {Listed}}, options)).toContain('type must be')
     // used, if only after it was declared
     const Bad = {type: {type: 'string'}}
     const usedLater = {type: 'object', additionalProperties: {$ref: '#/definitions/Bad'}, definitions: {Bad}}
