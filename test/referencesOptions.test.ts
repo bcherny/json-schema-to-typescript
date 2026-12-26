@@ -967,10 +967,18 @@ suite('found in review', () => {
     }
   })
 
-  test('a group of definitions, with one called type that cannot be followed', async () => {
-    const $defs = {common: {type: {$ref: 'x.json'}, name: {type: 'string'}}}
+  test('such a $ref where it has no effect', async () => {
     const options = {$refOptions: {resolve: {external: false}}, unreachableDefinitions: true}
-    expect(await compiled({properties: {a: {$ref: '#/$defs/common/name'}}, $defs}, options)).toContain('  a?: ')
+    const $ref = 'x.json'
+    const list = {type: 'array', items: {type: 'string'}, required: {$ref}}
+    expect(await compiled({properties: {a: list}}, options)).toContain('  a?: string[];')
+    // a group of definitions, that nobody refers to as a whole
+    for (const called of ['patternProperties', 'properties', 'required', 'type']) {
+      const $defs = {common: {[called]: {$ref}, name: {type: 'string'}}}
+      const schema = {properties: {a: {$ref: '#/$defs/common/name'}}, $defs}
+      expect(await compiled(schema, options)).toMatch(/ {2}a\?: \w+;/)
+    }
+    await expect(compiled({$defs: {A: {properties: {$ref}}}}, options)).rejects.toThrow('external is off')
   })
 
   test('a cwd with a scheme of your own, and a file name with a ~', async () => {

@@ -108,9 +108,6 @@ const EXPECTED: ReadonlyArray<{
   },
 ]
 
-/** What doesn't hold a schema, so that nobody else would notice a `$ref` there that couldn't be followed */
-const HOLD_NO_SCHEMA = ['enum', 'patternProperties', 'properties', 'required', 'type'] as const
-
 /** Says where the mistake is as far as that is known where it is found: callers add the rest */
 export class MalformedKeywordError extends UserError {
   constructor(
@@ -124,6 +121,17 @@ export class MalformedKeywordError extends UserError {
   /** The same error, with what it doesn't say yet */
   within({key, file}: {key?: string; file?: string}): MalformedKeywordError {
     return new MalformedKeywordError(this.problem, this.key ?? key, this.file ?? file)
+  }
+}
+
+/**
+ * Throws if there is a `$ref` that couldn't be followed in place of a keyword's value. The parser notices those in
+ * place of a schema, but would read this one as a map or a list: `{properties: {$ref: "address.json#/properties"}}`
+ */
+export function throwIfUnresolved(value: unknown): void {
+  const error = (value as LinkedJSONSchema | null | undefined)?.[Unresolved]
+  if (error) {
+    throw error
   }
 }
 
@@ -143,12 +151,6 @@ export function checkKeywords(
   typeMayBeSchema = false,
 ): void {
   const isGroup = typeMayBeSchema && (isPlainObject(schema.type) || typeof schema.type === 'boolean')
-  for (const keyword of schema.tsType || isGroup ? [] : HOLD_NO_SCHEMA) {
-    const error = (schema[keyword] as LinkedJSONSchema | undefined)?.[Unresolved]
-    if (error) {
-      throw error
-    }
-  }
   for (const {keyword, expected, isValid, isValidItem} of EXPECTED) {
     if (!(keyword in schema)) {
       continue
@@ -177,6 +179,7 @@ export function checkKeywords(
       if (isValid(value)) {
         continue
       }
+      throwIfUnresolved(value)
       found = describeValue(value)
     }
     throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, name)

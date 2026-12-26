@@ -28,7 +28,7 @@ import {
   isBoolean,
   isPrimitive,
 } from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS, KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
@@ -41,7 +41,7 @@ import {
   narrowType,
   testPattern,
 } from './utils'
-import {checkKeywords, MalformedKeywordError} from './validator'
+import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
 
@@ -1262,6 +1262,10 @@ function parseSchema(
   options: Options,
   processed: Processed,
 ): Pick<TInterface, 'params' | 'patternProperties'> {
+  // (an unused definition with other keys may be a group of them, one of which is called `required`)
+  if (!isUnused || Object.keys(schema).every(key => key in KEYWORDS)) {
+    ;[schema.properties, schema.patternProperties, schema.required].forEach(throwIfUnresolved)
+  }
   const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
     ast: parse(value, options, key, processed),
