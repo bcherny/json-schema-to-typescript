@@ -14,7 +14,6 @@ import {
 } from './types/AST'
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
-  ClosedByOption,
   DefinitionKey,
   ExternalName,
   Intersection,
@@ -1135,7 +1134,13 @@ function nameFor(
   if (!owner && schema[Intersection]) {
     const definitionKey = schema[DefinitionKey]
     if (takesKey) {
-      return byKey(definitionKey === undefined ? keyName : `${definitionKey} enum`)
+      const wish = nameOf(definitionKey === undefined ? schema : asWritten(schema), definitionKey ?? keyName, options)
+      return definitionKey === undefined
+        ? {
+            standaloneName: wish?.name ?? nameByKey(keyName),
+            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source},
+          }
+        : byKey(`${wish?.name ?? definitionKey} enum`)
     }
     const isExtending = schema.extends?.length && (type === 'NAMED_SCHEMA' || type === 'UNNAMED_SCHEMA')
     if (!isExtending) {
@@ -1151,14 +1156,19 @@ function nameFor(
   const isByKey = wish?.source === 'definition' && definitionKey === undefined
   return {
     // (an enum can't do without a name, whatever its key)
-    standaloneName: wish?.name ?? (takesKey && definitionKey !== undefined ? typeName(`_${definitionKey}`) : undefined),
+    standaloneName: wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName) : undefined),
     naming: {
-      source: isByKey ? 'key' : wish?.source,
+      source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
       definitionKey,
       title: typeof whole.title === 'string' ? whole.title : undefined,
       origin: whole[Origin],
     },
   }
+}
+
+/** The name of an `enum` whose key can't be one: `_404` */
+function nameByKey(key: string | undefined): string | undefined {
+  return key === undefined ? undefined : typeName(`_${key}`) || undefined
 }
 
 const CLOSED_EMPTY_OBJECT_PARAM: TInterfaceParam = {
@@ -1194,12 +1204,8 @@ function newInterface(
     // `Record<string, never>` desugars to. Unreachable definitions (with the
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
-    // Not for a base that only the option closed: nothing with a property could extend it.
     params:
-      params.every(_ => _.isUnreachableDefinition) &&
-      superTypes.length === 0 &&
-      schema.additionalProperties === false &&
-      !schema[ClosedByOption]
+      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     patternProperties,

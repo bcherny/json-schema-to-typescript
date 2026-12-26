@@ -582,7 +582,8 @@ function setOperationMember(ast: AST): AST {
  * keeps the formatter from attaching it to the end of the previous member (`} /** ... * / | {`).
  */
 function memberComment(ast: AST): string | undefined {
-  return (ast.type === 'INTERFACE' || isLiteralUnion(ast)) && hasComment(ast) && !hasStandaloneName(ast)
+  const isUnit = ast.type === 'INTERFACE' || isLiteralUnion(ast)
+  return (isUnit || (ast.type === 'INTERSECTION' && ast.deprecated)) && hasComment(ast) && !hasStandaloneName(ast)
     ? generateComment(ast.comment, ast.deprecated)
     : undefined
 }

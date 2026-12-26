@@ -266,6 +266,11 @@ function deburr(string: string): string {
     .replace(/[\u0300-\u036f\u20d0-\u20ff\ufe20-\ufe2f]/g, '')
 }
 
+/** (`ẖ` has no capital of its own: it is an `H` with a mark after it) */
+function upperCase(string: string): string {
+  return deburr(string.toUpperCase().normalize('NFC'))
+}
+
 /**
  * Convert a string that might contain spaces or special characters to one that
  * can safely be used as a TypeScript interface or enum name. Empty if nothing in it can.
@@ -280,20 +285,23 @@ export function toSafeString(string: string): string {
       // replace chars which are not valid for typescript identifiers with whitespace
       // (and punctuation such as `·`, which is valid but no part of a word)
       .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]/gu, ' ')
+      // a mark is part of the letter before it. The one after an emoji is invisible
+      .replace(/\p{Variation_Selector}/gu, '')
+      .replace(/(^|[\s_$])\p{M}+/gu, '$1')
       // uppercase leading underscores followed by lowercase
-      .replace(/^_\p{Ll}/gu, match => match.toUpperCase())
+      .replace(/^_\p{Ll}/gu, upperCase)
       // remove non-leading underscores followed by lowercase (convert snake_case)
-      .replace(/_\p{Ll}/gu, match => match.slice(1).toUpperCase())
+      .replace(/_\p{Ll}/gu, match => upperCase(match.slice(1)))
       // uppercase letters after digits, dollars (not `[\d$]+`, nor `\s+` below: a long run of them would take quadratic time)
-      .replace(/[\d$]\p{L}/gu, match => match.toUpperCase())
+      .replace(/[\d$]\p{L}/gu, upperCase)
       // uppercase first letter after whitespace
-      .replace(/\s\p{L}/gu, match => match.trim().toUpperCase())
+      .replace(/\s\p{L}/gu, match => upperCase(match.trim()))
       // remove remaining whitespace
       .replace(/\s/g, '')
       // strip any leading digits and combining marks: they're valid elsewhere in an identifier, but
       // never as the first character (this can be exposed after prior chars are stripped above)
       .replace(/^[^\p{ID_Start}_$]+/u, '')
-  return name.replace(/^./u, first => first.toUpperCase())
+  return name.replace(/^./u, upperCase)
 }
 
 /** Whether `comment` has a JSDoc tag: TypeScript reads one (`@word`) at the start of a line or after a space */

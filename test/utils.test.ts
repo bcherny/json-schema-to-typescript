@@ -230,6 +230,19 @@ suite('utils', () => {
     expect(await compile({const: Object.assign(new Date(0), {meta: {a: 1}})} as any, 'A')).toContain('A = "1970')
     await expect(compile(new Map() as any, 'A')).rejects.toThrow('"A" is not a JSON Schema')
   })
+  test('toSafeString leaves a safe string alone', () => {
+    // No capital of their own, an invisible mark, marks after no letter
+    const strings = ['ẖet', 'ǰ', 'ΐ', 'a ẖ', 'Settings ⚙️', 'User ❤️ list', '1️⃣ a', 'a_\u05b0b', 'ﬁ', 'ŉ']
+    expect(strings.map(toSafeString).slice(0, 6)).toEqual(['Het', 'J', 'Ϊ', 'AH', 'Settings', 'UserList'])
+    for (let code = 0; code < 0x20000; code += 7) {
+      strings.push(`a${String.fromCodePoint(code)}b ${String.fromCodePoint(code + 1)}`)
+    }
+    for (const string of strings) {
+      const safe = toSafeString(string)
+      expect(toSafeString(safe)).toBe(safe)
+    }
+  })
+
   test('toSafeString is linear in the length of the name', () => {
     const start = performance.now()
     for (const character of ['-', '$', '1', '_', 'é']) {

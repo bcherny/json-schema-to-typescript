@@ -301,11 +301,66 @@ describe('names', () => {
     }
   })
 
+  test('a title stays a name for a list that is long to write out', async () => {
+    const tags = (more: object) => ({title: 'Tag list', type: 'array', items: {type: 'string'}, ...more})
+    expect(await namesOf({properties: {a: tags({maxItems: 20})}})).toEqual(['Config', 'TagList'])
+    expect(await namesOf({properties: {a: tags({minItems: 20})}})).toEqual(['Config', 'TagList'])
+    expect(await namesOf({properties: {a: tags({minItems: 1})}})).toEqual(['Config'])
+  })
+
+  test('a title that is no name leaves an enum its key', async () => {
+    const kind = {enum: ['a'], tsEnumNames: ['A']}
+    expect(await namesOf({properties: {status: {...kind, title: '404', nullable: true}}})).toEqual(['Config', 'Status'])
+    expect(await namesOf({properties: {'1': kind}})).toEqual(['Config', '_1'])
+  })
+
+  test('customName is asked about an enum with more beside it', async () => {
+    const kind = {enum: ['a'], tsEnumNames: ['A'], allOf: [{type: 'string'}]}
+    const customName = (_: JSONSchema, key?: string) => key && `My${key}`
+    expect(await namesOf({properties: {kind}}, {customName})).toEqual(['Config', 'Mykind'])
+    const schema = {properties: {a: {$ref: '#/definitions/Kind'}}, definitions: {Kind: kind}}
+    expect(await namesOf(schema, {customName})).toEqual(['Config', 'MyKind', 'MyKindEnum'])
+  })
+
   test('only what is deprecated in every place is a deprecated type', async () => {
     const properties = {old: {$ref: '#/definitions/Address'}, fresh: address('street')}
     const schema = {definitions: {Address: {...object('street'), deprecated: true}}, properties}
     const output = await compile(schema as JSONSchema, 'config', {bannerComment: ''})
     expect(output.match(/@deprecated\n.*\n.*/g)).toEqual([expect.stringContaining('old?: Address;')])
+  })
+
+  test('what to use instead of deprecated types stays', async () => {
+    const of = (deprecated: string, description: string) => object('a', {title: 'Address', description, deprecated})
+    const compiled = (a: string, b: string) =>
+      compile({type: 'object', properties: {x: of(a, 'one'), y: of(b, 'two')}} as JSONSchema, 'config')
+    expect((await compiled('Use B', 'Use B')).match(/@deprecated.*/g)).toEqual(['@deprecated Use B'])
+    expect((await compiled('Use B', 'Use C')).match(/@deprecated.*/g)?.sort()).toEqual([
+      '@deprecated',
+      '@deprecated Use B',
+      '@deprecated Use C',
+    ])
+  })
+
+  test('the description of an unused definition stays if the root is a list', async () => {
+    const definitions = {
+      Home: object('a', {title: 'Address', description: 'Where they live'}),
+      Work: object('a', {title: 'Address', description: 'Where they work'}),
+    }
+    const schema = {title: 'Root', type: 'array', items: {type: 'string'}, definitions}
+    const output = await compile(schema as JSONSchema, 'config', {unreachableDefinitions: true})
+    expect(output).toContain('Where they live')
+    expect(output).toContain('Where they work')
+  })
+
+  test('the comment about a pattern names no type if there is none', async () => {
+    const patternProperties = {'^x-': object('v', {title: 'Extension'})}
+    const schema = {
+      properties: {ok: {$ref: '#/definitions/200'}},
+      definitions: {200: {type: 'object', patternProperties}},
+    }
+    expect((await typesOf(schema)).Extension).toBeDefined()
+    const output = await compile({type: 'object', ...schema} as JSONSchema, 'config')
+    expect(output).toContain('This interface was referenced via the `patternProperty` "^x-"')
   })
 
   test('a description stays when types are merged', async () => {
@@ -560,6 +615,68 @@ describe('names', () => {
       await inFolder(files, async folder => {
         const [main] = await compileAll(folder, ['main.json', 'b.json'])
         expect(main).toContain('import type {Address} from "./b.js"')
+      })
+    })
+
+    test('equal enums of two files are two types', async () => {
+      const Level = {title: 'Level', enum: ['a'], tsEnumNames: ['A']}
+      const files = {
+        'a.json': {definitions: {Level}},
+        'b.json': {definitions: {Level}},
+        'main.json': {properties: {a: {$ref: 'a.json#/definitions/Level'}, b: {$ref: 'b.json#/definitions/Level'}}},
+      }
+      await inFolder(files, async folder => {
+        const [main] = await compileAll(folder, ['main.json', 'a.json', 'b.json'])
+        expect(main).toContain('import type {Level as ALevel} from "./a.js"')
+        expect(main).toContain('import type {Level as BLevel} from "./b.js"')
+      })
+    })
+
+    test('a file whose title is no name is imported', async () => {
+      const files = {'report.json': object('x', {title: '2024'}), 'main.json': {properties: {r: {$ref: 'report.json'}}}}
+      await inFolder(files, async folder => {
+        const [main] = await compileAll(folder, ['main.json', 'report.json'])
+        expect(main).toContain('import type {Report} from "./report.js"')
+      })
+    })
+
+    test('declareExternallyReferenced does not change what a file defines', async () => {
+      const files = {
+        'api.json': {
+          components: {
+            schemas: {items: {title: 'Item list', type: 'string'}, Error: object('a')},
+            responses: {Error: object('b')},
+          },
+        },
+      }
+      await inFolder(files, async cwd => {
+        const refs = ['schemas/items', 'schemas/Error', 'responses/Error'].map(_ => ({
+          $ref: `api.json#/components/${_}`,
+        }))
+        const schema = {type: 'object', properties: {...refs}}
+        const outputs = [true, false].map(declareExternallyReferenced =>
+          compile(schema as object as JSONSchema, 'config', {cwd, declareExternallyReferenced}),
+        )
+        for (const output of await Promise.all(outputs)) {
+          expect(output).toContain('"0"?: ItemList')
+          expect(output).toContain('"2"?: ResponsesError')
+        }
+      })
+    })
+
+    test('a type of this file can take a name in the one that refers back to it', async () => {
+      const files = {
+        'customer.json': {
+          properties: {address: address('street'), warehouse: {$ref: 'order.json#/definitions/Shipping'}},
+        },
+        'order.json': {
+          properties: {billTo: {$ref: 'customer.json#/properties/address'}},
+          definitions: {Shipping: address('dock')},
+        },
+      }
+      await inFolder(files, async cwd => {
+        const output = await compileFromFile(join(cwd, 'order.json'), {declareExternallyReferenced: false})
+        expect(output).toContain('export interface Address')
       })
     })
 

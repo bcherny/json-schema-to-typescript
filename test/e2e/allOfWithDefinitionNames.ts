@@ -11,7 +11,7 @@ export const input = {
   },
   additionalProperties: false,
   $defs: {
-    // The enum is `Size`, so that `Size.Small` works
+    // `Size` is the whole type, and the enum itself is `SizeEnum`
     Size: {
       type: 'string',
       enum: ['s', 'l'],

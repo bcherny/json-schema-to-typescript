@@ -349,6 +349,10 @@ function isPlain(ast: AST, labelable: Set<AST>, isMember = false, seen = new Set
     case 'ARRAY':
       return isPlainMember(ast.params)
     case 'TUPLE': {
+      // (written out, `maxItems: 3` is a union of four)
+      if (ast.maxItems !== undefined || ast.params.length > 2) {
+        return false
+      }
       // a list with a least or greatest length, rather than one with a type for each position
       const items = new Set(ast.spreadParam ? [...ast.params, ast.spreadParam] : ast.params)
       return items.size === 1 && isPlainMember([...items][0])
@@ -381,6 +385,7 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
   const places = findPlaces(root, types, used)
   const edges = types.flatMap(edgesOf)
   const uncommentable = findUncommentable(edges)
+  roots.filter(_ => _.comment !== undefined).forEach(_ => uncommentable.add(_))
   const replacements = new Map<AST, AST>()
   const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
   for (const group of namesakes.values()) {
@@ -414,18 +419,19 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
       if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
         const isDefined = kept === root || isDefinition(kept)
         const shared = isDefined ? kept.comment : undefined
-        const isDeprecated = all.every(_ => _.deprecated)
+        const [first, ...others] = new Set(all.map(_ => _.deprecated))
+        const areDeprecated = all.every(_ => _.deprecated) && (others.length ? true : first)
         for (const {comment, deprecated, ast} of all.map(ast => ({...ast, ast}))) {
           comments.set(ast, {
             comment: comment === shared ? undefined : comment,
-            deprecated: deprecated && !isDeprecated ? deprecated : undefined,
+            deprecated: deprecated && deprecated !== areDeprecated ? deprecated : undefined,
           })
         }
         kept.comment = joinComments([
           shared,
           ...[...same, ...all.filter(_ => !same.includes(_))].filter(_ => uncommentable.has(_)).map(_ => _.comment),
         ])
-        kept.deprecated = isDeprecated || undefined
+        kept.deprecated = areDeprecated || undefined
       }
     }
   }
@@ -547,7 +553,8 @@ function describe(ast: AST): string {
     case 'LITERAL':
       return JSON.stringify([type, standaloneName, ast.params])
     case 'ENUM':
-      return JSON.stringify([type, standaloneName, membersOfEnum(ast)])
+      // (TypeScript takes no `enum` for another, and one of another file may be imported from there)
+      return JSON.stringify([type, standaloneName, membersOfEnum(ast), ast.source?.file])
     case 'INTERFACE':
       return JSON.stringify([
         type,
@@ -864,8 +871,8 @@ function mentionPatterns(ast: TInterface, places: Map<AST, Place>): void {
     holder = holder.parent
   }
   for (const {ast: member, pattern} of ast.patternProperties) {
-    const comment = `This interface was referenced by \`${holder.ast.standaloneName}\`'s JSON-Schema definition
-via the \`patternProperty\` "${pattern.replace(/\*\//g, '*\\/')}".`
+    const by = hasStandaloneName(holder.ast) ? ` by \`${holder.ast.standaloneName}\`'s JSON-Schema definition\n` : ' '
+    const comment = `This interface was referenced${by}via the \`patternProperty\` "${pattern.replace(/\*\//g, '*\\/')}".`
     member.comment = member.comment ? `${member.comment}\n\n${comment}` : comment
   }
   // Those with a name have the comment on their declaration; the others' go on the index signature that unites them

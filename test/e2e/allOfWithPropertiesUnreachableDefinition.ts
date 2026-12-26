@@ -23,7 +23,7 @@ export const input = {
       properties: {alias: {type: 'string'}},
       allOf: [{anyOf: [{$ref: '#/$defs/Animal'}, {type: 'string'}]}],
     },
-    // ...and for an enum, which keeps the name for itself: code refers to its members by it (`Size.Small`)
+    // ...and for an enum, whose own name is `SizeEnum` then
     Size: {
       type: 'string',
       enum: ['s', 'l'],

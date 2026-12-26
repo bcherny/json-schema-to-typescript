@@ -1,3 +1,4 @@
+import {basename} from 'path'
 import {isDeepStrictEqual} from 'util'
 import {ExternalName, ExternalOrigin, JSONSchema} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
@@ -29,9 +30,13 @@ export class ExternalTags {
   /** By tag: the name of an object's type in its own file, and its `type` there (unless its `$ref` has a say in it) */
   private readonly origins = new Map<string, ExternalOrigin & {type?: unknown}>()
 
-  /** Tags every object in `files`, which were loaded for those being compiled */
-  tagExternal(files: LoadedFile[], customName: Options['customName']): void {
-    const names = namesInFiles(files, customName)
+  /** Tags every object in `files`, which were loaded for those being compiled (`own`) */
+  tagExternal(files: LoadedFile[], own: LoadedFile[], customName: Options['customName']): void {
+    // Types of `own` have a say in the names in a file that refers back to them
+    const referredTo = own.filter(({file}) =>
+      files.some(_ => holdsRef(_.document, $ref => basename($ref.split('#')[0]) === basename(file))),
+    )
+    const names = namesInFiles([...files, ...referredTo], customName)
     files.forEach(_ => this.tagDocument(_.document, names))
   }
 

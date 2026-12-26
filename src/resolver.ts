@@ -164,23 +164,27 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
+      const others = loaded.filter(_ => _.root !== schema)
+      const names = withoutCommonFolder(others.map(_ => fileKey(_.path!)))
+      others.forEach((_, i) => origins.mark(_.root, names[i]))
       if (isCompiled) {
         const external: LoadedFile[] = []
+        const own: LoadedFile[] = []
         for (const {path, value} of Object.values(parser.$refs._$refs)) {
           const file = fileKey(path!)
           // (a schema can refer to itself by its path, or by the URL in its `$id`: it is then loaded again)
           const isSelf = value === schema || (idOf(schema) !== undefined && idOf(value) === idOf(schema))
           if (isSelf || isCompiled(file)) {
             externalTags.markOwn(value)
+            if (value === schema || isCompiled(file)) {
+              own.push({document: value, file})
+            }
           } else {
             external.push({document: value, file})
           }
         }
-        externalTags.tagExternal(external, customName)
+        externalTags.tagExternal(external, own, customName)
       }
-      const others = loaded.filter(_ => _.root !== schema)
-      const names = withoutCommonFolder(others.map(_ => fileKey(_.path!)))
-      others.forEach((_, i) => origins.mark(_.root, names[i]))
       dereferenceInternal(parser, options)
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
