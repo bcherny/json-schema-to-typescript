@@ -4,6 +4,7 @@
 //   node bench/bench.mjs            (or: bun bench/bench.mjs)
 //   node bench/bench.mjs --runs 3 --only fhir,k8s
 //   node bench/bench.mjs --json out.json --profile cpu
+//   node bench/bench.mjs --against ../base
 //
 // Each schema runs in a fresh child process (so heap numbers don't bleed between cases):
 // one untimed warm-up compile, then `--runs` timed compiles. The child reports every run's
@@ -41,8 +42,16 @@ const CASES = [
   {name: 'githubWorkflow', file: 'fixtures/github-workflow.json'},
 ]
 
-function libraryPath(src) {
-  return src ? join(ROOT, 'src/index.ts') : join(ROOT, 'dist/src/index.js')
+/** @param root the folder of the checkout whose build to measure */
+function libraryPath(src, root = ROOT) {
+  return src ? join(ROOT, 'src/index.ts') : join(root, 'dist/src/index.js')
+}
+
+// With `--against`: how much slower or larger than the other build is too much. Both a share and a difference, as
+// a few milliseconds are a large share of a small schema. Noise stays well below these: see `compare`.
+const LIMITS = {
+  minMs: {unit: 'ms', ratio: 1.25, difference: 15},
+  maxRssMB: {unit: 'MB', ratio: 1.25, difference: 15},
 }
 
 async function main(opts) {
@@ -65,7 +74,11 @@ async function main(opts) {
   const env = envInfo()
 
   console.log(`${env.runtime} on ${env.platform}, ${env.cpus}, ${env.memGB} GB; git ${env.gitSha}`)
-  console.log(`library: ${opts.src ? 'src/' : 'dist/'}   warm-up: 1   timed runs per case: ${opts.runs}\n`)
+  console.log(
+    opts.against
+      ? `before: ${opts.against}   after: ${ROOT}   the best of at least 3 runs each\n`
+      : `library: ${opts.src ? 'src/' : 'dist/'}   warm-up: 1   timed runs per case: ${opts.runs}\n`,
+  )
 
   // The child gets each case as a plain JSON file, so that loading it (transpiling a test/e2e
   // module takes longer than some compiles) stays out of the process being measured
@@ -74,6 +87,9 @@ async function main(opts) {
   try {
     for (const c of cases) {
       writeFileSync(join(caseDir, `${c.name}.json`), JSON.stringify(loadCase(c)))
+    }
+    if (opts.against) {
+      return compare(cases, opts, caseDir)
     }
     for (const c of cases) {
       results.push(runCase(c, opts, caseDir, profileDir))
@@ -94,8 +110,74 @@ async function main(opts) {
   }
 }
 
+/**
+ * Compares this build with the one in the checkout `opts.against`, and fails if this one is clearly worse. The two
+ * take turns, so that whatever else the machine does slows down both, and only the best of each counts: noise makes
+ * a compile slower, but never faster. What seems worse is measured some more before it counts.
+ */
+function compare(cases, opts, caseDir) {
+  if (opts.src) {
+    throw new Error('--against compares builds: leave out --src')
+  }
+  const against = resolve(opts.against)
+  if (!existsSync(libraryPath(false, against))) {
+    throw new Error(`${libraryPath(false, against)} not found: run \`bun run build:server\` there first`)
+  }
+  const failures = []
+  const rows = [['case', 'before ms', 'after ms', 'change', 'before MB', 'after MB', 'change']]
+  for (const c of cases) {
+    const best = {before: {}, after: {}}
+    const measure = rounds => {
+      for (let i = 0; i < rounds; i++) {
+        const turns = [
+          ['before', against],
+          ['after', ROOT],
+        ]
+        for (const [side, root] of i % 2 ? turns.reverse() : turns) {
+          const result = runCase(c, {...opts, runs: 1, minTime: 500}, caseDir, null, root)
+          for (const key of Object.keys(LIMITS)) {
+            best[side][key] = Math.min(best[side][key] ?? Infinity, result[key])
+          }
+        }
+      }
+    }
+    const worse = () =>
+      Object.entries(LIMITS).filter(([key, {ratio, difference}]) => {
+        const [before, after] = [best.before[key], best.after[key]]
+        return after > before * ratio && after - before > difference
+      })
+    try {
+      runCase(c, {...opts, runs: 0}, caseDir, null, against)
+    } catch {
+      rows.push([c.name, 'fails', '', '', '', '', ''])
+      runCase(c, {...opts, runs: 0}, caseDir) // (but it has to work now)
+      continue
+    }
+    measure(3)
+    if (worse().length) {
+      measure(5)
+    }
+    for (const [key, {unit}] of worse()) {
+      failures.push(
+        `${c.name}: ${Math.round(best.before[key])} ${unit} before, ${Math.round(best.after[key])} ${unit} after`,
+      )
+    }
+    const columns = Object.keys(LIMITS).flatMap(key => {
+      const [before, after] = [best.before[key], best.after[key]]
+      const change = Math.round((after / before - 1) * 100)
+      return [Math.round(before), Math.round(after), `${change > 0 ? '+' : ''}${change}%`]
+    })
+    rows.push([c.name, ...columns])
+  }
+  console.log(markdownTable(rows))
+  if (failures.length) {
+    console.log(`\nClearly slower, or takes clearly more memory:\n${failures.map(_ => `  ${_}`).join('\n')}`)
+    process.exitCode = 2 // (1 is for errors)
+  }
+}
+
 /** One case in a fresh child process; returns the child's result line, parsed */
-function runCase(c, opts, caseDir, profileDir) {
+function runCase(c, opts, caseDir, profileDir, root = ROOT) {
   const execArgs = []
   if (!isBun) {
     execArgs.push('--expose-gc', '--max-old-space-size=4096')
@@ -107,6 +189,7 @@ function runCase(c, opts, caseDir, profileDir) {
     }
   }
   const childArgs = ['--child', join(caseDir, `${c.name}.json`), '--runs', String(opts.runs)]
+  childArgs.push('--library', root, '--min-time', String(opts.minTime ?? 0))
   const r = spawnSync(process.execPath, [...execArgs, SELF, ...(opts.src ? ['--src'] : []), ...childArgs], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -122,7 +205,7 @@ function runCase(c, opts, caseDir, profileDir) {
 }
 
 async function child(opts) {
-  const {compile} = opts.src ? await import(libraryPath(true)) : require(libraryPath(false))
+  const {compile} = opts.src ? await import(libraryPath(true)) : require(libraryPath(false, opts.library))
   const {name, schema, options} = JSON.parse(readFileSync(opts.child, 'utf8'))
   const compileOptions = {
     ...options,
@@ -132,8 +215,10 @@ async function child(opts) {
 
   const times = []
   let peakHeap = 0
+  let maxRss = 0
   let output = ''
-  for (let i = 0; i <= opts.runs; i++) {
+  const start = performance.now()
+  for (let i = 0; i <= opts.runs || performance.now() - start < opts['min-time']; i++) {
     gc()
     const t0 = performance.now()
     output = await compile(schema, name, compileOptions)
@@ -143,6 +228,9 @@ async function child(opts) {
     peakHeap = Math.max(peakHeap, v8.getHeapStatistics().total_heap_size)
     if (i > 0) {
       times.push(ms) // run 0 is the warm-up
+    }
+    if (i <= opts.runs) {
+      maxRss = process.resourceUsage().maxRSS // (it grows with every run, and a faster build fits in more of them)
     }
   }
   console.log(
@@ -155,7 +243,7 @@ async function child(opts) {
       medianMs: median(times),
       minMs: Math.min(...times),
       peakHeapMB: mb(peakHeap),
-      maxRssMB: Math.round(process.resourceUsage().maxRSS / 1024),
+      maxRssMB: Math.round(maxRss / 1024),
     }),
   )
 }
@@ -266,7 +354,7 @@ function kb(bytes) {
 }
 
 const opts = minimist(process.argv.slice(2), {
-  string: ['only', 'json', 'profile', 'child', 'runs'],
+  string: ['only', 'json', 'profile', 'child', 'runs', 'against', 'library', 'min-time'],
   boolean: ['src', 'help'],
   alias: {h: 'help'},
   default: {runs: 5},
@@ -275,6 +363,7 @@ const opts = minimist(process.argv.slice(2), {
   },
 })
 opts.runs = Number(opts.runs)
+opts['min-time'] = Number(opts['min-time'] ?? 0)
 if (opts.child) {
   await child(opts)
 } else {
