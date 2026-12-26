@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## Unreleased
 
-- **No more copies of the same type on a fresh install.** A schema that refers to itself, such as Renovate's, could get `Config1`, `Config2` and so on beside `Config`, all with the same properties. It happened with version 16.0.5 or later of [json-schema-ref-parser](https://github.com/APIDevTools/json-schema-ref-parser), which this package uses to resolve `$ref`s. It now installs 16.0.3. If you imported one of the numbered types, import the one without a number.
+- **No more copies of the same type on a fresh install.** A schema that refers to itself, such as Renovate's, could get `Config1`, `Config2` and so on beside `Config`, all with the same properties. It happened with version 16.0.5 or later of [json-schema-ref-parser](https://github.com/APIDevTools/json-schema-ref-parser), which this package uses to resolve `$ref`s. It now installs 16.0.3 ([#943](https://github.com/bcherny/json-schema-to-typescript/issues/943)). If you imported one of the numbered types, import the one without a number.
 
 ## 17.0.2
 
