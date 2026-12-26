@@ -19,17 +19,17 @@ import {isPlainObject} from './utils'
  * types). The spec leaves it up to implementations to decide what to do with this
  * loosely-defined behavior.
  */
-export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
+export function typesOfSchema(schema: JSONSchema): ReadonlySet<SchemaType> {
   // tsType is an escape hatch that supercedes all other directives
   if (schema.tsType) {
-    return new Set(['CUSTOM_TYPE'])
+    return only('CUSTOM_TYPE')
   }
 
   // Collect matched types
-  const matchedTypes = new Set<SchemaType>()
+  const matchedTypes: SchemaType[] = []
   for (const [schemaType, f] of matcherEntries) {
     if (f(schema)) {
-      matchedTypes.add(schemaType)
+      matchedTypes.push(schemaType)
     }
   }
 
@@ -37,12 +37,23 @@ export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
   // `required` list), and otherwise -- only bounds on values (`pattern`, `maximum`), annotations,
   // applicators this tool doesn't implement (`not`, `if`), or keys it doesn't know -- says nothing
   // about which type a value is, like the empty schema
-  if (!matchedTypes.size) {
-    matchedTypes.add(isShapeless(schema) ? 'ANY' : 'UNNAMED_SCHEMA')
+  if (!matchedTypes.length) {
+    return only(isShapeless(schema) ? 'ANY' : 'UNNAMED_SCHEMA')
   }
 
-  return matchedTypes
+  return matchedTypes.length === 1 ? only(matchedTypes[0]) : new Set(matchedTypes)
 }
+
+/** The set of just `type`: the same one each time, since nearly every schema needs one */
+function only(type: SchemaType): ReadonlySet<SchemaType> {
+  let types = singleTypes.get(type)
+  if (!types) {
+    types = new Set([type])
+    singleTypes.set(type, types)
+  }
+  return types
+}
+const singleTypes = new Map<SchemaType, ReadonlySet<SchemaType>>()
 
 /**
  * Whether any matcher recognizes the schema. One that none does has no way to be
@@ -92,9 +103,10 @@ function hasObjectShape(schema: JSONSchema): boolean {
  * Mutates `schema`.
  */
 export function applySchemaTyping(schema: LinkedJSONSchema): void {
-  const types = typesOfSchema(schema)
+  const all = typesOfSchema(schema)
+  const types = all.size === 1 ? all : new Set([...all].filter(_ => _ !== 'ALL_OF'))
   Object.defineProperty(schema, Types, {enumerable: false, value: types, writable: false})
-  if (types.size === 1) {
+  if (all.size === 1) {
     return
   }
 
@@ -102,7 +114,7 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
     // The intersection stands for the schema as a whole, so it is what other files import
     [Source]: schema[Source],
     [ExternalOrigin]: schema[ExternalOrigin],
-    [Types]: new Set(['ALL_OF']),
+    [Types]: only('ALL_OF'),
     $id: schema.$id,
     description: schema.description,
     name: schema.name,
@@ -111,7 +123,6 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
     required: [],
     additionalProperties: false,
   }
-  types.delete('ALL_OF')
   delete schema.allOf
   delete schema.$id
   delete schema.description
