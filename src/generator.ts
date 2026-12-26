@@ -765,12 +765,13 @@ function generateIndexSignatureType(
 
   addMember(indexSignature.ast)
   let needsUndefined = options.strictIndexSignatures
-  let hasAnySibling = false
+  let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
     if (isAny(sibling.ast)) {
-      // TypeScript allows `{a?: any; [k: string]: boolean}`, but checks `a`'s value against the
-      // signature too, so only `any` there accepts everything that `a` does
-      hasAnySibling = true
+      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
+      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+      // which the schema doesn't
+      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
       continue
     }
     if (!sibling.isRequired) {
@@ -789,8 +790,10 @@ function generateIndexSignatureType(
     ? 'any'
     : memberASTs.some(isUnknown)
       ? 'unknown'
-      : hasAnySibling
-        ? 'any'
+      : acceptsAnything
+        ? options.unknownAny
+          ? 'unknown'
+          : 'any'
         : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top

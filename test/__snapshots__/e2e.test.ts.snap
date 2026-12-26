@@ -396731,10 +396731,32 @@ exports[`options.unknownAny.untypedProperty.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type OnlyRequires = {
+  a?: any;
+  [k: string]: any;
+} & {
+  a: any;
+  [k: string]: boolean;
+};
+
 export interface UntypedProperty {
   a?: any;
   b?: string;
   [k: string]: any;
+}
+export interface MatchesPattern {
+  "x-a"?: any;
+  /**
+   * This interface was referenced by \`MatchesPattern\`'s JSON-Schema definition
+   * via the \`patternProperty\` "^x-".
+   */
+  [k: string]: string;
+}
+export interface Inherits extends Base {
+  [k: string]: boolean;
+}
+export interface Base {
+  a?: any;
 }
 "
 `;
