@@ -1,5 +1,6 @@
 /**
- * What `extends` another schema has the properties of that too, also with no name to declare it by
+ * What `extends` another schema has the properties of that too, also with no name to declare it by.
+ * `Node` is one of its own members, whose base adds nothing.
  *
  * @see https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26
  */
@@ -12,7 +13,20 @@ export const input = {
     untitled: extending,
     titleIsNoName: {...extending, title: '2024'},
     list: {type: 'array', items: extending},
+    node: {$ref: '#/definitions/Node'},
     union: {anyOf: [extending, {type: 'number'}]},
+  },
+  definitions: {
+    Node: {
+      anyOf: [
+        {type: 'string'},
+        {
+          type: 'object',
+          extends: {$ref: '#/definitions/Node'},
+          properties: {children: {type: 'array', items: {$ref: '#/definitions/Node'}}},
+        },
+      ],
+    },
   },
 }
 

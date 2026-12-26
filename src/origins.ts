@@ -23,6 +23,7 @@ export function eachSchema(
   visit: (schema: JSONSchema, within: string[], holder?: Holder) => void,
 ): void {
   const seen = new Set<unknown>()
+  const schemas = new Map<object, boolean>()
   const go = (schema: unknown, within: string[], holder?: Holder): void => {
     if (!isPlainObject(schema) || seen.has(schema)) {
       return
@@ -51,7 +52,7 @@ export function eachSchema(
     if (!isPlainObject(value)) {
       return
     }
-    if (looksLikeSchema(value as object)) {
+    if (looksLikeSchema(value as object, schemas)) {
       go(value, within, holder)
     } else if (depth > 0) {
       const map = value as Holder['map']
@@ -64,21 +65,27 @@ export function eachSchema(
 
 const MAPS: ReadonlySet<string> = new Set(['definitions', '$defs', 'properties', 'patternProperties'])
 
-/** Whether `value` is a schema, rather than a map of schemas, some of which may be called like a keyword */
-function looksLikeSchema(value: object): boolean {
+/** Whether `value` is a schema, rather than a map of schemas, some of which may be called like a keyword. `known` is for what it found. */
+function looksLikeSchema(value: object, known: Map<object, boolean>): boolean {
+  const before = known.get(value)
+  if (before !== undefined) {
+    return before
+  }
+  known.set(value, false) // for when it is in itself
   const entries = Object.entries(value)
   const isKeyword = (key: string) => key === '$ref' || Object.prototype.hasOwnProperty.call(KEYWORDS, key)
   const isMap =
     entries.some(([key]) => !isKeyword(key)) &&
-    entries.every(([, _]) => isPlainObject(_) && looksLikeSchema(_ as object))
-  return (
+    entries.every(([, _]) => isPlainObject(_) && looksLikeSchema(_ as object, known))
+  const isSchema =
     !isMap &&
     entries.some(([key, _]) =>
       key === '$ref'
         ? typeof _ === 'string'
         : isKeyword(key) && (SCHEMA_KEYWORDS.has(key) ? typeof _ === 'object' : !isPlainObject(_)),
     )
-  )
+  known.set(value, isSchema)
+  return isSchema
 }
 
 /** Marks what is there to be referred to with its `Origin` */

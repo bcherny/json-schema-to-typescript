@@ -384,14 +384,23 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
   const replacements = new Map<AST, AST>()
   const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
   for (const group of namesakes.values()) {
-    for (const all of groupBy(group, sameAs).values()) {
-      if (all.length === 1) {
+    // A definition that nothing refers to stays one of its own if the same type in use won't get the name
+    const best = Math.min(...group.filter(_ => used.has(_)).map(_ => rankOf(_, root)))
+    const winners = group.filter(_ => used.has(_) && rankOf(_, root) === best)
+    const sets = [...groupBy(group, sameAs).values()].flatMap(all =>
+      winners.every(_ => all.includes(_))
+        ? [all]
+        : [true, false].map(isUsed => all.filter(_ => used.has(_) === isUsed)),
+    )
+    for (const all of sets) {
+      if (all.length < 2) {
         continue
       }
       const areUsed = all.some(_ => used.has(_))
       const same = all.filter(_ => used.has(_) === areUsed)
       same.sort((a, b) => comparePlaces(places.get(a)!, places.get(b)!))
       const [kept] = same
+      const sources = all.flatMap(_ => _.source ?? [])
       // What this file defines is declared here, even if it only uses the same type of another file
       const own = all.find(_ => _ !== kept && isOwnDefinition(_.naming ?? {}))
       if (own && !isOwnDefinition(kept.naming ?? {})) {
@@ -399,7 +408,7 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
         delete kept.externalName
       }
       keepDefinitions(kept, all)
-      kept.mergedSources = all.flatMap(_ => _.source ?? [])
+      kept.mergedSources = sources
       all.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
       // Each may describe the property it is in, rather than the type
       if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
@@ -438,9 +447,18 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
 
 /** Lists the definitions in `types`, which are the same type otherwise, in `kept`, to be declared */
 function keepDefinitions(kept: AST, types: AST[]): void {
-  if (kept.type === 'INTERFACE') {
-    const lists = types.map(_ => (_.type === 'INTERFACE' && _ !== kept ? _.params : []))
-    kept.params.push(...lists.flat().filter(_ => _.isUnreachableDefinition))
+  const interfacesIn = (type: AST) =>
+    // (another type with a name keeps its own)
+    reachableFrom([type], _ => usedBy(_).filter(member => !hasStandaloneName(member))).filter(
+      (_): _ is TInterface => _.type === 'INTERFACE',
+    )
+  const listed = types
+    .filter(_ => _ !== kept)
+    .flatMap(interfacesIn)
+    .flatMap(_ => _.params.filter(param => param.isUnreachableDefinition))
+  if (listed.length) {
+    const [holder] = interfacesIn(kept)
+    holder.params.push(...new Set(listed.filter(_ => !holder.params.includes(_))))
   }
 }
 

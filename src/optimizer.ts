@@ -46,6 +46,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
     case 'INTERFACE':
       return Object.assign(ast, {
         params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
+        superTypes: ast.superTypes.map(_ => optimize(_, options, processed)),
       })
     case 'INTERSECTION':
     case 'UNION':

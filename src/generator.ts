@@ -183,7 +183,7 @@ function generateRawType(ast: AST, options: Options): string {
     case 'BOOLEAN':
       return 'boolean'
     case 'INTERFACE':
-      return ast.superTypes.length ? generateExtending(ast, options) : generateInterface(ast, options)
+      return intersectWithBases(ast, generateInterface(ast, options), options)
     case 'INTERSECTION':
       return generateSetOperation(ast, options)
     case 'LITERAL':
@@ -986,25 +986,52 @@ function generateStandaloneEnum(ast: TEnum, options: Options): string {
   )
 }
 
-function intersectWithBases({superTypes}: TInterface, body: string, options: Options): string {
-  const bases = superTypes.map((base): Member => ({type: operandType(base, options)}))
-  return generateIntersection([...bases, {type: body}])
+/** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
+function intersectWithBases(ast: TInterface, body: string, options: Options): string {
+  const bases = ast.superTypes.filter(_ => !isMadeOf(_, ast, options))
+  if (!bases.length) {
+    return body
+  }
+  if (!hasStandaloneName(ast)) {
+    bareSetOperations.add(ast)
+  }
+  return generateIntersection([...bases.map((base): Member => ({type: operandType(base, options)})), {type: body}])
 }
 
-/** An interface with no name can't say `extends` */
-function generateExtending(ast: TInterface, options: Options): string {
-  bareSetOperations.add(ast)
-  return intersectWithBases(ast, generateInterface(ast, options), options)
+/** Whether TypeScript has to know what `part` is to tell what `ast` is: it doesn't for the members of an interface */
+function isMadeOf(ast: AST, part: AST, options: Options, seen = new Set<AST>()): boolean {
+  if (ast === part) {
+    return true
+  }
+  if (seen.has(ast)) {
+    return false
+  }
+  seen.add(ast)
+  switch (ast.type) {
+    case 'INTERFACE':
+      return !isDeclaredAsInterface(ast, options) && ast.superTypes.some(_ => isMadeOf(_, part, options, seen))
+    case 'INTERSECTION':
+    case 'UNION':
+      return ast.params.some(_ => isMadeOf(_, part, options, seen))
+    default:
+      return false
+  }
+}
+
+/**
+ * `extends` means an instance also validates against each base schema: an intersection. It is
+ * printed as an `interface … extends` clause when every base is something an interface may
+ * extend, and as the intersection itself otherwise (or when type aliases were asked for)
+ */
+function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
+  return hasStandaloneName(ast) && options.declarationStyle !== 'type' && ast.superTypes.every(_ => isExtendable(_))
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): string {
   const name = toSafeString(ast.standaloneName)
   const body = generateInterface(ast, options)
   const comment = hasComment(ast) ? generateComment(ast.comment, ast.deprecated) + '\n' : ''
-  // `extends` means an instance also validates against each base schema: an intersection. It is
-  // printed as an `interface … extends` clause when every base is something an interface may
-  // extend, and as the intersection itself otherwise (or when type aliases were asked for)
-  if (options.declarationStyle === 'type' || !ast.superTypes.every(_ => isExtendable(_))) {
+  if (!isDeclaredAsInterface(ast, options)) {
     return comment + `export type ${name} = ${intersectWithBases(ast, body, options)}`
   }
   const superTypes = ast.superTypes.map(superType => toSafeString(superType.standaloneName))

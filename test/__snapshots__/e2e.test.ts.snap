@@ -288457,6 +288457,12 @@ exports[`extends.unnamed.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Node =
+  | string
+  | {
+      children?: Node[];
+    };
+
 export interface Extending {
   untitled?: Base & {
     a?: string;
@@ -288470,6 +288476,7 @@ export interface Extending {
   list?: (Base & {
     a?: string;
   })[];
+  node?: Node;
   union?:
     | (Base & {
         a?: string;

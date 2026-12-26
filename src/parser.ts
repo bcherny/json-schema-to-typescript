@@ -249,11 +249,13 @@ export function definitionNames(
 ): Map<string, Set<string | undefined>> {
   const names = new Map<string, Set<string | undefined>>()
   for (const [key, schema] of Object.entries((!isBoolean(rootSchema) && rootSchema.$defs) || {})) {
-    const wishes = isBoolean(schema) ? [key] : [key, nameOf(asWritten(schema), key, options)?.name]
+    // (what nothing refers to can be anything)
+    const isSchema = !isBoolean(schema) && isPlainObject(schema) && schema[Types] !== undefined
+    const wishes = isSchema ? [key, nameOf(asWritten(schema), key, options)?.name] : [key]
     const members =
-      isBoolean(schema) || !schema[Types] || !isEnum(schema)
-        ? undefined
-        : describeEnum(enumMemberNames(schema.tsEnumNames!).map((name, i) => [name, schema.enum![i]]))
+      isSchema && isEnum(schema)
+        ? describeEnum(enumMemberNames(schema.tsEnumNames!).map((name, i) => [name, schema.enum![i]]))
+        : undefined
     for (const name of new Set(wishes.map(typeName).filter(Boolean))) {
       names.set(name, (names.get(name) ?? new Set()).add(members))
     }

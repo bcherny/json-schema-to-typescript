@@ -278,7 +278,8 @@ export function toSafeString(string: string): string {
     // one form for `é`, whether it was typed as one character or two; then without its accent
     deburr(String(string ?? '').normalize('NFC'))
       // replace chars which are not valid for typescript identifiers with whitespace
-      .replace(/(^\s*[^\p{ID_Start}_$])|([^\p{ID_Continue}$])/gu, ' ')
+      // (and punctuation such as `·`, which is valid but no part of a word)
+      .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]/gu, ' ')
       // uppercase leading underscores followed by lowercase
       .replace(/^_\p{Ll}/gu, match => match.toUpperCase())
       // remove non-leading underscores followed by lowercase (convert snake_case)

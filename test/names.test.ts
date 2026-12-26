@@ -134,6 +134,10 @@ describe('names', () => {
     expect(await namesOf({properties: {surname: properties.surname}}, {customName})).toEqual(['Config', 'MyFamilyName'])
   })
 
+  test('punctuation is not in names', async () => {
+    expect(await namesOf({title: 'Settings · General‿Tab', type: 'object'})).toEqual(['SettingsGeneralTab'])
+  })
+
   test('titles in any script are names (#279)', async () => {
     const properties = {a: {...object('x'), title: '住所'}, b: {...object('y'), title: '2024'}}
     expect(await namesOf({title: 'Настройки', properties})).toEqual(['Настройки', '住所'])
@@ -178,6 +182,43 @@ describe('names', () => {
     }
     const before = await typesOf(schema)
     expect(await typesOf(schema, {unreachableDefinitions: true})).toMatchObject(before)
+  })
+
+  test('an unused definition that is the same as another type keeps its name too', async () => {
+    const schema = {
+      definitions: {Address: object('a')},
+      properties: {home: {...object('a'), title: 'Address'}, server: address('b')},
+    }
+    expect(await namesOf(schema)).toEqual(['Config', 'HomeAddress', 'ServerAddress'])
+    const options = {unreachableDefinitions: true}
+    expect(await namesOf(schema, options)).toEqual(['Address', 'Config', 'HomeAddress', 'ServerAddress'])
+    const {home} = schema.properties
+    expect(await namesOf({...schema, properties: {home}}, options)).toEqual(['Address', 'Config'])
+  })
+
+  test('the definitions in types that are the same are all declared', async () => {
+    const withPart = (more: object) => ({
+      title: 'Address',
+      type: 'object',
+      properties: {part: {anyOf: [{...object('x'), ...more}, {type: 'null'}]}},
+    })
+    const properties = {a: withPart({}), b: withPart({definitions: {Inner: object('i', {title: 'Inner'})}})}
+    expect(await namesOf({properties}, {unreachableDefinitions: true})).toEqual(['Address', 'Config', 'Inner'])
+  })
+
+  test('a type is declared once if it is both a property and extended', async () => {
+    const thing = () => ({title: 'Thing', anyOf: [{}, object('a')]})
+    const schema: object = {type: 'object', properties: {q: thing()}, extends: thing()}
+    const output = await compile(schema as JSONSchema, 'config')
+    expect(output.match(/export type Thing\b/g)).toHaveLength(1)
+  })
+
+  test('a definition can be anything if nothing refers to it', async () => {
+    const definitions = {Empty: null, Number: 5, List: [1]}
+    expect(await namesOf({properties: {a: object('a')}, definitions})).toEqual(['Config'])
+    const meta: Record<string, unknown> = {}
+    meta.self = {meta}
+    expect(await namesOf({properties: {a: object('a')}, 'x-meta': meta})).toEqual(['Config'])
   })
 
   test('no type takes the name of a definition by its place', async () => {
@@ -395,6 +436,14 @@ describe('names', () => {
           definitions: {Zip: {type: 'object', properties: {code: {type: 'string'}}}},
         },
         'five.json': {properties: {home: withZip}, definitions: {Zip: {type: 'object'}}},
+        'post.json': {
+          definitions: {kind: {title: 'Sort', ...object('a')}},
+          properties: {
+            k: {$ref: '#/definitions/kind'},
+            kind: {enum: ['a'], tsEnumNames: ['A']},
+            tags: {title: 'Tags', type: 'array', items: {type: 'string'}},
+          },
+        },
         'dog.json': {title: 'Dog', 'x-name': 'Hound', ...object('a'), allOf: [object('b')]},
       }
       await inFolder(files, async cwd => {
@@ -403,11 +452,15 @@ describe('names', () => {
           declareExternallyReferenced: false,
           customName: (_: JSONSchema) => (_ as Record<string, string>)['x-name'],
         }
-        const namesOfRef = ($ref: string) => namesOf({properties: {a: {$ref}}}, options)
+        const namesOfRef = ($ref: string) => namesOf({properties: {a: {anyOf: [{$ref}, {type: 'null'}]}}}, options)
         expect(await namesOfRef('other.json#/definitions/addr')).toEqual(['Address', 'Config'])
         expect(await namesOfRef('other.json#/definitions/Address')).toEqual(['Config'])
         expect(await namesOfRef('two.json#/properties/home')).toEqual(['Address', 'Config'])
         expect(await namesOfRef('dog.json')).toEqual(['Config'])
+        // A title that is a comment there, and the key of a definition
+        expect(await namesOfRef('post.json#/properties/tags')).toEqual(['Config', 'Tags'])
+        const kind = {$ref: 'post.json#/properties/kind'}
+        expect(await namesOf({properties: {kind}}, options)).toEqual(['Config', 'Kind'])
         // `home` is `HomeAddr` or `HomeAddress` in these
         expect(await namesOfRef('named.json#/properties/home')).toEqual(['Addr', 'Config'])
         expect(await namesOfRef('three.json#/properties/home')).toEqual(['Address', 'Config'])
@@ -496,6 +549,30 @@ describe('names', () => {
         expect((await compileAll(folder, Object.keys(files)))[0]).toContain('export interface Thing {')
         const options = {declareExternallyReferenced: false, unreachableDefinitions: true}
         expect(await compileFromFile(join(folder, 'main.json'), options)).toContain('export interface Thing {')
+      })
+    })
+
+    test('a definition can be imported if it is the same as another type of its file', async () => {
+      const files = {
+        'b.json': {definitions: {Address: object('a')}, properties: {home: {title: 'Address', ...object('a')}}},
+        'main.json': {properties: {a: {$ref: 'b.json#/definitions/Address'}}},
+      }
+      await inFolder(files, async folder => {
+        const [main] = await compileAll(folder, ['main.json', 'b.json'])
+        expect(main).toContain('import type {Address} from "./b.js"')
+      })
+    })
+
+    test('the path of a file can have a colon in it', async () => {
+      const files = {'g:h/main.json': {properties: {a: {$ref: 'b.json'}}}, 'g:h/b.json': object('b')}
+      await inFolder(files, async folder => {
+        const before = process.cwd()
+        process.chdir(folder)
+        try {
+          expect(await compileFromFile('g:h/main.json')).toContain('export interface B')
+        } finally {
+          process.chdir(before)
+        }
       })
     })
 

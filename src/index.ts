@@ -180,7 +180,7 @@ export const DEFAULT_OPTIONS: Options = {
 
 export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
   const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compileDocument(schema, stripExtension(filename), {cwd: dirname(filename), ...options}, filename)
+  return compileDocument(schema, stripExtension(filename), {cwd: dirname(resolve(filename)), ...options}, filename)
 }
 
 /**

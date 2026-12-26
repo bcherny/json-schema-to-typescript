@@ -102,13 +102,29 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
   /** The schemas that ask for each name, by file */
   const claims = new Map<string, Map<unknown, Node[]>>()
   for (const {document, file} of files) {
-    eachObject(document, (node, path) => names.set(node, wishInFile(node, path, file)))
-    eachSchema(document, schema => {
+    const keys = new Set<string>()
+    const unionMembers = new Set<Node>()
+    eachObject(document, (node, path) => {
+      const wish = wishInFile(node, path, file)
+      names.set(node, wish)
+      if (wish.definitionKey !== undefined) {
+        keys.add(typeName(wish.definitionKey))
+      }
+      if (/^(any|one)Of$/.test(path[path.length - 2])) {
+        unionMembers.add(node)
+      }
+    })
+    eachSchema(document, (schema, _within, holder) => {
       const node = schema as Node
       const {definitionKey, name: wish} = names.get(node)!
       const isRef = typeof node.$ref === 'string' && !makesOwnType(node)
       const name = isRef ? '' : typeName(customName?.(schema, definitionKey) || wish)
-      if (name && (definitionKey !== undefined || !isKeyword(node))) {
+      const isDefinition = holder?.isDefinition || schema === document
+      if (!isDefinition && (keys.has(name) || !(unionMembers.has(node) || isLong(node)))) {
+        // Its title may be no more than a comment, and a definition's key is not for others
+        names.get(node)!.isContested = true
+      }
+      if (name) {
         const byFile = claims.get(name) ?? new Map<unknown, Node[]>()
         claims.set(name, byFile.set(document, [...(byFile.get(document) ?? []), node]))
       }
@@ -146,10 +162,23 @@ function withoutAnnotations({description, deprecated, ...rest}: Node): Node {
   return rest
 }
 
-/** Whether it is written as `string` or the like, so that its title is no name */
-function isKeyword({enum: values, tsType, type}: Node): boolean {
+/** Whether its type surely takes more than a word or two to write, so that its title is its name (see `isPlain` in ./names).
+ * That of a member of a union is one anyway. */
+function isLong(schema: unknown, depth = 0): boolean {
+  if (!isPlainObject(schema) || depth > 9) {
+    return false
+  }
+  const {enum: values, tsType, type} = schema as Node
+  if (tsType !== undefined) {
+    return false
+  }
   return (
-    typeof type === 'string' && type !== 'object' && type !== 'array' && values === undefined && tsType === undefined
+    type === 'object' ||
+    ['properties', 'patternProperties', 'additionalProperties', 'extends', 'allOf', 'tsEnumNames'].some(
+      _ => _ in (schema as Node),
+    ) ||
+    (Array.isArray(values) && values.length > 1) ||
+    ['items', 'anyOf', 'oneOf'].some(_ => [(schema as Node)[_]].flat().some(member => isLong(member, depth + 1)))
   )
 }
 
