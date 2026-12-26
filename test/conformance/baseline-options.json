@@ -7,6 +7,7 @@
   },
   "variants": {
     "additionalProperties=false": {
+      "documents/arazzo-1.1": [2,46,14,32],
       "documents/asyncapi-3.1": [9,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
@@ -202,6 +203,7 @@
       "options/format without a type": [1,2,0,0]
     },
     "ignoreMinAndMaxItems": {
+      "documents/arazzo-1.1": [0,46,17,32],
       "draft2019-09/properties.json#1": [0,4,4,4],
       "draft2019-09/ref.json#5": [0,1,1,2],
       "draft2020-12/mutation/properties-two(format.json#9, properties.json#1)": [0,11,3,3],
@@ -294,6 +296,7 @@
     "readonly": {},
     "readonlyKeyword": {},
     "removeOptionalIfDefaultExists": {
+      "documents/arazzo-1.1": [15,46,13,32],
       "documents/asyncapi-3.1": [19,19,0,0],
       "draft2019-09/default.json#0": [1,2,0,0],
       "draft2019-09/default.json#1": [1,2,0,0],
@@ -384,6 +387,7 @@
       "draft7/type.json#3": [0,1,1,6]
     },
     "combined: index signatures": {
+      "documents/arazzo-1.1": [15,46,13,32],
       "documents/asyncapi-3.1": [19,19,0,0],
       "draft2019-09/additionalProperties.json#0": [2,5,1,1],
       "draft2019-09/default.json#0": [1,2,0,0],
@@ -489,6 +493,7 @@
       "draft7/refRemote.json#7": "invalid-output"
     },
     "combined: closed type aliases": {
+      "documents/arazzo-1.1": [2,46,14,32],
       "documents/asyncapi-3.1": [9,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
@@ -615,6 +620,7 @@
       "options/untyped array with maxItems 0": [0,1,1,1]
     },
     "combined: harmless": {
+      "documents/arazzo-1.1": [0,46,17,32],
       "draft2019-09/properties.json#1": [0,4,4,4],
       "draft2019-09/ref.json#5": [0,1,1,2],
       "draft2020-12/mutation/properties-two(format.json#9, properties.json#1)": [0,11,3,3],

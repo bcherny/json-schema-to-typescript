@@ -16,13 +16,13 @@
     "crash": 0,
     "invalid-output": 0,
     "timeout": 0,
-    "valid instances rejected": 314,
+    "valid instances rejected": 268,
     "valid instances": 7106,
-    "invalid instances accepted": 1613,
+    "invalid instances accepted": 1627,
     "invalid instances": 3933
   },
   "groups": {
-    "documents/arazzo-1.1": [46,46,0,32],
+    "documents/arazzo-1.1": [0,46,14,32],
     "documents/asyncapi-3.1": [0,19,0,0],
     "draft2019-09/additionalItems.json#0": [0,1,0,1],
     "draft2019-09/additionalItems.json#1": [0,1,0,1],
