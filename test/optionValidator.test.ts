@@ -34,6 +34,12 @@ suite('default options', () => {
 })
 
 suite('validateOptions', () => {
+  test('cwd has to be a string', () => {
+    for (const cwd of [null, ['a', 'b']]) {
+      expect(() => validateOptions({cwd: cwd as unknown as string})).toThrow('Expected options.cwd')
+    }
+  })
+
   test('maxItems accepts -1 and any larger number', () => {
     for (const maxItems of [-1, 0, 1, 20, Infinity]) {
       expect(() => validateOptions({maxItems})).not.toThrow()

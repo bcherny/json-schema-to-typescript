@@ -188,15 +188,36 @@ suite('utils', () => {
   test('compiling leaves built-in objects in the schema untouched', async () => {
     for (const value of [
       new Set([1]),
-      new Map(),
-      Object.freeze(new Map([[1, () => 1]])),
+      Object.freeze(Object.assign(new Map([[1, () => 1]]), {config: {type: 'object'}})),
+      /a/,
       Buffer.from('a'),
+      new String('a'),
       runInNewContext('new Date(0)'),
     ]) {
-      const schema = {type: 'object', 'x-custom': {value}} as const
-      await compile(schema, 'A')
+      const schema: any = {type: 'object', 'x-custom': {value, nested: {items: value}}}
+      const before = Bun.inspect(value)
+      const output = await compile(schema, 'A')
+      expect(await compile(schema, 'A')).toBe(output)
       expect(Object.getOwnPropertySymbols(value)).toEqual([])
+      expect(Bun.inspect(value)).toBe(before)
     }
+  })
+  test('cloneDeepPlain keeps the class of a built-in object', () => {
+    class Registry extends Map<string, unknown> {
+      lookup(key: string) {
+        return this.get(key)
+      }
+    }
+    const node = {type: 'string'}
+    const registry = new Registry([['a', node]])
+    const copy = cloneDeepPlain({registry, node, bytes: Buffer.from('ab'), set: new Set([node])})
+    expect(copy.registry.lookup('a')).toBe(copy.node)
+    expect(copy.registry.lookup('a')).not.toBe(node)
+    expect(copy.set.has(copy.node)).toBe(true)
+    expect(copy.bytes.toString()).toBe('ab')
+    registry.set('self', registry)
+    const cyclic = cloneDeepPlain(registry)
+    expect(cyclic.lookup('self')).toBe(cyclic)
   })
   test('isPlainObject', () => {
     class A {}

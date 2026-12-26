@@ -1253,12 +1253,15 @@ function newInterface(
  * mistaken for the flag.
  */
 function isRequired(parentSchema: SchemaSchema, key: string, propertySchema: NormalizedJSONSchema): boolean {
-  return (
-    propertySchema.required === true ||
-    (Array.isArray(parentSchema.required)
-      ? parentSchema.required.includes(key)
-      : (parentSchema.required as unknown) === key)
-  )
+  if (propertySchema.required === true) {
+    return true
+  }
+  const required: unknown = parentSchema.required
+  if (Array.isArray(required)) {
+    return required.includes(key)
+  }
+  // Not a list, but clear enough: one name, or the list that a `$ref` with siblings was merged into (`{0: 'a', type: …}`)
+  return required === key || (typeof required === 'object' && Object.values(required ?? {}).includes(key))
 }
 
 /**
