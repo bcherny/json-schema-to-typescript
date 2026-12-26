@@ -228,12 +228,15 @@ async function firstOf<T>(
 const NO_SUCH_FILE = ['ENOENT', 'ENOTDIR', 'EISDIR', 'ERR_INVALID_FILE_URL_PATH']
 
 /**
- * Whether there is no file, going by why no resolver could read it. A user's own resolver has no code for that, and
- * in browsers there is no `readFile` to give one
+ * Whether there is no file, going by why no resolver could read it. One without a code may say just that: a user's own
+ * resolver, or, in browsers, the lack of a `readFile`. (`fetch` has the code in the cause)
  */
 function isMissing(failures: unknown[]): boolean {
-  const codes = failures.map(_ => (_ as NodeJS.ErrnoException | undefined)?.code)
-  return codes.some(_ => NO_SUCH_FILE.includes(_!)) || codes.every(_ => _ === undefined)
+  return failures.every(_ => {
+    const {code, cause} = (_ ?? {}) as {code?: string; cause?: {code?: string}}
+    const reason = code ?? cause?.code
+    return reason === undefined || NO_SUCH_FILE.includes(reason)
+  })
 }
 
 export function messageOf(error: unknown): string {

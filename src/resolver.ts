@@ -2,7 +2,7 @@ import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
-import {Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
+import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -131,7 +131,7 @@ export async function dereference(
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
     {
-      known: set?.documentsById,
+      idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
       onFound(id, {root, location}) {
         documentsById.set(id, location)
         const key = fileKey(location)
@@ -191,6 +191,23 @@ export async function dereference(
     externalDocuments: compiledFiles && files,
     documentsById,
   }
+}
+
+/** Which files have which `$id`s, by the set of files that is compiled together */
+const setIds = new WeakMap<SchemaSet['files'], Promise<Map<string, string>>>()
+
+function idsOfSet(files: SchemaSet['files'], $refOptions: RefOptions): Promise<Map<string, string>> {
+  let ids = setIds.get(files)
+  if (!ids) {
+    const all = [...files.keys()].map(toLocation).map(async location => {
+      // (one that can't be read is an error once it is compiled)
+      const {document} = await readDocument(location, $refOptions).catch(() => ({document: undefined}))
+      return [...collectIds(document)].map(id => [id, location] as const)
+    })
+    ids = Promise.all(all).then(_ => new Map(_.flat().reverse())) // (the first with an `$id` counts)
+    setIds.set(files, ids)
+  }
+  return ids
 }
 
 /** Tells the files being compiled from the others */

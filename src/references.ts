@@ -158,20 +158,21 @@ export async function linkReferences(
    */
   set?: string[],
   /**
-   * The documents that are known to have an `$id`, by that, and what to tell of each that is found to: its location,
-   * and it as it is before it is linked
+   * Which files have which `$id`, besides those that references lead to; and what to tell of each `$id` that a file is
+   * found by, before it is linked
    */
-  {known, onFound}: {known?: ReadonlyMap<string, string>; onFound?: (id: string, document: Document) => void} = {},
+  {
+    idsOfFiles,
+    onFound,
+  }: {idsOfFiles?: () => Promise<ReadonlyMap<string, string>>; onFound?: (id: string, document: Document) => void} = {},
 ): Promise<{links: Links; documents: Document[]; pointerOf: PointerOf}> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const reading = new Map<string, Promise<void>>()
   /** The files that references lead to by their path, and that don't exist */
   const missingFiles = new Map<string, RefError>()
-  /** What to look for by the `$id` around it, now that there is no such file */
-  const missed: Found[] = []
-  /** The documents that only an `$id` led to. What they refer to can be a schema that we have, by its `$id` */
-  const foundById = new Set<Document>()
+  /** What isn't a file here, and waits until all of those are read */
+  const elsewhere: Found[] = []
   /** What we have with an `$id` that was looked for, if anything */
   const byId = new Map<string, Resource | undefined>()
   // (one map and not three, as a large schema has a million nodes)
@@ -358,7 +359,7 @@ export async function linkReferences(
 
   /** Where the file is that a reference leads to by its path, or the URL if it is one */
   function pathOfFile(file: string, document: Document): string {
-    return locationOf(file, base !== undefined && !foundById.has(document) ? base : document.location)
+    return locationOf(file, base !== undefined && isLocal(document.location) ? base : document.location)
   }
 
   /** Where the document is that a reference leads to, unless that is the one it is in */
@@ -371,7 +372,7 @@ export async function linkReferences(
     const url = missingFiles.has(location) ? resolveUri(file, resource.uri) : undefined
     return url && isHttp(url)
       ? {location: url, isById: true}
-      : {location, isById: isHttp(location) && foundById.has(resource.document)}
+      : {location, isById: isHttp(location) && !isLocal(resource.document.location)}
   }
 
   function resourceAt({location, isById}: Whereabouts): Resource | undefined {
@@ -390,19 +391,35 @@ export async function linkReferences(
   }
 
   /**
-   * Reads what the references found so far lead to, and then what those lead to. All files come first, and only then
-   * what isn't one, so that what we have by then, and with it the types, doesn't depend on which is read faster
+   * Reads what the references found so far lead to, and then what those lead to. Files come first, and each round of
+   * downloads only once they are all there, so that what we have by then, and with it the types, doesn't depend on
+   * what is read faster
    */
   let started = [0, 0]
   async function load(): Promise<void> {
-    await loadFound()
-    while (missed.length || started[0] < refs.length || started[1] < dynamicRefs.length) {
-      await Promise.all(missed.splice(0).map(loadFile))
-      await loadFound()
+    await loadFiles()
+    while (elsewhere.length || started[0] < refs.length || started[1] < dynamicRefs.length) {
+      const round: Found[] = []
+      do {
+        round.push(...elsewhere.splice(0))
+        await Promise.all(idsIn(round).map(loadFileWithId))
+        await loadFiles()
+      } while (elsewhere.length)
+      for (const id of idsIn(round)) {
+        if (!byId.has(id)) {
+          const resource = findById(id)
+          byId.set(id, resource)
+          if (resource) {
+            onFound?.(id, resource.document)
+          }
+        }
+      }
+      await Promise.all(round.map(loadUrl))
+      await loadFiles()
     }
   }
 
-  async function loadFound(): Promise<void> {
+  async function loadFiles(): Promise<void> {
     const found = [
       ...refs.slice(started[0]).map(({node, reference: {$ref, resource}}) => ({$ref, resource, node})),
       ...dynamicRefs.slice(started[1]).map(({node, resource}) => ({$ref: node.$dynamicRef, resource, node})),
@@ -413,52 +430,60 @@ export async function linkReferences(
 
   async function loadFile(found: Found): Promise<void> {
     const {$ref, resource, node} = found
-    const where = whereIs($ref, resource, node)
-    if (!where || refusalOf(where.location, resource)) {
+    const {location, isById} = whereIs($ref, resource, node) ?? {}
+    if (location === undefined || (!isById && documents.has(location)) || refusalOf(location, resource)) {
       return
     }
-    const {location, isById} = where
-    const missingFile = missingFiles.get(pathOfFile(splitRef($ref)[0], resource.document))
-    if (isById) {
-      await findById(location)
-    }
-    const known = resourceAt(where)
-    if (missingFile && isWithin(node, known?.node)) {
-      throw missingFile // (`{$id: "https://example.com/address", $ref: "address"}` is not itself)
-    }
-    if (known) {
+    if (!isLocal(location)) {
+      elsewhere.push(found)
       return
     }
     const isNew = !reading.has(location)
-    if (isNew) {
-      reading.set(location, readFile(location, isById))
-    }
-    await reading.get(location)!.catch(error => {
-      throw missingFile
-        ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
-        : error
-    })
+    await readOnce(location)
     if (missingFiles.has(location)) {
       if (whereIs($ref, resource, node)?.location === location) {
         throw missingFiles.get(location)
       }
-      missed.push(found)
+      elsewhere.push(found)
     } else if (isNew) {
       // (only by the first that needs the file: two files may lead to each other)
-      await loadFound()
+      await loadFiles()
     }
   }
 
-  async function readFile(location: string, isById = false): Promise<void> {
+  async function loadUrl({$ref, resource, node}: Found): Promise<void> {
+    const where = whereIs($ref, resource, node)
+    if (!where) {
+      return
+    }
+    const missingFile = missingFiles.get(pathOfFile(splitRef($ref)[0], resource.document))
+    const known = resourceAt(where)
+    if (missingFile && isWithin(node, known?.node)) {
+      throw missingFile // (`{$id: "https://example.com/address", $ref: "address"}` is not itself)
+    }
+    if (!known) {
+      await readOnce(where.location).catch(error => {
+        throw missingFile
+          ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
+          : error
+      })
+    }
+  }
+
+  function readOnce(location: string): Promise<void> {
+    if (!reading.has(location)) {
+      reading.set(location, readDocument(location))
+    }
+    return reading.get(location)!
+  }
+
+  async function readDocument(location: string): Promise<void> {
     try {
       const root = await read(location)
       if (isMain(root, location)) {
         documents.set(location, main)
       } else {
-        const document = addDocument(root, location)
-        if (isById) {
-          foundById.add(document)
-        }
+        addDocument(root, location)
       }
     } catch (error) {
       if (!(error instanceof RefError && error.isMissing && isLocal(location))) {
@@ -468,49 +493,31 @@ export async function linkReferences(
     }
   }
 
-  /** Looks for a schema with an `$id` in the documents that weren't downloaded, and the files that are compiled together */
-  async function findById(id: string): Promise<void> {
-    if (byId.has(id)) {
-      return
-    }
-    const location = known?.get(id) ?? (await idsOfSet()).get(id)
-    if (location !== undefined && !documents.has(location)) {
-      if (!reading.has(location)) {
-        reading.set(location, readFile(location))
-      }
-      await reading.get(location)
-    }
-    if (byId.has(id)) {
-      return // (meanwhile)
-    }
-    const own = [...new Set(documents.values())]
-      .filter(_ => _ !== main && isLocal(_.location))
-      .sort((a, b) => (a.location < b.location ? -1 : 1))
-    for (const document of [main, ...own]) {
-      const resource = resourceIn(document, id)
-      if (resource) {
-        byId.set(id, resource)
-        onFound?.(id, document)
-        return
-      }
-    }
-    byId.set(id, undefined)
+  /** The `$id`s by which references may lead to a schema that we have */
+  function idsIn(found: Found[]): string[] {
+    const wheres = found.map(({$ref, resource, node}) => whereIs($ref, resource, node))
+    return [...new Set(wheres.flatMap(_ => (_?.isById ? _.location : [])))]
   }
 
-  /** Where the files that are compiled together are, by their `$id` */
-  let setIds: Promise<Map<string, string>> | undefined
-  function idsOfSet(): Promise<Map<string, string>> {
-    return (setIds ??= Promise.all(
-      (set ?? [])
-        .filter(_ => _ !== location && isLocal(_))
-        .map(async (at): Promise<[string, string]> => {
-          // (one that can't be read fails when it is its turn to be compiled)
-          const root = await read(at).catch(() => undefined)
-          const {$id, id} = (isObject(root) ? root : {}) as JSONSchema
-          const uri = $id ?? id
-          return [(typeof uri === 'string' && resolveUri(splitRef(uri)[0], NO_BASE)) || '', at]
-        }),
-    ).then(_ => new Map(_.reverse())))
+  async function loadFileWithId(id: string): Promise<void> {
+    const location = byId.has(id) || findById(id) ? undefined : (await idsOfFiles?.())?.get(id)
+    if (location !== undefined && !documents.has(location)) {
+      await readOnce(location)
+    }
+  }
+
+  /** The schema with an `$id` in what wasn't downloaded */
+  function findById(id: string): Resource | undefined {
+    const own = [...new Set(documents.values())]
+      .filter(_ => isLocal(_.location))
+      .sort((a, b) => Number(b === main) - Number(a === main) || (a.location < b.location ? -1 : 1))
+    for (const document of own) {
+      const resource = resourceIn(document, id)
+      if (resource) {
+        return resource
+      }
+    }
+    return undefined
   }
 
   /** @param passed what the rest of the path led to from each `$ref` on the way; nothing while that is being found out */
@@ -725,9 +732,6 @@ export async function linkReferences(
   }
 
   const main = addDocument(root, location)
-  if (known?.size && isHttp(location)) {
-    foundById.add(main) // (it is compiled again on its own)
-  }
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) =>
     locationOf('.', at) === locationOf('.', location) && isDeepStrictEqual(other, root)
@@ -1015,6 +1019,26 @@ export function isLinked($ref: unknown): boolean {
 /** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
 function looksLikeSchema(value: JSONSchema): boolean {
   return Object.keys(value).some(_ => _ !== 'id' && _ !== '$id' && (hasOwn(KEYWORDS, _) || _ === '$ref'))
+}
+
+/** Every `$id` in a document, before it is linked. Some may be no more than data */
+export function collectIds(root: unknown): Set<string> {
+  const ids = new Set<string>()
+  const visited = new Set<unknown>()
+  function visit(node: unknown, base: string): void {
+    if (!isContainer(node) || visited.has(node)) {
+      return
+    }
+    visited.add(node)
+    const id = node.$id ?? node.id
+    const uri = typeof id === 'string' ? resolveUri(splitRef(id)[0], base) : undefined
+    if (uri) {
+      ids.add(uri)
+    }
+    Object.values(node).forEach(_ => visit(_, uri ?? base))
+  }
+  visit(root, NO_BASE)
+  return ids
 }
 
 function isContainer(value: unknown): value is JSONSchema & object {
