@@ -27,8 +27,11 @@ const REF = '\0json-schema-to-typescript:ref'
 type Node = Record<string, unknown>
 
 export class ExternalTags {
-  /** By tag: where an object is from, and its `type` there (unless its `$ref` has a say in it) */
-  private readonly origins = new Map<string, {origin: JSONSchemaOrigin; type?: unknown}>()
+  /**
+   * By tag: where an object is from, and its `type` there (unless its `$ref` has a say in it). For a `$ref`,
+   * whether it is a `mereCopy` of its target if they have the same `type`.
+   */
+  private readonly origins = new Map<string, {origin: JSONSchemaOrigin; type?: unknown; mereCopy?: boolean}>()
 
   /** By file and pointer, because a file is loaded twice if it is referred to in two ways */
   private readonly names = new Map<string, Set<string>>()
@@ -46,7 +49,7 @@ export class ExternalTags {
         const names = this.names.get(file + pointer) ?? new Set<string>()
         this.names.set(file + pointer, names)
         const origin = {file, pointer, names}
-        this.origins.set(tag, {origin, ...(isRef ? {} : {type: node.type})})
+        this.origins.set(tag, {origin, ...(isRef ? {mereCopy: isMereCopy(node)} : {type: node.type})})
         if (isOwn) {
           node[TAG] = tag
         }
@@ -86,7 +89,7 @@ export class ExternalTags {
       const target = this.origins.get(node[TAG] as string)
       const ref = this.origins.get(node[REF] as string)
       const isCopy = target && 'type' in target && isDeepStrictEqual(target.type, node.type)
-      if (ref && isCopy) {
+      if (ref?.mereCopy && isCopy) {
         ref.origin.copyOf = target.origin
       }
       const tagged = ref ?? (isCopy || !(REF in node) ? target : undefined)
@@ -110,20 +113,35 @@ export class ExternalTags {
   }
 }
 
-/** If all that a file's root is, is a `$ref` to one of its own definitions: the `pointer` of that one */
+/** If a file's root is just a `$ref` to one of its own definitions: the `pointer` of that one */
 export function rootTargetPointer(document: unknown): string | undefined {
-  if (!isPlainObject(document)) {
-    return undefined
+  let node = document
+  let pointer: string | undefined
+  const seen = new Set<unknown>()
+  while (isPlainObject(node) && typeof (node as Node).$ref === 'string' && !seen.has(node)) {
+    seen.add(node)
+    const {$ref, type} = node as Node & {$ref: string}
+    const target = $ref.startsWith('#/') ? inDocumentPointerValue(document, $ref) : undefined
+    if (
+      !isPlainObject(target) ||
+      !isMereCopy(node as Node) ||
+      (type !== undefined && !isDeepStrictEqual(type, (target as Node).type))
+    ) {
+      return undefined
+    }
+    node = target
+    pointer = JSON.stringify($ref.slice(2).split('/').map(decodeSegment))
   }
-  const {$ref, nullable, type} = document as Node
-  if (typeof $ref !== 'string' || !$ref.startsWith('#/') || nullable === true || makesOwnType(document as Node)) {
-    return undefined
-  }
-  const target = inDocumentPointerValue(document, $ref) as Node | undefined
-  if (type !== undefined && !isDeepStrictEqual(type, target?.type)) {
-    return undefined
-  }
-  return JSON.stringify($ref.slice(2).split('/').map(decodeSegment))
+  return pointer
+}
+
+/** What can be beside a `$ref` without a chance that it changes the type */
+const HARMLESS_SIBLINGS = new Set(
+  '$ref $schema $comment type description deprecated examples default definitions $defs'.split(' '),
+)
+
+function isMereCopy(node: Node): boolean {
+  return Object.keys(node).every(_ => HARMLESS_SIBLINGS.has(_))
 }
 
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */

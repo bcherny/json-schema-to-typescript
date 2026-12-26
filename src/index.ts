@@ -1,4 +1,4 @@
-import {readFileSync} from 'fs'
+import {readFileSync, statSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
@@ -270,9 +270,9 @@ function pathsFor(file: string | undefined, cwd = ''): CompiledFiles {
   if (file === undefined) {
     return {paths: [], areKnown: false} // (JavaScript callers can leave the name out)
   }
-  const areKnown = /\.(json|ya?ml)$/i.test(file)
-  const names = areKnown ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
-  return {paths: names.flatMap(_ => [resolve(_), resolve(cwd, _)]), areKnown}
+  const names = /\.(json|ya?ml)$/i.test(file) ? [file] : ['', '.json', '.yaml', '.yml'].map(_ => file + _)
+  const paths = names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+  return {paths, areKnown: paths.some(_ => statSync(_, {throwIfNoEntry: false})?.isFile())}
 }
 
 /** @param file the path `schema` was read from, or its name, which the CLI makes the path */
