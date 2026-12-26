@@ -50205,8 +50205,7 @@ export type Parameter = SchemaXORContent &
       [k: string]: Example | Reference;
     };
     /**
-     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
+     * This interface was referenced via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
   };
@@ -50272,8 +50271,7 @@ export type MediaType = {
     [k: string]: Encoding;
   };
   /**
-   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 };
@@ -50294,8 +50292,7 @@ export type Header = SchemaXORContent & {
     [k: string]: Example | Reference;
   };
   /**
-   * This interface was referenced by \`Header\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 };
@@ -50307,8 +50304,7 @@ export type HTTPSecurityScheme = {
   description?: string;
   type: "http";
   /**
-   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 } & HTTPSecurityScheme1;
@@ -51213,8 +51209,7 @@ export type JSONSchemaForNPMPackageJsonFiles = (
   /**
    * Any property starting with _ is valid.
    *
-   * This interface was referenced by \`JSONSchemaForNPMPackageJsonFiles\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^_".
+   * This interface was referenced via the \`patternProperty\` "^_".
    */
   [k: string]: any;
 };
@@ -51362,9 +51357,6 @@ export type Contact1 =
       phone: unknown;
       [k: string]: unknown;
     };
-/**
- * @deprecated
- */
 export type Tree = string | Tree[];
 /**
  * @deprecated
@@ -383524,8 +383516,7 @@ export type Parameter = SchemaXORContent &
       [k: string]: Example | Reference;
     };
     /**
-     * This interface was referenced by \`Parameter\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
+     * This interface was referenced via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
   };
@@ -383591,8 +383582,7 @@ export type MediaType = {
     [k: string]: Encoding;
   };
   /**
-   * This interface was referenced by \`MediaType\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 };
@@ -383613,8 +383603,7 @@ export type Header = SchemaXORContent & {
     [k: string]: Example | Reference;
   };
   /**
-   * This interface was referenced by \`Header\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 };
@@ -383626,8 +383615,7 @@ export type HTTPSecurityScheme = {
   description?: string;
   type: "http";
   /**
-   * This interface was referenced by \`HTTPSecurityScheme\`'s JSON-Schema definition
-   * via the \`patternProperty\` "^x-".
+   * This interface was referenced via the \`patternProperty\` "^x-".
    */
   [k: string]: unknown;
 } & HTTPSecurityScheme1;
@@ -390745,8 +390733,7 @@ export type Intersection = A &
     c: string;
     d: string;
     /**
-     * This interface was referenced by \`Intersection\`'s JSON-Schema definition
-     * via the \`patternProperty\` "^x-".
+     * This interface was referenced via the \`patternProperty\` "^x-".
      */
     [k: string]: unknown;
   };
