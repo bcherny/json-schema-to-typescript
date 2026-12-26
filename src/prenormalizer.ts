@@ -19,6 +19,46 @@ type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
 
 /**
+ * Draft 2020-12 `$dynamicRef` is a `$ref` that can also follow a dynamic scope when the
+ * target has a matching `$dynamicAnchor`. `"$dynamicRef": "#node"` is a plain-name
+ * fragment, the same form `$ref: "#node"` uses for `$anchor`. In a single-resource
+ * document the static target is the one `$ref` would resolve; rewrite it before the
+ * `$ref` rules below so the ref-parser sees a `$ref`. Nested `$id` resources keep
+ * `$dynamicRef` ignored, because `"#"` is relative to the current resource.
+ */
+const nestedResource = new WeakMap<object, boolean>()
+function documentHasNestedResource(document: JSONSchema): boolean {
+  const cached = nestedResource.get(document)
+  if (cached !== undefined) {
+    return cached
+  }
+  let nested = false
+  eachSchemaNode(document, node => {
+    if (node !== document && (typeof node.$id === 'string' || typeof node.id === 'string')) {
+      nested = true
+    }
+  })
+  nestedResource.set(document, nested)
+  return nested
+}
+rules.set('Treat a pointer `$dynamicRef` as `$ref`', (schema, document) => {
+  // Plain-name fragments (`#node`) are resolved after dereferencing, the same way
+  // `$anchor` is: the ref-parser only understands JSON Pointers.
+  if (
+    typeof schema.$dynamicRef !== 'string' ||
+    schema.$ref !== undefined ||
+    (schema.$dynamicRef !== '#' && !schema.$dynamicRef.startsWith('#/'))
+  ) {
+    return
+  }
+  if (documentHasNestedResource(document)) {
+    return
+  }
+  schema.$ref = schema.$dynamicRef
+  delete schema.$dynamicRef
+})
+
+/**
  * OpenAPI 3.0 `nullable: true` becomes `anyOf: [<schema>, {type: 'null'}]`, which the
  * parser already turns into `X | null` for every shape of schema (typed or untyped,
  * enum, const, allOf, array...). Keywords that describe the property or definition rather

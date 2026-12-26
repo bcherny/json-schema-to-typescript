@@ -156,6 +156,8 @@
       "draft2019-09/unevaluatedProperties.json#20": "invalid-output",
       "draft2019-09/unevaluatedProperties.json#34": "invalid-output",
       "draft2019-09/unevaluatedProperties.json#35": "invalid-output",
+      "draft2020-12/dynamicRef.json#0": "invalid-output",
+      "draft2020-12/dynamicRef.json#2": "invalid-output",
       "draft2020-12/infinite-loop-detection.json#0": "invalid-output",
       "draft2020-12/items.json#3": "invalid-output",
       "draft2020-12/mutation/allOf-pair(unevaluatedProperties.json#35, if-then-else.json#6)": "invalid-output",

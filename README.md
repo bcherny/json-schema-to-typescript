@@ -279,7 +279,8 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `$vocabulary` | ignored | | |
 | **2020-12** | | | |
 | `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
-| `$dynamicRef` / `$dynamicAnchor` | ignored | as `$recursiveRef` | |
+| `$dynamicRef` / `$dynamicAnchor` | partial | in a document with no nested `$id`, `$dynamicRef` is resolved as the same `$ref`, and `$dynamicAnchor` is a plain-name fragment; nested resources and dynamic scope are left ignored | |
+
 
 ## FAQ
 

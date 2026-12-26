@@ -899,6 +899,14 @@ function resolveNamedAnchors(schema: JSONSchema): JSONSchema {
     if (typeof node.$id === 'string' && isAnchorRef(node.$id) && !anchors.has(node.$id)) {
       anchors.set(node.$id, node)
     }
+    // `$dynamicAnchor` is a plain name; `$dynamicRef` / `$ref` to it are written `"#" + name`
+    if (
+      typeof node.$dynamicAnchor === 'string' &&
+      node.$dynamicAnchor !== '' &&
+      !anchors.has('#' + node.$dynamicAnchor)
+    ) {
+      anchors.set('#' + node.$dynamicAnchor, node)
+    }
   })
   if (!anchors.size) {
     return schema
@@ -920,8 +928,10 @@ function resolveNamedAnchors(schema: JSONSchema): JSONSchema {
 
   let resolvedRoot = schema
   eachSchemaNode(schema, (node, replace) => {
-    if (typeof node.$ref === 'string' && anchors.has(node.$ref)) {
-      const target = anchors.get(node.$ref)!
+    const fragment =
+      typeof node.$ref === 'string' ? node.$ref : typeof node.$dynamicRef === 'string' ? node.$dynamicRef : undefined
+    if (typeof fragment === 'string' && anchors.has(fragment)) {
+      const target = anchors.get(fragment)!
       if (node === schema) {
         resolvedRoot = target
       }
