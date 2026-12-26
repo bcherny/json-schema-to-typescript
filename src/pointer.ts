@@ -21,6 +21,7 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
     }, document)
 }
 
+/** The key that a segment of a JSON Pointer in a `$ref` stands for */
 export function decodeSegment(segment: string): string {
   return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
