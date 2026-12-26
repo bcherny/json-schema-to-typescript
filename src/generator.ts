@@ -914,13 +914,24 @@ function getItemsComment(ast: AST): string | undefined {
 function generateComment(comment?: string, deprecated?: boolean | string): string {
   const commentLines = ['/**']
   if (deprecated) {
-    commentLines.push(...commentText(typeof deprecated === 'string' ? `@deprecated ${deprecated}` : '@deprecated'))
+    commentLines.push(...commentText(typeof deprecated === 'string' ? deprecation(deprecated) : '@deprecated'))
   }
   if (comment != null) {
     commentLines.push(...commentText(comment))
   }
   commentLines.push(' */')
   return commentLines.join('\n')
+}
+
+/**
+ * The `@deprecated` tag with its text. TypeScript ends a tag's text at the next `@word`, unless it
+ * is in backticks: a package's name (`Use @nx/js.`) gets them if it has none.
+ */
+function deprecation(text: string): string {
+  return `@deprecated ${text}`.replace(
+    /`[^`]*`|([ \t])(@[\w-]+(?:[/.][\w-]+)*)/g,
+    (match, space?: string, name?: string) => (name ? `${space}\`${name}\`` : match),
+  )
 }
 
 /**

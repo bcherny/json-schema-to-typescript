@@ -10,6 +10,7 @@ import {
 import {
   formatTypeOf,
   hasType,
+  isPlainObject,
   isSchemaLike,
   justName,
   log,
@@ -74,7 +75,8 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 })
 
 rules.set('Destructure unary types', schema => {
-  if (schema.type && Array.isArray(schema.type) && schema.type.length === 1) {
+  // (draft 3 allows a schema in the list, but not in place of it)
+  if (Array.isArray(schema.type) && schema.type.length === 1 && !isPlainObject(schema.type[0])) {
     schema.type = schema.type[0]
   }
 })

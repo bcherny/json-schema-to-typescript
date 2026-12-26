@@ -1,6 +1,6 @@
-import {STRUCTURAL_KEYWORDS} from './keywords'
+import {KEYWORDS} from './keywords'
 import {describeValue} from './resolver'
-import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
+import {Intersection, JSONSchema, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject, traverse, TYPE_NAMES, UserError} from './utils'
 
 type Rule = (schema: JSONSchema) => boolean | void
@@ -90,7 +90,7 @@ const EXPECTED: ReadonlyArray<{
   {
     keyword: 'properties',
     expected: 'an object',
-    isValid: _ => _ == null || isPlainObject(_) || (Array.isArray(_) && !_.length),
+    isValid: _ => _ === undefined || (typeof _ === 'object' && !(Array.isArray(_) && _.length)),
   },
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.1
   {
@@ -108,6 +108,22 @@ const EXPECTED: ReadonlyArray<{
     isValidItem: _ => typeof _ === 'string',
   },
 ]
+
+/** Says where the mistake is as far as that is known where it is found: callers add the rest */
+export class MalformedKeywordError extends UserError {
+  constructor(
+    private readonly problem: string,
+    private readonly key?: string,
+    private readonly file?: string,
+  ) {
+    const where = [key && `at key "${key}"`, file && `in file "${file}"`].filter(Boolean).join(' ')
+    super(where ? `${problem} (${where})` : problem)
+  }
+  /** The same error, with what it doesn't say yet */
+  within({key, file}: {key?: string; file?: string}): MalformedKeywordError {
+    return new MalformedKeywordError(this.problem, this.key ?? key, this.file ?? file)
+  }
+}
 
 /**
  * Throws if one of the schema's own keywords holds what it can't. The parser asks this of each
@@ -139,20 +155,38 @@ export function checkKeywords(
       }
       found = describeValue(value)
     }
-    throw new UserError(`${keyword} must be ${expected}, but it is ${found}${name ? ` (at key "${name}")` : ''}`)
+    throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, name)
   }
 }
 
 /**
  * True for a definition that is no schema itself, but a group of them under names that are
- * keywords too: `{type: {…}, name: {…}}`, for `$ref`s to `#/definitions/common/type`
+ * keywords too: `{type: {…}, name: {…}}`, for `$ref`s to `#/definitions/common/type`. Groups can
+ * hold groups, under a name such as `items` too.
  */
-export function isDefinitionGroup(definition: unknown): boolean {
+export function isDefinitionGroup(definition: unknown, seen = new Set<unknown>()): boolean {
+  if (!isPlainObject(definition) || seen.has(definition)) {
+    return false
+  }
+  seen.add(definition)
+  const group = definition as LinkedJSONSchema
+  // (`applySchemaTyping` may have moved the `description`)
+  const members: unknown[] = [
+    group.description ?? (group as NormalizedJSONSchema)[Intersection]?.description,
+    group.enum,
+    group.tsEnumNames,
+  ]
   return (
-    isPlainObject(definition) &&
-    ['description', 'enum', 'tsEnumNames', 'type'].some(keyword => {
-      const member = (definition as Record<string, unknown>)[keyword]
-      return isPlainObject(member) && Object.keys(member as object).some(_ => STRUCTURAL_KEYWORDS.has(_))
-    })
+    !group.tsType &&
+    (members.concat(group.type).some(isSchema) ||
+      [group.items, group.additionalItems, group.additionalProperties, group.not].some(_ => isDefinitionGroup(_, seen)))
   )
+}
+
+function isSchema(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false
+  }
+  const keywords = Object.keys(value as object)
+  return !keywords.length || keywords.some(_ => Object.prototype.hasOwnProperty.call(KEYWORDS, _))
 }

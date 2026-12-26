@@ -1,5 +1,5 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {includes, map, omit, once} from 'lodash'
+import {includes, isObjectLike, map, omit, once} from 'lodash'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
@@ -28,7 +28,7 @@ import {
   rootNameFromFile,
   toSafeString,
 } from './utils'
-import {checkKeywords, isDefinitionGroup} from './validator'
+import {checkKeywords, isDefinitionGroup, MalformedKeywordError} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
 
@@ -328,14 +328,9 @@ export function parseUnreachableDefinitions(
     return []
   }
 
-  return map(ungrouped(rootSchema.$defs), (value, key: string) =>
+  return map(rootSchema.$defs, (value, key: string) =>
     parseUnreachableDefinition(value, key, options, processed, usedNames),
   )
-}
-
-/** The definitions that are schemas (see `isDefinitionGroup`): a group has no type to declare */
-function ungrouped<T extends Record<string, unknown>>(definitions: T | undefined): T | undefined {
-  return definitions && (Object.fromEntries(Object.entries(definitions).filter(([, _]) => !isDefinitionGroup(_))) as T)
 }
 
 function parseUnreachableDefinition(
@@ -345,9 +340,18 @@ function parseUnreachableDefinition(
   processed: Processed,
   usedNames: UsedNames,
 ): AST {
-  const ast = parse(schema, options, key, processed, usedNames)
+  // (a group whose members aren't called like keywords reads as an empty schema already)
+  const definition = isDefinitionGroup(schema) ? emptySchema(schema) : schema
+  const ast = parse(definition, options, key, processed, usedNames)
   ast.isUnreachableDefinition = true
   return ast
+}
+
+/** A schema that says nothing, to declare under the name of `definition` */
+function emptySchema(definition: NormalizedJSONSchema): NormalizedJSONSchema {
+  const schema = {[DefinitionKey]: definition[DefinitionKey], [Source]: definition[Source]} as LinkedJSONSchema
+  applySchemaTyping(schema)
+  return schema as NormalizedJSONSchema
 }
 
 /** Whether `parse` renders this schema through `parseSchema` (which declares its definitions) */
@@ -388,7 +392,12 @@ function parseAsTypeWithCache(
 
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
-  Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
+  try {
+    Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
+  } catch (e) {
+    // (a member of an `anyOf`, say, has no name of its own to be found by)
+    throw e instanceof MalformedKeywordError ? e.within({key: nameInError(schema, keyName)}) : e
+  }
   // Where the schema was read from (`imports` mode only), so the generator can tell a
   // type another file declares from one this file has to declare itself
   if (schema[Source]) {
@@ -397,10 +406,14 @@ function parseAsTypeWithCache(
   return ast
 }
 
-/** Has `checkKeywords` look at a schema about to be turned into a type, and name it in the error by where it is */
+/** Has `checkKeywords` look at a schema about to be turned into a type */
 function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined): void {
+  checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema))
+}
+
+function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
   const {title, $id} = schema[Intersection] ?? schema
-  checkKeywords(schema, keyName ?? title ?? $id ?? schema[DefinitionKey], perTypeCopies.has(schema))
+  return keyName ?? title ?? $id ?? schema[DefinitionKey]
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {
@@ -1117,7 +1130,7 @@ function isObjectOnly(schema: NormalizedJSONSchema): boolean {
 }
 
 function hasProperty(schema: NormalizedJSONSchema, key: string): boolean {
-  return isPlainObject(schema.properties) && Object.prototype.hasOwnProperty.call(schema.properties, key)
+  return isObjectLike(schema.properties) && Object.prototype.hasOwnProperty.call(schema.properties, key)
 }
 
 /** True for a schema `standaloneName` will name (by a title or id since hoisted onto its intersection, maybe) */
@@ -1302,7 +1315,7 @@ via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
-    : map(ungrouped(schema.$defs), (value, key: string) => ({
+    : map(schema.$defs, (value, key: string) => ({
         ast: parseUnreachableDefinition(value, key, options, processed, usedNames),
         isIndexSignature: false,
         isPatternProperty: false,

@@ -35,7 +35,7 @@ suite('invalid schemas', () => {
     [{a: 1}, 'an object'],
   ])('description: %j', async (description, found) => {
     const error = await errorOf(property({type: 'string', description}))
-    expect(error).toContain(`description must be a string, but it is ${found} (at key "a")`)
+    expect(error).toContain(`description must be a string, but it is ${found} (at key "a" in file "Test")`)
   })
 
   // "The value of this keyword MUST be an array."
@@ -123,6 +123,8 @@ suite('invalid schemas', () => {
       ['  /**', '   * @deprecated Use `b`.', '   * * / Not `a`.', '   */', '  a?: string;'].join('\n'),
     )
     expect(await compiled('')).toBe(await compiled(false))
+    // TypeScript would read `@nx/js` as another tag
+    expect(await compiled('Use @nx/js, or `npx @nx/js`.')).toContain('@deprecated Use `@nx/js`, or `npx @nx/js`.')
     expect(await compileInvalid({title: 'Port', type: 'string', deprecated: 'Use `Socket`.'})).toBe(
       '/**\n * @deprecated Use `Socket`.\n */\nexport type Port = string;\n',
     )
@@ -142,6 +144,12 @@ suite('invalid schemas', () => {
     // https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
     expect(await compiled({type: 'any'})).toBe(await compiled({}))
     expect(await compiled({type: ['string', {type: 'object'}]})).toContain('a?:')
+    expect(await compiled({type: [{type: 'object'}]})).toBe(await compiled({type: 'object'}))
+    // built in code
+    class Properties {
+      b = {type: 'string'}
+    }
+    expect(await compiled({properties: new Properties()})).toContain('b?: string;')
   })
 
   // tsEnumNames is this library's own keyword
@@ -171,7 +179,7 @@ suite('invalid schemas', () => {
       const holders = [{properties: {a}}, {allOf: [{properties: {a}}]}, {extends: [{properties: {a}}]}]
       for (const holder of holders) {
         const schema = {type: 'object', required: ['a'], allOf: [{tsType: 'Foo', ...holder}]}
-        expect(await errorOf(schema)).toContain('(at key "a")')
+        expect(await errorOf(schema)).toContain('(at key "a" in file "Test")')
       }
     }
   })
@@ -181,7 +189,7 @@ suite('invalid schemas', () => {
     for (const definition of [{type: 'asd'}, {description: 12}, {enum: 'x'}, {enum: {a: 1}}]) {
       const schema = {...valid, definitions: {Unused: definition}}
       expect(await compileInvalid(schema)).toBe(await compileInvalid(valid))
-      expect(await errorOf(schema, {unreachableDefinitions: true})).toContain('(at key "Unused")')
+      expect(await errorOf(schema, {unreachableDefinitions: true})).toContain('(at key "Unused" in file "Test")')
     }
     // not declared even with the option: only an interface's definitions are
     const nested = property({type: 'string', definitions: {Unused: {type: 'asd'}}})
@@ -214,10 +222,35 @@ suite('invalid schemas', () => {
     expect(await compileInvalid(grouped('string'), options)).toContain('a?: string;')
     const more = {enum: {type: 'number'}, description: {type: 'string'}, properties: {type: 'object'}}
     expect(await compileInvalid(grouped('string', more), options)).toContain('a?: string;')
-    expect(await errorOf(grouped('asd'), options)).toContain('(at key "a")')
+    expect(await errorOf(grouped('asd'), options)).toContain('(at key "a" in file "Test")')
     // used, so its `type` has to be one, wherever the definitions stand
     const used = {definitions: {Bad: {type: {type: 'string'}}}, ...property({$ref: '#/definitions/Bad'})}
     expect(await errorOf(used, options)).toContain('type must be')
+  })
+
+  test('a group of definitions is declared as `unknown` with `unreachableDefinitions`', async () => {
+    const declared = (definition: object) =>
+      compileInvalid({...property({type: 'string'}), definitions: {Common: definition}}, {unreachableDefinitions: true})
+    const string = {type: 'string'}
+    const open = await declared({name: string})
+    expect(open).toContain('export type Common = unknown;')
+    for (const group of [
+      {type: string, name: string},
+      {type: {pattern: '^a'}},
+      {type: {}, name: string},
+      {enum: {const: 1}},
+      {description: string, items: string, properties: {type: 'object'}},
+      {items: {type: string, enum: string}, name: string},
+    ]) {
+      expect(await declared(group)).toBe(open)
+    }
+    // `tsType` decides, here too
+    expect(await declared({tsType: 'Date', type: string})).toContain('export type Common = Date;')
+  })
+
+  test('an error in a schema without a name says what holds it', async () => {
+    const error = await errorOf(property({anyOf: [{type: 'string'}, {allOf: [{type: 'asd'}]}]}))
+    expect(error).toEndWith('(at key "a" in file "Test")')
   })
 
   test('a keyword that holds `undefined`, as code can write, is absent', async () => {
