@@ -198,7 +198,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   constrain(schema, 'oneOf', seen)
 })
 
-/** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
+/** An `anyOf`/`oneOf`/`extends` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
 rules.set('Add empty `required` property if none is defined', schema => {
@@ -286,9 +286,10 @@ rules.set('Default additionalProperties', (schema, _, options, _key, parent, der
     schema.additionalProperties = options.additionalProperties
     // Only for a base that nothing else uses, or that would accept anything there. And not with `imports`,
     // where each file has to decide this alike but can't see what the others use
-    const bases = [parent?.extends].flat() as unknown[]
-    const isUsedElsewhere = schema[Shared] || schema[Source] || dereferencedPaths.has(schema)
-    if (bases.includes(schema) && !isEmpty(parent!.properties) && !isUsedElsewhere) {
+    const bases = parent?.extends as LinkedJSONSchema | SharedMembers | undefined
+    const isBase = bases === schema || (Array.isArray(bases) && bases.includes(schema))
+    const isUsedElsewhere = bases?.[Shared] || schema[Shared] || schema[Source] || dereferencedPaths.has(schema)
+    if (isBase && !isEmpty(parent!.properties) && !isUsedElsewhere) {
       Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
     }
   }
