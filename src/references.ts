@@ -1,8 +1,8 @@
-import {pathToFileURL} from 'url'
+import {sep} from 'path'
 import {isDeepStrictEqual} from 'util'
 import {toPath} from './files'
 import {JSON_DATA_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, SCHEMA_LIST_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
-import {decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
+import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source} from './types/JSONSchema'
 import {hasOwn, isOpaque, isPlainObject, RefError, toSafeString} from './utils'
 
@@ -66,6 +66,8 @@ interface Reference {
   target?: Target
   /** Why there is no target */
   error?: Error
+  /** Whether that is because other files are not to be read, which only matters if the reference is used */
+  isRefused?: boolean
 }
 
 interface Target {
@@ -110,13 +112,15 @@ const NO_BASE = 'json-schema-document:///1/2/3/4/'
 const PREFIX = 'json-schema-to-typescript:ref:'
 
 /**
- * @param read reads and parses another document, for a `$ref` as it is `written`, if there is one
+ * @param read reads and parses another document
+ * @param isExternalAllowed whether to follow references to other files
  * @param base what references to files are relative to, if not to the document they are in
  */
 export async function linkReferences(
   root: unknown,
   location: string,
-  read: (location: string, written?: string) => Promise<unknown>,
+  read: (location: string) => Promise<unknown>,
+  isExternalAllowed: boolean,
   base?: string,
   /**
    * The files that are compiled together, if they are. They import each other's types, so a type has to be the same
@@ -132,8 +136,8 @@ export async function linkReferences(
   const holders = new Map<object, [holder: object, key: string]>()
   const refs: Array<{node: JSONSchema; reference: Reference}> = []
   const referenceAt = new Map<object, Reference>()
-  /** What has an `$id` under an unknown keyword, as the resource that it is if a reference leads there */
-  const candidates = new Map<object, Resource>()
+  /** What has an `$id` under an unknown keyword: the resource that it is if a reference leads there, and the one around it */
+  const candidates = new Map<object, {resource: Resource; outer: Resource}>()
   const dynamicRefs: Array<{node: JSONSchema; resource: Resource}> = []
 
   function addDocument(root: unknown, location: string): Document {
@@ -157,7 +161,7 @@ export async function linkReferences(
   }
 
   function addResource(document: Document, node: unknown, uri: string, draft: Draft): Resource {
-    const resource = candidates.get(node as object) ?? {
+    const resource = candidates.get(node as object)?.resource ?? {
       document,
       node,
       uri,
@@ -187,16 +191,20 @@ export async function linkReferences(
     seen.set(node, kind)
     if (kind === 'schema' && isObject(node)) {
       resource = readNames(node as JSONSchema, resource)
-    } else if (kind === 'unknown' && typeof (node.$anchor ?? node.$id) === 'string') {
-      const [file, id] = splitRef(typeof node.$id === 'string' ? node.$id : '')
-      const name = (node.$anchor ?? id) as string
-      if (isName(name)) {
-        setNew(resource.document.anchors, name, node)
-      } else if (file) {
-        const uri = resolveUri(file, resource.uri)!
+    } else if (kind === 'unknown') {
+      const {$anchor, $dynamicAnchor, $id = resource.draft.hasLegacyId ? node.id : undefined} = node
+      const [file, name] = splitRef(typeof $id === 'string' ? $id : '')
+      for (const anchor of [name, $anchor, $dynamicAnchor]) {
+        if (typeof anchor === 'string' && isName(anchor)) {
+          setNew(resource.document.anchors, anchor, node)
+        }
+      }
+      const uri = file && resolveUri(file, resource.uri)
+      if (uri) {
         setNew(resource.document.unknownIds, uri, node)
-        resource = {...resource, node, uri, anchors: new Map(), dynamicAnchors: new Map()}
-        candidates.set(node, resource)
+        const outer = resource
+        resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map()}
+        candidates.set(node, {resource, outer})
       }
     }
     resourceOf.set(node, resource)
@@ -241,6 +249,7 @@ export async function linkReferences(
   }
 
   function readNames(schema: JSONSchema, outer: Resource): Resource {
+    outer = candidates.get(schema)?.outer ?? outer
     let resource = outer
     const {$anchor, $dynamicAnchor} = schema
     const draft = typeof schema.$schema === 'string' ? draftOf(schema.$schema) : outer.draft
@@ -302,13 +311,13 @@ export async function linkReferences(
     await Promise.all(
       found.map(async ({$ref, resource, node}) => {
         const location = typeof $ref === 'string' ? locationOfFile($ref, resource, node) : undefined
-        if (location === undefined || documents.has(location)) {
+        if (location === undefined || documents.has(location) || !isExternalAllowed) {
           return
         }
         if (!loading.has(location)) {
           loading.set(
             location,
-            read(location, $ref as string).then(root => {
+            read(location).then(root => {
               if (isMain(root, location)) {
                 documents.set(location, main)
                 return
@@ -345,14 +354,22 @@ export async function linkReferences(
       const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: pathOf(document, node)}
     }
-    if (isName(fragment)) {
-      const node = target.anchors.get(fragment) ?? document.anchors.get(fragment)
-      return node && {node, path: pathOf(document, node)}
-    }
-    for (const {node} of new Set([target, document.resources[0]])) {
-      const found = walk(node, target, fragment.slice(1).split('/').map(decodeSegment), passed)
-      if (found) {
-        return {node: found.node, path: pathOf(resourceOf.get(found.node as object)?.document ?? document, found.node)}
+    for (const text of new Set([fragment, decodePercent(fragment)])) {
+      if (isName(text)) {
+        const node = target.anchors.get(text) ?? document.anchors.get(text)
+        if (node) {
+          return {node, path: pathOf(document, node)}
+        }
+        continue
+      }
+      for (const {node} of new Set([target, document.resources[0]])) {
+        const found = walk(node, target, text.slice(1).split('/').map(decodeSegment), passed)
+        if (found) {
+          return {
+            node: found.node,
+            path: pathOf(resourceOf.get(found.node as object)?.document ?? document, found.node),
+          }
+        }
       }
     }
     return undefined
@@ -460,6 +477,9 @@ export async function linkReferences(
         : [...new Set(documents.values())]
             .filter(_ => leadsTo(_, resource.document) || _ === resourceOf.get(target.node as object)?.document)
             .flatMap(_ => _.resources.filter(anchorIn))
+    if (!candidates.length) {
+      return target // (in a schema with an `$id` under an unknown keyword, that only a path into it led to)
+    }
     const node = anchorIn(candidates[0])
     const {document} = candidates[0]
     if (node !== target.node || candidates.length > 1) {
@@ -487,6 +507,11 @@ export async function linkReferences(
           visit(target, resourceOf.get(target) ?? resource, kind === 'unknown' ? (seen.get(target) ?? 'schema') : kind)
           await load()
         }
+      } else if (!isExternalAllowed && locationOfFile($ref, resource, node) !== undefined) {
+        reference.isRefused = true
+        reference.error = new RefError(
+          `Unable to follow $ref "${$ref}" to another file: $refOptions.resolve.external is off`,
+        )
       } else {
         const {location} = resource.document
         const file = splitRef($ref)[0]
@@ -586,14 +611,18 @@ export function inlineReferences(
    * What a reference becomes: its target, or that and what is beside the reference in a new object. There is one
    * for each reference, however often one comes by it, so a recursive schema has an end
    */
-  function resolve(node: JSONSchema, {$ref, target, error}: Reference): unknown {
+  function resolve(node: JSONSchema, {$ref, target, error, isRefused}: Reference): unknown {
     if (results.has(node)) {
       return results.get(node)
     }
-    if (error) {
+    if (error && !isRefused) {
       throw error
     }
     results.set(node, node) // (while this is going on)
+    if (isRefused) {
+      node.$ref = $ref // the parser says so if it is used
+      return node
+    }
     const next = linkOf(target!.node)
     const value = next ? resolve(target!.node as JSONSchema, next) : target!.node
     if (value === node || linkOf(value)) {
@@ -698,7 +727,7 @@ export function inlineReferences(
   const reference = linkOf(root)
   let result = reference ? resolve(root as JSONSchema, reference) : root
   if (reference && result === root) {
-    throw new RefError(`Failed to resolve $ref "${reference.$ref}": it leads to nothing but itself.`)
+    throw reference.error ?? new RefError(`Failed to resolve $ref "${reference.$ref}": it leads to nothing but itself.`)
   }
   if (reference && typeof result === 'boolean') {
     // A root cannot become a boolean: that is one more member of its `allOf`, as for a `$ref` below the root
@@ -747,7 +776,9 @@ function missing({$ref, resource}: Reference): string {
   const [file, fragment] = splitRef($ref)
   const keys = fragment.split('/').slice(1).map(decodeSegment)
   let node: any = file ? undefined : resource.document.root
-  const token = file ? keys[0] : keys.find(key => (node = hasOwn(node, key) ? node[key] : undefined) === undefined)
+  const token = file
+    ? keys[0]
+    : keys.find(key => (node = isContainer(node) && hasOwn(node, key) ? node[key] : undefined) === undefined)
   return token === undefined
     ? `Failed to resolve $ref "${$ref}": nothing has that name.`
     : `Missing $ref pointer "#${fragment}". Token "${token}" does not exist.`
@@ -809,5 +840,13 @@ function resolveUri(uri: string, base: string): string | undefined {
 
 /** The URL of a file, or of what is one */
 export function toLocation(path: string): string {
-  return /^[a-z][a-z\d+.-]+:/i.test(path) ? path : pathToFileURL(path).href
+  if (/^[a-z][a-z\d+.-]+:/i.test(path)) {
+    return path
+  }
+  // (not Node's `pathToFileURL`, which stand-ins for it in browsers don't have)
+  const encoded = path
+    .split(sep)
+    .join('/')
+    .replace(/[%\\?#\n\r\t]/g, encodeURIComponent)
+  return new URL(encoded.startsWith('//') ? `file:${encoded}` : `file://${encoded.replace(/^(?!\/)/, '/')}`).href
 }

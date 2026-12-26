@@ -1,11 +1,16 @@
-import {lookup} from 'dns/promises'
-import {request as httpRequest, IncomingMessage} from 'http'
-import {request as httpsRequest} from 'https'
-import {BlockList} from 'net'
+import type {IncomingMessage} from 'http'
 import type {Transform} from 'stream'
-import {pipeline} from 'stream/promises'
-import {createBrotliDecompress, createGunzip, createInflate} from 'zlib'
 import {hasOwn} from './utils'
+
+// (Not imported, as bundlers for browsers stop at modules that they have no stand-in for. There this file may run,
+// though nothing calls it)
+const builtin = (process.getBuiltinModule ?? (() => ({}))) as typeof process.getBuiltinModule
+const {lookup} = builtin('dns/promises')
+const {request: httpRequest} = builtin('http')
+const {request: httpsRequest} = builtin('https')
+const {BlockList} = builtin('net')
+const {pipeline} = builtin('stream/promises')
+const {createBrotliDecompress, createGunzip, createInflate} = builtin('zlib')
 
 export interface DownloadOptions {
   /** Sent along, but not to another site that the first one redirects to */
@@ -115,23 +120,30 @@ async function unpack(response: IncomingMessage, maxLength: number, signal?: Abo
     .map(_ => _.trim().toLowerCase())
     .filter(_ => _ && _ !== 'identity')
   const unknown = encodings.find(_ => !hasOwn(UNPACKERS, _))
-  if (unknown !== undefined) {
+  if (unknown !== undefined || encodings.length > 5) {
     response.destroy()
-    throw new Error(`unknown content-encoding "${unknown}"`)
+    throw new Error(unknown === undefined ? 'too many content-encodings' : `unknown content-encoding "${unknown}"`)
   }
   const chunks: Buffer[] = []
-  let length = 0
   let tooLarge: Error | undefined
-  async function collect(source: AsyncIterable<Buffer>) {
+  // (after each step, as what is small in the end can be large on the way)
+  async function* limit(source: AsyncIterable<Buffer>) {
+    let length = 0
     for await (const chunk of source) {
       length += chunk.length
       if (length > maxLength) {
         throw (tooLarge = new Error(`larger than ${maxLength} bytes (see $refOptions.resolve.http.maxContentLength)`))
       }
+      yield chunk
+    }
+  }
+  async function collect(source: AsyncIterable<Buffer>) {
+    for await (const chunk of source) {
       chunks.push(chunk)
     }
   }
-  await pipeline([response, ...encodings.reverse().map(_ => UNPACKERS[_]()), collect], {signal}).catch(error => {
+  const steps = encodings.reverse().flatMap(_ => [UNPACKERS[_](), limit])
+  await pipeline([response, limit, ...steps, collect], {signal}).catch(error => {
     throw tooLarge ?? error // (Node's may only say that it was aborted)
   })
   return Buffer.concat(chunks)
@@ -148,41 +160,42 @@ const PRIVATE_PORTS = new Set(
 )
 
 /** https://www.iana.org/assignments/iana-ipv4-special-registry and iana-ipv6-special-registry */
-const PRIVATE_ADDRESSES = new BlockList()
-for (const [address, prefix] of [
-  ['0.0.0.0', 8],
-  ['10.0.0.0', 8],
-  ['100.64.0.0', 10],
-  ['127.0.0.0', 8],
-  ['169.254.0.0', 16],
-  ['172.16.0.0', 12],
-  ['192.0.0.0', 24],
-  ['192.168.0.0', 16],
-  ['198.18.0.0', 15],
-  ['224.0.0.0', 3],
-] as const) {
-  PRIVATE_ADDRESSES.addSubnet(address, prefix) // (and `::ffff:127.0.0.1`)
-  PRIVATE_ADDRESSES.addSubnet(`64:ff9b::${address}`, 96 + prefix, 'ipv6') // as IPv6-only networks write it
-}
-for (const [address, prefix] of [
-  ['::', 96],
-  ['64:ff9b:1::', 48],
-  ['2002::', 16],
-  ['fc00::', 7],
-  ['fe80::', 9],
-  ['ff00::', 8],
-] as const) {
-  PRIVATE_ADDRESSES.addSubnet(address, prefix, 'ipv6')
+function privateAddresses() {
+  const addresses = new BlockList()
+  for (const [address, prefix] of [
+    ['0.0.0.0', 8],
+    ['10.0.0.0', 8],
+    ['100.64.0.0', 10],
+    ['127.0.0.0', 8],
+    ['169.254.0.0', 16],
+    ['172.16.0.0', 12],
+    ['192.0.0.0', 24],
+    ['192.168.0.0', 16],
+    ['198.18.0.0', 15],
+    ['224.0.0.0', 3],
+  ] as const) {
+    addresses.addSubnet(address, prefix) // (and `::ffff:127.0.0.1`)
+    addresses.addSubnet(`64:ff9b::${address}`, 96 + prefix, 'ipv6') // as IPv6-only networks write it
+  }
+  for (const [address, prefix] of [
+    ['::', 96],
+    ['64:ff9b:1::', 48],
+    ['2002::', 16],
+    ['fc00::', 7],
+    ['fe80::', 9],
+    ['ff00::', 8],
+  ] as const) {
+    addresses.addSubnet(address, prefix, 'ipv6')
+  }
+  return addresses
 }
 
 async function publicAddressesOf(url: URL): Promise<Array<{address: string; family: number}>> {
   const name = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
   if (!PRIVATE_NAME.test(name) && !PRIVATE_PORTS.has(url.port)) {
     const addresses = await lookup(name, {all: true})
-    if (
-      addresses.length &&
-      !addresses.some(_ => PRIVATE_ADDRESSES.check(_.address, _.family === 6 ? 'ipv6' : 'ipv4'))
-    ) {
+    const privates = privateAddresses()
+    if (addresses.length && !addresses.some(_ => privates.check(_.address, _.family === 6 ? 'ipv6' : 'ipv4'))) {
       return addresses
     }
   }

@@ -19,7 +19,7 @@ import {
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -108,10 +108,7 @@ export async function dereference(
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   /** Reads and parses one file, with the user's resolvers and parsers */
-  async function read(location: string, written?: string): Promise<unknown> {
-    if (written !== undefined && $refOptions.resolve?.external === false) {
-      throw new RefError(`Unable to follow $ref "${written}" to another file: $refOptions.resolve.external is off`)
-    }
+  async function read(location: string): Promise<unknown> {
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
     if (compiledFiles && document !== undefined) {
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
@@ -125,6 +122,7 @@ export async function dereference(
     schema,
     toLocation(set?.file ?? (/^(https?|file):/i.test(cwd) ? cwd : pathResolve(cwd) + '/')),
     read,
+    $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
   )

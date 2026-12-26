@@ -1,4 +1,4 @@
-import {readFile} from 'fs/promises'
+import {promises} from 'fs'
 import {sep} from 'path'
 import {fileURLToPath} from 'url'
 import type {DownloadOptions} from './download'
@@ -68,7 +68,11 @@ export interface Parser {
 /** A file's path as people write it, with forward slashes on Windows too, or a URL */
 export function toPath(location: string): string {
   try {
-    return location.startsWith('file:') ? fileURLToPath(location).split(sep).join('/') : location
+    if (!location.startsWith('file:')) {
+      return location
+    }
+    // (stand-ins for Node's `url` in browsers don't have it)
+    return fileURLToPath ? fileURLToPath(location).split(sep).join('/') : decodeURIComponent(new URL(location).pathname)
   } catch {
     return location // (`file://server/a.json` has no path on Linux)
   }
@@ -78,17 +82,28 @@ const RESOLVERS: Record<string, Resolver> = {
   file: {
     order: 100,
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
-    read: ({url}) => readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
+    read: ({url}) => promises.readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)),
   },
   http: {
     order: 200,
     canRead: /^https?:/i,
     async read(this: DownloadOptions, {url}: FileInfo) {
-      // (only now, as it needs modules that not every platform has)
-      const {download} = await import('./download.js')
+      const {download} = 'getBuiltinModule' in process ? await import('./download.js') : {download: fetchText}
       return download(url, this)
     },
   },
+}
+
+/** For browsers, which don't have the modules of Node that `download` needs. They guard private networks themselves */
+async function fetchText(url: string, {headers, timeout = 60_000}: DownloadOptions): Promise<string> {
+  const response = await fetch(url, {
+    headers: headers ?? undefined,
+    signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+  })
+  if (!response.ok) {
+    throw new Error(`HTTP status ${response.status}`)
+  }
+  return response.text()
 }
 
 const PARSERS: Record<string, Parser> = {
@@ -105,13 +120,17 @@ const PARSERS: Record<string, Parser> = {
   text: {
     order: 300,
     canParse: ['.txt', '.md', '.html', '.htm', '.xml', '.js', '.css', '.svg'],
-    parse: ({data}) => (Buffer.isBuffer(data) ? data.toString() : data),
+    parse: ({data}) => textOf(data),
   },
+}
+
+function textOf(data: unknown): unknown {
+  return data instanceof Uint8Array ? new TextDecoder().decode(data) : data
 }
 
 /** An empty file is `undefined`; data that isn't text is what a resolver parsed itself */
 function parseText(data: unknown, parse: (text: string) => unknown): unknown {
-  const text = (Buffer.isBuffer(data) ? data.toString() : data) as string
+  const text = textOf(data)
   return typeof text !== 'string' ? text : text.trim() ? parse(text.replace(/^\uFEFF/, '')) : undefined
 }
 
@@ -129,7 +148,13 @@ export async function readDocument(
   if (!resolvers.length) {
     throw new RefError(`Unable to read "${path}", which a $ref leads to: no resolver in $refOptions.resolve is for it`)
   }
-  const data = await firstOf(resolvers, _ => call(_, _.read, file)).catch(error => {
+  const data = await firstOf(resolvers, async _ => {
+    const data = await call(_, _.read, file)
+    if (data === undefined) {
+      throw new Error('there is nothing')
+    }
+    return data
+  }).catch(error => {
     throw new RefError(`Unable to read "${path}", which a $ref leads to: ${messageOf(error)}`, path, error)
   })
 

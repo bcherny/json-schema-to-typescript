@@ -537,7 +537,9 @@ function parseNonLiteral(
       throw new ReferenceError(
         `Failed to resolve $ref "${schema.$ref}"` +
           (schema[DefinitionKey] ? ` in definition "${schema[DefinitionKey]}"` : '') +
-          '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.',
+          (options.$refOptions.resolve?.external === false && !schema.$ref!.startsWith('#')
+            ? ': it leads to another file, and $refOptions.resolve.external is off.'
+            : '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.'),
       )
     case 'STRING': {
       const ast = {

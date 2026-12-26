@@ -21,7 +21,7 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
 
 /** The key that a segment of a JSON Pointer in a `$ref` stands for */
 export function decodeSegment(segment: string): string {
-  return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
+  return decodePercent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
 export function encodeSegment(key: string): string {
@@ -36,7 +36,7 @@ export function encodeSegment(key: string): string {
 // A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
 // contain a literal, unescaped `%`), so fall back to the raw segment rather than
 // letting decodeURIComponent throw.
-function safeDecodeURIComponent(segment: string): string {
+export function decodePercent(segment: string): string {
   try {
     return decodeURIComponent(segment)
   } catch {

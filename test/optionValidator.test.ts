@@ -88,6 +88,7 @@ suite('validateOptions', () => {
   test('$refOptions', () => {
     const validate = ($refOptions: object) => () => validateOptions({$refOptions})
     expect(validate({resolve: {http: false, db: {}}, parse: {}, dereference: {maxDepth: 9}})).not.toThrow()
+    expect(validate({continueOnError: undefined, dereference: {onCircular: undefined}})).not.toThrow()
     expect(validate({continueOnError: true})).toThrow('There is no option $refOptions.continueOnError.')
     expect(validate({dereference: {onCircular: () => undefined}})).toThrow(
       'There is no option $refOptions.dereference.onCircular.',

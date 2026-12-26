@@ -8,9 +8,10 @@ const DEREFERENCE_OPTIONS = ['circular', 'externalReferenceResolution', 'maxDept
 
 /** (Until version 18 these were json-schema-ref-parser's options, of which there were more) */
 function validateRefOptions({dereference, ...rest}: Partial<RefOptions>): void {
+  const given = (options: object = {}) => Object.entries(options).flatMap(([key, _]) => (_ === undefined ? [] : [key]))
   const unknown = [
-    ...Object.keys(rest).filter(_ => !REF_OPTIONS.includes(_)),
-    ...Object.keys(dereference ?? {})
+    ...given(rest).filter(_ => !REF_OPTIONS.includes(_)),
+    ...given(dereference)
       .filter(_ => !DEREFERENCE_OPTIONS.includes(_))
       .map(_ => `dereference.${_}`),
   ]

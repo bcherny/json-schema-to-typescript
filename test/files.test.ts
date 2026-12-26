@@ -110,6 +110,13 @@ suite('download', () => {
     }
   })
 
+  test('refuses to unpack over and over', async () => {
+    const url = await serve((_, response) =>
+      response.writeHead(200, {'content-encoding': Array(6).fill('gzip').join()}).end('x'),
+    )
+    await expect(download(url, local)).rejects.toThrow('too many content-encodings')
+  })
+
   test('stops after a time, also in the middle', async () => {
     const silent = await serve(() => undefined)
     const slow = await serve((_, response) => void response.write('{'))
@@ -131,6 +138,17 @@ suite('download', () => {
 })
 
 suite('resolvers and parsers', () => {
+  test('YAML has the values that JSON has, and merge keys', async () => {
+    const read =
+      'base: &base {type: string}\nVersion: {enum: [2023-10-16]}\nName: {<<: *base, description: 2024-05-01}\n'
+    const $refOptions = {resolve: {db: {order: 1, canRead: true, read}}}
+    const schema = {properties: {v: {$ref: 'a.yaml#/Version'}, n: {$ref: 'a.yaml#/Name'}}}
+    const output = await compiled(schema, $refOptions)
+    expect(output).toContain('"2023-10-16"')
+    expect(output).toContain('* 2024-05-01')
+    expect(output).toContain('n?: string;')
+  })
+
   const compiled = (schema: object, $refOptions: RefOptions) =>
     compile(schema as JSONSchema, 'Root', {bannerComment: '', additionalProperties: false, $refOptions})
   const properties = {a: {$ref: 'db://a'}}
@@ -152,6 +170,8 @@ suite('resolvers and parsers', () => {
     const resolve = {late: resolver(3, {title: 'Late', type: 'string'}), good: resolver(2, Text), bad: resolver(1)}
     expect(await compiled({properties}, {resolve})).toContain('  a?: Text;')
     expect(asked).toEqual(['1 db://a ', '2 db://a '])
+    const nothing = {order: 1, canRead: true, read: () => undefined}
+    expect(await compiled({properties}, {resolve: {nothing, good: resolver(2, Text)}})).toContain('  a?: Text;')
     await expect(compiled({properties}, {resolve: {bad: resolver(1)}})).rejects.toThrow(
       'Unable to read "db://a", which a $ref leads to: no 1',
     )

@@ -757,7 +757,9 @@ suite('found in review', () => {
       }
     }
     for (const properties of [{p: new Schema({$ref: '#/definitions/B'})}, new Schema({p: {$ref: '#/definitions/B'}})]) {
-      expect(await compile({properties, definitions} as JSONSchema, 'Root', {bannerComment: ''})).toContain('  p?: B;')
+      expect(await compile({properties, definitions} as unknown as JSONSchema, 'Root', {bannerComment: ''})).toContain(
+        '  p?: B;',
+      )
     }
   })
 
@@ -781,5 +783,43 @@ suite('found in review', () => {
       expect(one).toContain('  n?: One;')
       await expect(compileFiles(set('two', 'bad'), {cwd})).rejects.toThrow(/Nope.*bad\.json\)/)
     })
+  })
+
+  test('names of schemas under custom keywords', async () => {
+    const refersTo = (Address: object, $ref: string) =>
+      compiled({properties: {a: {$ref}}, components: {schemas: {Address: {...Address, title: 'Address', ...object()}}}})
+    const both = {$id: 'address.json', $anchor: 'addr', $dynamicAnchor: 'dyn'}
+    for (const [names, $ref] of [
+      [{$id: 'schemas/address.json'}, 'schemas/address.json'],
+      [both, 'address.json'],
+      [both, '#addr'],
+      [both, '#dyn'],
+    ] as const) {
+      expect(await refersTo(names, $ref)).toContain('  a?: Address;')
+    }
+    const owner = {$id: 'schemas/owner', title: 'Owner', ...object()}
+    const pet = {$id: 'schemas/pet', ...object({o: {$ref: 'owner'}})}
+    expect(await compiled({properties: {p: {$ref: 'schemas/pet'}}, components: {pet, owner}})).toContain('o?: Owner;')
+  })
+
+  test('a $dynamicRef in a schema with an $id that only a path into it leads to', async () => {
+    const y = {title: 'Y', $dynamicAnchor: 'T', ...object({kids: {$dynamicRef: '#T'}})}
+    const components = {X: {$id: 'x.json', ...object({y})}}
+    expect(await compiled({properties: {a: {$ref: '#/components/X/properties/y'}}, components})).toContain('kids?: Y;')
+  })
+
+  test('escapes in a $ref, and one that goes through null', async () => {
+    const definitions = {A: {title: 'A', ...object()}, B: {$anchor: 'b c', title: 'B', ...object()}}
+    const properties = {a: {$ref: '#%2Fdefinitions%2FA'}, b: {$ref: '#b%20c'}}
+    expect(await compiled({properties, definitions})).toContain('  a?: A;\n  b?: B;')
+    const p = {$ref: '#/properties/q/default/x'}
+    await expect(compiled({properties: {p, q: {default: null}}})).rejects.toThrow('Token "x" does not exist')
+  })
+
+  test('without external references, one that is not used is no matter', async () => {
+    const properties = {a: {$ref: 'x.json#/foo', tsType: 'Foo'}}
+    const $refOptions = {resolve: {external: false}}
+    expect(await compiled({properties, definitions: {U: {$ref: 'x.json'}}}, {$refOptions})).toContain('  a?: Foo;')
+    await expect(compiled({$ref: 'x.json'}, {$refOptions})).rejects.toThrow('external is off')
   })
 })

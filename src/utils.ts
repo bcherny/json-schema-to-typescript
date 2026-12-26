@@ -549,8 +549,11 @@ export class RefError extends UserError {
   }
 }
 
-/** Undefined if there is nothing in it */
+/** Undefined if there is nothing in it. Dates are strings, as in JSON, unless it needs one of js-yaml@4's other tags */
 export function parseYAML(text: string): unknown {
+  try {
+    return loadYaml(text, {schema: CORE_SCHEMA.withTags(mergeTag)})
+  } catch {}
   try {
     return loadYaml(text, {schema: JS_YAML_4_SCHEMA})
   } catch (e) {
