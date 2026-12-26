@@ -1269,7 +1269,7 @@ function isRequired(parentSchema: SchemaSchema, key: string, propertySchema: Nor
  * The draft 7 `readOnly` annotation. Only a strict `true` counts; boolean schemas carry none.
  */
 function isReadOnly(schema: LinkedJSONSchema | boolean): boolean {
-  return !isBoolean(schema) && schema.readOnly === true
+  return schema !== null && !isBoolean(schema) && schema.readOnly === true
 }
 
 /**
@@ -1328,6 +1328,15 @@ function parseSchema(
   // string index signature, typed as the union of their value types:
   let declaredOnly: TInterfaceParam[] = [] // listed only so that their named types get declared
   let indexSignatureMembers: TInterfaceParam[]
+  if (schema.additionalProperties === null) {
+    throw malformedKeyword(
+      'additionalProperties',
+      'a schema or a boolean',
+      schema.additionalProperties,
+      parentSchemaName ?? schema.title ?? schema.$id ?? schema[DefinitionKey],
+    )
+  }
+
   switch (schema.additionalProperties) {
     case true: // already admits every value; the patterns are listed only to get their named types declared
       declaredOnly = patternProperties

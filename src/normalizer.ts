@@ -22,7 +22,7 @@ import {
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
-import {DereferencedPaths} from './resolver'
+import {DereferencedPaths, malformedKeyword} from './resolver'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -224,6 +224,14 @@ rules.set('Treat `unevaluatedProperties` as `additionalProperties`', schema => {
   // `traverse` also visits boolean schemas, where `in` would throw.
   if (typeof schema !== 'object' || schema === null || schema.unevaluatedProperties === undefined) {
     return
+  }
+  if (schema.unevaluatedProperties === null) {
+    throw malformedKeyword(
+      'unevaluatedProperties',
+      'a schema or a boolean',
+      schema.unevaluatedProperties,
+      schema.title ?? schema.$id ?? schema[DefinitionKey],
+    )
   }
   // A schema (rather than a boolean) becomes a typed index signature on the object's own
   // interface, and an intersection holds the `allOf`/`anyOf`/`oneOf` members' keys to it too
