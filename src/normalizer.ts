@@ -1,7 +1,7 @@
 import {
-  copyExternalName,
+  copyExternalOrigin,
   DefinitionKey,
-  ExternalName,
+  ExternalOrigin,
   isBoolean,
   isPrimitive,
   LinkedJSONSchema,
@@ -29,7 +29,6 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {isDeepStrictEqual} from 'util'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -109,8 +108,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
-    if (schema[ExternalName] !== undefined) {
-      copyExternalName(member, copy) // (narrowed by its own file, not by this one)
+    if (schema[ExternalOrigin] !== undefined) {
+      copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }
     made.add(copy)
     const limits = itemLimits.get(member)
@@ -355,16 +354,10 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, fileName, _options, _key, parent) => {
-  if (!isSchemaLike(schema, parent)) {
-    return
-  }
-  if (schema.id && schema.$id && schema.id !== schema.$id) {
-    throw ReferenceError(
-      `Schema must define either id or $id, not both. Given id=${schema.id}, $id=${schema.$id} in ${fileName}`,
-    )
-  }
-  if (schema.id) {
+// With both, `$id` names the schema, as the current keyword, and `id` stays where it is: the walk also reaches
+// maps of properties and the values of a `const`, where the two are just keys
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent) => {
+  if (isSchemaLike(schema, parent) && schema.id && (!schema.$id || schema.id === schema.$id)) {
     schema.$id = schema.id
     delete schema.id
   }
@@ -565,17 +558,12 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-// Compares the whole `definitions` and `$defs` subtrees, so no other rule may be part-way through
-// rewriting them
 startNewPass()
 
-rules.set('Transform definitions to $defs', (schema, fileName) => {
-  if (schema.definitions && schema.$defs && !isDeepStrictEqual(schema.definitions, schema.$defs)) {
-    throw ReferenceError(
-      `Schema must define either definitions or $defs, not both. Given id=${schema.id} in ${fileName}`,
-    )
-  }
-  if (schema.definitions) {
+// A schema has only one of the two by now (see `mergeDefinitions`). Whatever else has both is a map of
+// properties or a piece of data, which the walk also reaches.
+rules.set('Transform definitions to $defs', schema => {
+  if (schema.definitions && !schema.$defs) {
     schema.$defs = schema.definitions
     delete schema.definitions
   }
@@ -638,8 +626,8 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
     // The name goes with the enum: `Size | null` is not what another file it is from calls `Size`
-    copyExternalName(schema, inner)
-    delete schema[ExternalName]
+    copyExternalOrigin(schema, inner)
+    delete schema[ExternalOrigin]
     const $defs = rootSchema.$defs ?? {}
     for (const name of Object.keys($defs)) {
       if ($defs[name] === schema) {

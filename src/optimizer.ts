@@ -135,8 +135,8 @@ function collapsed(ast: TIntersection | TUnion, to: TAny | TUnknown): AST {
     return Object.assign(ast, {type: to.type, params: undefined}) as unknown as TAny | TUnknown
   }
   // (and another one here: what it was may have been rendered, which `generateType` remembers)
-  const {comment, deprecated, isExternal, isUnreachableDefinition, keyName} = ast
-  return {...to, comment, deprecated, isExternal, isUnreachableDefinition, keyName}
+  const {comment, deprecated, externalOrigin, isUnreachableDefinition, keyName} = ast
+  return {...to, comment, deprecated, externalOrigin, isUnreachableDefinition, keyName}
 }
 
 const structuralTypes = new WeakMap<AST, string>()

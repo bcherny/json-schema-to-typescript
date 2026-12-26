@@ -21,7 +21,7 @@ export function inDocumentPointerValue(document: unknown, pointer: string): unkn
     }, document)
 }
 
-/** The key that a segment of a pointer stands for */
+/** The key that a segment of a JSON Pointer in a `$ref` stands for */
 export function decodeSegment(segment: string): string {
   return safeDecodeURIComponent(segment).replace(/~1/g, '/').replace(/~0/g, '~')
 }
@@ -141,7 +141,7 @@ const LISTS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => /Array$/
 const MAPS = new Set<string>(SCHEMA_HOLDING_KEYWORDS.filter(([, _]) => _ === 'schemaMap').map(([_]) => _))
 
 /** `members` is given for a pointer to the whole of an `allOf` that the prenormalizer added to: how many it had */
-function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
+export function followPointer(root: unknown, pointer: string): {followed: string; members?: number} {
   const path: string[] = []
   let node: any = root
   const step = (segment: string) => {

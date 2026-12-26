@@ -214,7 +214,9 @@ suite('options and references by name', () => {
   test('circular: false', async () => {
     const $refOptions = {dereference: {circular: false}}
     const n = {$id: 'Node', ...object({next: {$ref: '#'}})}
-    await expect(compiled({properties: {n}}, {$refOptions})).rejects.toThrow('Circular $ref pointer found at #/')
+    await expect(compiled({properties: {n}}, {$refOptions})).rejects.toThrow(
+      /Circular \$ref pointer found at .*#\/properties/,
+    )
     const flat = {
       $ref: '#a',
       $defs: {a: {$anchor: 'a', ...object({b: {$ref: '#b'}})}, b: {$anchor: 'b', type: 'string'}},
@@ -249,6 +251,64 @@ suite('options and references by name', () => {
     expect(await declared(parts, {$refOptions})).toEqual(['Root', 'User', 'Address', 'Order'])
     const names = {properties: {a: {$ref: 'one.json#foo'}, b: {$ref: 'two.json#foo'}}}
     expect(await compiled(names, {$refOptions})).toContain('  a?: Foo;\n  b?: Foo;\n')
+  })
+
+  test('a resolver that gives two files with the same definitions', async () => {
+    const definitions = {money: {$id: '#money', $ref: '#/definitions/num'}, num: {type: 'number'}}
+    const read = () => ({definitions, ...object({m: {$ref: '#money'}})}) as unknown as string
+    const $refOptions = {resolve: {file: {order: 1, canRead: true, read}}}
+    const output = await compiled({properties: {x: {$ref: 'x.json'}, y: {$ref: 'y.json'}}}, {$refOptions})
+    expect(output.match(/  m\?: Money;/g)).toHaveLength(2)
+  })
+
+  test('callbacks are told paths and values as they are in the documents', async () => {
+    const definitions = {
+      'a b/$c': object({next: {$ref: '#/definitions/a%20b~1$c'}}),
+      Legacy: object({broken: {$ref: '#/nope'}}),
+      Team: {$id: '#Team', ...object()},
+    }
+    const properties = {
+      n: {$ref: '#/definitions/a%20b~1$c'},
+      l: {$ref: '#/definitions/Legacy', tsType: 'LegacyType'},
+      t: {$ref: '#Team'},
+    }
+    const circular: string[] = []
+    const dereference = {
+      excludedPathMatcher: (path: string, value?: unknown) =>
+        path.startsWith('#/definitions/Legacy') || (value as JSONSchema)?.$ref === '#/definitions/Legacy',
+      onCircular: (path: string) => void circular.push(path.slice(path.indexOf('#'))),
+    }
+    const output = await compiled({properties, definitions}, {$refOptions: {dereference}})
+    expect(output).toContain('  l?: LegacyType;\n  t?: Team;\n')
+    expect(circular).toEqual(['#/properties/n/properties/next'])
+  })
+
+  test('names of definitions that need escaping in a pointer', async () => {
+    const definitions = {'acme/User': object(), 'corp/User': object(), 'a~b': object(), Team: {$id: '#Team'}}
+    const properties = {
+      a: {$ref: '#/definitions/acme~1User'},
+      c: {$ref: '#/definitions/corp~1User'},
+      t: {$ref: '#/definitions/a~0b'},
+    }
+    const names = await declared({properties, definitions})
+    const withTeam = await declared({properties: {...properties, z: {$ref: '#Team'}}, definitions})
+    expect(withTeam.filter(_ => _ !== 'Team')).toEqual(names)
+  })
+
+  test('a draft 7 definition with an $id beside a $ref keeps its name', async () => {
+    const definitions = {Zip: {$id: '#Zip', $ref: '#/definitions/Text'}, Text: object()}
+    expect(await declared({properties: {z: {$ref: '#/definitions/Zip'}}, definitions})).toEqual(['Root', 'Zip'])
+  })
+
+  test('a const that looks like a pointer to what another keyword is beside', () => {
+    const P = {const: {$ref: '#/definitions/Q/properties/z'}}
+    const definitions = {Q: {$ref: '#/definitions/R', properties: {z: {type: 'string'}}}, R: object()}
+    const files = {'b.json': {...object({p: {$ref: '#/x-defs/P'}, a: {$ref: 'c.json#A'}}), definitions, 'x-defs': {P}}}
+    return withFiles({...files, 'c.json': {$defs: {A: {$anchor: 'A', ...object()}}}}, async cwd => {
+      expect(await compiled({properties: {b: {$ref: 'b.json'}}}, {cwd})).toContain(
+        '{$ref: "#/definitions/Q/properties/z"}',
+      )
+    })
   })
 
   test('a parser that gives the same object more than once', async () => {

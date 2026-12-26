@@ -267,4 +267,4 @@ export const REFERENCE = 'x-json2ts-reference'
 export const TAG = '\0json-schema-to-typescript:external'
 
 /** On a `$ref` in a document being compiled that has a `type` beside it */
-export const TYPED = '\0json-schema-to-typescript:typed'
+export const REF = '\0json-schema-to-typescript:typed'

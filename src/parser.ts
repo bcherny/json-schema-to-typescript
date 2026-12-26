@@ -13,7 +13,7 @@ import {
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
   DefinitionKey,
-  ExternalName,
+  ExternalOrigin,
   Intersection,
   Shared,
   Source,
@@ -211,9 +211,8 @@ export function parse(
   throw new ReferenceError('Expected intersection schema. Please file an issue on GitHub.')
 }
 
-/** How many times as long the output may be for what is written out more than once, if it is longer than any usual one */
-const MAX_REPETITION = 20
-const MAX_WRITTEN = 50_000
+/** How many types may be written out where they are used, rather than given a name: that is megabytes, and still fits in memory */
+const MAX_WRITTEN = 2_000_000
 
 /**
  * A schema that refers back to itself can only be emitted as a named declaration:
@@ -268,7 +267,6 @@ export function nameAnonymousRecursiveTypes(
         if (!path.slice(index).some(hasStandaloneName)) {
           const target = pickEnd(node, path[path.length - 1])
           target.standaloneName = generateName(refNames.get(target) ?? target.keyName ?? closestName(path), usedNames)
-          target.isExternal = isDeclaredExternally(target)
           named = true
         }
         return
@@ -313,13 +311,12 @@ export function nameAnonymousRecursiveTypes(
       const root = roots.pop()!
       written += sizes.has(root) ? 0 : measure(root)
     }
-    if (written < MAX_WRITTEN || written < MAX_REPETITION * sizes.size) {
+    if (written < MAX_WRITTEN) {
       return
     }
     for (const node of repeated) {
       if (subtrees(node).length > 1) {
         node.standaloneName = generateName(refNames.get(node) ?? node.keyName ?? 'Shared', usedNames)
-        node.isExternal = isDeclaredExternally(node)
       }
     }
   }
@@ -469,10 +466,8 @@ function parseAsTypeWithCache(
   if (schema[Source]) {
     ast.source = schema[Source]
   }
-  if (schema[ExternalName] !== undefined) {
-    const {name, definitionKey} = schema[ExternalName]
-    ast.externalName = options.customName?.(schema, definitionKey) || name
-    ast.isExternal = isDeclaredExternally(ast)
+  if (schema[ExternalOrigin] !== undefined) {
+    ast.externalOrigin = schema[ExternalOrigin]
   }
   return ast
 }
@@ -485,15 +480,6 @@ function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined):
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
   const {title, $id} = schema[Intersection] ?? schema
   return keyName ?? title ?? $id ?? schema[DefinitionKey]
-}
-
-/**
- * Whether the other file that a type is from, if it is, has it under the name it got here. It hasn't
- * if the name comes from a key in this file (`properties: {bg: {$ref: 'colors.json#/definitions/Color'}}`
- * names an `enum` there `Bg`), or had to be numbered.
- */
-function isDeclaredExternally({externalName, standaloneName}: AST): boolean {
-  return externalName !== undefined && standaloneName === toSafeString(externalName)
 }
 
 function parseBooleanSchema(schema: boolean, keyName: string | undefined, options: Options): AST {
