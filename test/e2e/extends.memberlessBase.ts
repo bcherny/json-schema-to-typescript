@@ -1,6 +1,7 @@
 /**
  * The `additionalProperties` option doesn't close a base that has no properties: `{[k: string]: never}` would
- * reject every property of the types that extend it. (`Closed` says so itself, and is.)
+ * reject every property of the types that extend it. (`Closed` says so itself, and is. And so is what is in
+ * use as a type of its own, or as the only thing that a type is made of.)
  */
 export const input = {
   title: 'Extending',
@@ -18,14 +19,27 @@ export const input = {
       extends: [{title: 'ListBase', type: 'object'}],
       properties: {a: {type: 'string'}},
     },
+    // (both hold the same base)
+    held: {$ref: '#/definitions/Held'},
+    heldTwice: {$ref: '#/definitions/Held', type: 'object'},
     closed: {
       title: 'Closed',
       type: 'object',
       extends: {title: 'ClosedBase', type: 'object', additionalProperties: false},
     },
-    // accepts only `{}`, like its base
-    memberless: {title: 'Memberless', type: 'object', extends: {title: 'MemberlessBase', type: 'object'}},
+    memberless: {title: 'Memberless', type: 'object', extends: [{title: 'MemberlessBase', type: 'object'}]},
     notABase: {title: 'NotABase', type: 'object'},
+    notJustABase: {$ref: '#/definitions/NotJustABase'},
+    another: {
+      title: 'Another',
+      type: 'object',
+      extends: {$ref: '#/definitions/NotJustABase'},
+      properties: {a: {type: 'string'}},
+    },
+  },
+  definitions: {
+    Held: {type: 'object', extends: {title: 'HeldBase', type: 'object'}, properties: {a: {type: 'string'}}},
+    NotJustABase: {type: 'object'},
   },
 }
 

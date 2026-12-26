@@ -396616,21 +396616,33 @@ exports[`extends.memberlessBase.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type SingleBase = object;
+export type ListBase = object;
+export type HeldBase = object;
+
 export interface Extending {
   single?: Single;
   list?: List;
+  held?: Held;
+  heldTwice?: Held1;
   closed?: Closed;
   memberless?: Memberless;
   notABase?: NotABase;
+  notJustABase?: NotJustABase;
+  another?: Another;
 }
-export interface Single extends SingleBase {
+export type Single = SingleBase & {
   a?: string;
-}
-export interface SingleBase {}
-export interface List extends ListBase {
+};
+export type List = ListBase & {
   a?: string;
-}
-export interface ListBase {}
+};
+export type Held = HeldBase & {
+  a?: string;
+};
+export type Held1 = HeldBase & {
+  a?: string;
+};
 export type Closed = ClosedBase & {};
 export interface ClosedBase {
   [k: string]: never;
@@ -396642,6 +396654,12 @@ export interface MemberlessBase {
 export interface NotABase {
   [k: string]: never;
 }
+export interface NotJustABase {
+  [k: string]: never;
+}
+export type Another = NotJustABase & {
+  a?: string;
+};
 "
 `;
 
