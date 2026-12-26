@@ -701,7 +701,7 @@ export function normalize(
   filename: string,
   options: Options,
 ): NormalizedJSONSchema {
-  if (options.additionalProperties === false) {
+  if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
   passes.forEach(pass =>
