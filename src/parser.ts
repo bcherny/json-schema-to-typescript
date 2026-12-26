@@ -212,8 +212,9 @@ export function parse(
   throw new ReferenceError('Expected intersection schema. Please file an issue on GitHub.')
 }
 
-/** How many times as long the output may be for what is written out more than once */
+/** How many times as long the output may be for what is written out more than once, if it is longer than any usual one */
 const MAX_REPETITION = 20
+const MAX_WRITTEN = 50_000
 
 /**
  * A schema that refers back to itself can only be emitted as a named declaration:
@@ -313,7 +314,7 @@ export function nameAnonymousRecursiveTypes(
       const root = roots.pop()!
       written += sizes.has(root) ? 0 : measure(root)
     }
-    if (written < MAX_REPETITION * sizes.size) {
+    if (written < MAX_WRITTEN || written < MAX_REPETITION * sizes.size) {
       return
     }
     for (const node of repeated) {

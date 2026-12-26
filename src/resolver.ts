@@ -17,7 +17,8 @@ import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {
   connectReferences,
   isTargetsRef,
-  pathFromRoot,
+  pathForCaller,
+  type Settled,
   referencesIn,
   ROOT,
   settledReferences,
@@ -209,7 +210,7 @@ export async function dereference(
       }
       whole = settled && withTargets(schema, settled)
       parser.schema = whole ?? parser.schema
-      dereferenceInternal(parser, whole ? withoutTargets(options) : options)
+      dereferenceInternal(parser, settled ? withoutTargets(options, settled) : options)
       parser.schema = whole ? whole[ROOT] : parser.schema
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
@@ -700,17 +701,20 @@ type ParserCallback = (error: Error | null, data: any) => any
 /** What is done to each parsed document before the ref-parser gets it back */
 type Prepare = <T>(document: T, file: FileInfo) => T
 
-/** The options, so that the caller's callbacks are told no other paths because of `withTargets` */
-function withoutTargets(options: $RefOptions): $RefOptions {
+/** The options, so that the caller's callbacks are told no other paths because of what `settleReferences` added */
+function withoutTargets(options: $RefOptions, settled: Settled): $RefOptions {
   const {excludedPathMatcher, onCircular} = options.dereference ?? {}
   return {
     ...options,
     dereference: {
       ...options.dereference,
       ...(excludedPathMatcher && {
-        excludedPathMatcher: (path: string, value?: unknown) => excludedPathMatcher(pathFromRoot(path), value),
+        excludedPathMatcher: (path: string, value?: unknown) => {
+          const real = pathForCaller(path, settled)
+          return real !== undefined && excludedPathMatcher(real, value)
+        },
       }),
-      ...(onCircular && {onCircular: (path: string) => onCircular(pathFromRoot(path))}),
+      ...(onCircular && {onCircular: (path: string) => onCircular(pathForCaller(path, settled) ?? '#')}),
     },
   }
 }
