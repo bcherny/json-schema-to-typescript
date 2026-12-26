@@ -2,18 +2,18 @@
 
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
-import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
+import {isPlainObject} from './objects'
 import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
 // flags are applied afterwards, so they still take precedence.
-const defaultOptions = omit(DEFAULT_OPTIONS, ['cwd', 'style'])
+const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
@@ -393,7 +393,7 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
  * always TypeScript, so a configured `parser` is not taken over.
  */
 async function styleFor(outputPath: string, argv: Partial<Options>): Promise<Options['style']> {
-  const prettierConfig = omit((await resolveConfig(resolve(process.cwd(), outputPath))) || {}, 'parser')
+  const {parser, ...prettierConfig} = (await resolveConfig(resolve(process.cwd(), outputPath))) ?? {}
   return {...prettierConfig, ...argv.style}
 }
 

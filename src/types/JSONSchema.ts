@@ -1,5 +1,5 @@
 import {JSONSchema4, JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {isPlainObject} from 'lodash'
+import {isPlainObject} from '../objects'
 
 export type SchemaType =
   | 'ALL_OF'

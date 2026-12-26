@@ -9,10 +9,10 @@ import {
   getJsonSchemaRefParserDefaultOptions,
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
-import {isObjectLike} from 'lodash'
 import {ExternalTags} from './externalTypes'
 import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
 import {LoadedDocument, followMoves, inDocumentPointerValue} from './pointer'
+import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
@@ -149,7 +149,7 @@ export async function dereference(
       loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
       followMoves(loaded)
       hasHiddenRefs =
-        hideLiteralRefs(loaded, $refOptions.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
+        hideLiteralRefs(loaded, options.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first

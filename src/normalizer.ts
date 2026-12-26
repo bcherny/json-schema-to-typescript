@@ -12,6 +12,7 @@ import {
 import {
   formatTypeOf,
   hasType,
+  isPlainObject,
   isSchemaLike,
   justName,
   log,
@@ -107,7 +108,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   }
   const settle = (node: object) =>
     Object.values(node).forEach(held => {
-      if (typeof held === 'object' && held && !made.has(held)) {
+      if ((Array.isArray(held) || isPlainObject(held)) && !made.has(held)) {
         markShared(held)
       }
     })

@@ -1,5 +1,5 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
-import {isPlainObject} from 'lodash'
+import {isPlainObject} from './objects'
 import {memoize} from './memoize'
 import {DEFAULT_OPTIONS, Options} from './index'
 import {

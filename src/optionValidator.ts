@@ -1,8 +1,12 @@
-import {isPlainObject} from 'lodash'
 import {Options} from '.'
+import {isPlainObject} from './objects'
 import {UserError} from './utils'
 
-export function validateOptions({declarationStyle, formatTypes, maxItems}: Partial<Options>): void {
+export function validateOptions({cwd, declarationStyle, formatTypes, maxItems}: Partial<Options>): void {
+  // (the CLI hands over an array for a repeated flag)
+  if (cwd !== undefined && typeof cwd !== 'string') {
+    throw new UserError(`Expected options.cwd to be the path of a directory, but was given ${JSON.stringify(cwd)}.`)
+  }
   if (declarationStyle !== undefined && declarationStyle !== 'interface' && declarationStyle !== 'type') {
     throw new UserError(
       `Expected options.declarationStyle to be "interface" or "type", but was given ${declarationStyle}.`,
