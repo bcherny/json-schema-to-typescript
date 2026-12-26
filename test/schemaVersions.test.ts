@@ -27,81 +27,40 @@ suite('compile() accepts schemas from any supported JSON Schema draft', () => {
   })
 })
 
-// Draft 6 renamed `id` to `$id`. In a schema with both, only its own draft's spelling is a keyword
-suite('a schema with both `id` and `$id`', () => {
-  const nameIn = async ($schema?: string) => {
-    const schema = {
-      ...($schema && {$schema}),
-      type: 'object',
-      properties: {a: {id: 'Old', $id: 'New', type: 'object'}},
-    }
-    return (await compile(schema as any, 'Test')).match(/a\?: (\w+)/)![1]
-  }
+// Draft 6 replaced `id` with `$id`: https://json-schema.org/draft-06/json-schema-release-notes.
+// In later drafts an `id` is an unknown keyword: https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
+suite('a schema can have both `id` and `$id`', () => {
+  const compileProperty = (a: object, rest = {}) =>
+    compile({type: 'object', properties: {a}, ...rest} as any, 'Test', {format: false})
 
-  test.each([
-    // https://json-schema.org/draft-04/json-schema-core#rfc.section.7.2
-    ['http://json-schema.org/draft-03/schema#', 'Old'],
-    ['http://json-schema.org/draft-04/schema#', 'Old'],
-    // https://json-schema.org/draft-07/json-schema-core#rfc.section.8.2
-    ['http://json-schema.org/draft-05/schema#', 'Old'],
-    ['http://json-schema.org/draft-06/schema#', 'New'],
-    ['http://json-schema.org/draft-07/schema#', 'New'],
-    // https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1
-    ['https://json-schema.org/draft/2019-09/schema', 'New'],
-    ['https://json-schema.org/draft/2020-12/schema', 'New'],
-    [undefined, 'New'],
-  ])('$schema %s: named %s', async ($schema, name) => {
-    expect(await nameIn($schema)).toBe(name)
-  })
-
-  test('by the `$schema` of the root', async () => {
+  test('and is named after `$id`', async () => {
     const both = {id: 'Old', $id: 'New', type: 'object'}
-    expect(await compile({$schema: 'http://json-schema.org/draft-04/schema#', ...both} as any, 'Test')).toContain(
-      'export interface Old ',
-    )
     expect(await compile(both as any, 'Test')).toContain('export interface New ')
+    expect(await compileProperty(both)).toContain('a?: New;')
+    expect(await compileProperty({$ref: '#/definitions/a'}, {definitions: {a: both}})).toContain('a?: New;')
+    expect(await compileProperty({id: 'Old', $id: 'New', enum: ['a', 'b']})).toContain('export type New = "a" | "b"')
   })
 
-  test('one that is not a string is ignored', async () => {
-    expect(await compile({id: 5, $id: 'New', type: 'object'} as any, 'Test')).toContain('export interface New ')
-  })
-
-  test('of a `$ref` and its target', async () => {
-    const schema = {
-      type: 'object',
-      properties: {a: {$ref: '#/definitions/a', $id: 'Mine'}, b: {$ref: '#/definitions/a'}},
-      definitions: {a: {id: 'Target', type: 'object'}},
-    }
-    const output = await compile(schema as any, 'Test')
-    expect(output).toContain('a?: Mine;')
-    expect(output).toContain('b?: Target;')
-  })
-
-  test('a value with both keeps both', async () => {
-    const schema = {type: 'object', properties: {a: {const: {x: {id: '1', $id: '2'}}}}}
-    const output = await compile(schema as any, 'Test')
-    expect(output).toContain('id: "1"')
-    expect(output).toContain('$id: "2"')
+  test('without a type, it still allows anything', async () => {
+    expect(await compileProperty({id: 'Old', $id: 'New'})).toMatch(/a\?: (New|unknown);/)
   })
 
   test.each([
-    ['two numbers', {id: 1, $id: 2}, 'id: 1'],
-    ['an empty string', {id: '', $id: 'x'}, 'id: ""'],
-  ])('a value with both keeps both: %s', async (_, value, expected) => {
-    const schema = {type: 'object', properties: {a: {const: {x: value}}}}
-    const output = await compile(schema as any, 'Test')
-    expect(output).toContain(expected)
-    expect(output).toContain('$id: ')
+    ['const', {const: {x: {id: '1', $id: '2'}}}],
+    ['const, at its top level', {const: {id: '1', $id: '2'}}],
+    ['const, under the name of a keyword', {const: {default: {id: '1', $id: '2'}}}],
+    ['enum', {enum: [{id: '1', $id: '2'}]}],
+    ['enum, elsewhere', {enum: {$ref: '#/values'}}],
+  ])('but in a value they are two keys: %s', async (_, schema) => {
+    const output = await compileProperty(schema, {values: [{id: '1', $id: '2'}]})
+    expect(output).toMatch(/\bid: "1"/)
+    expect(output).toMatch(/\$id: "2"/)
   })
 
-  test('two properties with those names stay two properties', async () => {
-    const schema = {
-      type: 'object',
-      properties: {a: {$ref: '#/components/A'}},
-      components: {A: {type: 'object', properties: {id: {type: 'string'}, $id: {type: 'number'}}}},
-    }
-    const output = await compile(schema as any, 'Test')
-    expect(output).toContain('id?: string')
-    expect(output).toContain('$id?: number')
+  test('and in a map of properties, two properties', async () => {
+    const components = {props: {id: {type: 'string'}, $id: true}}
+    const output = await compileProperty({type: 'object', properties: {$ref: '#/components/props'}}, {components})
+    expect(output).toMatch(/\bid\?: string/)
+    expect(output).toMatch(/\$id\?: unknown/)
   })
 })

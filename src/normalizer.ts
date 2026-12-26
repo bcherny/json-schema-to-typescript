@@ -8,10 +8,8 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {
-  eachSchemaNode,
   formatTypeOf,
   hasType,
-  isPlainObject,
   isSchemaLike,
   justName,
   log,
@@ -25,7 +23,6 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {idKeyword} from './drafts'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -309,32 +306,14 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent, _paths, rootSchema) => {
-  if (!isSchemaLike(schema, parent)) {
-    return
+// With both, `$id` names the schema, as the current keyword, and `id` stays where it is: the walk also reaches
+// maps of properties and the values of a `const`, where the two are just keys
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent) => {
+  if (isSchemaLike(schema, parent) && schema.id && (!schema.$id || schema.id === schema.$id)) {
+    schema.$id = schema.id
+    delete schema.id
   }
-  if (typeof schema.const === 'object') {
-    eachSchemaNode(schema.const, _ => constData.add(_))
-  }
-  const {id, $id} = schema
-  if (!id) {
-    return
-  }
-  if ($id && id !== $id) {
-    if (constData.has(schema) || (isPlainObject(id) && isPlainObject($id))) {
-      return // not keywords, but two keys of a value, or of a map of properties
-    }
-    const isIdUnused = typeof id !== 'string' || idKeyword(schema.$schema ?? rootSchema.$schema) === '$id'
-    if (typeof $id === 'string' && isIdUnused) {
-      delete schema.id
-      return
-    }
-  }
-  schema.$id = id
-  delete schema.id
 })
-// What is in the value of a `const`, which the walk takes for definitions
-const constData = new WeakSet<object>()
 
 rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, parent, dereferencedPaths, rootSchema) => {
   if (!isSchemaLike(schema, parent)) {
