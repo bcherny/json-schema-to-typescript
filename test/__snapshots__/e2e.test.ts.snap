@@ -287137,12 +287137,21 @@ export interface DependentRequired {
     address?: string;
     [k: string]: unknown;
   };
-  nullable?: {
-    name?: string;
-    card?: number;
-    address?: string;
-    [k: string]: unknown;
-  } | null;
+  nullable?: (
+    | {
+        card?: never;
+      }
+    | {
+        address: unknown;
+      }
+    | null
+  ) &
+    ({
+      name?: string;
+      card?: number;
+      address?: string;
+      [k: string]: unknown;
+    } | null);
   open?: (
     | {
         card?: never;
@@ -287163,6 +287172,19 @@ export interface DependentRequired {
     d?: unknown;
     [k: string]: unknown;
   };
+  manyTogetherOrNull?: (
+    | ({
+        a?: unknown;
+        [k: string]: unknown;
+      } & {
+        d?: unknown;
+        [k: string]: unknown;
+      })
+    | null
+  ) &
+    ({
+      [k: string]: unknown;
+    } | null);
   extended?: Extended;
   [k: string]: unknown;
 }
@@ -287312,6 +287334,7 @@ export type Maybe = {
   [k: string]: unknown;
 } | null;
 export type Letter = "a" | null;
+export type Color = "red" | "blue";
 
 export interface Next {
   anyOf?:
@@ -287426,6 +287449,41 @@ export interface Next {
         a?: string;
         [k: string]: unknown;
       };
+  color?: ((Color & string) & string) | null;
+  requiredUndeclared?: Maybe &
+    (Base | null) &
+    ({
+      a: string;
+      z: unknown;
+    } | null);
+  nullable?:
+    | (Base & {
+        b: number;
+      } & {
+        a?: string;
+        [k: string]: unknown;
+      })
+    | null;
+  itemsAndAllOf?: (Base | string[]) &
+    (
+      | string[]
+      | {
+          [k: string]: unknown;
+        }
+    );
+  severalMembers?: (
+    | (Base & {
+        a?: string;
+        [k: string]: unknown;
+      })
+    | string
+  ) &
+    (
+      | {
+          [k: string]: unknown;
+        }
+      | string
+    );
   alone?: {
     a?: string;
     [k: string]: unknown;
@@ -287443,6 +287501,10 @@ export interface Next {
     [k: string]: unknown;
   };
   nullDefault?: {
+    a?: string;
+    [k: string]: unknown;
+  };
+  listDefault?: {
     a?: string;
     [k: string]: unknown;
   };

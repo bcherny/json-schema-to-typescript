@@ -773,10 +773,12 @@ function parseBranches(
     const partial = new Map(
       keys.flatMap(key => {
         const found = findDeclarationIn(member, key) ? undefined : findPartialDeclaration(member, key)
-        return found ? [[key, found] as const] : []
+        return found
+          ? [[key, {type: declaredType(found.declaration, key, options, processed), others: found.others}] as const]
+          : []
       }),
     )
-    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options)]
     return all.length ? {params: [ast, ...all], type: 'INTERSECTION'} : ast
   })
 }
@@ -808,13 +810,16 @@ function parseRequired(
 ): AST[] {
   const keys = undeclaredRequired(owner)
   const ownTypes = otherTypesThanObject(owner)
-  const partial = new Map<string, PartialDeclaration>()
+  const partial = new Map<string, PartialKeyType>()
   const declarations = new Map(
     keys.map(key => {
       const declaration = findDeclaration(schema, key, scope)
       const found = declaration ? {declaration, others: []} : findPartialDeclaration(schema, key)
       if (found && (ownTypes.length || found.others.length)) {
-        partial.set(key, {...found, others: [...ownTypes, ...found.others]})
+        partial.set(key, {
+          type: declaredType(found.declaration, key, options, processed),
+          others: [...ownTypes, ...found.others],
+        })
       }
       return [key, found?.declaration]
     }),
@@ -839,22 +844,36 @@ function parseRequired(
     }
     return takesRest ? valueType(owner, key, options, processed) : undefined
   })
-  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+  // With other types than objects, those that are declared nowhere are left (see `declarations`)
+  const said = saidTypes(owner)
+  if (
+    !takesRest &&
+    !ownTypes.length &&
+    !declaresInterface(owner) &&
+    said?.types.includes('object') &&
+    !said.isImplied
+  ) {
+    const others = said.types.filter(_ => _ !== 'object')
+    keys
+      .filter(_ => declarations.get(_) === undefined)
+      .forEach(key => partial.set(key, {type: valueType(owner, key, options, processed), others}))
+  }
+  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options)]
+}
+
+/** The type of a property of the objects among the values, which can also be of the `others` */
+interface PartialKeyType {
+  type: KeyType
+  others: readonly JSONSchema4TypeName[]
 }
 
 /** `{a: A} | null`: the keys are required of objects, and any value of the other types is valid */
-function requiredOfObjects(
-  declarations: ReadonlyMap<string, PartialDeclaration>,
-  options: Options,
-  processed: Processed,
-): AST[] {
-  if (!declarations.size) {
+function requiredOfObjects(types: ReadonlyMap<string, PartialKeyType>, options: Options): AST[] {
+  if (!types.size) {
     return []
   }
-  const others = new Set([...declarations.values()].flatMap(_ => _.others))
-  const params = requireKeys([...declarations.keys()], key =>
-    declaredType(declarations.get(key)!.declaration, key, options, processed),
-  )
+  const others = new Set([...types.values()].flatMap(_ => _.others))
+  const params = requireKeys([...types.keys()], key => types.get(key)!.type)
   return [{params: [interfaceOf(params), ...[...others].map(_ => astOfType(_, options))], type: 'UNION'}]
 }
 
@@ -1169,6 +1188,7 @@ function isOnlyType(schema: LinkedJSONSchema, type: JSONSchema4TypeName, options
   return (
     isPlainObject(schema) &&
     schema.type === type &&
+    !(schema as NormalizedJSONSchema)[Intersection] &&
     !isNamed(schema as NormalizedJSONSchema, options) &&
     Object.entries(schema).every(
       ([key, value]) =>

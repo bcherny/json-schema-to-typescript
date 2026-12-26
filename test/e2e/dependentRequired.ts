@@ -45,6 +45,14 @@ export const input = {
         {type: 'object', properties: {d: {}}, dependentRequired: {d: ['x'], e: ['x'], f: ['x']}},
       ],
     },
+    // (the `allOf` members are for objects, which `null` isn't)
+    manyTogetherOrNull: {
+      type: ['object', 'null'],
+      allOf: [
+        {properties: {a: {}}, dependentRequired: {a: ['x'], b: ['x'], c: ['x']}},
+        {properties: {d: {}}, dependentRequired: {d: ['x'], e: ['x'], f: ['x']}},
+      ],
+    },
     extended: {
       title: 'Extended',
       extends: {title: 'Base', type: 'object', properties, dependencies: {card: ['address']}},

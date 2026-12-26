@@ -34,13 +34,28 @@ export const input = {
     namedMember: {type: ['object', 'null'], anyOf: [{$ref: '#/definitions/Named'}, {type: 'object'}]},
     // `null` is in the enum
     nullInEnum: {...properties(), anyOf: [{$ref: '#/definitions/Letter'}, {type: 'object'}]},
+    // a type next to an `allOf` is not all there is to a member
+    color: {
+      type: ['string', 'null'],
+      anyOf: [{type: 'string', allOf: [{$ref: '#/definitions/Color'}]}, {type: 'null'}],
+    },
+    // a required property that is declared nowhere
+    requiredUndeclared: {allOf: [maybe, {$ref: '#/definitions/Base'}], required: ['a', 'z']},
+    // the `null` is not for each member
+    nullable: {type: 'object', nullable: true, ...properties(), allOf: [{$ref: '#/definitions/Base'}], required: ['b']},
+    // the items stay strings
+    itemsAndAllOf: {type: ['array', 'object'], items: {type: 'string'}, allOf: [{$ref: '#/definitions/Base'}]},
+    // one union for all members, not one for each
+    severalMembers: {type: ['object', 'string'], allOf: [{$ref: '#/definitions/Base'}, properties()]},
     // these say nothing of other types
     alone: properties(),
     objects: {...properties(), anyOf: [{required: ['a']}, {properties: {b: {type: 'number'}}}]},
     nullDefault: {...properties(), default: null},
+    listDefault: {...properties(), default: []},
   },
   additionalProperties: false,
   definitions: {
+    Color: {enum: ['red', 'blue']},
     Base: {properties: {b: {type: 'number'}}},
     Letter: {type: ['string', 'null'], enum: ['a', null]},
     Named: {type: 'object', properties: a},

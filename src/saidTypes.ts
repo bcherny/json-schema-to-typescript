@@ -40,7 +40,8 @@ function findSaidTypes(schema: LinkedJSONSchema): SaidTypes | undefined {
   }
   const types = namedTypes(schema)
   if (types) {
-    return {types, isImplied: false}
+    const isNullable = schema.type !== undefined && schema.nullable === true && !types.includes('null')
+    return {types: isNullable ? [...types, 'null'] : types, isImplied: false}
   }
   const implied: TypeName[] = [
     ...impliedTypes(schema),
@@ -61,7 +62,7 @@ export function namedTypes(schema: LinkedJSONSchema): readonly TypeName[] | unde
     const types = [type].flat()
     const isReadable = types.every(_ => typeof _ === 'string' && _ !== 'any' && TYPE_NAMES.has(_))
     // (the normalizer takes `null` from a `type` that is next to an `enum` with a `null`)
-    const hasNull = schema.nullable === true || (Array.isArray(schema.enum) && schema.enum.includes(null))
+    const hasNull = Array.isArray(schema.enum) && schema.enum.includes(null)
     return isReadable ? [...types, ...(hasNull && !types.includes('null') ? (['null'] as const) : [])] : undefined
   }
   const values: unknown = 'const' in schema ? [schema.const] : schema.enum
@@ -112,12 +113,31 @@ export function typeOfValue(value: unknown): TypeName {
 
 const madeOfOtherTypes = new WeakMap<object, {member: LinkedJSONSchema; others: readonly TypeName[]}>()
 
-/** A schema for what `member` is for, and for any value of the `others` */
-export function orOtherTypes(member: LinkedJSONSchema, others: readonly TypeName[]): LinkedJSONSchema {
-  const type = {type: unwrapType([...others]), ...(others.includes('object') && {additionalProperties: true})}
-  const schema = {anyOf: [member, type]} as LinkedJSONSchema
+/** A schema for what `member` is for, and for any value of the `others`, as far as `holder` allows it */
+export function orOtherTypes(
+  member: LinkedJSONSchema,
+  others: readonly TypeName[],
+  holder: LinkedJSONSchema,
+): LinkedJSONSchema {
+  const schema = {anyOf: [member, anyOfTypes(others, holder)]} as LinkedJSONSchema
   madeOfOtherTypes.set(schema, {member, others})
   return schema
+}
+
+/** `{type: types}`, which doesn't make the items of an array or the properties of an object that `holder` allows `unknown` */
+export function anyOfTypes(types: readonly TypeName[], holder: LinkedJSONSchema): LinkedJSONSchema {
+  const schema: Record<string, unknown> = {type: unwrapType([...types])}
+  if (types.includes('object')) {
+    schema.additionalProperties = true
+  }
+  if (types.includes('array')) {
+    for (const key of ['items', 'prefixItems', 'additionalItems', 'minItems', 'maxItems'] as const) {
+      if (holder[key] !== undefined) {
+        schema[key] = holder[key]
+      }
+    }
+  }
+  return schema as LinkedJSONSchema
 }
 
 /** What `orOtherTypes` made `schema` of, if it did */
