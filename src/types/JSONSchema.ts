@@ -62,7 +62,7 @@ export function markShared(node: object): void {
   Object.defineProperty(node, Shared, {enumerable: false, value: true, writable: false})
 }
 /**
- * Set on a schema that another `extends`, if its `additionalProperties` come from the option of that name.
+ * Set on a schema that one with properties `extends`, if its `additionalProperties` come from the option of that name.
  * The schema itself doesn't rule out the properties that the other one adds.
  */
 export const ClosedByOption = Symbol('ClosedByOption')

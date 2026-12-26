@@ -396620,6 +396620,7 @@ export interface Extending {
   single?: Single;
   list?: List;
   closed?: Closed;
+  memberless?: Memberless;
   notABase?: NotABase;
 }
 export interface Single extends SingleBase {
@@ -396632,6 +396633,10 @@ export interface List extends ListBase {
 export interface ListBase {}
 export type Closed = ClosedBase & {};
 export interface ClosedBase {
+  [k: string]: never;
+}
+export type Memberless = MemberlessBase & {};
+export interface MemberlessBase {
   [k: string]: never;
 }
 export interface NotABase {
@@ -396651,6 +396656,7 @@ exports[`customKeywords.propertyNames.ts 1`] = `
 export interface CustomKeywordsPropertyNames {
   op?: Op;
   data?: {description: "d"; nullable: true; $ref: "#/definitions/Foo"} | "z";
+  moreData?: {description: "d"; $ref: "#/definitions/Foo"};
   [k: string]: unknown;
 }
 export interface Op {

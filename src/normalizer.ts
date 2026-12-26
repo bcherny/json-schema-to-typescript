@@ -24,6 +24,7 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
+import {isEmpty} from 'lodash'
 import {isDeepStrictEqual} from 'util'
 
 type Rule = (
@@ -284,7 +285,7 @@ rules.set('Default additionalProperties', (schema, _, options, _key, parent, der
     schema.additionalProperties = options.additionalProperties
     // Only for one written in place: another file may have declared a `$ref`'s target already, as closed
     const bases = [parent?.extends].flat() as unknown[]
-    if (bases.includes(schema) && !schema[Shared] && !dereferencedPaths.has(schema)) {
+    if (bases.includes(schema) && !isEmpty(parent!.properties) && !dereferencedPaths.has(schema)) {
       Object.defineProperty(schema, ClosedByOption, {enumerable: false, value: true})
     }
   }

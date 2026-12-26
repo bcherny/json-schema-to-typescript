@@ -23,6 +23,8 @@ export const input = {
       type: 'object',
       extends: {title: 'ClosedBase', type: 'object', additionalProperties: false},
     },
+    // accepts only `{}`, like its base
+    memberless: {title: 'Memberless', type: 'object', extends: {title: 'MemberlessBase', type: 'object'}},
     notABase: {title: 'NotABase', type: 'object'},
   },
 }

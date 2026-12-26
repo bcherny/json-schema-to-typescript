@@ -203,16 +203,22 @@ export function eachSchemaNode(
     }
     const child = (schema as any)[childKey]
     if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child))
+      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child, schema))
     }
   }
 }
 
-/** Tells a map of schemas from a schema that is itself called `properties` (under a key like OpenAPI's `schemas`) */
-function isSchemaMap(key: string, value: object): boolean {
+/**
+ * Tells a map of schemas from a schema that is itself called `properties` (under a key like OpenAPI's
+ * `schemas`). `{properties: {const: {}}}` could be either, and counts as a map if there is a keyword of
+ * another kind beside `properties`.
+ */
+function isSchemaMap(key: string, value: object, parent: object): boolean {
   return (
     SCHEMA_MAP_KEYWORDS.has(key) &&
-    Object.values(value).every(member => typeof member === 'boolean' || isPlainObject(member))
+    Object.values(value).every(member => typeof member === 'boolean' || isPlainObject(member)) &&
+    (Object.keys(value).some(name => !JSON_DATA_KEYWORDS.has(name)) ||
+      Object.keys(parent).some(sibling => KEYWORD_ORDER.has(sibling) && !SCHEMA_MAP_KEYWORDS.has(sibling)))
   )
 }
 

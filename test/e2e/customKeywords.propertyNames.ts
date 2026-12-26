@@ -11,10 +11,11 @@ export const input = {
   properties: {
     op: {$ref: '#/components/schemas/Op'},
     data: {$ref: '#/components/schemas/properties'},
+    moreData: {$ref: '#/schemas/dependencies'},
   },
   components: {
     schemas: {
-      // not a map of schemas, so its `enum` is data
+      // not a map of schemas, so its `enum` is data.
       properties: {enum: [{description: 'd', nullable: true, $ref: '#/definitions/Foo'}, 'z']},
       Op: {
         type: 'object',
@@ -28,6 +29,10 @@ export const input = {
         },
       },
     },
+  },
+  // nor is this one, though each of its values could be a schema
+  schemas: {
+    dependencies: {const: {description: 'd', $ref: '#/definitions/Foo'}},
   },
   definitions: {
     Foo: {type: 'object', properties: {a: {type: 'string'}}},
