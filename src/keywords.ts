@@ -74,7 +74,8 @@ export const KEYWORDS = {
   additionalItems: {holds: 'schemaOrBoolean', refines: true},
   unevaluatedItems: {holds: 'schemaOrBoolean', refines: true}, // 2019-09; the normalizer folds it into `additionalItems`
   propertyNames: {holds: 'schemaOrBoolean', refines: true}, // draft 6; only names that it lists
-  dependencies: {holds: 'schemaMap'}, // or, per name, a string array
+  dependencies: {holds: 'schemaMap', refines: true}, // or, per name, a string array: only that says something about the type
+  dependentRequired: {holds: 'data', refines: true}, // 2019-09
   definitions: {holds: 'schemaMap', meta: true},
   $defs: {holds: 'schemaMap', meta: true},
   not: {holds: 'schema'},
@@ -251,7 +252,7 @@ export const VALIDATION_KEYWORDS = keywordsWhere(
  * bar fallbacks). A schema with none of them -- only bounds on values (`pattern`, `maximum`),
  * annotations, `format`, `nullable`, refinements of a type nothing there establishes
  * (`additionalItems` without `items`), definitions for other schemas to use (`$defs`), applicators
- * this tool does not implement (`not`, `if`/`then`/`else`, `dependencies`), which decide which
+ * this tool does not implement (`not`, `if`/`then`/`else`, `dependentSchemas`), which decide which
  * values validate but never which type they are, or keys this tool has never heard of -- says
  * nothing about which type a value is: it is the empty schema.
  */

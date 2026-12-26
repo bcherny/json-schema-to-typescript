@@ -171,7 +171,7 @@ function isMereCopy(node: Node): boolean {
 
 /** (`readOnly` with the `readonlyKeyword` option; the others where the target has `unevaluatedProperties`) */
 const MAY_CHANGE_TARGET = new Set(
-  'nullable readOnly if then else not dependencies dependentSchemas $dynamicRef $recursiveRef'.split(' '),
+  'nullable readOnly if then else not dependentSchemas $dynamicRef $recursiveRef'.split(' '),
 )
 
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */

@@ -151,6 +151,14 @@ Names used to depend on the order in which types are found, so a new property co
 
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
 
+- **`dependentRequired`, and `dependencies` that are lists, are part of the type.** They used to be ignored ([#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). The type is a union, so an `interface` can no longer extend it. Use `type Mine = Payment & {…}` instead:
+
+  ```ts
+  // {"title": "Payment", "properties": {"card": …, "address": …}, "dependentRequired": {"card": ["address"]}}
+  interface Payment {card?: number; address?: string}                                    // before
+  type Payment = ({card?: never} | {address: string}) & {card?: number; address?: string} // after
+  ```
+
 ### Not breaking
 
 - **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
