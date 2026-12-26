@@ -380,7 +380,9 @@ function mergeSameTypes(root: AST, roots: AST[], types: AST[]): AST[] {
     return roots
   }
 
-  const sameAs = compareTypes(types)
+  const compared = compareTypes(types)
+  // (what is deprecated where no comment can say so has a declaration for that)
+  const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}${compared(ast)}`
   const used = findUsed(root)
   const places = findPlaces(root, types, used)
   const edges = types.flatMap(edgesOf)
@@ -475,7 +477,7 @@ function findUncommentable(edges: Edge[]): Set<AST> {
     edges
       .filter(_ => (_.isPattern || _.param ? !shown.has(_.to) : true))
       .map(_ => _.to)
-      .filter(_ => _.comment !== undefined),
+      .filter(_ => _.comment !== undefined || _.deprecated),
   )
 }
 
@@ -680,7 +682,7 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
   const others: string[] = []
   for (let at = place; at.parent; at = at.parent) {
     const parent = at.parent.ast
-    const key = toSafeString(at.key ?? '')
+    const key = partOfName(at.key ?? '')
     const within = joinNames(key, name)
     if (key && !others.length) {
       others.push(within === key + name ? key : key + name)
@@ -688,7 +690,16 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
     name = hasStandaloneName(parent) ? joinNames(parent.standaloneName, within) : within
     names.push(within, name, ...ownNames(parent).map(_ => joinNames(_, within)))
   }
-  return [...new Set([...names, ...others])]
+  return [...new Set([...names, ...others].map(startLikeName))]
+}
+
+/** `text` as it is within a name, where digits can come first: `404`, `2Fa` */
+function partOfName(text: string): string {
+  return toSafeString(`x${/^\s*\d/.test(text) ? '' : ' '}${text}`).slice(1)
+}
+
+function startLikeName(part: string): string {
+  return /^\d/.test(part) ? `_${part}` : part
 }
 
 /**
@@ -699,8 +710,9 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
 function ownNames(ast: AST): string[] {
   const {definitionKey, origin} = ast.naming ?? {}
   const key = typeName(isOwnDefinition(ast.naming ?? {}) ? definitionKey : origin?.key)
-  const names = [key]
-  const own = key || ast.standaloneName || (origin?.key && typeName(`_${origin.key}`))
+  const part = partOfName(origin?.key ?? '')
+  const names = [key, key && startLikeName(part)]
+  const own = key || ast.standaloneName || part
   if (origin && own) {
     const addWith = (prefix: string) => names.push(joinNames(toSafeString(prefix), own))
     let prefix = ''
@@ -844,7 +856,7 @@ function settleClaims(
     let number = lastNumbers.get(names[at]) ?? 0
     do {
       number++
-    } while (taken.has(names[at] + number) || contested.has(names[at] + number))
+    } while ([taken, contested, reserved].some(_ => _.has(names[at] + number)))
     lastNumbers.set(names[at], number)
     ast.standaloneName = names[at] + number
     taken.add(ast.standaloneName)

@@ -135,13 +135,18 @@ function namesInFiles(files: LoadedFile[], customName: Options['customName']): M
       }
     })
   }
-  // If different types ask for one name, the file's root has it, else the definition with that key. Who else is to
+  // If different types ask for one name, the file's root has it, else the definition with that key, unless only the others are in use. Who else is to
   // have it, if anyone, may turn on what the file refers to (see ./names)
   const referrers = new Set(files.map(_ => _.document).filter(_ => holdsRef(_, $ref => !$ref.startsWith('#'))))
   claims.forEach((byFile, name) =>
     byFile.forEach((nodes, document) => {
       const byKey = nodes.filter(_ => typeName(names.get(_)!.definitionKey) === name)
-      const holders = nodes.includes(document as Node) ? [document as Node] : byKey
+      const isUsed = (node: Node) => {
+        const {definitionKey} = names.get(node)!
+        return definitionKey === undefined || holdsRef(document, $ref => $ref.endsWith(`/${definitionKey}`))
+      }
+      const hasDefinition = nodes.length === 1 || byKey.some(isUsed) || !nodes.some(isUsed)
+      const holders = nodes.includes(document as Node) ? [document as Node] : hasDefinition ? byKey : []
       const rivals = holders.length ? holders : referrers.has(document) ? [...byFile.values()].flat() : nodes
       const type = withoutAnnotations(rivals[0])
       // (a `$ref` in another file may lead elsewhere, even if it reads the same)
@@ -192,7 +197,7 @@ function wishInFile(node: Node, path: string[], file: string): ExternalOrigin {
   const [container, key] = path.slice(-2)
   const definitionKey = path.length === 2 && (container === 'definitions' || container === '$defs') ? key : undefined
   const {title, $id, id} = node as JSONSchema
-  const written = [title, $id, id].find(_ => typeof _ === 'string' && _ !== '')
+  const written = [title, $id, id].find(_ => typeName(_)) as string | undefined
   if (written !== undefined) {
     return {name: written, definitionKey}
   }

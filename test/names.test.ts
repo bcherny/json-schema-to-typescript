@@ -138,6 +138,19 @@ describe('names', () => {
     expect(await namesOf({title: 'Settings · General‿Tab', type: 'object'})).toEqual(['SettingsGeneralTab'])
   })
 
+  test('keys that start with a digit are places too', async () => {
+    const properties = {200: address('a'), 404: address('b'), '2fa': address('c'), '3fa': address('d')}
+    expect(await namesOf({properties})).toEqual(['Config', '_200Address', '_2FaAddress', '_3FaAddress', '_404Address'])
+    const inType = (key: string) => ({title: 'Error', properties: {[key]: address(key)}})
+    expect(await namesOf({properties: {a: inType('200'), b: inType('404')}})).toEqual([
+      'AError',
+      'BError',
+      'Config',
+      '_200Address',
+      '_404Address',
+    ])
+  })
+
   test('titles in any script are names (#279)', async () => {
     const properties = {a: {...object('x'), title: '住所'}, b: {...object('y'), title: '2024'}}
     expect(await namesOf({title: 'Настройки', properties})).toEqual(['Настройки', '住所'])
@@ -214,7 +227,7 @@ describe('names', () => {
   })
 
   test('a definition can be anything if nothing refers to it', async () => {
-    const definitions = {Empty: null, Number: 5, List: [1]}
+    const definitions = {Empty: null, Number: 5, List: [1], Names: {enum: ['a'], tsEnumNames: {a: 'A'}}}
     expect(await namesOf({properties: {a: object('a')}, definitions})).toEqual(['Config'])
     const meta: Record<string, unknown> = {}
     meta.self = {meta}
@@ -231,6 +244,13 @@ describe('names', () => {
     const types = await typesOf(schema, {unreachableDefinitions: true})
     expect(types.HomeAddress).toContain('  zz?: string;')
     expect(Object.keys(types)).toEqual(expect.arrayContaining(names))
+  })
+
+  test('nor with a number', async () => {
+    const either = {anyOf: [address('a'), address('b')]}
+    expect(await namesOf({properties: {either}, definitions: {EitherAddress1: object('c')}})).not.toContain(
+      'EitherAddress1',
+    )
   })
 
   test('nor by the key of its property', async () => {
@@ -363,6 +383,13 @@ describe('names', () => {
     expect(output).toContain('This interface was referenced via the `patternProperty` "^x-"')
   })
 
+  test('a deprecated type is one of its own where only it can say so', async () => {
+    const items = {...address('a'), deprecated: true}
+    const schema = {type: 'object', properties: {list: {type: 'array', items}, b: address('a')}}
+    expect(await namesOf(schema)).toEqual(['BAddress', 'Config', 'ListAddress'])
+    expect(await compile(schema as JSONSchema, 'config')).toMatch(/@deprecated\n \*\/\nexport interface ListAddress/)
+  })
+
   test('a description stays when types are merged', async () => {
     const corner = {...address('x'), description: 'The corner'}
     const {Config, ...types} = await typesOf({properties: {list: {type: 'array', items: corner}, one: address('x')}})
@@ -472,7 +499,7 @@ describe('names', () => {
       const files = {'a.json': {definitions: {404: holder('a')}}, 'b.json': {definitions: {404: holder('b')}}}
       await inFolder(files, async cwd => {
         const schema = {properties: {a: {$ref: 'a.json#/definitions/404'}, b: {$ref: 'b.json#/definitions/404'}}}
-        expect(await namesOf(schema, {cwd})).toEqual(['A_404Address', 'B_404Address', 'Config'])
+        expect(await namesOf(schema, {cwd})).toEqual(['A404Address', 'B404Address', 'Config'])
       })
     })
 
@@ -485,6 +512,13 @@ describe('names', () => {
           properties: {home: object('a', {'x-name': 'Addr'}), server: object('b', {'x-name': 'Addr'})},
         },
         'three.json': {properties: {home: address('a'), z: {$ref: 'other.json#/definitions/Address'}}},
+        // Its definition is not in use there, so that `server` has the name
+        'unused.json': {definitions: {Address: object('street')}, properties: {server: address('host')}},
+        // `Foo` is the first one, whose title can't be a name
+        'foo.json': {
+          definitions: {Foo: object('a', {title: '404'}), 'x-y': object('b', {title: 'Foo'})},
+          properties: {a: {$ref: '#/definitions/Foo'}, b: {$ref: '#/definitions/x-y'}},
+        },
         // These two read the same, but not what they refer to
         'four.json': {
           properties: {home: withZip, five: {$ref: 'five.json'}},
@@ -512,6 +546,8 @@ describe('names', () => {
         expect(await namesOfRef('other.json#/definitions/Address')).toEqual(['Config'])
         expect(await namesOfRef('two.json#/properties/home')).toEqual(['Address', 'Config'])
         expect(await namesOfRef('dog.json')).toEqual(['Config'])
+        expect(await namesOfRef('unused.json#/definitions/Address')).toEqual(['Address', 'Config'])
+        expect(await namesOfRef('foo.json#/definitions/x-y')).toEqual(['Config', 'Foo'])
         // A title that is a comment there, and the key of a definition
         expect(await namesOfRef('post.json#/properties/tags')).toEqual(['Config', 'Tags'])
         const kind = {$ref: 'post.json#/properties/kind'}

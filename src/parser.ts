@@ -252,8 +252,8 @@ export function definitionNames(
     const isSchema = !isBoolean(schema) && isPlainObject(schema) && schema[Types] !== undefined
     const wishes = isSchema ? [key, nameOf(asWritten(schema), key, options)?.name] : [key]
     const members =
-      isSchema && isEnum(schema)
-        ? describeEnum(enumMemberNames(schema.tsEnumNames!).map((name, i) => [name, schema.enum![i]]))
+      isSchema && isEnum(schema) && Array.isArray(schema.tsEnumNames)
+        ? describeEnum(enumMemberNames(schema.tsEnumNames).map((name, i) => [name, schema.enum![i]]))
         : undefined
     for (const name of new Set(wishes.map(typeName).filter(Boolean))) {
       names.set(name, (names.get(name) ?? new Set()).add(members))
