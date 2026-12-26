@@ -6,7 +6,6 @@ Measures how long `compile()` takes on large real-world schemas, and how much me
 bun run build:server                             # the benchmark runs the build in dist/
 node bench/bench.mjs                             # everything; takes several minutes
 node bench/bench.mjs --only fhir,k8s --runs 3    # some schemas, 3 timed runs each (default 5)
-node bench/bench.mjs --format false              # without Prettier (default: both with and without)
 node bench/bench.mjs --json before.json          # also save the raw numbers
 node bench/bench.mjs --only azure --profile cpu  # write V8 profiles to bench/profiles/ (cpu or heap; node only)
 bun bench/bench.mjs --src                        # run src/ directly, without building (bun only)

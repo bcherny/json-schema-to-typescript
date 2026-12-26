@@ -17,7 +17,7 @@ suite('a tuple whose union of lengths would be too long has optional items inste
   const matrix = tupleOf(30, tupleOf(30, {type: 'number'}))
 
   test.each([{}, {ignoreMinAndMaxItems: true}])('nested tuples stay small: %j', async options => {
-    expect((await compiled(matrix, {...options, format: false})).length).toBeLessThan(500_000)
+    expect((await compiled(matrix, options)).length).toBeLessThan(500_000)
   })
 
   test('the items that must be there are not optional, and the rest item stays', async () => {
@@ -49,7 +49,7 @@ suite('a tuple whose union of lengths would be too long has optional items inste
   test('a `tsType` that ends in a comment', async () => {
     const items = [{enum: ['x'.repeat(110_000)]}, {tsType: 'Foo // note'}]
     const output = await compiled({type: 'array', items, additionalItems: {tsType: 'Bar // note'}})
-    expect(output).toContain('Foo?, // note')
-    expect(output).toContain('...Bar[] // note')
+    expect(output).toContain('(Foo // note\n  )?,')
+    expect(output).toContain('...(Bar // note\n  )[]')
   })
 })
