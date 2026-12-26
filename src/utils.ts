@@ -548,28 +548,36 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
 /**
  * As $RefParser merges what is beside a `$ref` with its target: `source`'s members laid over a copy of
  * `target`'s, recursively; arrays are copied, never merged
+ * @param merged by target and source, the results so far: both may be recursive, and lead back to themselves
+ * @param onMerge is told of each result
  */
-export function deepMerge(target: unknown, source: object, merged = new Map<unknown, Map<object, object>>()): object {
+export function deepMerge(
+  target: unknown,
+  source: object,
+  merged = new Map<unknown, Map<object, object>>(),
+  onMerge?: (target: object, source: object, result: object) => void,
+): object {
   if (!target || typeof target !== 'object' || target === source) {
     return source
   }
   if (Array.isArray(source)) {
     return [...source]
   }
-  // Both may be recursive, and lead back to where they were merged before
-  const before = merged.get(target)?.get(source)
+  const bySource = merged.get(target) ?? new Map<object, object>()
+  const before = bySource.get(source)
   if (before) {
     return before
   }
   const base = target as Record<string, unknown>
   const result = {...base}
-  merged.set(target, (merged.get(target) ?? new Map()).set(source, result))
+  merged.set(target, bySource.set(source, result))
+  onMerge?.(target, source, result)
   for (const key of Object.keys(source)) {
     const value = (source as typeof result)[key]
     result[key] = Array.isArray(value)
       ? [...value]
       : value && typeof value === 'object'
-        ? deepMerge(Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined, value, merged)
+        ? deepMerge(Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined, value, merged, onMerge)
         : value
   }
   return result

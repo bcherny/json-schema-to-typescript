@@ -1,0 +1,8 @@
+type: object
+properties:
+  a: &a
+    $id: x/
+    title: A
+    type: object
+    properties:
+      kids: {oneOf: [*a, {$recursiveRef: '#'}]}

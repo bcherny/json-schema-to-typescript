@@ -332,6 +332,8 @@ suite('references within a document', () => {
   })
 })
 
+const DRAFT_07 = 'http://json-schema.org/draft-07/schema#'
+const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema'
 const REFERENCES = 'test/resources/References/'
 
 suite('an $id, an anchor or a file, where it takes more than looking it up', () => {
@@ -587,6 +589,109 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
       }
     } finally {
       rmSync(base, {recursive: true})
+    }
+  })
+
+  test('a root that is nothing but a $ref to a file with anchors', async () => {
+    const output = '  leaf?: Leaf;\n}\nexport interface Leaf {\n  up?: Grove;\n  self?: Leaf;\n}\n'
+    expect(await compiled({$ref: 'grove.json'})).toBe(`export interface Grove {\n${output}`)
+    for (const beside of [{title: 'Other'}, {$id: 'https://example.com/a', $schema: DRAFT_07}]) {
+      expect(await compiled({...beside, $ref: 'grove.json'})).toContain('  self?: Leaf;')
+    }
+  })
+
+  test('a root that refers to an embedded schema of another draft', async () => {
+    const old = {$schema: DRAFT_07, title: 'Old', type: 'object', properties: {n: {$ref: '#/definitions/n'}}}
+    const id = 'https://example.com/old.json'
+    for (const embedded of [
+      {$id: id, ...old, definitions: {n: {const: 1}}},
+      {id, ...old, $schema: 'http://json-schema.org/draft-04/schema#', definitions: {n: {enum: [1]}}},
+    ]) {
+      const schema = {$schema: DRAFT_2020_12, $id: 'https://example.com/bundle.json', $ref: id, $defs: {embedded}}
+      expect(await compiled(schema)).toContain('export interface Old {\n  n?: ')
+    }
+  })
+
+  test('files that are compiled together, where the root of one is a $ref to a name', async () => {
+    const friend = {$ref: '#person'}
+    const person = {$id: '#person', title: 'Person', type: 'object', properties: {friend}}
+    const set = {
+      main: {$ref: '#person', definitions: {person}},
+      byPath: {title: 'ByPath', properties: {b: {$ref: 'main.json#/definitions/person'}}},
+      whole: {title: 'Whole', properties: {b: {$ref: 'main.json'}}},
+      own: {title: 'Own', properties: {a: {$ref: 'own.json#leaf'}}, $defs: {leaf: {$anchor: 'leaf', type: 'object'}}},
+    }
+    const cwd = mkdtempSync(join(tmpdir(), 'references-'))
+    try {
+      Object.entries(set).forEach(([name, schema]) => writeFileSync(join(cwd, `${name}.json`), JSON.stringify(schema)))
+      const files = Object.keys(set).map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
+      const [main, byPath, whole, own] = await compileFiles(files, {cwd, bannerComment: ''})
+      expect(main).toBe('export interface Person {\n  friend?: Person;\n  [k: string]: unknown;\n}\n')
+      expect(byPath).toContain('import type {Person} from "./main.js"')
+      expect(whole).toContain('import type {Person} from "./main.js"')
+      expect(own).toContain('  a?: Leaf;')
+      expect(await compileFromFile(join(cwd, 'whole.json'))).not.toContain('Person1')
+    } finally {
+      rmSync(cwd, {recursive: true})
+    }
+  })
+
+  test('a root that is a $ref to a name, with keywords beside it that change nothing', async () => {
+    const definitions = {foo: {$id: '#foo', type: 'object', properties: {n: {$ref: '#foo'}}}}
+    for (const beside of [{type: 'object'}, {title: 'Foo'}, {default: {}}, {'x-ext': 1}]) {
+      const output = await compiled({...beside, $ref: '#foo', definitions})
+      expect({beside, output}).toEqual({beside, output: 'export interface Foo {\n  n?: Foo;\n}\n'})
+    }
+  })
+
+  test('a schema that overrides its own additionalProperties', async () => {
+    const a = {$ref: '#a'}
+    const A = {$id: '#a', type: 'object', additionalProperties: {...a, additionalProperties: a}}
+    const output = await compiled({properties: {p: a}, definitions: {A}})
+    expect(output.match(/interface/g)!.length).toBeLessThan(5)
+    const D = {
+      $dynamicAnchor: 'd',
+      additionalProperties: {$ref: '#/$defs/D', additionalProperties: {$dynamicRef: '#d'}},
+    }
+    expect(await compiled({$defs: {D}, properties: {d: {$ref: '#/$defs/D'}}})).toContain('  d?: D;')
+  })
+
+  test('an object that contains itself in a list, with a relative $id', async () => {
+    expect(await compileFromFile(`${REFERENCES}recursiveAliasInList.yaml`)).toContain('  kids?: ')
+  })
+
+  test('$refs under keys that are only sometimes data', async () => {
+    const schema = {
+      properties: {i: {$ref: '#/$defs/item'}, pet: {$ref: '#/responses/default/schema'}},
+      responses: {default: {schema: {$ref: 'pet'}}},
+      $defs: {
+        pet: {$id: 'pet', ...closed('Pet')},
+        item: {$id: 'item', enum: {$ref: '#/$defs/colors'}, $defs: {colors: ['a', 'b']}},
+      },
+    }
+    const output = await compiled(schema)
+    expect(output).toContain('type Item = "a" | "b";')
+    expect(output).toContain('  pet?: Pet;')
+  })
+
+  test('$refs by name that lead to nothing but each other are an error, as those by path', async () => {
+    const definitions = {a: {$id: '#a', $ref: '#b'}, b: {$id: '#b', $ref: '#a'}}
+    expect(compiled({properties: {p: {$ref: '#a'}}, definitions})).rejects.toThrow('Failed to resolve $ref')
+  })
+
+  test('many $refs to a file do not take long', async () => {
+    const names = Array.from({length: 3000}, (_, i) => `d${i}`)
+    const refs = (from: number) =>
+      Object.fromEntries([1, 2, 3].map(_ => [`p${_}`, {$ref: `#d${Math.min(from * 3 + _, 2999)}`}]))
+    const definitions = Object.fromEntries(names.map((_, i) => [_, {$anchor: _, type: 'object', properties: refs(i)}]))
+    for (const beside of [{}, {$ref: '#/$defs/d0'}]) {
+      const file = {order: 1, canRead: true, read: () => JSON.stringify({...beside, $defs: definitions})}
+      const start = performance.now()
+      await compile({properties: {a: {$ref: 'big.json#d1'}}} as JSONSchema, 'Root', {
+        format: false,
+        $refOptions: {resolve: {file}},
+      })
+      expect(performance.now() - start).toBeLessThan(4000)
     }
   })
 

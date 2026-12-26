@@ -10,9 +10,9 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
-import {fileKey, followMoves, inDocumentPointerValue} from './pointer'
+import {fileKey, followMoves, inDocumentPointerValue, tooDeep} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
-import {connectReferences, isTargetsRef, settleReferences} from './references'
+import {connectReferences, isTargetsRef, settleReferences, withTargets} from './references'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
@@ -55,9 +55,10 @@ export async function dereference(
   const dereferencedPaths: DereferencedPaths = new WeakMap()
   const externalDocuments = new Set<JSONSchema>()
   const nonSchemaTargets: NonSchemaTarget[] = []
+  let whole: {root: JSONSchema} | undefined
   const onDereference = ($ref: string, schema: JSONSchema, holder?: object, key?: string) => {
-    if (isTargetsRef($ref)) {
-      return
+    if (isTargetsRef($ref) || (holder && holder === whole)) {
+      return // (`whole`: the root's own `$ref`, which is reported only where something was put beside the root)
     }
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
@@ -162,7 +163,10 @@ export async function dereference(
         // The ref-parser would put the boolean in place of the root, and its title and definitions with it
         joinBooleanTarget(schema, rootTarget)
       }
+      whole = settled && withTargets(schema, settled)
+      parser.schema = whole ?? parser.schema
       dereferenceInternal(parser, options)
+      parser.schema = whole?.root ?? parser.schema
       if (JSONParserErrorGroup.getParserErrors(parser).length) {
         throw new JSONParserErrorGroup(parser) // what `continueOnError: true` collected instead of throwing
       }
@@ -649,7 +653,7 @@ function stampSource<T>(document: T, file: string): T {
       return
     }
     const value: SchemaSource = {file, pointer}
-    Object.defineProperty(node, Source, {enumerable: false, value, writable: false})
+    Object.defineProperty(node, Source, {configurable: true, enumerable: false, value, writable: false})
     for (const key of Object.keys(node as object)) {
       const child = (node as Record<string, unknown>)[key]
       if (child !== null && typeof child === 'object') {
@@ -681,15 +685,6 @@ function tooDeepFromRefParser(error: unknown): ReferenceError | undefined {
   const match =
     error instanceof RangeError && /^Maximum dereference depth \((\d+)\) exceeded at (#.*?)\. This /.exec(error.message)
   return match ? tooDeep(Number(match[1]), match[2]) : undefined
-}
-
-function tooDeep(maxDepth: number, path: string): ReferenceError {
-  const levels = path.split('/') // root (`#`) first
-  return new ReferenceError(
-    `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
-      'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
-      'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
-  )
 }
 
 /*

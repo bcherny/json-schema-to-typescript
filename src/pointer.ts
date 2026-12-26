@@ -196,3 +196,13 @@ export function fileKey(urlOrPath: string): string {
   // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
   return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
 }
+
+/** The error for a schema that has no end once every `$ref` is replaced by its target */
+export function tooDeep(maxDepth: number, path: string): ReferenceError {
+  const levels = path.split('/') // root (`#`) first
+  return new ReferenceError(
+    `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
+      'either a "$ref" with sibling keywords that leads back to its own parent (a cycle the ref resolver ' +
+      'cannot detect), or a schema that really nests this deep: then raise $refOptions.dereference.maxDepth.',
+  )
+}
