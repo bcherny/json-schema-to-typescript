@@ -1,56 +1,73 @@
-import {cloneDeep, deburr, isPlainObject, trim, upperFirst} from 'lodash'
+import {cloneDeep, deburr, isPlainObject as isPlainObjectOfAnyRealm, trim, upperFirst} from 'lodash'
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
-import {
-  Intersection,
-  JSONSchema,
-  JSONSchemaTypeName,
-  LinkedJSONSchema,
-  NormalizedJSONSchema,
-  Parent,
-} from './types/JSONSchema'
+import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {memoize} from './memoize'
+import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
 import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
-import type {Format} from 'cli-color'
 import type {Options} from './'
 import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
 
+/**
+ * lodash's `isPlainObject`, with a quick answer for what a schema is made of. The walks over a
+ * document ask this of every value in it, and lodash builds a type tag to tell.
+ */
+export function isPlainObject(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  return Object.getPrototypeOf(value) === Object.prototype || isPlainObjectOfAnyRealm(value)
+}
+
 function traverseObjectKeys(
-  obj: Record<string, LinkedJSONSchema>,
-  callback: (schema: LinkedJSONSchema, key: string | null) => void,
+  obj: LinkedJSONSchema,
+  parent: LinkedJSONSchema,
+  callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
 ) {
-  Object.keys(obj).forEach(k => {
-    if (obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k])) {
-      traverse(obj[k], callback, processed, k)
+  for (const k of Object.keys(obj)) {
+    const child = obj[k]
+    if (child && typeof child === 'object' && !Array.isArray(child)) {
+      traverse(child, callback, processed, k, parent)
     }
-  })
+  }
 }
 
 function traverseArray(
   arr: LinkedJSONSchema[],
-  callback: (schema: LinkedJSONSchema, key: string | null) => void,
+  parent: LinkedJSONSchema,
+  callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
 ) {
-  arr.forEach((s, k) => traverse(s, callback, processed, k.toString()))
+  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent))
 }
 
-/** Each subschema keyword's position in `traverse`'s visiting order */
-const SUBSCHEMA_KEYWORD_ORDER = new Map(SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword as string, order]))
+/**
+ * Gets each schema along with the key it is held under (if in a map or list) and the schema it
+ * belongs to (`null` for the root; for what the definitions scan finds, the object scanned)
+ */
+type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
+
+/** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
+const KEYWORD_ORDER = new Map<string, number>([
+  ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),
+  ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
+])
 
 export function traverse(
   schema: LinkedJSONSchema,
-  callback: (schema: LinkedJSONSchema, key: string | null) => void,
+  callback: TraverseCallback,
   processed = new Set<LinkedJSONSchema>(),
-  key?: string,
+  key: string | null = null,
+  parent: LinkedJSONSchema | null = null,
 ): void {
-  // Handle recursive schemas
-  if (processed.has(schema)) {
+  // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
+  const {size} = processed
+  if (processed.add(schema).size === size) {
     return
   }
 
-  processed.add(schema)
-  callback(schema, key ?? null)
+  callback(schema, key, parent)
 
   // One look at the node's own keys (rather than a probe for every subschema keyword there is,
   // most of which any one node lacks) finds the subschema keywords it has, visited first in
@@ -58,16 +75,18 @@ export function traverse(
   const subschemaKeywords: number[] = []
   const otherKeys: string[] = []
   for (const key of Object.keys(schema)) {
-    const order = SUBSCHEMA_KEYWORD_ORDER.get(key)
-    if (order !== undefined) {
-      subschemaKeywords.push(order)
-    }
-    if (!NOT_SCANNED_FOR_DEFINITIONS.has(key)) {
+    const order = KEYWORD_ORDER.get(key)
+    if (order === undefined) {
       otherKeys.push(key)
+    } else if (order >= 0) {
+      subschemaKeywords.push(order)
     }
   }
 
-  for (const i of subschemaKeywords.sort((a, b) => a - b)) {
+  if (subschemaKeywords.length > 1) {
+    subschemaKeywords.sort((a, b) => a - b)
+  }
+  for (const i of subschemaKeywords) {
     const [keyword, holds] = SUBSCHEMA_KEYWORDS[i]
     const child = schema[keyword]
     if (!child) {
@@ -75,37 +94,42 @@ export function traverse(
     }
     switch (holds) {
       case 'schema':
-        traverse(child, callback, processed)
+        traverse(child, callback, processed, null, schema)
         break
       case 'schemaOrBoolean':
         if (typeof child === 'object') {
-          traverse(child, callback, processed)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaOrSchemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, callback, processed)
+          traverseArray(child, schema, callback, processed)
         } else {
-          traverse(child, callback, processed)
+          traverse(child, callback, processed, null, schema)
         }
         break
       case 'schemaArray':
-        traverseArray(child, callback, processed)
+        if (Array.isArray(child)) {
+          traverseArray(child, schema, callback, processed)
+        } else if (typeof child === 'object') {
+          // a `$ref` standing in for the whole list, until dereferenced (the resolver judges what it led to)
+          traverse(child, callback, processed, null, schema)
+        }
         break
       case 'schemaMap':
-        traverseObjectKeys(child, callback, processed)
+        traverseObjectKeys(child, schema, callback, processed)
         break
     }
   }
   const intersection = (schema as NormalizedJSONSchema)[Intersection]
   if (intersection && Array.isArray(intersection.allOf)) {
-    traverseArray(intersection.allOf, callback, processed)
+    traverseArray(intersection.allOf, schema, callback, processed)
   }
 
   for (const key of otherKeys) {
     const child = schema[key]
     if (child && typeof child === 'object') {
-      traverseObjectKeys(child, callback, processed)
+      traverseObjectKeys(child, child, callback, processed)
     }
   }
 }
@@ -154,7 +178,10 @@ export function eachSchemaNode(
     if (JSON_DATA_KEYWORDS.has(childKey)) {
       continue
     }
-    eachSchemaNode((schema as any)[childKey], visit, seen, schema, childKey)
+    const child = (schema as any)[childKey]
+    if (child && typeof child === 'object') {
+      eachSchemaNode(child, visit, seen, schema, childKey)
+    }
   }
 }
 
@@ -172,6 +199,14 @@ export function justName(filename = ''): string {
     return basename(filename.slice(hashIndex + 1))
   }
   return stripExtension(basename(filename))
+}
+
+/**
+ * The name for a root schema that carries none of its own: the file's name as an identifier,
+ * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
+ */
+export function rootNameFromFile(fileName: string): string {
+  return toSafeString(justName(fileName)) || 'NoName'
 }
 
 /** The name a schema asks for, before `generateName` makes it safe and unique */
@@ -263,10 +298,29 @@ export function error(...messages: any[]): void {
   if (!process.env.VERBOSE) {
     return console.error('error:', ...messages)
   }
-  console.error(getStyledTextForLogging('red')?.('error'), ...messages)
+  console.error(stylize('red', 'error', process.stderr), ...messages)
 }
 
-type LogStyle = 'blue' | 'cyan' | 'green' | 'magenta' | 'red' | 'white' | 'yellow'
+const LOG_STYLES = {
+  blue: ['whiteBright', 'bgBlue'],
+  cyan: ['whiteBright', 'bgCyan'],
+  green: ['whiteBright', 'bgGreen'],
+  magenta: ['whiteBright', 'bgMagenta'],
+  red: ['whiteBright', 'bgRedBright'],
+  white: ['black', 'bgWhite'],
+  yellow: ['whiteBright', 'bgYellow'],
+} as const
+
+type LogStyle = keyof typeof LOG_STYLES
+
+/** Colored if `stream`, where the text is going, is a terminal (`NO_COLOR` and `FORCE_COLOR` are respected) */
+function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream): string {
+  try {
+    return styleText(LOG_STYLES[style], text, {stream})
+  } catch {
+    return text // not a stream that `styleText` knows: a stand-in for stdout, or Cloudflare Workers' own
+  }
+}
 
 /**
  * Whether `log()` prints: the VERBOSE environment variable, re-read at the start of every
@@ -287,31 +341,9 @@ export function log(style: LogStyle, title: string, ...messages: unknown[]): voi
   if (messages.length > 1 && typeof messages[messages.length - 1] !== 'string') {
     lastMessage = messages.splice(messages.length - 1, 1)
   }
-  console.info(color()?.whiteBright.bgCyan('debug'), getStyledTextForLogging(style)?.(title), ...messages)
+  console.info(stylize('cyan', 'debug', process.stdout), stylize(style, title, process.stdout), ...messages)
   if (lastMessage) {
     console.dir(lastMessage, {depth: 6, maxArrayLength: 6})
-  }
-}
-
-function getStyledTextForLogging(style: LogStyle): ((text: string) => string) | undefined {
-  if (!process.env.VERBOSE) {
-    return
-  }
-  switch (style) {
-    case 'blue':
-      return color()?.whiteBright.bgBlue
-    case 'cyan':
-      return color()?.whiteBright.bgCyan
-    case 'green':
-      return color()?.whiteBright.bgGreen
-    case 'magenta':
-      return color()?.whiteBright.bgMagenta
-    case 'red':
-      return color()?.whiteBright.bgRedBright
-    case 'white':
-      return color()?.black.bgWhite
-    case 'yellow':
-      return color()?.whiteBright.bgYellow
   }
 }
 
@@ -387,17 +419,30 @@ export function admitsType(schema: JSONSchema | boolean, bound: TypeKeyword, see
   )
 }
 
-export function isSchemaLike(schema: any): schema is LinkedJSONSchema {
+export function hasOwn(object: unknown, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key)
+}
+
+// Schema keys are attacker/document-controlled and may include names like
+// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
+// chain's setters, so a `__proto__` key would reassign obj's actual prototype
+// instead of setting a data property. Define the property directly instead.
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
+}
+
+/**
+ * Whether a node `traverse` visits is a schema: anything at a subschema keyword is, whatever its
+ * key; what the definitions scan finds one level under some other key is unless it is one of that
+ * object's containers (its `properties` map, say)
+ */
+export function isSchemaLike(schema: unknown, parent: JSONSchema | null): schema is LinkedJSONSchema {
   if (!isPlainObject(schema)) {
     return false
   }
-
-  // top-level schema
-  const parent = schema[Parent]
   if (parent === null) {
     return true
   }
-
   for (const keyword of CONTAINER_KEYWORDS) {
     if (parent[keyword] === schema) {
       return false
@@ -419,27 +464,36 @@ export function isSchemaLike(schema: any): schema is LinkedJSONSchema {
  */
 const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag, omapTag, pairsTag, setTag)
 
+/**
+ * A mistake in the input or the options, not a fault in the program: the message says what to fix,
+ * so a caller can show it on its own (the CLI prints it without a stack). Thrown by
+ * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
+ */
+export class UserError extends Error {}
+
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
     try {
       return loadYaml(contents, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
-    } catch {
-      throw new TypeError(`Error parsing YML in file "${filename}"`)
+    } catch (e) {
+      // js-yaml's message carries the reason, the position and a caret under the offending line
+      throw new UserError(`Error parsing YAML in file "${filename}": ${messageOf(e)}`)
     }
   }
   try {
     return JSON.parse(contents)
-  } catch {
-    throw new TypeError(`Error parsing JSON in file "${filename}"`)
+  } catch (e) {
+    // JSON.parse's message quotes the text around the error (a line break in it would break the
+    // line) and, where it can, says the line and column
+    const reason = messageOf(e).replace(/[\r\n]/g, c => (c === '\n' ? '\\n' : '\\r'))
+    throw new UserError(
+      `Error parsing JSON ${filename == null ? 'from standard input' : `in file "${filename}"`}: ${reason}`,
+    )
   }
 }
 
-function color(): Format {
-  let cliColor
-  try {
-    cliColor = require('cli-color')
-  } catch {}
-  return cliColor
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
 /** The TypeScript type the `formatTypes` option maps this schema's `format` to, if any */
@@ -451,7 +505,7 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
- * The arrays and plain objects it is made of -- the nodes `link` annotates and
+ * The arrays and plain objects it is made of -- the nodes the resolver marks and
  * the normalizer rewrites, i.e. nearly all of any schema -- are copied here, by
  * their own enumerable string keys. The rare value that is neither (a `Date`
  * from a YAML timestamp, a `RegExp` or class instance under a custom keyword)

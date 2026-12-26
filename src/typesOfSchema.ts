@@ -1,15 +1,6 @@
-import {isPlainObject} from 'lodash'
 import {STRUCTURAL_KEYWORDS} from './keywords'
-import {
-  Intersection,
-  isCompound,
-  JSONSchema,
-  LinkedJSONSchema,
-  Parent,
-  SchemaType,
-  Source,
-  Types,
-} from './types/JSONSchema'
+import {Intersection, isCompound, JSONSchema, LinkedJSONSchema, SchemaType, Source, Types} from './types/JSONSchema'
+import {isPlainObject} from './utils'
 
 /**
  * Duck types a JSONSchema schema or property to determine which kind of AST node to parse it into.
@@ -27,9 +18,9 @@ export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
 
   // Collect matched types
   const matchedTypes = new Set<SchemaType>()
-  for (const [schemaType, f] of Object.entries(matchers)) {
+  for (const [schemaType, f] of matcherEntries) {
     if (f(schema)) {
-      matchedTypes.add(schemaType as SchemaType)
+      matchedTypes.add(schemaType)
     }
   }
 
@@ -49,7 +40,7 @@ export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
  * typed on its own: it only gets the default at the bottom of `typesOfSchema`.
  */
 export function hasOwnType(schema: JSONSchema): boolean {
-  return Boolean(schema.tsType) || Object.values(matchers).some(f => f(schema))
+  return Boolean(schema.tsType) || matcherEntries.some(([, f]) => f(schema))
 }
 
 /**
@@ -99,7 +90,6 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
   }
 
   const intersection = {
-    [Parent]: schema,
     // The intersection stands for the schema as a whole, so it is what other files import
     [Source]: schema[Source],
     [Types]: new Set(['ALL_OF']),
@@ -248,3 +238,6 @@ const matchers: Record<Exclude<SchemaType, 'CUSTOM_TYPE'>, (schema: JSONSchema) 
     return schema.type === 'array' && !('items' in schema)
   },
 }
+
+// (listed once: `typesOfSchema` runs on every node of a schema)
+const matcherEntries = Object.entries(matchers) as Array<[SchemaType, (schema: JSONSchema) => boolean]>

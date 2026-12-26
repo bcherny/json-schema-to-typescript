@@ -168,12 +168,10 @@ const LEGACY = {
     'tsEnumNames',
   ]),
   /**
-   * Observable. `isSchemaLike` also counts these as containers whose direct children are not
-   * schemas: `not` holds nothing but a schema, and since `isSchemaLike` matches by identity, a
-   * *property* that happens to be named `not`, `enum` or `required` (or after any real
-   * container) counts as sitting under one.
+   * `isSchemaLike` also counts these as containers whose direct children are not schemas, for
+   * an object the definitions scan finds directly under one: they hold values and names.
    */
-  containers: new Set<KeywordName>(['not', 'enum', 'required']),
+  containers: new Set<KeywordName>(['enum', 'required']),
   /**
    * Observable. `id` means `$id`, and the normalizer renames it to that before any rule asks
    * whether it is `meta` -- except the pre-dereference `nullable` pass, which moved a draft-4
@@ -208,6 +206,9 @@ export const NOT_SCANNED_FOR_DEFINITIONS = keywordsWhere((_, name) => !LEGACY.sc
 export const CONTAINER_KEYWORDS = keywordsWhere(
   ({holds}, name) => holds === 'schemaArray' || holds === 'schemaMap' || LEGACY.containers.has(name),
 )
+
+/** Keywords that hold a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`), and nothing else */
+export const SCHEMA_LIST_KEYWORDS = keywordsWhere(({holds}) => holds === 'schemaArray')
 
 /**
  * Keywords that hold instance data, never a schema: nothing underneath them is a `$ref`, an

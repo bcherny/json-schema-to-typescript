@@ -3,23 +3,33 @@ import {
   isBoolean,
   isPrimitive,
   LinkedJSONSchema,
+  markShared,
   NormalizedJSONSchema,
-  Parent,
   Shared,
 } from './types/JSONSchema'
-import {formatTypeOf, hasType, isSchemaLike, justName, log, nameOf, narrowType, toSafeString, traverse} from './utils'
+import {
+  formatTypeOf,
+  hasType,
+  isSchemaLike,
+  justName,
+  log,
+  nameOf,
+  narrowType,
+  rootNameFromFile,
+  toSafeString,
+  traverse,
+} from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
-import {link} from './linker'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {isDeepStrictEqual} from 'util'
 
 type Rule = (
   schema: LinkedJSONSchema,
   fileName: string,
   options: Options,
   key: string | null,
+  parent: LinkedJSONSchema | null,
   dereferencedPaths: DereferencedPaths,
   rootSchema: LinkedJSONSchema,
 ) => void
@@ -76,22 +86,36 @@ rules.set('Destructure unary types', schema => {
 // parent's `type`, a typed one is narrowed to the types both admit, and a member left with no
 // type at all can never match and is dropped. Runs this early so that the rules below normalize
 // an inherited `array` like a declared one.
-rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, _options, _key, dereferencedPaths) => {
+rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, _o, _k, _p, dereferencedPaths) => {
   const {type} = schema
   if ((typeof type !== 'string' && !Array.isArray(type)) || !(schema.anyOf || schema.oneOf)) {
     return
   }
+  // The copies and lists this rule makes. Whatever one of them ends up holding that was not made
+  // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
+  const made = new Set<object>()
+  const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
+    const copy = {...member, ...change}
+    made.add(copy)
+    return copy
+  }
+  const settle = (node: object) =>
+    Object.values(node).forEach(held => {
+      if (typeof held === 'object' && held && !made.has(held)) {
+        markShared(held)
+      }
+    })
   // Narrows `owner[key]` to what a value of the parent `type` can match; says whether it changed.
   // The list is edited in place only when it is the owner's alone: a `$ref` with sibling keywords
-  // is dereferenced into a shallow COPY of its target, list and all, and a copy made below
-  // (`copied`) shares its lists with the original. Otherwise the owner gets a narrowed list of its
-  // own and the other holder keeps the one it had. `seen` stops a member that contains itself.
-  const constrain = (owner: LinkedJSONSchema, key: 'anyOf' | 'oneOf', seen: Set<LinkedJSONSchema>, copied = false) => {
-    const members: LinkedMembers | undefined = owner[key]
+  // is dereferenced into a shallow COPY of its target, list and all, and a copy made here shares
+  // its lists with the original. Otherwise the owner gets a narrowed list of its own and the
+  // other holder keeps the one it had. `seen` stops a member that contains itself.
+  const constrain = (owner: LinkedJSONSchema, key: 'anyOf' | 'oneOf', seen: Set<LinkedJSONSchema>) => {
+    const members: SharedMembers | undefined = owner[key]
     if (!members) {
       return false
     }
-    const owned = !copied && !members[Shared]
+    const owned = !made.has(owner) && !members[Shared]
     let changed = false
     const constrained = members.flatMap((member): LinkedJSONSchema[] => {
       // `anyOf`/`oneOf` members are typed as `LinkedJSONSchema`, but a boolean
@@ -109,17 +133,17 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         // nothing to add (and its required-only members are the parser's to narrow).
         if (typeof type === 'string' && type !== 'object' && !hasOwnType(member) && !dereferenced) {
           changed = true
-          return [{...member, type}]
+          return [copyOf(member, {type})]
         }
         if (dereferenced || !(member.anyOf || member.oneOf)) {
           return [member]
         }
         // The bound carries through a member that leaves the typing to an `anyOf`/`oneOf` of
         // its own: on the member itself when it is ours alone, on a copy when not
-        const target = owned && !member[Shared] ? member : {...member}
+        const target = owned && !member[Shared] ? member : copyOf(member)
         seen.add(member)
-        const narrowedAny = constrain(target, 'anyOf', seen, target !== member)
-        const narrowedOne = constrain(target, 'oneOf', seen, target !== member)
+        const narrowedAny = constrain(target, 'anyOf', seen)
+        const narrowedOne = constrain(target, 'oneOf', seen)
         seen.delete(member)
         if (target.anyOf?.length === 0 || target.oneOf?.length === 0) {
           changed = true
@@ -140,19 +164,19 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         return [member]
       }
       changed = true
-      return [{...member, type: narrowed}]
+      return [copyOf(member, {type: narrowed})]
     })
     if (!changed) {
       return false
     }
     if (owned) {
-      // Edited in place: the array is what links its members to the schema around them
       members.splice(0, members.length, ...constrained)
-      members.forEach(member => link(member, members))
     } else {
-      link(constrained, owner)
+      made.add(constrained)
       owner[key] = constrained
+      settle(constrained)
     }
+    constrained.forEach(member => made.has(member) && settle(member))
     if (!constrained.length) {
       log('yellow', 'normalizer', `No ${key} member is compatible with the parent type (${type}): emits never`, owner)
     }
@@ -163,8 +187,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   constrain(schema, 'oneOf', seen)
 })
 
-/** An `anyOf`/`oneOf` list as `link()` leaves it: knowing whether another schema holds it too */
-type LinkedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
+/** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
+type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
 rules.set('Add empty `required` property if none is defined', schema => {
   if (isObjectType(schema) && !('required' in schema)) {
@@ -282,23 +306,17 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, fileName) => {
-  if (!isSchemaLike(schema)) {
-    return
-  }
-  if (schema.id && schema.$id && schema.id !== schema.$id) {
-    throw ReferenceError(
-      `Schema must define either id or $id, not both. Given id=${schema.id}, $id=${schema.$id} in ${fileName}`,
-    )
-  }
-  if (schema.id) {
+// With both, `$id` names the schema, as the current keyword, and `id` stays where it is: the walk also reaches
+// maps of properties and the values of a `const`, where the two are just keys
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent) => {
+  if (isSchemaLike(schema, parent) && schema.id && (!schema.$id || schema.id === schema.$id)) {
     schema.$id = schema.id
     delete schema.id
   }
 })
 
-rules.set('Add an $id to anything that needs it', (schema, fileName, _options, _key, dereferencedPaths, rootSchema) => {
-  if (!isSchemaLike(schema)) {
+rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, parent, dereferencedPaths, rootSchema) => {
+  if (!isSchemaLike(schema, parent)) {
     return
   }
 
@@ -306,7 +324,7 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _options, _
   // called `2024.json`) gets the same placeholder generateName() uses, rather than an
   // empty `$id` -- which would leave the root type undeclared and the output empty.
   if (!schema.$id && schema === rootSchema) {
-    schema.$id = toSafeString(justName(fileName)) || 'NoName'
+    schema.$id = rootNameFromFile(fileName)
     return
   }
 
@@ -330,12 +348,6 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _options, _
 
   if (dereferencedName) {
     dereferencedPaths.delete(schema)
-  }
-})
-
-rules.set('Escape closing JSDoc comment', schema => {
-  if (typeof schema.description === 'string') {
-    schema.description = schema.description.replace(/\*\//g, '* /')
   }
 })
 
@@ -378,40 +390,40 @@ rules.set('Normalize schema.minItems', (schema, _fileName, options) => {
   // cannot normalize maxItems because maxItems = 0 has an actual meaning
 })
 
-rules.set('Remove maxItems if it is big enough to likely cause OOMs', (schema, _fileName, options) => {
+// What an array schema's `items` get multiplied by (below): noted when the walk reaches the
+// array, read when it reaches the `items`
+const itemsMultipliers = new WeakMap<LinkedJSONSchema, number>()
+
+rules.set('Remove maxItems if it is big enough to likely cause OOMs', (schema, _fileName, options, _key, parent) => {
   if (options.ignoreMinAndMaxItems || options.maxItems === -1) {
     return
   }
   if (!isArrayType(schema)) {
     return
   }
-  const {maxItems, minItems} = schema
-  // minItems is guaranteed to be a number after the previous rule runs
-  if (maxItems === undefined) {
-    return
-  }
   // A tuple isn't expanded in isolation: it's expanded once for every combination of
   // its enclosing bounded arrays, so nested bounded arrays multiply together (an array
   // of N arrays of M items can emit up to N*M item combinations). Fold in that
   // multiplier so we don't only catch schemas that are too big on their own while
-  // missing ones that are only too big once nested. Ancestors are already normalized
-  // by the time we get here, since rules traverse parent-first.
-  let ancestorMultiplier = 1
-  let child: LinkedJSONSchema = schema
-  let parent = schema[Parent]
-  while (parent && isArrayType(parent) && parent.items === child) {
-    const {maxItems: parentMaxItems, minItems: parentMinItems} = parent
-    ancestorMultiplier *= typeof parentMaxItems === 'number' ? parentMaxItems : (parentMinItems as number) || 1
-    child = parent
-    parent = parent[Parent]
+  // missing ones that are only too big once nested. The array around this one is
+  // already normalized by the time we get here, since rules traverse parent-first.
+  // A named `items` type is printed once, however many arrays hold it: it counts alone.
+  let multiplier = 1
+  if (parent !== null && parent.items === schema && isArrayType(parent) && !schema.$id && !schema.title) {
+    const {maxItems, minItems} = parent
+    multiplier =
+      (itemsMultipliers.get(parent) ?? 1) * (typeof maxItems === 'number' ? maxItems : (minItems as number) || 1)
   }
-  if ((maxItems - (minItems as number)) * ancestorMultiplier > options.maxItems) {
+  itemsMultipliers.set(schema, multiplier)
+  const {maxItems, minItems} = schema
+  // minItems is guaranteed to be a number after the previous rule runs
+  if (maxItems !== undefined && (maxItems - (minItems as number)) * multiplier > options.maxItems) {
     delete schema.maxItems
   }
 })
 
-// The rule above compares each ancestor's `items` with the schema below it, so it has to have
-// run everywhere before this one rewrites any `items` into a tuple
+// The rule above compares the `items` of the array around each schema with it, so it has to
+// have run everywhere before this one rewrites any `items` into a tuple
 startNewPass()
 
 rules.set('Normalize schema.items', (schema, _fileName, options) => {
@@ -472,17 +484,12 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-// Compares the whole `definitions` and `$defs` subtrees, so no other rule may be part-way through
-// rewriting them
 startNewPass()
 
-rules.set('Transform definitions to $defs', (schema, fileName) => {
-  if (schema.definitions && schema.$defs && !isDeepStrictEqual(schema.definitions, schema.$defs)) {
-    throw ReferenceError(
-      `Schema must define either definitions or $defs, not both. Given id=${schema.id} in ${fileName}`,
-    )
-  }
-  if (schema.definitions) {
+// A schema has only one of the two by now (see `mergeDefinitions`). Whatever else has both is a map of
+// properties or a piece of data, which the walk also reaches.
+rules.set('Transform definitions to $defs', schema => {
+  if (schema.definitions && !schema.$defs) {
     schema.$defs = schema.definitions
     delete schema.definitions
   }
@@ -512,7 +519,8 @@ rules.set('Add tsEnumNames to enum types', (schema, _, options) => {
     // A TypeScript enum member's value must be a string or a number, so only
     // string values can be turned into enum members. Mixed enums (`["a", null]`)
     // stay unions instead of becoming `null = null`, which does not compile.
-    schema.enum?.every(value => typeof value === 'string') &&
+    Array.isArray(schema.enum) && // (the parser reports an `enum` that is not, if it is used)
+    schema.enum.every(value => typeof value === 'string') &&
     !schemasNormalizedFromConst.has(schema)
   ) {
     // A value listed twice is one member, not two with the same name (TS2300)
@@ -531,7 +539,7 @@ rules.set('Add tsEnumNames to enum types', (schema, _, options) => {
 // ones after it get to see.
 startNewPass()
 
-rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, dereferencedPaths, rootSchema) => {
+rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, _p, dereferencedPaths, rootSchema) => {
   // The name a TypeScript enum gets in this position: the definition it was dereferenced
   // from, else the key it sits under (unless that is just an index into anyOf/items)
   const dereferencedName = dereferencedPaths.get(schema)
@@ -540,7 +548,6 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
-  link(schema.anyOf!, schema)
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`
   if ('tsEnumNames' in inner) {
@@ -580,37 +587,40 @@ rules.set(
 // in which the rule above reaches a schema used in two places, and so the `key` it names it by.
 startNewPass()
 
-rules.set('Drop `allOf` members that say nothing about the type', (schema, _, options, _key, _paths, rootSchema) => {
-  // A member with no keyword that gives it a shape (`isShapeless`: one that holds only a `not`,
-  // an `if`/`then`, a `pattern`, a description...) is the empty schema as far as the emitted type
-  // goes, and intersecting with the empty schema is no constraint: leave it out, so that it
-  // neither clutters the intersection nor hides that what is left (say, a `required` list and
-  // nothing else) is an object. A member the parser declares under a name of its own (`nameOf`: a
-  // definition, a `title`...) stays and is referenced by that name, as everywhere else; the
-  // optimizer drops it where other members constrain the type. Runs this late so that the rules
-  // above have typed the members they can (`nullable`, a mapped `format`). The list is edited in
-  // place: a list shared by several holders (a `$ref` with siblings is dereferenced into a copy
-  // that shares its target's lists) gets the same members dropped wherever it is held, which is
-  // what this rule would do to each holder anyway. An `allOf` written empty is left alone.
-  const members = schema.allOf
-  if (!Array.isArray(members)) {
-    return
-  }
-  const $defs = rootSchema.$defs ?? {}
-  const definitionKeyOf = (member: LinkedJSONSchema) =>
-    Object.keys($defs).find(key => $defs[key] === member) ?? member[DefinitionKey]
-  const kept = members.filter(
-    member => isPrimitive(member) || !isShapeless(member) || nameOf(member, definitionKeyOf(member), options),
-  )
-  if (kept.length === members.length) {
-    return
-  }
-  if (kept.length === 0) {
-    delete schema.allOf
-  } else {
-    members.splice(0, members.length, ...kept)
-  }
-})
+rules.set(
+  'Drop `allOf` members that say nothing about the type',
+  (schema, _, options, _key, _p, _paths, rootSchema) => {
+    // A member with no keyword that gives it a shape (`isShapeless`: one that holds only a `not`,
+    // an `if`/`then`, a `pattern`, a description...) is the empty schema as far as the emitted type
+    // goes, and intersecting with the empty schema is no constraint: leave it out, so that it
+    // neither clutters the intersection nor hides that what is left (say, a `required` list and
+    // nothing else) is an object. A member the parser declares under a name of its own (`nameOf`: a
+    // definition, a `title`...) stays and is referenced by that name, as everywhere else; the
+    // optimizer drops it where other members constrain the type. Runs this late so that the rules
+    // above have typed the members they can (`nullable`, a mapped `format`). The list is edited in
+    // place: a list shared by several holders (a `$ref` with siblings is dereferenced into a copy
+    // that shares its target's lists) gets the same members dropped wherever it is held, which is
+    // what this rule would do to each holder anyway. An `allOf` written empty is left alone.
+    const members = schema.allOf
+    if (!Array.isArray(members)) {
+      return
+    }
+    const $defs = rootSchema.$defs ?? {}
+    const definitionKeyOf = (member: LinkedJSONSchema) =>
+      Object.keys($defs).find(key => $defs[key] === member) ?? member[DefinitionKey]
+    const kept = members.filter(
+      member => isPrimitive(member) || !isShapeless(member) || nameOf(member, definitionKeyOf(member), options),
+    )
+    if (kept.length === members.length) {
+      return
+    }
+    if (kept.length === 0) {
+      delete schema.allOf
+    } else {
+      members.splice(0, members.length, ...kept)
+    }
+  },
+)
 
 rules.set('Pre-calculate schema types and intersections', schema => {
   if (schema !== null && typeof schema === 'object') {
@@ -625,9 +635,9 @@ export function normalize(
   options: Options,
 ): NormalizedJSONSchema {
   passes.forEach(pass =>
-    traverse(rootSchema, (schema, key) => {
+    traverse(rootSchema, (schema, key, parent) => {
       for (const rule of pass) {
-        rule(schema, filename, options, key, dereferencedPaths, rootSchema)
+        rule(schema, filename, options, key, parent, dereferencedPaths, rootSchema)
       }
     }),
   )
