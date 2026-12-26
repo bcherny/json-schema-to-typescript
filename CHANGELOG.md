@@ -8,6 +8,31 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
 
+### Breaking: the command line
+
+- **A glob keeps your folders.** Each output goes to the same folder as its schema, below the part of the glob before its first wildcard. Before, all of them went straight into the output folder. Delete the old output, run the command again, and update imports of the files that moved ([#360](https://github.com/bcherny/json-schema-to-typescript/issues/360), [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)):
+
+  ```sh
+  json2ts -i 'schemas/**/*.json' -o out
+  # schemas/v2/address.json
+  #   before: out/address.d.ts
+  #   after:  out/v2/address.d.ts
+  ```
+
+- **An unknown flag is an error.** Before, a misspelled flag such as `--unknown-any` was ignored. The error names the flag: remove it, or find the right spelling with `json2ts --help` ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
+
+### Breaking: types that change
+
+- **`ignoreMinAndMaxItems` no longer rejects short tuples.** JSON Schema allows `[]` and `["a"]` for this [tuple](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1), but with this option the type didn't. If your code now fails to compile, check the item before you use it (`if (x[1] !== undefined)`), or add `minItems: 2` to the schema to get the old type back ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)):
+
+  ```ts
+  // {"items": [{"type": "string"}, {"type": "number"}]}
+  type Before = [string, number, ...unknown[]]
+  type After = [] | [string] | [string, number, ...unknown[]]
+  ```
+
+- **Very long tuples have optional items.** Listing every length of a tuple could take megabytes, as for 30 tuples of 30 numbers. A tuple that would repeat more than about 100,000 characters is now one type, `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.

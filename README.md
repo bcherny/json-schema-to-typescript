@@ -179,7 +179,7 @@ All options are optional.
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
 | format | boolean | `true` | Format the output with [Prettier](https://prettier.io/). `false` is [much faster on large schemas](#json-schema-to-typescript-is-slow-or-runs-out-of-memory-on-my-giant-file-what-can-i-do), and still readable |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). With `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`), a `date-time` string becomes `Date`. Formats you don't list stay `string`; `tsType`, `enum` and `const` win over this option. Import your own types with `bannerComment` |
-| ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples |
+| ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples. A schema that is already a tuple (`items: [A, B]`) keeps its `minItems` |
 | inferStringEnumKeysFromValues | boolean | `false` | Turn string `enum`s into TypeScript enums whose keys are their values, instead of unions |
 | maxItems | number | `20` | Most tuples to list in a union like `[T] \| [T, T] \| …` for an array with `maxItems`. If it would take more, `maxItems` is ignored. Raise it for precision, lower it for speed, or use `-1` to always ignore `maxItems` |
 | readonly | boolean | `false` | Make every property, index signature, array and tuple `readonly` |
