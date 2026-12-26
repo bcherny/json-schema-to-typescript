@@ -170,15 +170,18 @@
             "minItems": 0
           },
           "minOnly": {
+            "description": "@minItems 1",
             "type": "array",
             "minItems": 1
           },
           "maxOnly": {
+            "description": "@maxItems 2",
             "type": "array",
             "maxItems": 2,
             "minItems": 0
           },
           "minAndMax": {
+            "description": "@minItems 1\n@maxItems 2",
             "type": "array",
             "minItems": 1,
             "maxItems": 2
@@ -198,6 +201,7 @@
             "minItems": 0
           },
           "minOnly": {
+            "description": "@minItems 1",
             "type": [
               "array",
               "string"
@@ -205,6 +209,7 @@
             "minItems": 1
           },
           "maxOnly": {
+            "description": "@maxItems 2",
             "type": [
               "array",
               "string"
@@ -213,6 +218,7 @@
             "minItems": 0
           },
           "minAndMax": {
+            "description": "@minItems 1\n@maxItems 2",
             "type": [
               "array",
               "string"
@@ -234,6 +240,7 @@
             "minItems": 0
           },
           "minOnly": {
+            "description": "@minItems 1",
             "additionalItems": {
               "type": "string"
             },
@@ -245,6 +252,7 @@
             "minItems": 1
           },
           "maxOnly": {
+            "description": "@maxItems 2",
             "items": [
               {
                 "type": "string"
@@ -258,6 +266,7 @@
             "minItems": 0
           },
           "minAndMax": {
+            "description": "@minItems 1\n@maxItems 2",
             "items": [
               {
                 "type": "string"
@@ -292,6 +301,7 @@
           "minOnly": {
             "anyOf": [
               {
+                "description": "@minItems 1",
                 "items": [
                   {
                     "type": "string"
@@ -309,6 +319,7 @@
           "maxOnly": {
             "anyOf": [
               {
+                "description": "@maxItems 2",
                 "items": [
                   {
                     "type": "string"
@@ -328,6 +339,7 @@
           "minAndMax": {
             "anyOf": [
               {
+                "description": "@minItems 1\n@maxItems 2",
                 "items": [
                   {
                     "type": "string"

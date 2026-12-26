@@ -24,7 +24,6 @@ import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
-import {isDeepStrictEqual} from 'util'
 
 type Rule = (
   schema: LinkedJSONSchema,
@@ -63,9 +62,6 @@ function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
 
-// What `minItems` and `maxItems` said, for each array schema that has them, before any rule drops or defaults them
-const itemLimits = new WeakMap<LinkedJSONSchema, Pick<LinkedJSONSchema, 'minItems' | 'maxItems'>>()
-
 rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
   if (
     Array.isArray(schema.enum) &&
@@ -102,10 +98,6 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
     made.add(copy)
-    const limits = itemLimits.get(member)
-    if (limits) {
-      itemLimits.set(copy, limits)
-    }
     return copy
   }
   const settle = (node: object) =>
@@ -353,16 +345,10 @@ rules.set('Mark every property required when `minProperties` covers them all', s
   schema.required = propertyNames
 })
 
-rules.set('Transform id to $id', (schema, fileName, _options, _key, parent) => {
-  if (!isSchemaLike(schema, parent)) {
-    return
-  }
-  if (schema.id && schema.$id && schema.id !== schema.$id) {
-    throw ReferenceError(
-      `Schema must define either id or $id, not both. Given id=${schema.id}, $id=${schema.$id} in ${fileName}`,
-    )
-  }
-  if (schema.id) {
+// With both, `$id` names the schema, as the current keyword, and `id` stays where it is: the walk also reaches
+// maps of properties and the values of a `const`, where the two are just keys
+rules.set('Transform id to $id', (schema, _fileName, _options, _key, parent) => {
+  if (isSchemaLike(schema, parent) && schema.id && (!schema.$id || schema.id === schema.$id)) {
     schema.$id = schema.id
     delete schema.id
   }
@@ -404,10 +390,17 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
   }
 })
 
-rules.set('Note minItems and maxItems', schema => {
-  if (isArrayType(schema) && ('minItems' in schema || 'maxItems' in schema) && !itemLimits.has(schema)) {
-    const {minItems, maxItems} = schema
-    itemLimits.set(schema, {minItems, maxItems})
+rules.set('Add JSDoc comments for minItems and maxItems', schema => {
+  if (!isArrayType(schema)) {
+    return
+  }
+  const commentsToAppend = [
+    'minItems' in schema ? `@minItems ${schema.minItems}` : '',
+    'maxItems' in schema ? `@maxItems ${schema.maxItems}` : '',
+  ].filter(Boolean)
+  if (commentsToAppend.length) {
+    const tags = commentsToAppend.join('\n')
+    schema.description = schema.description ? `${schema.description}\n\n${tags}` : tags
   }
 })
 
@@ -497,31 +490,6 @@ rules.set('Normalize schema.items', (schema, _fileName, options) => {
   return schema
 })
 
-rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves out', schema => {
-  const limits = itemLimits.get(schema)
-  if (!limits) {
-    return
-  }
-  itemLimits.delete(schema)
-  const {items, minItems, maxItems, additionalItems} = schema
-  // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
-  const isArray =
-    !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
-  const showsMax = isArray && typeof maxItems === 'number'
-  const showsMin =
-    isArray &&
-    minItems !== undefined &&
-    minItems === limits.minItems && // (a malformed one became 0)
-    (!Array.isArray(items) || minItems <= items.length || (showsMax && additionalItems !== false))
-  const tags = [
-    limits.minItems === undefined || showsMin ? '' : `@minItems ${limits.minItems}`,
-    limits.maxItems === undefined || showsMax ? '' : `@maxItems ${limits.maxItems}`,
-  ].filter(Boolean)
-  if (tags.length) {
-    schema.description = [schema.description, tags.join('\n')].filter(Boolean).join('\n\n')
-  }
-})
-
 rules.set('Remove extends, if it is empty', schema => {
   if (!schema.hasOwnProperty('extends')) {
     return
@@ -555,17 +523,12 @@ rules.set('Remove the schema itself from its `allOf`', schema => {
   }
 })
 
-// Compares the whole `definitions` and `$defs` subtrees, so no other rule may be part-way through
-// rewriting them
 startNewPass()
 
-rules.set('Transform definitions to $defs', (schema, fileName) => {
-  if (schema.definitions && schema.$defs && !isDeepStrictEqual(schema.definitions, schema.$defs)) {
-    throw ReferenceError(
-      `Schema must define either definitions or $defs, not both. Given id=${schema.id} in ${fileName}`,
-    )
-  }
-  if (schema.definitions) {
+// A schema has only one of the two by now (see `mergeDefinitions`). Whatever else has both is a map of
+// properties or a piece of data, which the walk also reaches.
+rules.set('Transform definitions to $defs', schema => {
+  if (schema.definitions && !schema.$defs) {
     schema.$defs = schema.definitions
     delete schema.definitions
   }
