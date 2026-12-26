@@ -16,8 +16,8 @@ export interface PatternKeys {
   isExact: boolean
 }
 
-/** More than this many keys are not worth listing: `(a|b|c)(d|e|f)(g|h|i)` is any key */
-const MAX_KEYS = 16
+/** More than this many keys are not worth listing: `(a|b|c|d)(a|b|c|d)(a|b|c|d)` is any key */
+const MAX_KEYS = 50
 
 const ANY_KEY: PatternKeys = {keys: [[ANYTHING]], isExact: false}
 
@@ -115,7 +115,10 @@ class PatternReader {
     if (this.at < this.pattern.length) {
       throw new Unreadable() // (a `^` or `$` in the middle)
     }
-    return {keys: this.limit(keys), isExact: this.isExact}
+    const all = this.limit(keys)
+    // (`a` and `a${string}`: the second has both)
+    const isPartOfOther = (a: KeyTemplate) => all.some(b => a !== b && b.includes(ANYTHING) && isWithin(a, b))
+    return {keys: all.filter(_ => !isPartOfOther(_)), isExact: this.isExact}
   }
 
   /** What is left up to the next `|`, `)`, `$` or the end */
@@ -133,7 +136,10 @@ class PatternReader {
     const isDot = this.pattern[this.at] === '.'
     const wasExact = this.isExact
     const atom = this.readAtom()
-    const [quantifier] = /^(?:[*+?]|\{\d+(?:,\d*)?\})/.exec(this.pattern.slice(this.at).join('')) ?? []
+    if (!'*+?{'.includes(this.pattern[this.at] ?? ' ')) {
+      return atom
+    }
+    const [quantifier] = /^(?:[*+?]|\{\d+(?:,\d*)?\})/.exec(this.pattern.slice(this.at, this.at + 20).join('')) ?? []
     if (quantifier === undefined) {
       return atom
     }
@@ -178,6 +184,9 @@ class PatternReader {
     const alternatives: KeyTemplate[] = []
     do {
       alternatives.push(...this.readSequence())
+      if (alternatives.length > MAX_KEYS) {
+        throw new Unreadable()
+      }
     } while (this.take('|'))
     if (!this.take(')')) {
       throw new Unreadable() // (a `$` in the group)
@@ -236,9 +245,7 @@ class PatternReader {
     if (joined.size > MAX_KEYS) {
       throw new Unreadable()
     }
-    // (`a` and `a${string}`: the second has both)
-    const all = [...joined.values()]
-    return all.filter(a => !all.some(b => a !== b && b.includes(ANYTHING) && isWithin(a, b)))
+    return [...joined.values()]
   }
 }
 

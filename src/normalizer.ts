@@ -14,12 +14,13 @@ import {
   Shared,
 } from './types/JSONSchema'
 import {
+  allowedNames,
   formatTypeOf,
-  leadsToDefinition,
   hasType,
   isPlainObject,
   isSchemaLike,
   justName,
+  leadsToDefinition,
   log,
   narrowType,
   toSafeString,
@@ -212,6 +213,26 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
 /** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
 type SharedMembers = LinkedJSONSchema[] & {readonly [Shared]?: true}
 
+// `{additionalProperties: true}` says nothing about a value, not even that it is an object (see `isShapeless`). But one of
+// the schemas for a value that others say more about has it for a reason: to allow the keys that they don't list.
+rules.set('Read `{additionalProperties: true}` as an object among other schemas', schema => {
+  if (schema.type !== undefined && schema.type !== 'object') {
+    return
+  }
+  for (const key of [...INTERSECTED_APPLICATORS, 'extends'] as const) {
+    for (const member of [schema[key] ?? []].flat() as (LinkedJSONSchema | boolean)[]) {
+      if (
+        typeof member === 'object' &&
+        (member.additionalProperties === true || member.unevaluatedProperties === true) &&
+        member.type === undefined &&
+        isShapeless(member)
+      ) {
+        member.type = 'object'
+      }
+    }
+  }
+})
+
 rules.set('Add empty `required` property if none is defined', schema => {
   if (isObjectType(schema) && !('required' in schema)) {
     schema.required = []
@@ -287,18 +308,8 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   return (
     !UNEMITTED_APPLICATORS.some(key => key in schema) &&
     INTERSECTED_APPLICATORS.every(
-      key =>
-        !schema[key] || schema[key].every(member => !isVacuousButOpen(member) && emitsWhatItEvaluates(member, seen)),
+      key => !schema[key] || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
     )
-  )
-}
-
-/** `{additionalProperties: true}` evaluates every key there is, but gives no type to intersect with */
-function isVacuousButOpen(schema: LinkedJSONSchema | boolean): boolean {
-  return (
-    !isBoolean(schema) &&
-    (schema.additionalProperties === true || schema.unevaluatedProperties === true) &&
-    isShapeless(schema)
   )
 }
 
@@ -334,13 +345,32 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
-  const isOpened = INTERSECTED_APPLICATORS.some(key => schema[key]?.some(isVacuousButOpen))
-  schema.additionalProperties = options.additionalProperties || isOpened
+  // (`propertyNames` may have closed it already, to all but some names)
+  schema.additionalProperties = options.additionalProperties || allowedNames(schema) !== undefined
 })
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
 // array form of `items`) allows further items of any type. Next to a single `items` schema the
 // keyword means nothing; `Normalize schema.items` sets it itself on the tuples it builds.
+// `unevaluatedItems` (draft 2019-09+) is for the items that no keyword accounted for. In a tuple these are the additional
+// ones, unless there is a keyword beside it that can account for some of them too: then the tuple stays open.
+// https://json-schema.org/draft/2020-12/json-schema-core#section-11.2
+rules.set('Treat `unevaluatedItems` as `additionalItems`', schema => {
+  if (
+    Array.isArray(schema.items) &&
+    schema.additionalItems === undefined &&
+    (isBoolean(schema.unevaluatedItems) || isPlainObject(schema.unevaluatedItems)) &&
+    !ITEM_EVALUATING_KEYWORDS.some(_ => _ in schema)
+  ) {
+    schema.additionalItems = schema.unevaluatedItems
+  }
+})
+
+const ITEM_EVALUATING_KEYWORDS = [
+  ...['$dynamicRef', '$recursiveRef', 'allOf', 'anyOf', 'oneOf'],
+  ...['if', 'dependentSchemas', 'contains'],
+]
+
 rules.set('Default additionalItems', schema => {
   if (Array.isArray(schema.items) && schema.additionalItems === undefined) {
     schema.additionalItems = true

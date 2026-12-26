@@ -29,19 +29,11 @@ import {
   isPrimitive,
 } from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS} from './keywords'
-import {
-  ANYTHING,
-  isAnyKey,
-  isWithin,
-  type KeyTemplate,
-  keysOfPattern,
-  mayOverlap,
-  onlyKey,
-  type PatternKeys,
-} from './keyPatterns'
+import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
+  allowedNames,
   formatTypeOf,
   hasType,
   isOpaque,
@@ -917,6 +909,10 @@ function requiredKeyType(
     : declaredType(declaration, key, options, processed)
 }
 
+function matchingPatterns(schema: NormalizedJSONSchema, key: string): [string, NormalizedJSONSchema][] {
+  return Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+}
+
 /**
  * The type `schema` gives a value at `key`, its `properties` aside: that of the
  * `patternProperties` the key matches (all of them), else that of `additionalProperties` -- whose
@@ -926,7 +922,7 @@ function requiredKeyType(
  * `unknown`.
  */
 function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
-  const matching = Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+  const matching = matchingPatterns(schema, key)
   if (matching.length) {
     const params = matching.map(([, patternSchema]) => {
       const ast = parse(patternSchema, options, key, processed)
@@ -1212,6 +1208,9 @@ function newInterface(
   keyName?: string,
 ): TInterface {
   const {params, patternProperties} = parseSchema(schema, scope, options, processed)
+  const isClosed =
+    schema.additionalProperties === false ||
+    (allowedNames(schema) !== undefined ? !undeclaredRequired(schema).length : schema.patternProperties !== undefined)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed) as TNamedInterface,
@@ -1228,7 +1227,7 @@ function newInterface(
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
     params:
-      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
+      params.every(_ => _.isUnreachableDefinition || _.isPatternProperty) && superTypes.length === 0 && isClosed
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     patternProperties,
@@ -1298,6 +1297,7 @@ function parseSchema(
       isIndexSignature: false,
       isPatternProperty: true,
       isReadOnly: isReadOnly(value),
+      isReference: isReference(value, schema.patternProperties!, pattern),
       isRequired: isRequired(schema, pattern, value),
       isUnreachableDefinition: false,
       keyName: pattern,
@@ -1319,8 +1319,9 @@ function parseSchema(
   // doesn't depend on `properties`, in any draft), typed by whatever does apply to a value at that
   // key: a declaration among the schemas that go with this one (see `findDeclaration`), else this
   // schema's `patternProperties`/`additionalProperties` (see `valueType`).
+  const undeclared = undeclaredRequired(schema)
   asts.push(
-    ...requireKeys(undeclaredRequired(schema), key => {
+    ...requireKeys(undeclared, key => {
       const declaration = findDeclaration(schema, key, scope)
       if (declaration === undefined) {
         return valueType(schema, key, options, processed)
@@ -1331,11 +1332,27 @@ function parseSchema(
     }),
   )
 
+  // With `propertyNames: {enum: […]}` there are no other keys, and each one can be a member
+  const names = allowedNames(schema)
+  if (names) {
+    const others = names.filter(_ => !hasProperty(schema, _) && !undeclared.includes(_))
+    asts.push(
+      ...requireKeys(others, key =>
+        schema.additionalProperties !== false || matchingPatterns(schema, key).length
+          ? valueType(schema, key, options, processed)
+          : undefined,
+      ).map(_ => ({..._, isRequired: false})),
+    )
+    return {params: asts.concat(unreachableDefinitions)}
+  }
+
   const rest = typeOfOtherKeys(schema, patternProperties, options, processed)
-  const {named, signatures, declaredOnly, inKeyTypes} = parsePatterns(patternProperties, rest)
+  const isClosed =
+    schema.additionalProperties === false || !(schema.additionalProperties ?? options.additionalProperties)
+  const listed = new Set(asts.map(_ => _.keyName))
+  const {named, signatures, declaredOnly, inKeyTypes} = parsePatterns(patternProperties, rest, isClosed, listed)
   // A pattern for certain keys only, such as `^(in|ex)clude$`, gives properties: TypeScript has no index signature for them
-  const isListed = new Set(asts.map(_ => _.keyName))
-  asts.push(...named.filter(_ => !isListed.has(_.keyName)))
+  asts.push(...named)
 
   // Declaration order as on master: types from patternProperties before unreachable definitions,
   // a signature that comes from additionalProperties alone after them.
@@ -1360,8 +1377,8 @@ interface PatternParam extends PatternKeys {
  * What a key that no `properties` or `patternProperties` are for can hold: nothing (`undefined`), or a type.
  *
  * A schema without `additionalProperties` allows anything there. But if TypeScript can't tell which keys match a pattern,
- * to say so would give `[k: string]: unknown`, without a word of the pattern's type. So the pattern then counts as the
- * only keys that there are.
+ * to say so would give `[k: string]: unknown`, without a word of the pattern's type. So the pattern's type is then the one
+ * for all keys.
  */
 function typeOfOtherKeys(
   {additionalProperties}: SchemaSchema,
@@ -1369,12 +1386,11 @@ function typeOfOtherKeys(
   options: Options,
   processed: Processed,
 ): TInterfaceParam | undefined {
-  const isForAnyKey = patterns.some(({isExact, keys}) => isExact && keys.some(isAnyKey))
   const isOpen =
     additionalProperties ??
     (!patterns.length ||
       (options.additionalProperties && patterns.every(_ => _.isExact || _.param.ast.type === 'NEVER')))
-  if (isForAnyKey || isOpen === false) {
+  if (isOpen === false) {
     return undefined
   }
   const isSchema = isOpen !== true
@@ -1407,6 +1423,10 @@ function typeOfOtherKeys(
 function parsePatterns(
   patterns: PatternParam[],
   rest: TInterfaceParam | undefined,
+  /** There are no other keys than those of `properties` and `patternProperties` */
+  isClosed: boolean,
+  /** The keys that are in the type already */
+  listed: ReadonlySet<string>,
 ): {
   /** The properties whose names patterns list */
   named: TInterfaceParam[]
@@ -1418,31 +1438,36 @@ function parsePatterns(
 } {
   const named = new Map<string, TInterfaceParam>()
   const inKeyTypes = new Set<PatternParam>()
+  const declaredOnly = new Set<TInterfaceParam>()
   const allowsAnything = ({ast}: TInterfaceParam) => ast.type === 'ANY' || ast.type === 'UNKNOWN'
-  const hasRest = rest !== undefined || patterns.some(_ => _.keys.some(isAnyKey))
-  const forAnyKey: TInterfaceParam[] = []
-  const forSomeKeys: (PatternParam & {members: TInterfaceParam[]})[] = []
+  const isForAllKeys = !isClosed || patterns.some(_ => _.keys.some(isAnyKey))
+  const ofAnyKey: TInterfaceParam[] = []
+  const ofSomeKeys: PatternParam[] = []
   for (const pattern of patterns) {
     const {isExact, keys, param} = pattern
-    if (!hasRest && param.ast.type === 'NEVER' && !patterns.some(_ => _ !== pattern && shareKeys(pattern, _))) {
+    if (!isForAllKeys && param.ast.type === 'NEVER' && !patterns.some(_ => _ !== pattern && shareKeys(pattern, _))) {
       continue // (no other key is allowed either)
     }
     const names = keys.map(onlyKey).filter(_ => _ !== undefined)
     const types = keys.filter(_ => _.includes(ANYTHING))
     // Where all keys have an index signature, one for some of them is only of use if it says more, and is only right
     // if it isn't for more of them than the pattern
-    if (hasRest && (!isExact || (types.length > 0 && allowsAnything(param)))) {
-      forAnyKey.push(param)
+    if (isForAllKeys && (!isExact || (types.length > 0 && allowsAnything(param)))) {
+      ofAnyKey.push(param)
       continue
     }
     if (isExact) {
       inKeyTypes.add(pattern)
     }
     if (types.some(isAnyKey)) {
-      forAnyKey.push(param)
+      ofAnyKey.push(param)
       continue
     }
     for (const keyName of names) {
+      if (listed.has(keyName)) {
+        declaredOnly.add(param)
+        continue
+      }
       const other = named.get(keyName)
       named.set(keyName, {
         ...param,
@@ -1450,52 +1475,78 @@ function parsePatterns(
         ...(other && {
           ast: {params: [other.ast, param.ast], type: 'INTERSECTION'},
           isReadOnly: other.isReadOnly && param.isReadOnly,
+          isReference: false,
         }),
         isPatternProperty: false,
         isRequired: false,
         keyName,
+        siblingPatterns: patterns.filter(_ => _ !== pattern).map(_ => _.param.keyName),
       })
     }
     if (types.length) {
-      forSomeKeys.push({...pattern, keys: types, members: [param]})
+      ofSomeKeys.push({...pattern, keys: types})
     }
   }
 
-  // A key type that is for more keys than its pattern also has to allow what other patterns say about those
-  for (const pattern of forSomeKeys) {
-    for (const other of forSomeKeys) {
-      const isSame = sameKeys(pattern, other)
-      if (other !== pattern && (isSame || (!pattern.isExact && shareKeys(pattern, other)))) {
-        pattern.members.push(other.param)
-      }
+  const signatures = signaturesOf(ofSomeKeys)
+  const ofAll = [...ofAnyKey]
+  if (rest && patterns.some(_ => _.isExact && _.keys.some(isAnyKey))) {
+    declaredOnly.add(rest) // (a pattern is for the other keys too)
+  } else if (rest && allowsAnything(rest)) {
+    ofAll.splice(0).forEach(_ => declaredOnly.add(_))
+    ofAll.push(rest)
+  } else if (rest) {
+    ofAll.push(rest)
+  }
+  if (ofAll.length) {
+    signatures.push({keys: undefined, members: ofAll})
+  }
+  for (const {members} of signatures) {
+    if (members.length > 1) {
+      members.forEach(_ => declaredOnly.add(_))
     }
   }
-  const ofSomeKeys = forSomeKeys.filter((_, i) => forSomeKeys.findIndex(other => sameKeys(_, other)) === i)
-
-  // (next to `unknown`, the patterns' types are only there to be declared)
-  const isOpen = rest !== undefined && allowsAnything(rest)
-  const ofAnyKey = isOpen ? [rest] : rest ? [...forAnyKey, rest] : forAnyKey
-  const declaredOnly = [
-    ...(isOpen ? forAnyKey : []),
-    ...[...ofSomeKeys.map(_ => _.members), ofAnyKey].filter(_ => _.length > 1).flat(),
-  ]
   return {
-    declaredOnly: [...new Set(declaredOnly)],
+    declaredOnly: [...declaredOnly],
     inKeyTypes,
     named: [...named.values()],
-    signatures: [
-      ...ofSomeKeys.map(({keys, members}) => indexSignatureOf(members, keys)),
-      ...(ofAnyKey.length ? [indexSignatureOf(ofAnyKey)] : []),
-    ],
+    signatures: signatures.map(({keys, members}) => indexSignatureOf(members, keys)),
   }
+}
+
+/** The key types of `patterns`, each once (TypeScript allows no more), with the types of the patterns that it is for */
+function signaturesOf(patterns: PatternParam[]): {keys: KeyTemplate[] | undefined; members: TInterfaceParam[]}[] {
+  const signatures: {keys: KeyTemplate[]; members: TInterfaceParam[]}[] = []
+  const done: KeyTemplate[] = []
+  for (const key of patterns.flatMap(_ => _.keys)) {
+    if (done.some(_ => isSameKey(_, key))) {
+      continue
+    }
+    done.push(key)
+    const [own, others] = partition(patterns, _ => _.keys.some(_ => isSameKey(_, key)))
+    // One that is for more keys than its pattern also has to allow what other patterns say about those
+    const isExact = own.every(_ => _.isExact)
+    const members = [...own, ...others.filter(_ => !isExact && _.keys.some(_ => mayOverlap(_, key)))].map(_ => _.param)
+    const same = signatures.find(_ => _.members.length === members.length && members.every(m => _.members.includes(m)))
+    if (same) {
+      same.keys.push(key)
+    } else {
+      signatures.push({keys: [key], members})
+    }
+  }
+  return signatures
+}
+
+function isSameKey(a: KeyTemplate, b: KeyTemplate): boolean {
+  return a.length === b.length && a.every((part, i) => part === b[i])
 }
 
 function shareKeys({keys: a}: PatternKeys, {keys: b}: PatternKeys): boolean {
   return a.some(key => b.some(_ => mayOverlap(key, _)))
 }
 
-function sameKeys({keys: a}: PatternKeys, {keys: b}: PatternKeys): boolean {
-  return a.every(key => b.some(_ => isWithin(key, _))) && b.every(key => a.some(_ => isWithin(key, _)))
+function partition<T>(all: readonly T[], isFirst: (one: T) => boolean): [T[], T[]] {
+  return [all.filter(isFirst), all.filter(_ => !isFirst(_))]
 }
 
 /** The index signature that is for the keys of all of `members` */

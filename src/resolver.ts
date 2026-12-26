@@ -2,7 +2,7 @@ import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
-import {Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
+import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -33,6 +33,8 @@ export interface SchemaSet {
   files: ReadonlyMap<string, unknown>
   /** Its `fileKey`, if this file is only compiled to find out which types it declares; `files` go by theirs then too */
   externalKey?: string
+  /** What `dereference` found as `documentsById`, for that */
+  documentsById?: ReadonlyMap<string, string[]>
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
@@ -65,6 +67,8 @@ export async function dereference(
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
   externalDocuments?: ExternalDocuments
+  /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
+  documentsById: ReadonlyMap<string, string[]>
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -106,6 +110,8 @@ export async function dereference(
   }
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
+  const documentsById = new Map<string, string[]>()
+
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
@@ -124,6 +130,16 @@ export async function dereference(
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
+    {
+      idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
+      onFound(id, {root, location}) {
+        documentsById.set(id, [location])
+        const key = fileKey(location)
+        if (compiledFiles && !set && !files.has(key)) {
+          files.set(key, {path: key, contents: cloneDeepPlain(root), document: cloneDeepPlain(root)})
+        }
+      },
+    },
   )
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
@@ -173,7 +189,29 @@ export async function dereference(
     dereferencedPaths,
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
+    documentsById,
   }
+}
+
+/** Which files may have which `$id`s, by the set of files that is compiled together */
+const setIds = new WeakMap<SchemaSet['files'], Promise<Map<string, string[]>>>()
+
+function idsOfSet(files: SchemaSet['files'], $refOptions: RefOptions): Promise<Map<string, string[]>> {
+  let ids = setIds.get(files)
+  if (!ids) {
+    const all = [...files.keys()].map(toLocation).map(async location => {
+      // (one that can't be read is an error once it is compiled)
+      const {document} = await readDocument(location, $refOptions).catch(() => ({document: undefined}))
+      return [...collectIds(document)].map(id => [id, location] as const)
+    })
+    ids = Promise.all(all).then(found => {
+      const files = new Map<string, string[]>()
+      found.flat().forEach(([id, location]) => files.set(id, [...(files.get(id) ?? []), location]))
+      return files
+    })
+    setIds.set(files, ids)
+  }
+  return ids
 }
 
 /** Tells the files being compiled from the others */

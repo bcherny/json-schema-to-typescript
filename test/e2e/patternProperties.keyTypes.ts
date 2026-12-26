@@ -43,8 +43,29 @@ export const input = {
     },
     // A pattern for all keys leaves none to `additionalProperties`
     all: {type: 'object', patternProperties: {'.*': name(), '^x-': {enum: ['a']}}, additionalProperties: true},
+    // TypeScript allows a key type once
+    someOfTheSameKeys: {
+      type: 'object',
+      patternProperties: {'^(x|y)-': name(), '^x-': size()},
+      additionalProperties: false,
+    },
+    // It can't say which keys, and the schema allows others
+    widerAndUnsaid: {type: 'object', patternProperties: {'^x-[a-z]+$': name(), '^y-': size()}},
+    // The types that the object doesn't use are still there to import
+    declared: {
+      type: 'object',
+      properties: {a: size()},
+      patternProperties: {'^a$': {title: 'OfListedKey', type: 'object'}, '.*': name()},
+      additionalProperties: {title: 'OfNoKey', type: 'object'},
+    },
+    shared: {
+      type: 'object',
+      patternProperties: {'^(get|put)$': {$ref: '#/definitions/Shared', description: 'For this key'}},
+      additionalProperties: false,
+    },
     forbidden: {type: 'object', patternProperties: {'^x-': false}},
     forbiddenAndClosed: {type: 'object', patternProperties: {'^x-': false}, additionalProperties: false},
   },
   additionalProperties: false,
+  definitions: {Shared: {type: 'object', description: 'Shared', properties: {a: size()}}},
 }

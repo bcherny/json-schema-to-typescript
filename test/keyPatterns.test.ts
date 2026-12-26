@@ -41,7 +41,7 @@ const WIDER: Record<string, string[]> = {
   'a^b': ['*'],
   '\\bx': ['*'],
   '(a)\\1': ['*'],
-  '^(a|b|c)(d|e|f)(g|h|i)$': ['*'],
+  '^(a|b|c|d)(a|b|c|d)(a|b|c|d)$': ['*'],
   '[': ['*'],
 }
 

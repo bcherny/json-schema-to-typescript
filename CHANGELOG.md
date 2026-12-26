@@ -151,6 +151,19 @@ Names used to depend on the order in which types are found, so a new property co
 - **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where there is only one that they can lead to. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
 - **`@minItems` and `@maxItems` comments are left out where the type already shows them,** as in `[string, string]`. Only comments change ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
 
+- **`propertyNames` with an `enum` or a `const` lists the keys.** They used to be ignored ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
+
+  ```jsonc
+  {"type": "object", "propertyNames": {"enum": ["monday", "tuesday"]}, "additionalProperties": {"type": "number"}}
+  ```
+
+  ```diff
+  - {[k: string]: number}
+  + {monday?: number; tuesday?: number}
+  ```
+
+- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does. `{"prefixItems": [{"type": "string"}], "minItems": 1, "unevaluatedItems": false}` is `[string]`, and was `[string, ...unknown[]]` ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
+
 ### Not breaking
 
 - **A `$ref` can lead to a name.** Schemas with these failed with "Failed to resolve $ref" ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
@@ -159,6 +172,10 @@ Names used to depend on the order in which types are found, so a new property co
   {"$ref": "#address"}                          // an "$anchor": "address", also in another file
   {"$ref": "https://example.com/address.json"}  // an "$id" in the same file, as bundlers write it
   ```
+
+- **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property.** The type was `User & Dated & {[k: string]: never}`, which only `{}` fits, and is now `User & Dated`. The official [Arazzo](https://spec.openapis.org/arazzo/latest.html) schema has this ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
+
+- **A relative `$ref` can lead to a URL next to the schema's `$id`,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. The official [2019-09 and 2020-12 metaschemas](https://json-schema.org/draft/2020-12/schema) need this. We still look for a file first, and download only if there is none. A `$ref` to a URL that a local schema has as its `$id` now leads to that schema. To switch downloads off, use `$refOptions: {resolve: {http: false}}` ([#955](https://github.com/bcherny/json-schema-to-typescript/issues/955)).
 
 - **`deprecated` can be a text,** such as `"Use port instead"`, which is printed after `@deprecated`. Schemas with one were rejected, including some that nx and wrangler publish ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 
