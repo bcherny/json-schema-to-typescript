@@ -26,6 +26,13 @@ suite('default options', () => {
     )
   })
 
+  test('$refOptions can be inherited', async () => {
+    const read = () => '{"title": "Person", "type": "object"}'
+    const $refOptions = Object.create({resolve: {db: {order: 1, canRead: /^db:/, read}}})
+    const output = await compile({properties: {a: {$ref: 'db://person'}}}, 'A', {$refOptions})
+    expect(output).toContain('a?: Person')
+  })
+
   test('changing an option while a schema compiles does not affect it', async () => {
     const formatTypes: Record<string, string> = {}
     const output = compile({type: 'object', properties: {a: {type: 'string', format: 'date'}}}, 'A', {formatTypes})

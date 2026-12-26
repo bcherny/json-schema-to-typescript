@@ -28,6 +28,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
+import {rootTargetPointer} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
@@ -321,9 +322,9 @@ function withDefaults(options: Partial<Options>): Options {
 
 /** (each part, such as `dereference`, is copied too) */
 function copyRefOptions($refOptions: $RefOptions = {}): $RefOptions {
-  const copy = {...$refOptions} as Record<string, unknown>
+  const copy: Record<string, unknown> = withoutUndefined($refOptions)
   for (const key in copy) {
-    copy[key] = isPlainObject(copy[key]) ? {...(copy[key] as object)} : copy[key]
+    copy[key] = isPlainObject(copy[key]) ? withoutUndefined(copy[key] as object) : copy[key]
   }
   return copy as $RefOptions
 }
@@ -510,6 +511,7 @@ async function declaredTypes(
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared
   }
+  const rootTarget = rootTargetPointer(document)
   // An unused definition that is malformed only gets in the way if all have to be declared
   for (const unreachableDefinitions of [true, false]) {
     const declared = new Map<string, Set<string>>()
@@ -522,17 +524,20 @@ async function declaredTypes(
         declared({externalOrigin, standaloneName}) {
           if (externalOrigin?.file === key) {
             const {pointer} = externalOrigin
-            declared.set(pointer, (declared.get(pointer) ?? new Set()).add(standaloneName))
+            // (a root that is just a `$ref` is a copy of what that leads to, and is the one that gets the name)
+            const pointers = pointer === '[]' && rootTarget !== undefined ? [pointer, rootTarget] : [pointer]
+            pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(standaloneName)))
           }
         },
       })
-      const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
-      if (forOptions !== undefined && texts.every((_): _ is [string, string] => _[1] !== undefined)) {
-        if (declaredCache.size >= MAX_CACHED) {
-          declaredCache.clear()
-          lastTexts.clear()
+      if (forOptions !== undefined) {
+        const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
+        if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
+          if (declaredCache.size >= MAX_CACHED) {
+            declaredCache.clear()
+          }
+          declaredCache.set(cacheKey, {texts: new Map(texts), declared})
         }
-        declaredCache.set(cacheKey, {texts: new Map(texts), declared})
       }
       return declared
     } catch (e) {
@@ -553,6 +558,9 @@ function textReader(contents: ReadonlyMap<string, unknown>): (key: string) => st
       const data = contents.get(key)
       const text = data instanceof Uint8Array ? new TextDecoder().decode(data) : data
       if (typeof text === 'string' && lastTexts.get(key) !== text) {
+        if (lastTexts.size >= MAX_CACHED) {
+          lastTexts.clear()
+        }
         lastTexts.set(key, text)
       }
       texts.set(key, typeof text === 'string' ? lastTexts.get(key) : undefined)

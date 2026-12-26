@@ -350,7 +350,13 @@ test('recognizes itself by its contents, and by a relative `$id`', async () => {
   const refers = {properties: {item: {$ref: 'order.json#/definitions/Item'}}, definitions: {Item: item}}
   const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
   try {
-    for (const $id of ['https://example.com/order.json', 'https://example.com/order', 'order.json']) {
+    for (const $id of [
+      'https://example.com/order.json',
+      'https://example.com/order',
+      'urn:example:order',
+      'Order',
+      'order.json',
+    ]) {
       const schema = {$id, title: 'Order', ...refers}
       const description = $id === 'order.json' ? 'Changed since' : undefined
       writeFileSync(join(dir, 'order.json'), JSON.stringify({...schema, description}))
@@ -408,5 +414,17 @@ test('a function that returns something else in the next compile is asked again'
   const customName = ({title}: {title?: string}) => title && prefix + title
   for (prefix of ['A', 'B']) {
     expect(await declaredWith(files, {properties: {a: {$ref: 'person.json'}}}, {customName})).toEqual([prefix + 'Root'])
+  }
+})
+
+test('leaves out a type that its own file declares for a copy of it', async () => {
+  const X = {type: 'object', properties: {n: {type: 'string'}}}
+  const $ref = '#/definitions/X'
+  const files = {
+    'typed.json': {title: 'E', properties: {a: {type: 'object', $ref}}, definitions: {X}},
+    'root.json': {$ref, definitions: {X: {title: 'X', ...X}}},
+  }
+  for (const file of Object.keys(files)) {
+    expect([file, await declaredWith(files, {properties: {x: {$ref: file + $ref}}})]).toEqual([file, []])
   }
 })

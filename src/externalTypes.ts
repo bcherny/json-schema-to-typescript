@@ -1,6 +1,7 @@
 import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {decodeSegment} from './pointer'
 import {isPlainObject} from './utils'
 
 /*
@@ -17,7 +18,7 @@ import {isPlainObject} from './utils'
  */
 
 const TAG = '\0json-schema-to-typescript:external'
-/** On a `$ref` in a document being compiled that has a `type` beside it */
+/** On a `$ref` that has just a `type` beside it: the tag to use if that isn't the target's `type` */
 const TYPED = '\0json-schema-to-typescript:typed'
 
 type Node = Record<string, unknown>
@@ -35,14 +36,15 @@ export class ExternalTags {
       const isRef = typeof node.$ref === 'string'
       // A `$ref` takes over the tag of its target, unless its siblings make a type of their own. (And a
       // lone one has to stay alone, or the ref-parser takes the tag for a sibling.)
-      if (!isRef || makesOwnType(node) || node.type !== undefined) {
+      const isOwn = !isRef || makesOwnType(node)
+      if (isOwn || node.type !== undefined) {
         const tag = String(this.origins.size)
         const pointer = JSON.stringify(path)
         const names = this.names.get(file + pointer) ?? new Set<string>()
         this.names.set(file + pointer, names)
         const origin = {file, pointer, names}
         this.origins.set(tag, {origin, ...(isRef ? {} : {type: node.type})})
-        node[TAG] = tag
+        node[isOwn ? TAG : TYPED] = tag
       }
     })
   }
@@ -65,7 +67,7 @@ export class ExternalTags {
         }
       })
       if (!isOwn && node.type !== undefined) {
-        node[TYPED] = true
+        node[TYPED] = ''
       }
     })
   }
@@ -73,9 +75,10 @@ export class ExternalTags {
   /** Turns the tags in the dereferenced schema into `ExternalOrigin`s, with `names` left to fill in */
   settle(schema: unknown): void {
     eachObject(schema, node => {
-      const tagged = this.origins.get(node[TAG] as string)
-      const isTyped = node[TYPED] === true
-      if (tagged && ('type' in tagged ? isDeepStrictEqual(tagged.type, node.type) : !isTyped)) {
+      const target = this.origins.get(node[TAG] as string)
+      const isTarget = target && ('type' in target ? isDeepStrictEqual(target.type, node.type) : !(TYPED in node))
+      const tagged = isTarget ? target : this.origins.get(node[TYPED] as string)
+      if (tagged) {
         Object.defineProperty(node, ExternalOrigin, {
           configurable: true,
           enumerable: false,
@@ -93,6 +96,15 @@ export class ExternalTags {
       delete node[TYPED]
     })
   }
+}
+
+/** If all that a file's root is, is a `$ref` to one of its own definitions: the `pointer` of that one */
+export function rootTargetPointer(document: unknown): string | undefined {
+  const {$ref} = isPlainObject(document) ? (document as Node) : ({} as Node)
+  if (typeof $ref !== 'string' || !$ref.startsWith('#/') || makesOwnType(document as Node)) {
+    return undefined
+  }
+  return JSON.stringify($ref.slice(2).split('/').map(decodeSegment))
 }
 
 /** Whether the siblings of a `$ref` make another type of its target, or name it; a `type` may just repeat the target's */
