@@ -86,8 +86,8 @@ type Declarations = {enums: string[]; interfaces: string[]; types: string[]}
  * Appends the declarations for every named type reachable from `ast` (itself included) to
  * `declarations`: enums and interfaces as such, everything else as a type alias. An array's
  * alias follows the declarations found in its items; any other declaration precedes the ones
- * found beneath it. A type another module declares (`imports` mode) is skipped, with all that
- * is beneath it.
+ * found beneath it. A type declared elsewhere (see `isDeclaredElsewhere`) is skipped, with all
+ * that is beneath it.
  */
 function collectDeclarations(
   ast: AST,
@@ -96,7 +96,7 @@ function collectDeclarations(
   processed: Set<AST>,
   declarations: Declarations,
 ): void {
-  if (processed.has(ast) || isImported(ast, scope)) {
+  if (processed.has(ast) || isDeclaredElsewhere(ast, scope)) {
     return
   }
   processed.add(ast)
@@ -104,7 +104,7 @@ function collectDeclarations(
   switch (ast.type) {
     case 'ARRAY':
       collectDeclarations(ast.params, options, scope, processed, declarations)
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
       return
@@ -112,12 +112,12 @@ function collectDeclarations(
       declarations.enums.push(declared(ast, scope, generateStandaloneEnum(ast, options)))
       return
     case 'INTERFACE':
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.interfaces.push(declared(ast, scope, generateStandaloneInterface(ast, options)))
       }
       break
     default:
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
   }
@@ -138,34 +138,22 @@ function childASTs(ast: AST): AST[] {
   }
 }
 
-/**
- * Should we emit a standalone declaration for this AST node? The root type is always
- * declared, as are unreachable definitions (when `unreachableDefinitions` is on). Everything
- * else is reachable via a `$ref`, so it's only declared when `declareExternallyReferenced` is on.
- */
-function shouldDeclare(ast: AST, options: Options, scope: Scope): ast is ASTWithStandaloneName {
-  return (
-    hasStandaloneName(ast) &&
-    (ast.standaloneName === scope.rootASTName ||
-      options.declareExternallyReferenced ||
-      ast.isUnreachableDefinition === true)
-  )
-}
-
 /** A declaration on its way out: its `anchored` line breaks made plain ones, the linker (if any) told */
 function declared(ast: ASTWithStandaloneName, scope: Scope, declaration: string): string {
   scope.linker?.declared?.(ast)
   return declaration.includes('\r') ? declaration.replace(/\r(?!\n)/g, '\n') : declaration
 }
 
-/** In `imports` mode: a named type that another module declares (the root type never is) */
-function isImported(ast: AST, scope: Scope): boolean {
-  return (
-    scope.linker !== undefined &&
-    hasStandaloneName(ast) &&
-    ast.standaloneName !== scope.rootASTName &&
-    scope.linker.imports(ast)
-  )
+/**
+ * A named type that this output refers to but does not declare: one that another module declares
+ * (`imports` mode), or one from another file with `declareExternallyReferenced: false`, which the
+ * user provides. The root type is always declared.
+ */
+function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
+  if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
+    return false
+  }
+  return ast.isExternal === true || scope.linker?.imports(ast) === true
 }
 
 export const generateType = memoize(generateRawType)
@@ -782,9 +770,13 @@ function generateIndexSignatureType(
 
   addMember(indexSignature.ast)
   let needsUndefined = options.strictIndexSignatures
+  let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type
+      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
+      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+      // which the schema doesn't
+      acceptsAnything ||= sibling.isIndexExempt === true && params.includes(sibling)
       continue
     }
     if (!sibling.isRequired) {
@@ -799,7 +791,13 @@ function generateIndexSignatureType(
   // `unknown` absorbs every other member; so does an `any` among the index
   // signature's own members that the optimizer did not already collapse (a
   // `tsType: 'any'` patternProperty, say)
-  const top = memberASTs.some(isAny) ? 'any' : memberASTs.some(isUnknown) ? 'unknown' : undefined
+  const top = memberASTs.some(isAny)
+    ? 'any'
+    : memberASTs.some(isUnknown)
+      ? 'unknown'
+      : acceptsAnything
+        ? 'any'
+        : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top
   }
@@ -930,16 +928,18 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
-function generateComment(comment?: string, deprecated?: boolean | string): string {
-  const commentLines = ['/**']
-  if (deprecated) {
-    commentLines.push(...commentText(typeof deprecated === 'string' ? deprecation(deprecated) : '@deprecated'))
+function generateComment(comment?: string | null, deprecated?: boolean | string): string {
+  const lines = comment == null ? [] : commentLines(comment)
+  // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
+  if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
+    // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
+    // link or code sample in the description could swallow it there: then it goes first, where nothing can.
+    // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
+    const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
+    const tag = typeof deprecated === 'string' ? commentLines(deprecation(deprecated)) : ['@deprecated']
+    lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
   }
-  if (comment != null) {
-    commentLines.push(...commentText(comment))
-  }
-  commentLines.push(' */')
-  return commentLines.join('\n')
+  return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }
 
 /**
@@ -957,11 +957,8 @@ function deprecation(text: string): string {
  * author's editor wrote it; and nothing in the text ends the comment (the parts a description is
  * put together from are not all escaped by the time they get here)
  */
-function commentText(text: string): string[] {
-  return text
-    .replace(/\*\//g, '* /')
-    .split(/\r\n|\r|\n/)
-    .map(_ => (_ === '' ? ' *' : ' * ' + _))
+function commentLines(text: string): string[] {
+  return text.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
 }
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {

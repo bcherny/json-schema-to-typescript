@@ -1,0 +1,12 @@
+{
+  "title": "Customer",
+  "type": "object",
+  "properties": {
+    "contact": {"$ref": "#/definitions/Contact"}
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Contact": {"type": "object", "properties": {"email": {"type": "string"}}},
+    "Status": {"title": "Status", "enum": ["active", "closed"], "tsEnumNames": ["Active", "Closed"]}
+  }
+}
