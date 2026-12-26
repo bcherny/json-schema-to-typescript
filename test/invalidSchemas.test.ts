@@ -109,4 +109,20 @@ suite('invalid schemas', () => {
     )
     expect(await compileInvalid(property({type: 'string', tsEnumNames}))).toContain('a?: string')
   })
+
+  test('additionalProperties: null is an error, not a TypeError', async () => {
+    const error = compileInvalid({title: 'Test', type: 'object', additionalProperties: null})
+    await expect(error).rejects.toBeInstanceOf(UserError)
+    await expect(error).rejects.toThrow(
+      'additionalProperties must be a schema or a boolean, but it is null (at key "Test")',
+    )
+  })
+
+  test('unevaluatedProperties: null is an error, not a TypeError', async () => {
+    const error = compileInvalid({title: 'Test', type: 'object', unevaluatedProperties: null})
+    await expect(error).rejects.toBeInstanceOf(UserError)
+    await expect(error).rejects.toThrow(
+      'unevaluatedProperties must be a schema or a boolean, but it is null (at key "Test")',
+    )
+  })
 })
