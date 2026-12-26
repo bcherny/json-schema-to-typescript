@@ -1,7 +1,0 @@
-{
-  "type": "object",
-  "properties": {
-    "child": {"$ref": "test/resources/LiteralRefs/child.json"}
-  },
-  "additionalProperties": false
-}

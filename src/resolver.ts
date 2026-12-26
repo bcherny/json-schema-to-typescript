@@ -10,12 +10,13 @@ import {
   jsonSchemaParserNormalizeArgs,
 } from '@apidevtools/json-schema-ref-parser'
 import {isObjectLike} from 'lodash'
-import {hideLiteralRefs, restoreLiteralRefs} from './literalRefs'
-import {LoadedDocument, followMoves, inDocumentPointerValue} from './pointer'
+import {mergeDefinitions} from './definitions'
+import {followMoves, inDocumentPointerValue} from './pointer'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {
   DefinitionKey,
+  DefinitionKeywords,
   JSONSchema,
   LinkedJSONSchema,
   ListsToJudge,
@@ -23,7 +24,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {eachSchemaNode, isPlainObject, log, UserError} from './utils'
+import {eachSchemaNode, hasOwn, isPlainObject, log, UserError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -72,6 +73,7 @@ export async function dereference(
   }
   let prepare: Prepare = prenormalizeDocument
   let judgeLists = hasListsToJudge(schema)
+  const definitionKeywords = new Set(schema[DefinitionKeywords])
   let resolve = $refOptions.resolve
   if (set) {
     stampSource(schema, fileKey(set.file))
@@ -99,17 +101,12 @@ export async function dereference(
       rejectNonSchemaTargets(schema, target, [], () => ({}))
     }
   }
-  // (the other files of a set may refer into this one, so what is a schema in here is known once they are read)
-  let hasHiddenRefs = !set && hideLiteralRefs([{root: schema}])
   const targets = optionsConcernOtherFiles && !set ? inDocumentTargets(schema) : undefined
   let dereferencedSchema = schema
   if (targets) {
     dereferenceInDocument(schema, targets, onDereference)
     if (nonSchemaTargets.length) {
       rejectNonSchemaTargets(schema, schema, nonSchemaTargets, () => ({})) // (pointers within the document: no file to name)
-    }
-    if (hasHiddenRefs) {
-      restoreLiteralRefs([schema])
     }
   } else {
     const parser = new $RefParser()
@@ -124,12 +121,12 @@ export async function dereference(
         parse: prenormalizingParsers($refOptions.parse, (document, file) => {
           const prepared = prepare(document, file)
           judgeLists = judgeLists || hasListsToJudge(prepared)
+          ;(prepared as JSONSchema | null)?.[DefinitionKeywords]?.forEach(_ => definitionKeywords.add(_))
           return documents.hide(prepared)
         }),
         dereference: {...$refOptions.dereference, onDereference},
       },
     ])
-    let loaded: LoadedDocument[] = []
     try {
       // = parser.dereference(path, schema, options), with the documents' `$id`s out of the way while it
       // reads them in (which is when it decides what their `$ref`s are relative to) and back before it
@@ -139,10 +136,7 @@ export async function dereference(
       } finally {
         documents.restore()
       }
-      loaded = Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})) // the root is the first
-      followMoves(loaded)
-      hasHiddenRefs =
-        hideLiteralRefs(loaded, $refOptions.dereference?.externalReferenceResolution === 'root') || hasHiddenRefs
+      followMoves(Object.values(parser.$refs._$refs).map(_ => ({root: _.value, path: _.path})))
       // The root's own `$ref` is reported to no hook, and with a keyword beside it (a `title`; the
       // `definitions` a pointer into this document leads through) the ref-parser merges its target
       // into the root -- an array's members as keys `0`, `1`, ... -- so that one is looked up first
@@ -159,17 +153,17 @@ export async function dereference(
       }
     } catch (error) {
       throw tooDeepFromRefParser(error) ?? error
-    } finally {
-      if (hasHiddenRefs) {
-        // (all of them, because the objects may be the caller's: a `resolve` plugin can return any)
-        restoreLiteralRefs([parser.schema, ...loaded.map(_ => _.root)])
-      }
     }
     dereferencedSchema = parser.schema as JSONSchema
     if (nonSchemaTargets.length || !isSchema(dereferencedSchema)) {
       // (`values()` is every document read, by path or URL -- typed upstream as if it were one schema)
       rejectNonSchemaTargets(schema, dereferencedSchema, nonSchemaTargets, () => parser.$refs.values() as object)
     }
+  }
+  if (definitionKeywords.size === 2) {
+    mergeDefinitions(resolveNamedAnchors(dereferencedSchema), dereferencedPaths)
+  }
+  if (!targets) {
     tagExternalDefinitions(externalDocuments, dereferencedSchema)
   }
   if (judgeLists) {
@@ -873,10 +867,6 @@ function deepMerge(target: unknown, source: object): object {
         : value
   }
   return merged
-}
-
-function hasOwn(object: unknown, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key)
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
