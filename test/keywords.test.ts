@@ -195,7 +195,6 @@ suite('keywords', () => {
         'type',
         'unevaluatedProperties',
         'unevaluatedItems',
-        'dependencies',
         'dependentRequired',
         'propertyNames',
       ].sort(),

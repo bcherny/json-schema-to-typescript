@@ -287272,6 +287272,19 @@ export type EachOther = (
     card?: number;
     address?: string;
   };
+export type Base = (
+  | {
+      card?: never;
+    }
+  | {
+      address: string;
+    }
+) & {
+  name?: string;
+  card?: number;
+  address?: string;
+  [k: string]: unknown;
+};
 
 export interface DependentRequired {
   one?: (
@@ -287332,20 +287345,37 @@ export interface DependentRequired {
     address?: string;
     [k: string]: unknown;
   };
+  nullable?: {
+    name?: string;
+    card?: number;
+    address?: string;
+    [k: string]: unknown;
+  } | null;
+  open?: (
+    | {
+        card?: never;
+      }
+    | {
+        address: unknown;
+      }
+  ) & {
+    [k: string]: unknown;
+  };
   many?: {
     [k: string]: number;
+  };
+  manyTogether?: {
+    a?: unknown;
+    [k: string]: unknown;
+  } & {
+    d?: unknown;
+    [k: string]: unknown;
   };
   extended?: Extended;
   [k: string]: unknown;
 }
-export interface Extended extends Base {
+export type Extended = Base & {
   [k: string]: unknown;
-}
-export interface Base {
-  name?: string;
-  card?: number;
-  address?: string;
-  [k: string]: unknown;
-}
+};
 "
 `;

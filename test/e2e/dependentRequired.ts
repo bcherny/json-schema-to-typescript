@@ -29,13 +29,22 @@ export const input = {
     empty: {type: 'object', properties, dependentRequired: {card: [], name: ['name']}},
     // a schema isn't a list of properties, and is ignored
     schema: {type: 'object', properties, dependencies: {card: {required: ['address']}}},
+    // `null` has no properties
+    nullable: {type: ['object', 'null'], properties, dependentRequired: {card: ['address']}},
+    open: {type: 'object', dependentRequired: {card: ['address']}},
     // TypeScript would have to try 64 combinations
     many: {
       type: 'object',
       dependentRequired: {a: ['x'], b: ['x'], c: ['x'], d: ['x'], e: ['x'], f: ['x']},
       additionalProperties: {type: 'number'},
     },
-    // an interface can't extend a union
+    manyTogether: {
+      type: 'object',
+      allOf: [
+        {type: 'object', properties: {a: {}}, dependentRequired: {a: ['x'], b: ['x'], c: ['x']}},
+        {type: 'object', properties: {d: {}}, dependentRequired: {d: ['x'], e: ['x'], f: ['x']}},
+      ],
+    },
     extended: {
       title: 'Extended',
       extends: {title: 'Base', type: 'object', properties, dependencies: {card: ['address']}},

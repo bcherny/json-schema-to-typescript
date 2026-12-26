@@ -28,6 +28,18 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{foo: 1, baz: 2}, {bar: 1, baz: 2}, {baz: 1}, {foo: 1, other: 2}],
   ],
   [
+    'dependentRequired without properties',
+    {type: 'object', dependentRequired: {bar: ['foo']}},
+    [{}, {foo: 1}, {bar: 1, foo: 2}, {other: 1}],
+    [{bar: 1}, {bar: 1, other: 2}],
+  ],
+  [
+    'dependentRequired of an object that can be null',
+    {type: ['object', 'null'], properties: numbers, dependentRequired: {bar: ['foo']}},
+    [null, {}, {foo: 1}, {bar: 1, foo: 2}],
+    [1],
+  ],
+  [
     'dependentRequired of a property that is required',
     {type: 'object', properties: numbers, required: ['foo'], dependentRequired: {foo: ['bar'], bar: ['baz']}},
     [{foo: 1, bar: 2, baz: 3}],

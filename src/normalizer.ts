@@ -312,13 +312,6 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
   return bases
 })
 
-/** The schemas that others extend, which can't be unions */
-const isExtended = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
-  const extended = new Set<unknown>()
-  traverse(rootSchema, schema => [schema.extends].flat().forEach(_ => extended.add(_)))
-  return extended
-})
-
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
     return
@@ -364,26 +357,56 @@ rules.set('Default additionalItems', schema => {
   }
 })
 
+/** The properties that others need, by which ones: `[['card', ['address']]]` */
+function requiredDependencies(schema: LinkedJSONSchema): [string, string[]][] {
+  // (other types can be valid without any property)
+  if (schema.type !== 'object' && !(schema.type === undefined && isPlainObject(schema.properties))) {
+    return []
+  }
+  const {dependencies, dependentRequired} = schema as {dependencies?: object; dependentRequired?: object}
+  return [dependencies, dependentRequired]
+    .flatMap(_ => Object.entries(_ ?? {}))
+    .filter((_): _ is [string, string[]] => Array.isArray(_[1]) && _[1].every(_ => typeof _ === 'string'))
+}
+
+/** TypeScript works out every combination of the unions in an intersection, and fails if there are too many */
+const MAX_DEPENDENCIES = 5
+
+/** The schemas that together, through `allOf` or `extends`, have too many */
+const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
+  const tooMany = new Set<unknown>()
+  traverse(rootSchema, schema => {
+    const together = new Set([schema])
+    for (const {allOf, extends: bases} of together) {
+      ;[allOf, bases].flat().forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
+    }
+    if ([...together].flatMap(requiredDependencies).length > MAX_DEPENDENCIES) {
+      together.forEach(_ => tooMany.add(_))
+    }
+  })
+  return tooMany
+})
+
 // `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
 // it has an `address`. Up to draft 7 the keyword is `dependencies`.
 // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.4
 rules.set('Turn required dependencies into unions', (schema, _, _options, _key, _parent, _paths, rootSchema) => {
-  if (!isObjectType(schema) || isExtended(rootSchema).has(schema)) {
-    return
-  }
-  const {dependencies, dependentRequired} = schema as {dependencies?: object; dependentRequired?: object}
-  const required = new Set<string>(Array.isArray(schema.required) ? schema.required : [])
-  const lists = [dependencies, dependentRequired]
-    .flatMap(_ => Object.entries(_ ?? {}))
-    .filter((_): _ is [string, string[]] => Array.isArray(_[1]) && _[1].every(_ => typeof _ === 'string'))
+  const lists = requiredDependencies(schema)
   if (!lists.length) {
     return
   }
   // What a required property needs is required too (and `required` grows as this goes over it)
+  const given = Array.isArray(schema.required) ? schema.required : []
+  const required = new Set<string>(given)
   for (const key of required) {
     lists.filter(_ => _[0] === key).forEach(_ => _[1].forEach(_ => required.add(_)))
   }
-  schema.required = [...required]
+  if (required.size > given.length) {
+    schema.required = [...required]
+  }
+  if (withTooManyDependencies(rootSchema).has(schema)) {
+    return
+  }
   const unions: LinkedJSONSchema[] = []
   for (const [key, needed] of lists) {
     const others = needed.filter(_ => _ !== key && !required.has(_))
@@ -394,13 +417,11 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
       unions.push({anyOf: [either, or]} as unknown as LinkedJSONSchema)
     }
   }
-  if (unions.length && unions.length <= MAX_DEPENDENCIES) {
+  if (unions.length) {
+    schema.properties ??= {} // (without any, only the `allOf` would count)
     schema.allOf = [...(schema.allOf ?? []), ...unions]
   }
 })
-
-/** TypeScript works out every combination of the unions */
-const MAX_DEPENDENCIES = 5
 
 rules.set('Mark every property required when `minProperties` covers them all', schema => {
   const {minProperties, properties} = schema

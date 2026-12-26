@@ -74,7 +74,7 @@ export const KEYWORDS = {
   additionalItems: {holds: 'schemaOrBoolean', refines: true},
   unevaluatedItems: {holds: 'schemaOrBoolean', refines: true}, // 2019-09; the normalizer folds it into `additionalItems`
   propertyNames: {holds: 'schemaOrBoolean', refines: true}, // draft 6; only names that it lists
-  dependencies: {holds: 'schemaMap', refines: true}, // or, per name, a string array: only that says something about the type
+  dependencies: {holds: 'schemaMap'}, // or, per name, a string array
   dependentRequired: {holds: 'data', refines: true}, // 2019-09
   definitions: {holds: 'schemaMap', meta: true},
   $defs: {holds: 'schemaMap', meta: true},
