@@ -187,9 +187,7 @@ suite('utils', () => {
   })
   test('compiling leaves built-in objects in the schema untouched', async () => {
     class Tagged {
-      get [Symbol.toStringTag]() {
-        return 'Map' // says what it is not
-      }
+      [Symbol.toStringTag] = 'Map' // says what it is not
     }
     for (const value of [
       new Set([1]),
@@ -199,7 +197,6 @@ suite('utils', () => {
       new String('a'),
       runInNewContext('new Date(0)'),
       Object.assign(new Tagged(), {title: 'A', type: 'object', anyOf: [{required: ['a']}]}),
-      new Proxy(new Map(), {}),
     ]) {
       const schema: any = {type: 'object', 'x-custom': {value, nested: {items: value}}}
       const before = Bun.inspect(value)
@@ -208,6 +205,12 @@ suite('utils', () => {
       expect(Object.getOwnPropertySymbols(value)).toEqual([])
       expect(Bun.inspect(value)).toBe(before)
     }
+  })
+  test('a schema may hold objects that can not be copied', async () => {
+    const url = new URL('http://q')
+    expect(cloneDeepPlain({url}).url).toBe(url)
+    expect(await compile({enum: [url]} as any, 'A')).toContain('export type A = "http://q/"')
+    expect(cloneDeepPlain({proxy: new Proxy(new Map(), {})}).proxy).toBeInstanceOf(Map)
   })
   test('cloneDeepPlain keeps the class of a built-in object', () => {
     class Registry extends Map<string, unknown> {

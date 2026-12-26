@@ -544,7 +544,7 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
 
 /**
  * Copies a class instance or a built-in object (a date or a `Set` from a YAML file, a `Map` or
- * bytes from a caller), keeping its class. What can't be copied, such as an `Error`, comes back as it is.
+ * bytes from a caller), keeping its class. What can't be copied, such as a `URL`, comes back as it is.
  */
 function cloneInstance<T extends object>(value: T, copies: Map<object, unknown>): T {
   const copy = emptyInstance(value)
@@ -579,9 +579,6 @@ function emptyInstance(value: object): object | undefined {
   if (types.isSet(value)) {
     return new Set()
   }
-  if (types.isNativeError(value) || types.isPromise(value) || types.isWeakMap(value) || types.isWeakSet(value)) {
-    return undefined
-  }
   const isCloneable =
     types.isDate(value) ||
     types.isRegExp(value) ||
@@ -590,5 +587,12 @@ function emptyInstance(value: object): object | undefined {
     types.isStringObject(value) ||
     types.isNumberObject(value) ||
     types.isBooleanObject(value)
-  return isCloneable ? structuredClone(value) : {}
+  if (isCloneable) {
+    return structuredClone(value)
+  }
+  // A class that names itself (`URL`, `Temporal.Instant`, `Error`, `Promise`...) has state that isn't in its keys
+  const isBuiltIn =
+    Object.prototype.toString.call(value) !== '[object Object]' &&
+    !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+  return isBuiltIn ? undefined : {}
 }
