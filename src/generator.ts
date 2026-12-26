@@ -907,7 +907,7 @@ function getItemsComment(ast: AST): string | undefined {
   // TypeScript reads a JSDoc block tag (`@word` at line start or after whitespace)
   // anywhere in a comment as a tag of the declaration the comment sits on, so a
   // tagged item description (e.g. `@deprecated`) is not hoisted onto the array.
-  if (comments.size !== 1 || !comment || BLOCK_TAG.test(comment)) {
+  if (comments.size !== 1 || !comment || /(^|\s)@\w/.test(comment)) {
     return undefined
   }
   return 'Items: ' + comment
@@ -928,18 +928,16 @@ function commentOf(ast: ASTWithComment): string | undefined {
   throw malformedKeyword('description', 'a string', comment, ast.keyName ?? ast.standaloneName)
 }
 
-/** TypeScript reads `@word` as a tag wherever it starts a line or follows whitespace in a JSDoc comment */
-const BLOCK_TAG = /(^|\s)@\w/
-
 function generateComment(comment?: string, deprecated?: boolean): string {
   // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
   // comment (the parts a description is put together from are not all escaped by the time they get here)
   const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
-  if (deprecated && !lines.some(_ => /(^|\s)@deprecated\b/.test(_))) {
-    // Whatever follows a tag is read as the text of that tag: this one goes after the description, but before
-    // anything in it that would swallow it: a tag (`@import`, say) or an unclosed `{@link`
-    const firstTag = lines.findIndex(_ => BLOCK_TAG.test(_) || /\{@\w[^}]*$/.test(_))
-    lines.splice(firstTag === -1 ? lines.length : firstTag, 0, '@deprecated')
+  // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
+  if (deprecated && !/^\s*@deprecated(?![\w-])/.test(comment ?? '')) {
+    // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
+    // link or code sample in the description could swallow it there: then it goes first, where nothing can.
+    const isPlainText = !/[@`]/.test(comment ?? '')
+    lines.splice(isPlainText ? lines.length : 0, 0, '@deprecated')
   }
   return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }

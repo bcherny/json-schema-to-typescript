@@ -44,13 +44,13 @@ export const input = {
       $ref: '#/definitions/contact',
     },
     // The same type twice: only its name is printed
-    // A tag in the description would take what comes after it for its own text
+    // A tag in the description could take what comes after it for its own text
     paths: {
       type: 'string',
       deprecated: true,
       description: 'Where to look.\nUsed to resolve @import declarations.',
     },
-    // So would an unclosed link
+    // So could an unclosed link
     link: {type: 'string', deprecated: true, description: 'Use {@link Foo'},
     // Already says so, with a reason
     reason: {type: 'string', deprecated: true, description: '@deprecated Use `link` instead.'},

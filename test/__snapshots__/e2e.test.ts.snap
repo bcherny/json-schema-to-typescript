@@ -51412,8 +51412,8 @@ export interface ExampleSchema {
   title?: Honorific;
   contact?: Contact;
   /**
-   * Where to look.
    * @deprecated
+   * Where to look.
    * Used to resolve @import declarations.
    */
   paths?: string;
@@ -394948,8 +394948,8 @@ export type Person = {
     name: string;
   };
   /**
-   * Use \`firstName\` instead.
    * @deprecated
+   * Use \`firstName\` instead.
    */
   nickname?: string;
 };
