@@ -166,21 +166,11 @@ class Graph {
   private readonly arePatterns: boolean[] = []
 
   constructor(roots: AST[]) {
-    const stack = [...roots]
-    while (stack.length) {
-      const ast = stack.pop()!
-      const key = keyOf(ast)
-      if (!this.numbers.has(key)) {
-        this.numbers.set(key, this.types.length)
-        this.types.push(ast)
-        for (const member of membersOf(ast)) {
-          stack.push(member)
-        }
-      }
-    }
+    roots.forEach(_ => this.add(_))
+    // (`types` grows)
     for (const ast of this.types) {
       eachEdge(ast, (to, index, param, isPattern) => {
-        this.targets.push(this.numberOf(to))
+        this.targets.push(this.add(to))
         this.indexes.push(index)
         this.params.push(param)
         this.arePatterns.push(isPattern)
@@ -195,6 +185,17 @@ class Graph {
   /** For something about each type, by its number, to be filled in. (An array that grows as it is filled in any order is many times slower) */
   list<T>(): T[] {
     return new Array(this.types.length)
+  }
+
+  private add(ast: AST): number {
+    const key = keyOf(ast)
+    let number = this.numbers.get(key)
+    if (number === undefined) {
+      number = this.types.length
+      this.numbers.set(key, number)
+      this.types.push(ast)
+    }
+    return number
   }
 
   numberOf(ast: AST): number {
@@ -588,7 +589,7 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
   // (all comments first: they are of the types as they were)
   for (const type of types) {
     if (type.type === 'INTERFACE') {
-      type.params.forEach(param => Object.assign(param, comments.get(param.ast)))
+      type.params.forEach(param => comments.has(param.ast) && Object.assign(param, comments.get(param.ast)))
     }
   }
   types.forEach(_ => replaceMembers(_, replaced))
@@ -780,9 +781,9 @@ function describe(ast: AST, isSet: boolean): string {
 /** What a property says, without its type and whether that is written elsewhere (a text, as that is faster than `JSON.stringify`) */
 function describeParam(param: TInterfaceParam): string {
   const {comment, deprecated, isIndexSignature, isPatternProperty, isReadOnly, isRequired, siblingPatterns} = param
-  const flags = [isRequired, isReadOnly, isIndexSignature, isPatternProperty].map(_ => (_ ? 1 : 0)).join('')
+  const flags = (isRequired ? 8 : 0) + (isReadOnly ? 4 : 0) + (isIndexSignature ? 2 : 0) + (isPatternProperty ? 1 : 0)
   const rest = comment ?? deprecated ?? siblingPatterns
-  return `${flags}${param.keyName}${rest === undefined ? '' : `\0${JSON.stringify([comment, deprecated, siblingPatterns])}`}`
+  return `${flags} ${param.keyName}${rest === undefined ? '' : `\0${JSON.stringify([comment, deprecated, siblingPatterns])}`}`
 }
 
 /** What the members of an `enum` are called, and what they are */

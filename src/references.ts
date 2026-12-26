@@ -42,6 +42,8 @@ interface Resource {
   /** `$anchor`s and `$dynamicAnchor`s by name */
   anchors: Map<string, object>
   dynamicAnchors: Map<string, object>
+  /** What the paths in it that were followed lead to: large schemas have many references to each definition */
+  targets: Map<string, Target>
   /** The draft that it is written for */
   draft: Draft
 }
@@ -147,7 +149,7 @@ export async function linkReferences(
 ): Promise<{links: Links; documents: Document[]; pointerOf: PointerOf}> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
-  const loading = new Map<string, Promise<void>>()
+  const loading = new Set<string>()
   // (one map and not three, as a large schema has a million nodes)
   const places = new Map<object, Place>()
   const resourceOf = (node: unknown) => places.get(node as object)?.resource
@@ -186,6 +188,7 @@ export async function linkReferences(
       uri,
       anchors: new Map(),
       dynamicAnchors: new Map(),
+      targets: new Map(),
       draft,
     }
     document.resources.push(resource)
@@ -224,7 +227,7 @@ export async function linkReferences(
       if (uri) {
         setNew(resource.document.unknownIds, uri, node)
         const outer = resource
-        resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map()}
+        resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map(), targets: new Map()}
         candidates.set(node, {resource, outer})
       }
       for (const anchor of [name, $anchor, $dynamicAnchor]) {
@@ -347,37 +350,39 @@ export async function linkReferences(
   /** Reads what the references found so far lead to, all at once, and then what those lead to */
   let started = [0, 0]
   async function load(): Promise<void> {
-    const found = [
-      ...refs.slice(started[0]).map(({node, reference: {$ref, resource}}) => ({$ref, resource, node})),
-      ...dynamicRefs.slice(started[1]).map(({node, resource}) => ({$ref: node.$dynamicRef, resource, node})),
-    ]
-    started = [refs.length, dynamicRefs.length]
-    await Promise.all(
-      found.map(async ({$ref, resource, node}) => {
-        const location = typeof $ref === 'string' ? locationOfFile($ref, resource, node) : undefined
-        if (location === undefined || documents.has(location) || refusalOf(location, resource)) {
-          return
-        }
-        if (!loading.has(location)) {
-          loading.set(
-            location,
-            read(location).then(root => {
-              if (isMain(root, location)) {
-                documents.set(location, main)
-                return
-              }
-              addDocument(root, location)
-              return load()
-            }),
-          )
-        }
-        // (not awaited if it is being read already: two files may lead to each other)
-        else {
-          return
-        }
-        await loading.get(location)
-      }),
-    )
+    const reading: Array<Promise<void>> = []
+    const readFileOf = ($ref: unknown, resource: Resource, node: JSONSchema): void => {
+      const location = typeof $ref === 'string' ? locationOfFile($ref, resource, node) : undefined
+      // (not awaited if it is being read already: two files may lead to each other)
+      if (
+        location === undefined ||
+        documents.has(location) ||
+        loading.has(location) ||
+        refusalOf(location, resource) !== undefined
+      ) {
+        return
+      }
+      loading.add(location)
+      reading.push(
+        read(location).then(root => {
+          if (isMain(root, location)) {
+            documents.set(location, main)
+            return
+          }
+          addDocument(root, location)
+          return load()
+        }),
+      )
+    }
+    const [firstRef, firstDynamicRef] = started
+    const ends = (started = [refs.length, dynamicRefs.length])
+    for (let i = firstRef; i < ends[0]; i++) {
+      readFileOf(refs[i].reference.$ref, refs[i].reference.resource, refs[i].node)
+    }
+    for (let i = firstDynamicRef; i < ends[1]; i++) {
+      readFileOf(dynamicRefs[i].node.$dynamicRef, dynamicRefs[i].resource, dynamicRefs[i].node)
+    }
+    await Promise.all(reading)
   }
 
   /** @param passed what the rest of the path led to from each `$ref` on the way; nothing while that is being found out */
@@ -400,6 +405,10 @@ export async function linkReferences(
       const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: pathOf(document, node)}
     }
+    const known = target.targets.get(fragment)
+    if (known) {
+      return known
+    }
     for (const text of new Set([fragment, decodePercent(fragment)])) {
       if (isName(text)) {
         const node = target.anchors.get(text) ?? document.anchors.get(text)
@@ -411,10 +420,10 @@ export async function linkReferences(
       for (const {node} of new Set([target, document.resources[0]])) {
         const found = walk(node, target, text.slice(1).split('/').map(decodeSegment), passed)
         if (found) {
-          return {
-            node: found.node,
-            path: pathOf(resourceOf(found.node)?.document ?? document, found.node),
-          }
+          const path = pathOf(resourceOf(found.node)?.document ?? document, found.node)
+          const result = {node: found.node, path}
+          target.targets.set(fragment, result)
+          return result
         }
       }
     }
@@ -571,7 +580,9 @@ export async function linkReferences(
             resourceOf(target) ?? resource,
             kind === 'unknown' ? (places.get(target)?.kind ?? 'schema') : kind,
           )
-          await load()
+          if (started[0] < refs.length || started[1] < dynamicRefs.length) {
+            await load()
+          }
         }
       } else {
         const refused = locationOfFile($ref, resource, node)
