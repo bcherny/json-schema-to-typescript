@@ -254,9 +254,9 @@ export function toSafeString(string: string): string {
     .replace(/^_[a-z]/g, match => match.toUpperCase())
     // remove non-leading underscores followed by lowercase (convert snake_case)
     .replace(/_[a-z]/g, match => match.substr(1, match.length).toUpperCase())
-    // uppercase letters after digits, dollars
-    .replace(/([\d$]+[a-zA-Z])/g, match => match.toUpperCase())
-    // uppercase first letter after whitespace (`\s+` would take quadratic time on a long run of it)
+    // uppercase letters after digits, dollars (not `[\d$]+`, nor `\s+` below: a long run of them would take quadratic time)
+    .replace(/[\d$][a-zA-Z]/g, match => match.toUpperCase())
+    // uppercase first letter after whitespace
     .replace(/\s[a-zA-Z]/g, match => match.trim().toUpperCase())
     // remove remaining whitespace
     .replace(/\s/g, '')
@@ -579,11 +579,13 @@ function emptyInstance(value: object): object | undefined {
   if (types.isSet(value)) {
     return new Set()
   }
+  if (types.isTypedArray(value)) {
+    return Uint8Array.prototype.slice.call(value) // (`structuredClone` would copy all of the buffer that this may be a part of)
+  }
   const isCloneable =
     types.isDate(value) ||
     types.isRegExp(value) ||
     types.isArrayBuffer(value) ||
-    types.isArrayBufferView(value) ||
     types.isStringObject(value) ||
     types.isNumberObject(value) ||
     types.isBooleanObject(value)

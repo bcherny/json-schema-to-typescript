@@ -226,9 +226,17 @@ suite('utils', () => {
     expect(copy.registry.lookup('a')).not.toBe(node)
     expect(copy.set.has(copy.node)).toBe(true)
     expect(copy.bytes.toString()).toBe('ab')
+    expect(cloneDeepPlain(Buffer.alloc(1e6).subarray(0, 2)).buffer.byteLength).toBeLessThan(1e5)
     registry.set('self', registry)
     const cyclic = cloneDeepPlain(registry)
     expect(cyclic.lookup('self')).toBe(cyclic)
+  })
+  test('toSafeString is linear in the length of the name', () => {
+    const start = performance.now()
+    for (const character of ['-', '$', '1', '_', 'é']) {
+      toSafeString(character.repeat(300_000))
+    }
+    expect(performance.now() - start).toBeLessThan(2_000)
   })
   test('isPlainObject', () => {
     class A {}
