@@ -261,7 +261,8 @@ suite('references within a document', () => {
     })
     const schema = {$defs: {a: list(1), b: list(2)}, properties: {a: {$ref: '#/$defs/a'}, b: {$ref: '#/$defs/b'}}}
     const output = await compile(schema as unknown as JSONSchema, 'Root', {bannerComment: ''})
-    expect(output.match(/unknown\[\]/g)).toHaveLength(2)
+    expect(output.match(/unknown\[\]/g)).toHaveLength(1) // (they are the same, and have one name)
+    expect(output).not.toMatch(/[12]\[\]/)
   })
 
   test('dynamic references that lead to each other say nothing', async () => {
@@ -498,7 +499,7 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
 
   test('a pointer from another file that goes through a $ref in a file with an $id', async () => {
     const properties = {a: {$ref: 'hidden.json#/$defs/Order/properties/item/properties/sku'}}
-    expect(await members({properties})).toEqual(['a?: Sku;'])
+    expect(await members({properties})).toEqual(['/**', '* Sku', '*/', 'a?: string;'])
   })
 
   test('a pointer that goes through a $ref to another names the type after its definition', async () => {

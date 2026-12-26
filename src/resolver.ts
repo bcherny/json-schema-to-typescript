@@ -13,6 +13,7 @@ import {Document, inlineReferences, linkReferences, toLocation, toPath} from './
 import {isObjectLike} from './objects'
 import {joinBooleanTarget, prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {Origins, withoutCommonFolder} from './origins'
 import {
   DefinitionKey,
   DefinitionKeywords,
@@ -20,12 +21,14 @@ import {
   LinkedJSONSchema,
   ListsToJudge,
   SchemaSource,
+  Origin,
   Source,
+  WrittenIn,
   markShared,
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
 import {isDeepStrictEqual} from 'util'
-import {cloneDeepPlain, hasOwn, isPlainObject, log} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, justName, log, toSafeString} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -84,7 +87,8 @@ export async function dereference(
     // array included. Only objects can be WeakMap keys, and only objects are named after the
     // path they were referenced by.
     if (schema !== null && typeof schema === 'object') {
-      dereferencedPaths.set(schema, $ref)
+      const other = dereferencedPaths.get(schema)
+      dereferencedPaths.set(schema, other === undefined ? $ref : closerRef(schema, $ref, other))
       if (isWholeDocumentRef($ref)) {
         wholeDocuments.add(schema)
       }
@@ -169,6 +173,11 @@ export async function dereference(
   for (const {root} of documents) {
     prenormalizeDocument(root)
   }
+  const origins = new Origins()
+  const others = documents.filter(_ => _.root !== schema)
+  const names = withoutCommonFolder(others.map(_ => fileKey(_.location)))
+  origins.mark(schema)
+  others.forEach((_, i) => origins.mark(_.root, names[i]))
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }
@@ -204,6 +213,7 @@ export async function dereference(
     }
   }
   tagExternalDefinitions(wholeDocuments, dereferencedSchema)
+  origins.settle()
   if (documents.some(({root}) => hasListsToJudge(root))) {
     rejectNonSchemaLists(dereferencedSchema, dereferencedPaths)
   }
@@ -249,6 +259,26 @@ function tagDocuments(
       externalTags.tagExternal(document.root, document.root === schema ? set!.externalKey! : fileKey(document.location))
     }
   }
+}
+
+/**
+ * Which of two `$ref`s a schema is called after, whatever their order: the one to the schema itself, rather than one
+ * to another `$ref` to it
+ */
+function closerRef(schema: LinkedJSONSchema, a: string, b: string): string {
+  const rankOf = ($ref: string) => {
+    const name = justName($ref)
+    return !toSafeString(name)
+      ? 4
+      : name === schema[Origin]?.key
+        ? 0
+        : !/\/properties\/[^/]+$/.test($ref)
+          ? 1
+          : name === schema[WrittenIn]?.key
+            ? 2
+            : 3
+  }
+  return (rankOf(a) - rankOf(b) || (justName(a) < justName(b) ? -1 : 1)) < 0 ? a : b
 }
 
 /**

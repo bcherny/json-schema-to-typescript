@@ -419,7 +419,14 @@ function worker(suite) {
   const normalizer = require(join(ROOT, 'dist', 'src', 'normalizer'))
   const {normalize} = normalizer
   const {Intersection} = require(join(ROOT, 'dist', 'src', 'types', 'JSONSchema'))
+  // `customName` gets a copy of such a root, in one piece again: one with all that both halves have.
   const roots = new Set()
+  let halves = []
+  const isRoot = schema =>
+    roots.has(schema) ||
+    (halves.length > 0 &&
+      halves[1].$id === schema.$id &&
+      Object.keys(halves[0]).every(key => schema[key] === halves[0][key]))
   normalizer.normalize = (root, ...rest) => {
     roots.add(root)
     const normalized = normalize(root, ...rest)
@@ -427,6 +434,7 @@ function worker(suite) {
       roots.clear()
       roots.add(normalized[Intersection])
     }
+    halves = normalized[Intersection] ? [normalized, normalized[Intersection]] : []
     return normalized
   }
   const check = typeChecker(ts)
@@ -444,7 +452,7 @@ function worker(suite) {
   const harnessOptions = {
     bannerComment: '',
     format: false,
-    customName: schema => (roots.has(schema) ? 'Root' : undefined),
+    customName: schema => (isRoot(schema) ? 'Root' : undefined),
     cwd: join(suite, 'remotes') + '/',
     $refOptions: {resolve: {file: false, http: false, suite: remotes}},
   }

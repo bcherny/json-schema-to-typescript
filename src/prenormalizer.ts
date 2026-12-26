@@ -1,3 +1,4 @@
+import {typeName} from './names'
 import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {isLinked} from './references'
 import {eachSchemaNode, hasType, isPlainObject, setOwn, traverse} from './utils'
@@ -49,7 +50,7 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
       delete schema[key]
     }
   }
-  if (isNamedEnum && !inner.title && enumName) {
+  if (isNamedEnum && !typeName(inner.title) && enumName) {
     inner.$id = enumName
   }
   // `readOnly` ends up in both places: it moved into the member with every other non-meta

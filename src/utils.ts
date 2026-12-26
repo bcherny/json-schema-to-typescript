@@ -1,6 +1,5 @@
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
-import {memoize} from './memoize'
 import {isPlainObject} from './objects'
 import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
@@ -219,7 +218,7 @@ function isSchemaMap(key: string, value: object, parent: object): boolean {
 }
 
 /**
- * Eg. `foo/bar/baz.json` => `baz`
+ * What a `$ref` calls its target, a file or part of one. Eg. `foo/bar/baz.json` => `baz`, and `user.v1.json` => `user.v1`
  *
  * `$ref`s that point into a document (eg `other.json#/definitions/v1.Foo` or
  * `#/definitions/v1.Foo`) are not file paths, so the part after `#` is a JSON
@@ -231,31 +230,20 @@ export function justName(filename = ''): string {
   if (hashIndex !== -1) {
     return basename(filename.slice(hashIndex + 1))
   }
-  return stripExtension(basename(filename))
+  return stripExtension(basename(filename.replace(/\?.*$/, '')))
 }
 
 /**
- * The name for a root schema that carries none of its own: the file's name as an identifier,
- * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
+ * The name that `compile` was given, without its extension if it is a file's. Only these are: all of `user.v1` is
+ * the name.
  */
-export function rootNameFromFile(fileName: string): string {
-  return toSafeString(justName(fileName)) || 'NoName'
+export function stripSchemaExtension(name: string): string {
+  return name.replace(/\.(json|json5|jsonc|jsonschema|ya?ml|[cm]?[jt]s)$/i, '')
 }
 
-/** The name a schema asks for, before `generateName` makes it safe and unique */
-export function nameOf(
-  schema: LinkedJSONSchema,
-  keyNameFromDefinition: string | undefined,
-  options: Options,
-): string | undefined {
-  return options.customName?.(schema, keyNameFromDefinition) || schema.title || schema.$id || keyNameFromDefinition
-}
-
-/**
- * Avoid appending "js" to top-level unnamed schemas
- */
+/** The path without its file's extension, whatever that is */
 export function stripExtension(filename: string): string {
-  return filename.replace(extname(filename), '')
+  return filename.slice(0, filename.length - extname(filename).length)
 }
 
 /** The Latin letters up to U+017F that Unicode doesn't define as a basic letter with an accent */
@@ -278,53 +266,49 @@ function deburr(string: string): string {
     .replace(/[\u0300-\u036f\u20d0-\u20ff\ufe20-\ufe2f]/g, '')
 }
 
-/**
- * Convert a string that might contain spaces or special characters to one that
- * can safely be used as a TypeScript interface or enum name.
- */
-export function toSafeString(string: string): string {
-  // identifiers in javaScript/ts:
-  // First character: a-zA-Z | _ | $
-  // Rest: a-zA-Z | _ | $ | 0-9
-
-  // remove accents, umlauts, ... by their basic latin letters
-  // (a `title` can be anything: a YAML file's `title: 404`, or a definition called `title`)
-  const name = deburr(String(string ?? ''))
-    // replace chars which are not valid for typescript identifiers with whitespace
-    .replace(/(^\s*[^a-zA-Z_$])|([^a-zA-Z_$\d])/g, ' ')
-    // uppercase leading underscores followed by lowercase
-    .replace(/^_[a-z]/g, match => match.toUpperCase())
-    // remove non-leading underscores followed by lowercase (convert snake_case)
-    .replace(/_[a-z]/g, match => match.substr(1, match.length).toUpperCase())
-    // uppercase letters after digits, dollars (not `[\d$]+`, nor `\s+` below: a long run of them would take quadratic time)
-    .replace(/[\d$][a-zA-Z]/g, match => match.toUpperCase())
-    // uppercase first letter after whitespace
-    .replace(/\s[a-zA-Z]/g, match => match.trim().toUpperCase())
-    // remove remaining whitespace
-    .replace(/\s/g, '')
-    // strip any leading digits: they're valid elsewhere in an identifier, but
-    // never as the first character (this can be exposed after prior chars are stripped above)
-    .replace(/^\d+/, '')
-  return name.charAt(0).toUpperCase() + name.slice(1)
+/** (`ẖ` has no capital of its own: it is an `H` with a mark after it. The capitals of Georgian are no ES5 letters) */
+function upperCase(string: string): string {
+  return deburr(string.replace(/[^\u10d0-\u10ff]+/g, _ => _.toUpperCase()).normalize('NFC'))
 }
 
-// The next counter to try for each name, per `usedNames` set, so that the search for a free name
-// carries on where the last one ended instead of counting up from 1 for every duplicate (a schema
-// with thousands of same-named types -- one copy of a definition per `$ref` that has a sibling
-// keyword, say -- would otherwise probe 1 + 2 + ... + n names). Names are only ever added to
-// `usedNames`, so every smaller counter is still taken and the result is the same smallest free
-// counter that counting from 1 would find.
-const nextCounters = memoize<Set<string>, [], Map<string, number>>(() => new Map())
-
 /**
- * Built-in type names a generated type must not take, or it shadows the global for the whole
- * file (`export type Symbol = string` -- #386). A name that lands here gets the same counter
- * suffix as a duplicate (`Symbol1`). Deliberately short: the built-ins from lib.es5 /
- * lib.es2015 that read as TypeScript's own types in an annotation, minus the ones real-world
- * schemas use as type names on purpose (`Date`, `Error`, `Function`, `String`, `Number`,
- * `Boolean`), which are left as the schema author wrote them.
+ * Convert a string that might contain spaces or special characters to one that
+ * can safely be used as a TypeScript interface or enum name. Empty if nothing in it can.
+ *
+ * Letters of every script stay, as TypeScript allows: https://tc39.es/ecma262/#prod-IdentifierName. (Except those
+ * past U+FFFF, such as `𠮷`: with `target: ES5`, it takes none of them.)
+ * Accented Latin ones become basic ones (`Café` => `Cafe`).
  */
-const RESERVED_TYPE_NAMES = new Set(['Array', 'Map', 'Object', 'Promise', 'RegExp', 'Set', 'Symbol'])
+export function toSafeString(string: string): string {
+  const name =
+    // one form for `é`, whether it was typed as one character or two; then without its accent
+    deburr(String(string ?? '').normalize('NFC'))
+      // replace chars which are not valid for typescript identifiers with whitespace
+      // (and punctuation such as `·`, which is valid but no part of a word)
+      .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]|[\u{10000}-\u{10ffff}]/gu, ' ')
+      // a mark is part of the letter before it. The one after an emoji is invisible
+      .replace(/\p{Variation_Selector}/gu, '')
+      .replace(/(^|[\s_$])\p{M}+/gu, '$1')
+      // uppercase leading underscores followed by lowercase
+      .replace(/^_\p{Ll}/gu, upperCase)
+      // remove non-leading underscores followed by lowercase (convert snake_case)
+      .replace(/_\p{Ll}/gu, match => upperCase(match.slice(1)))
+      // uppercase letters after digits, dollars (not `[\d$]+`, nor `\s+` below: a long run of them would take quadratic time)
+      .replace(/[\d$]\p{L}/gu, upperCase)
+      // uppercase first letter after whitespace
+      .replace(/\s\p{L}/gu, match => upperCase(match.trim()))
+      // remove remaining whitespace
+      .replace(/\s/g, '')
+      // strip any leading digits and combining marks: they're valid elsewhere in an identifier, but
+      // never as the first character (this can be exposed after prior chars are stripped above)
+      .replace(/^[^\p{ID_Start}_$]+/u, '')
+  return name.replace(/^./u, upperCase)
+}
+
+/** Whether `comment` has a JSDoc tag: TypeScript reads one (`@word`) at the start of a line or after a space */
+export function hasTag(comment: string): boolean {
+  return /(^|\s)@\w/.test(comment)
+}
 
 /** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
 export function testPattern(pattern: string, key: string): boolean {
@@ -334,27 +318,6 @@ export function testPattern(pattern: string, key: string): boolean {
     } catch {}
   }
   return false
-}
-
-export function generateName(from: string, usedNames: Set<string>) {
-  let name = toSafeString(from)
-  if (!name) {
-    name = 'NoName'
-  }
-
-  // taken or reserved: increment counter until we find a free name
-  if (usedNames.has(name) || RESERVED_TYPE_NAMES.has(name)) {
-    const counters = nextCounters(usedNames)
-    let counter = counters.get(name) ?? 1
-    while (usedNames.has(`${name}${counter}`)) {
-      counter++
-    }
-    counters.set(name, counter + 1)
-    name = `${name}${counter}`
-  }
-
-  usedNames.add(name)
-  return name
 }
 
 export function error(...messages: any[]): void {

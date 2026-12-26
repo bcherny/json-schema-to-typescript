@@ -3,7 +3,7 @@ import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {decodeSegment, inDocumentPointerValue} from './pointer'
 import type {PointerOf} from './references'
-import {ASTWithStandaloneName} from './types/AST'
+import {AST, ASTWithStandaloneName} from './types/AST'
 import {isPlainObject} from './utils'
 
 /*
@@ -124,6 +124,17 @@ export class ExternalTags {
  */
 export function nameEntry({standaloneName, type}: ASTWithStandaloneName): string {
   return `${standaloneName}|${type}`
+}
+
+/** Where each type that `ast` stands for is from: undefined for one of the document being compiled */
+export function originsOf({externalOrigin, mergedOrigins}: AST): (JSONSchemaOrigin | undefined)[] {
+  return mergedOrigins ?? [externalOrigin]
+}
+
+/** Whether `ast` is from other files alone, and one declares it under the name that it got here */
+export function isDeclaredInOrigin(ast: ASTWithStandaloneName): boolean {
+  const origins = originsOf(ast)
+  return origins.every(_ => _ !== undefined) && origins.some(_ => _!.names.has(nameEntry(ast)))
 }
 
 /** If a file's root is just a `$ref` to one of its own definitions: the `pointer`s of that one and of those it leads to */

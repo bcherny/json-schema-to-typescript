@@ -697,7 +697,7 @@ suite('unusual documents', () => {
         'b.json#/definitions/x/properties/y',
       ]) {
         const schema = {properties: {a: {$ref}}, $defs: {x: {$ref: 'd1.json#foo'}}}
-        expect(await compiled(schema, {cwd})).toContain('  a?: Y;\n')
+        expect(await compiled(schema, {cwd})).toContain('   * Y\n   */\n  a?: string;\n')
       }
     })
   })

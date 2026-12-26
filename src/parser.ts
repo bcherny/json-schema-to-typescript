@@ -1,9 +1,11 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
+import {describeEnum, nameOf, rootNameFromFile, typeName} from './names'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
 import {
   hasStandaloneName,
+  membersOf,
   T_ANY,
   T_ANY_ADDITIONAL_PROPERTIES,
   T_NEVER_ADDITIONAL_PROPERTIES,
@@ -17,32 +19,30 @@ import {
   Intersection,
   Shared,
   Source,
+  NamedByKey,
+  Origin,
+  Referenced,
+  WrittenIn,
   Types,
   isBoolean,
   isPrimitive,
 } from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS} from './keywords'
 import {DereferencedPaths} from './resolver'
 import {
   admitsType,
   formatTypeOf,
-  generateName,
   hasType,
   isOpaque,
   isPlainObject,
   justName,
   log,
-  nameOf,
   narrowType,
-  rootNameFromFile,
-  toSafeString,
   testPattern,
 } from './utils'
 import {checkKeywords, MalformedKeywordError} from './validator'
 
 export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
-
-export type UsedNames = Set<string>
 
 /**
  * The root of the document. From draft 6 on it may be a boolean schema on its own (`true`
@@ -55,103 +55,12 @@ export function parseRoot(
   fileName: string,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
 ): AST {
-  if (isBoolean(schema)) {
-    return {
-      ...parseBooleanSchema(schema, undefined, options),
-      standaloneName: generateName(rootNameFromFile(fileName), usedNames),
-    }
-  }
-  let names: Set<string> | undefined
-  declaredNames.set(usedNames, () => (names ??= namesAskedFor(schema, options)))
-  return parse(schema, options, undefined, processed, usedNames)
-}
-
-/** `namesAskedFor` in the document whose names in use are the key */
-const declaredNames = new WeakMap<UsedNames, () => Set<string>>()
-
-/**
- * The names that schemas in the document ask for (by `customName`, a `title`, an `$id` or the key of a
- * definition), where the output will have a type for them: a definition counts when something refers to
- * it, or with `unreachableDefinitions`.
- */
-function namesAskedFor(root: NormalizedJSONSchema, options: Options): Set<string> {
-  const names = new Set<string>()
-  const seen = new Set<unknown>()
-  function visit(value: unknown): void {
-    if (Array.isArray(value)) {
-      value.forEach(visit)
-      return
-    }
-    if (!isPlainObject(value) || seen.has(value)) {
-      return
-    }
-    seen.add(value)
-    const schema = value as NormalizedJSONSchema
-    const name = nameOf(schema, schema[DefinitionKey], options)
-    if (name) {
-      names.add(toSafeString(name))
-    }
-    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
-      const held: unknown = schema[keyword]
-      const isEmitted =
-        TYPE_RELEVANT_KEYWORDS.has(keyword) ||
-        (options.unreachableDefinitions && (keyword === 'definitions' || keyword === '$defs'))
-      if (held && isEmitted) {
-        visit(holds === 'schemaMap' ? Object.values(held) : held)
-      }
-    }
-    visit(schema[Intersection])
-  }
-  visit(root)
-  return names
-}
-
-/** Whether a schema is an `enum` to declare, or passes the key it is given on to one (see `arrayKey`) */
-function holdsEnum(value: unknown, seen = new Set<unknown>()): boolean {
-  if (Array.isArray(value)) {
-    return value.some(_ => holdsEnum(_, seen))
-  }
-  if (!isPlainObject(value) || seen.has(value)) {
-    return false
-  }
-  seen.add(value)
-  const schema = value as NormalizedJSONSchema
-  return (
-    'tsEnumNames' in schema ||
-    [schema.items, schema.additionalItems, schema.anyOf, schema.oneOf, schema.allOf, schema[Intersection]].some(_ =>
-      holdsEnum(_, seen),
-    )
-  )
-}
-
-/**
- * The key that the items of an array take from its name or key, for an `enum` among them to be declared
- * under: `RolesItems` for `roles`. Nobody wrote that name, so it makes way for a schema that somebody
- * did call `RolesItems`, wherever in the document it is, by a number on this one.
- */
-function itemsKey(
-  key: string | undefined,
-  items: NormalizedJSONSchema | undefined,
-  usedNames: UsedNames,
-): string | undefined {
-  if (key === undefined) {
-    return undefined
-  }
-  const name = `${key}Items`
-  if (!holdsEnum(items)) {
-    return name
-  }
-  const declared = declaredNames.get(usedNames)?.()
-  if (!declared?.has(toSafeString(name))) {
-    return name
-  }
-  let counter = 1
-  while (declared.has(toSafeString(`${name}${counter}`))) {
-    counter++
-  }
-  return `${name}${counter}`
+  const ast = isBoolean(schema)
+    ? parseBooleanSchema(schema, undefined, options)
+    : parse(schema, options, undefined, processed)
+  ast.standaloneName ??= rootNameFromFile(fileName)
+  return ast
 }
 
 export function parse(
@@ -159,7 +68,6 @@ export function parse(
   options: Options,
   keyName?: string,
   processed: Processed = new Map(),
-  usedNames = new Set<string>(),
   enclosing: Scope = [],
 ): AST {
   if (isPrimitive(schema)) {
@@ -188,13 +96,16 @@ export function parse(
     if (seen) {
       return seen
     }
-    const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside, schema)
+    const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, alongside, schema)
     const {params} = ast as TIntersection
-    // `deprecated` is about the whole type, not only the members below. (Whether that gets a declaration to say it
-    // on is not settled yet: see `nameAnonymousRecursiveTypes`)
+    // `deprecated` is about the whole type, not its members
     ast.deprecated = schema.deprecated
     types.forEach(type => {
-      params.push(parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope))
+      const member = parseAsTypeWithCache(schema, type, options, keyName, processed, scope)
+      if (!hasStandaloneName(member)) {
+        delete member.deprecated
+      }
+      params.push(member)
     })
 
     log('blue', 'parser', 'Types:', [...types], 'Input:', schema, 'Output:', ast)
@@ -203,7 +114,7 @@ export function parse(
 
   if (types.size === 1) {
     const type = [...types][0]
-    const ast = parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope)
+    const ast = parseAsTypeWithCache(schema, type, options, keyName, processed, scope)
     log('blue', 'parser', 'Type:', type, 'Input:', schema, 'Output:', ast)
     return ast
   }
@@ -227,7 +138,6 @@ export function nameAnonymousRecursiveTypes(
   asts: AST[],
   processed: Processed,
   dereferencedPaths: DereferencedPaths,
-  usedNames: UsedNames,
 ): void {
   const refNames = new Map<AST, string>()
   processed.forEach((asts, schema) => {
@@ -263,13 +173,15 @@ export function nameAnonymousRecursiveTypes(
       if (index > -1) {
         if (!path.slice(index).some(hasStandaloneName)) {
           const target = pickEnd(node, path[path.length - 1])
-          target.standaloneName = generateName(refNames.get(target) ?? target.keyName ?? closestName(path), usedNames)
+          const refName = refNames.get(target)
+          target.standaloneName = typeName(refName ?? target.keyName ?? closestName(path)) || 'NoName'
+          target.naming = {...target.naming, source: refName === undefined ? 'key' : '$ref'}
           named = true
         }
         return
       }
       path.push(node)
-      subtrees(node).forEach(visit)
+      membersOf(node).forEach(visit)
       path.pop()
       done.add(node)
     }
@@ -304,22 +216,6 @@ function isList(ast: AST): boolean {
   return ast.type === 'ARRAY' || ast.type === 'TUPLE'
 }
 
-function subtrees(ast: AST): AST[] {
-  switch (ast.type) {
-    case 'ARRAY':
-      return [ast.params]
-    case 'INTERFACE':
-      return ast.params.map(_ => _.ast).concat(ast.superTypes)
-    case 'INTERSECTION':
-    case 'UNION':
-      return ast.params
-    case 'TUPLE':
-      return ast.spreadParam ? ast.params.concat(ast.spreadParam) : ast.params
-    default:
-      return []
-  }
-}
-
 /**
  * Parses the root schema's definitions so that they get declared even though nothing
  * refers to them (the `unreachableDefinitions` option). An object schema declares its
@@ -332,7 +228,6 @@ export function parseUnreachableDefinitions(
   rootSchema: NormalizedJSONSchema | boolean,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
 ): AST[] {
   // (a boolean root holds no definitions)
   if (!options.unreachableDefinitions || isBoolean(rootSchema) || declaresInterface(rootSchema)) {
@@ -340,8 +235,32 @@ export function parseUnreachableDefinitions(
   }
 
   return Object.entries(rootSchema.$defs ?? {}).map(([key, value]) =>
-    parseUnreachableDefinition(value, key, options, processed, usedNames),
+    parseUnreachableDefinition(value, key, options, processed),
   )
+}
+
+/**
+ * The names that the definitions of `rootSchema` ask for, and their keys as names, used or not. With each, the
+ * `enum`s among those definitions, in the words of `describeEnum`
+ */
+export function definitionNames(
+  rootSchema: NormalizedJSONSchema | boolean,
+  options: Options,
+): Map<string, Set<string | undefined>> {
+  const names = new Map<string, Set<string | undefined>>()
+  for (const [key, schema] of Object.entries((!isBoolean(rootSchema) && rootSchema.$defs) || {})) {
+    // (what nothing refers to can be anything)
+    const isSchema = !isBoolean(schema) && isPlainObject(schema) && schema[Types] !== undefined
+    const wishes = isSchema ? [key, nameOf(asWritten(schema), key, options)?.name] : [key]
+    const members =
+      isSchema && isEnum(schema) && Array.isArray(schema.tsEnumNames)
+        ? describeEnum(enumMemberNames(schema.tsEnumNames).map((name, i) => [name, schema.enum![i]]))
+        : undefined
+    for (const name of new Set(wishes.map(typeName).filter(Boolean))) {
+      names.set(name, (names.get(name) ?? new Set()).add(members))
+    }
+  }
+  return names
 }
 
 /**
@@ -355,13 +274,12 @@ function parseUnreachableDefinition(
   key: string,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
 ): AST {
   const wasUnused = isUnused
   isUnused = true
   let ast: AST
   try {
-    ast = parse(schema, options, key, processed, usedNames)
+    ast = parse(schema, options, key, processed)
   } finally {
     isUnused = wasUnused
   }
@@ -381,7 +299,6 @@ function parseAsTypeWithCache(
   options: Options,
   keyName: string | undefined,
   processed: Processed,
-  usedNames: UsedNames,
   scope: Scope,
   /** The schema `applySchemaTyping` split `schema` off of, when `schema` is such an intersection */
   owner?: NormalizedJSONSchema,
@@ -409,7 +326,7 @@ function parseAsTypeWithCache(
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
   try {
-    Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, usedNames, scope, owner))
+    Object.assign(ast, parseNonLiteral(schema, type, options, keyName, processed, scope, owner))
   } catch (e) {
     // (a member of an `anyOf`, say, has no name of its own to be found by)
     throw e instanceof MalformedKeywordError ? e.within({key: nameInError(schema, keyName)}) : e
@@ -463,23 +380,23 @@ function parseNonLiteral(
   options: Options,
   keyName: string | undefined,
   processed: Processed,
-  usedNames: UsedNames,
   scope: Scope,
   owner?: NormalizedJSONSchema,
 ): AST {
-  const keyNameFromDefinition = schema[DefinitionKey]
+  const naming = nameFor(schema, type, options, keyName, owner)
+  // The key that an `enum` below this schema is named after, if nothing else names it
+  const keyForMembers = naming.standaloneName ?? schema[DefinitionKey] ?? keyName
 
   switch (type) {
     case 'ALL_OF': {
-      const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
       const members = schema.allOf!
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: name,
+        ...naming,
         params: members
-          .map(memberSchema => parseMember(memberSchema, schema, scope, options, processed, usedNames, name ?? keyName))
+          .map(memberSchema => parseMember(memberSchema, schema, scope, options, processed, keyForMembers))
           .concat(
             parseRequired(
               schema,
@@ -488,11 +405,9 @@ function parseNonLiteral(
               // this is the intersection `applySchemaTyping` split off of a schema -- that
               // schema's other types, which `parse` appends next
               owner !== undefined || members.some(memberSchema => isObjectSchema(memberSchema)),
-              name,
               scope,
               options,
               processed,
-              usedNames,
             ),
           ),
         type: 'INTERSECTION',
@@ -504,16 +419,15 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
       }
     case 'ANY_OF': {
-      const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: name,
-        params: parseBranches(schema.anyOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        ...naming,
+        params: parseBranches(schema.anyOf!, schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -522,7 +436,7 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'BOOLEAN',
       }
     case 'CUSTOM_TYPE':
@@ -531,7 +445,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         params: schema.tsType!,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'CUSTOM_TYPE',
       }
     case 'NAMED_ENUM': {
@@ -540,13 +454,12 @@ function parseNonLiteral(
       // boolean, object or array value cannot become one (`None = null` does not compile),
       // so it is typed as a union of its values instead, like an `enum` without `tsEnumNames`.
       if (!values.every(isEnumMemberValue)) {
-        return parseNonLiteral(schema, 'UNNAMED_ENUM', options, keyName, processed, usedNames, scope)
+        return parseNonLiteral(schema, 'UNNAMED_ENUM', options, keyName, processed, scope)
       }
-      const enumName = standaloneName(schema, keyNameFromDefinition ?? keyName, usedNames, options)
       // A TypeScript enum declaration requires a name. In positions that supply
       // none (an `anyOf`/`oneOf` branch, say) fall back to a union of literals
       // rather than emitting a nameless `export enum { ... }`, which is invalid.
-      if (!enumName) {
+      if (!naming.standaloneName) {
         return {
           comment: schema.description,
           deprecated: schema.deprecated,
@@ -560,7 +473,8 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: enumName,
+        ...naming,
+        standaloneName: naming.standaloneName,
         params: values.map((_, n) => ({
           ast: parseLiteral(_, undefined),
           keyName: memberNames[n],
@@ -569,13 +483,13 @@ function parseNonLiteral(
       }
     }
     case 'NAMED_SCHEMA':
-      return newInterface(schema as SchemaSchema, scope, options, processed, usedNames, keyName)
+      return newInterface(schema as SchemaSchema, naming, scope, options, processed, keyName)
     case 'NEVER':
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'NEVER',
       }
     case 'NULL':
@@ -583,7 +497,7 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'NULL',
       }
     case 'NUMBER':
@@ -591,25 +505,24 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'NUMBER',
       }
     case 'OBJECT':
       return {
         comment: schema.description,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'OBJECT',
         deprecated: schema.deprecated,
       }
     case 'ONE_OF': {
-      const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: name,
-        params: parseBranches(schema.oneOf!, schema, scope, options, processed, usedNames, name ?? keyName),
+        ...naming,
+        params: parseBranches(schema.oneOf!, schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -623,7 +536,7 @@ function parseNonLiteral(
       // one below.
       throw new ReferenceError(
         `Failed to resolve $ref "${schema.$ref}"` +
-          (keyNameFromDefinition ? ` in definition "${keyNameFromDefinition}"` : '') +
+          (schema[DefinitionKey] ? ` in definition "${schema[DefinitionKey]}"` : '') +
           '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.',
       )
     case 'STRING': {
@@ -631,7 +544,7 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
       }
       // The `formatTypes` option maps a string's `format` to TypeScript type text, which is
       // emitted verbatim just like `tsType` (an explicit `tsType` never gets here: it wins).
@@ -643,7 +556,6 @@ function parseNonLiteral(
         // normalised to not be undefined
         const minItems = schema.minItems!
         const maxItems = schema.maxItems!
-        const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
         const arrayType: TTuple = {
           comment: schema.description,
           deprecated: schema.deprecated,
@@ -651,8 +563,8 @@ function parseNonLiteral(
           keyName,
           maxItems,
           minItems,
-          standaloneName: name,
-          params: schema.items.map(_ => parse(_, options, arrayKey(_, name ?? keyName), processed, usedNames)),
+          ...naming,
+          params: schema.items.map(_ => parse(_, options, arrayKey(_, keyForMembers), processed)),
           type: 'TUPLE',
         }
         if (schema.additionalItems === true) {
@@ -661,38 +573,29 @@ function parseNonLiteral(
           arrayType.spreadParam = parse(
             schema.additionalItems,
             options,
-            arrayKey(schema.additionalItems, name ?? keyName),
+            arrayKey(schema.additionalItems, keyForMembers),
             processed,
-            usedNames,
           )
         }
         return arrayType
       } else {
-        const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)
         return {
           comment: schema.description,
           deprecated: schema.deprecated,
           isReadOnly: isReadOnly(schema),
           keyName,
-          standaloneName: name,
+          ...naming,
           // (the key names a titleless `enum` among the items: see the ENUM case)
-          params: parse(
-            schema.items!,
-            options,
-            itemsKey(name ?? keyName, schema.items, usedNames),
-            processed,
-            usedNames,
-          ),
+          params: parse(schema.items!, options, keyForMembers && `${keyForMembers}Items`, processed),
           type: 'ARRAY',
         }
       }
     case 'UNION': {
-      const unionName = standaloneName(schema, keyNameFromDefinition, usedNames, options)
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: unionName,
+        ...naming,
         params: (schema.type as JSONSchema4TypeName[]).flatMap(type => {
           const {$id, description, title, ...rest} = schema
           const member: LinkedJSONSchema = {...rest, type}
@@ -712,7 +615,7 @@ function parseNonLiteral(
           }
           applySchemaTyping(member)
           perTypeCopies.add(member)
-          return [parse(member, options, arrayKey(member, unionName ?? keyName), processed, usedNames)]
+          return [parse(member, options, arrayKey(member, keyForMembers), processed)]
         }),
         type: 'UNION',
       }
@@ -722,12 +625,12 @@ function parseNonLiteral(
         comment: schema.description,
         deprecated: schema.deprecated,
         keyName,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         params: (schema as EnumJSONSchema).enum!.map(_ => parseLiteral(_, undefined)),
         type: 'UNION',
       }
     case 'UNNAMED_SCHEMA':
-      return newInterface(schema as SchemaSchema, scope, options, processed, usedNames, keyName, keyNameFromDefinition)
+      return newInterface(schema as SchemaSchema, naming, scope, options, processed, keyName)
     case 'UNTYPED_ARRAY':
       // normalised to not be undefined
       const minItems = schema.minItems!
@@ -745,7 +648,7 @@ function parseNonLiteral(
           params: Array(Math.max(maxItems, minItems) || 0).fill(params),
           // if there is no maximum, then add a spread item to collect the rest
           spreadParam: maxItems >= 0 ? undefined : params,
-          standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+          ...naming,
           type: 'TUPLE',
         }
       }
@@ -756,7 +659,7 @@ function parseNonLiteral(
         isReadOnly: isReadOnly(schema),
         keyName,
         params,
-        standaloneName: standaloneName(schema, keyNameFromDefinition, usedNames, options),
+        ...naming,
         type: 'ARRAY',
       }
   }
@@ -786,7 +689,6 @@ function parseMember(
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
   key?: string,
 ): AST {
   const required = member.required as string[]
@@ -799,12 +701,12 @@ function parseMember(
     return {
       comment: member.description,
       deprecated: member.deprecated,
-      ...interfaceOf(requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed, usedNames))),
+      ...interfaceOf(requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed))),
     }
   }
   // a member inlined here and only here hands `scope` on to members of its own (see `Scope`)
   const inlined = !isPrimitive(member) && !member[Shared] && !isNamed(member, options)
-  return parse(member, options, arrayKey(member, key), processed, usedNames, inlined ? scope : [])
+  return parse(member, options, arrayKey(member, key), processed, inlined ? scope : [])
 }
 
 /**
@@ -840,12 +742,11 @@ function parseBranches(
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
   key?: string,
 ): AST[] {
   const keys = undeclaredRequired(schema)
   return members.map(member => {
-    const ast = parseMember(member, schema, scope, options, processed, usedNames, key)
+    const ast = parseMember(member, schema, scope, options, processed, key)
     // The keys the branch doesn't declare go on the intersection instead, once, when `schema` was
     // split off of one (see `parseRequired`), and never on a branch that may match something other
     // than objects: `required` asks nothing of those, and the intersection would exclude them
@@ -853,9 +754,9 @@ function parseBranches(
     const params = requireKeys(keys, key => {
       const own = findDeclarationIn(member, key)
       if (own !== undefined) {
-        return declaredType(own, key, options, processed, usedNames)
+        return declaredType(own, key, options, processed)
       }
-      return takesRest ? requiredKeyType(schema, key, scope, options, processed, usedNames) : undefined
+      return takesRest ? requiredKeyType(schema, key, scope, options, processed) : undefined
     })
     return params.length ? {params: [ast, interfaceOf(params)], type: 'INTERSECTION'} : ast
   })
@@ -882,11 +783,9 @@ function parseRequired(
   /** `schema`, or the schema `applySchemaTyping` split it off of: it kept the `required` when `schema` took its `allOf` */
   owner: NormalizedJSONSchema,
   besideObjects: boolean,
-  standaloneName: string | undefined,
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
 ): AST[] {
   const keys = undeclaredRequired(owner)
   const declarations = new Map(keys.map(key => [key, findDeclaration(schema, key, scope)]))
@@ -898,23 +797,16 @@ function parseRequired(
     // its definitions are not this interface's to declare (`parseUnreachableDefinitions` sees to a root's)
     return [
       interfaceOf(
-        parseSchema(
-          owner as SchemaSchema,
-          scope,
-          {...options, unreachableDefinitions: false},
-          processed,
-          usedNames,
-          standaloneName,
-        ),
+        parseSchema(owner as SchemaSchema, scope, {...options, unreachableDefinitions: false}, processed).params,
       ),
     ]
   }
   const params = requireKeys(keys, key => {
     const declaration = declarations.get(key)
     if (declaration !== undefined) {
-      return declaredType(declaration, key, options, processed, usedNames)
+      return declaredType(declaration, key, options, processed)
     }
-    return takesRest ? valueType(owner, key, options, processed, usedNames) : undefined
+    return takesRest ? valueType(owner, key, options, processed) : undefined
   })
   return params.length ? [interfaceOf(params)] : []
 }
@@ -985,14 +877,8 @@ function requireKeys(keys: string[], typeOf: (key: string) => KeyType | undefine
  * A required member's type as `declaration` gives it, and whether it is `readOnly` there: in
  * TypeScript `{readonly a?: A} & {a: A}` is writable, so the pick has to repeat the modifier
  */
-function declaredType(
-  declaration: NormalizedJSONSchema,
-  key: string,
-  options: Options,
-  processed: Processed,
-  usedNames: UsedNames,
-): KeyType {
-  return {ast: parse(declaration, options, key, processed, usedNames), isReadOnly: isReadOnly(declaration)}
+function declaredType(declaration: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
+  return {ast: parse(declaration, options, key, processed), isReadOnly: isReadOnly(declaration)}
 }
 
 function interfaceOf(params: TInterfaceParam[]): TInterface {
@@ -1009,12 +895,11 @@ function requiredKeyType(
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
 ): KeyType {
   const declaration = findDeclaration(schema, key, scope)
   return declaration === undefined
-    ? valueType(schema, key, options, processed, usedNames)
-    : declaredType(declaration, key, options, processed, usedNames)
+    ? valueType(schema, key, options, processed)
+    : declaredType(declaration, key, options, processed)
 }
 
 /**
@@ -1025,17 +910,11 @@ function requiredKeyType(
  * member, which would make the whole object type unusable, is a worse way to render one than
  * `unknown`.
  */
-function valueType(
-  schema: NormalizedJSONSchema,
-  key: string,
-  options: Options,
-  processed: Processed,
-  usedNames: UsedNames,
-): KeyType {
+function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
   const matching = Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
   if (matching.length) {
     const params = matching.map(([, patternSchema]) => {
-      const ast = parse(patternSchema, options, key, processed, usedNames)
+      const ast = parse(patternSchema, options, key, processed)
       // the index signature had it parsed already, and a comment naming the pattern appended
       // (see `parseSchema`) that the member does better without
       return hasStandaloneName(ast) ? ast : {...ast, comment: patternSchema.description}
@@ -1048,7 +927,7 @@ function valueType(
   }
   if (isPlainObject(schema.additionalProperties)) {
     return {
-      ast: parse(schema.additionalProperties, options, key, processed, usedNames),
+      ast: parse(schema.additionalProperties, options, key, processed),
       isReadOnly: isReadOnly(schema.additionalProperties),
     }
   }
@@ -1144,9 +1023,9 @@ function hasProperty(schema: NormalizedJSONSchema, key: string): boolean {
   return typeof properties === 'object' && properties !== null && Object.prototype.hasOwnProperty.call(properties, key)
 }
 
-/** True for a schema `standaloneName` will name (by a title or id since hoisted onto its intersection, maybe) */
+/** True for a schema that asks for a name (see `nameFor`) */
 function isNamed(schema: NormalizedJSONSchema, options: Options): boolean {
-  return Boolean(nameOf(schema[Intersection] ?? schema, schema[DefinitionKey], options))
+  return nameOf(asWritten(schema), schema[DefinitionKey], options) !== undefined
 }
 
 /**
@@ -1206,19 +1085,98 @@ function enumMemberNames(names: readonly string[]): string[] {
   })
 }
 
-/**
- * Compute a schema name using a series of fallbacks
- */
-function standaloneName(
-  schema: NormalizedJSONSchema,
-  keyNameFromDefinition: string | undefined,
-  usedNames: UsedNames,
-  options: Options,
-): string | undefined {
-  const name = nameOf(schema, keyNameFromDefinition, options)
-  if (name) {
-    return generateName(name, usedNames)
+/** Whether the schema of a property is written somewhere else, and this one has a `$ref` to it */
+function isReference(schema: NormalizedJSONSchema | boolean, properties: object, key: string): boolean {
+  if (isBoolean(schema) || schema[Referenced] === undefined) {
+    return false
   }
+  const written = schema[WrittenIn]
+  return written?.properties !== properties || written.key !== key
+}
+
+/** What `parse` gets as the key of `additionalProperties` */
+const INDEX_SIGNATURE_KEY = '[k: string]'
+
+/** A schema that `applySchemaTyping` split in two, in one piece again */
+function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
+  const intersection = schema[Intersection]
+  if (!intersection) {
+    return schema
+  }
+  const {$id, allOf, description, name, title} = intersection
+  const moved = {$id, allOf: allOf!.length ? allOf : undefined, description, name, title}
+  const given = Object.fromEntries(Object.entries(moved).filter(([, value]) => value !== undefined))
+  return {
+    ...schema,
+    ...given,
+    [NamedByKey]: schema[NamedByKey],
+    [Origin]: schema[Origin],
+    [Referenced]: schema[Referenced],
+    [WrittenIn]: schema[WrittenIn],
+  }
+}
+
+/** Whether a schema becomes a TypeScript `enum`: only strings and numbers can be in one, `None = null` does not compile */
+function isEnum(schema: NormalizedJSONSchema): boolean {
+  return schema[Types].has('NAMED_ENUM') && Array.isArray(schema.enum) && schema.enum.every(isEnumMemberValue)
+}
+
+/**
+ * The name that a schema asks for as `type`, which is not yet the one it gets (see ./names).
+ *
+ * A schema with an `allOf` beside other keywords, say, is an intersection (see `applySchemaTyping`): `schema`
+ * is that intersection if it has an `owner`, and the `owner` itself makes its members. The intersection is the
+ * whole type, and takes the name. A member has one only if TypeScript can't do without.
+ */
+function nameFor(
+  schema: NormalizedJSONSchema,
+  type: SchemaType,
+  options: Options,
+  keyName: string | undefined,
+  owner?: NormalizedJSONSchema,
+): Pick<AST, 'standaloneName' | 'naming'> {
+  const byKey = (key: string | undefined): Pick<AST, 'standaloneName' | 'naming'> => ({
+    standaloneName: typeName(key) || undefined,
+    naming: {source: 'key'},
+  })
+  const takesKey = type === 'NAMED_ENUM' && isEnum(schema)
+
+  if (!owner && schema[Intersection]) {
+    const definitionKey = schema[DefinitionKey]
+    if (takesKey) {
+      const wish = nameOf(definitionKey === undefined ? schema : asWritten(schema), definitionKey ?? keyName, options)
+      return definitionKey === undefined
+        ? {
+            standaloneName: wish?.name ?? nameByKey(keyName),
+            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source},
+          }
+        : byKey(`${wish?.name ?? definitionKey} enum`)
+    }
+    return {}
+  }
+
+  const whole = asWritten(owner ?? schema)
+  const definitionKey = (owner ?? schema)[DefinitionKey]
+  const wish = nameOf(whole, definitionKey ?? (takesKey ? keyName : undefined), options)
+  const isByKey = wish?.source === 'definition' && definitionKey === undefined
+  return {
+    // (an enum can't do without a name, whatever its key or title)
+    standaloneName:
+      wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName ?? (whole.title || undefined)) : undefined),
+    naming: {
+      source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
+      definitionKey,
+      title: typeof whole.title === 'string' ? whole.title : undefined,
+      origin: whole[Origin],
+      isDefinitionCopy: whole[Referenced]?.isDefinition,
+      isProperty: whole[WrittenIn] !== undefined,
+    },
+  }
+}
+
+/** The name of an `enum` whose key can't be one: `_404` */
+function nameByKey(key: string | undefined): string | undefined {
+  return key === undefined ? undefined : typeName(`_${key}`) || undefined
 }
 
 const CLOSED_EMPTY_OBJECT_PARAM: TInterfaceParam = {
@@ -1232,22 +1190,16 @@ const CLOSED_EMPTY_OBJECT_PARAM: TInterfaceParam = {
 
 function newInterface(
   schema: SchemaSchema,
+  naming: Pick<AST, 'standaloneName' | 'naming'>,
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
   keyName?: string,
-  keyNameFromDefinition?: string,
 ): TInterface {
-  const name = standaloneName(schema, keyNameFromDefinition, usedNames, options)!
-  // The object part of an intersection has no name of its own, but the intersection (parsed first) may have
-  const intersectionName = schema[Intersection]
-    ? processed.get(schema[Intersection])?.get('ALL_OF')?.standaloneName
-    : undefined
-  const params = parseSchema(schema, scope, options, processed, usedNames, name ?? intersectionName)
+  const {params, patternProperties} = parseSchema(schema, scope, options, processed)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
-    _ => parse(_, options, undefined, processed, usedNames) as TNamedInterface,
+    _ => parse(_, options, undefined, processed) as TNamedInterface,
   )
   return {
     comment: schema.description,
@@ -1264,7 +1216,8 @@ function newInterface(
       params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
-    standaloneName: name,
+    patternProperties,
+    ...naming,
     superTypes,
     type: 'INTERFACE',
   }
@@ -1304,12 +1257,10 @@ function parseSchema(
   scope: Scope,
   options: Options,
   processed: Processed,
-  usedNames: UsedNames,
-  parentSchemaName: string | undefined,
-): TInterfaceParam[] {
+): Pick<TInterface, 'params' | 'patternProperties'> {
   const siblingPatterns = Object.keys(schema.patternProperties ?? {})
   const asts: TInterfaceParam[] = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
-    ast: parse(value, options, key, processed, usedNames),
+    ast: parse(value, options, key, processed),
     isIndexSignature: false,
     isPatternProperty: false,
     isReadOnly: isReadOnly(value),
@@ -1318,30 +1269,25 @@ function parseSchema(
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
     siblingPatterns,
+    isReference: isReference(value, schema.properties!, key),
     keyName: key,
   }))
 
   // rendered through the index signature (below), not as params of their own
-  const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => {
-    const ast = parse(value, options, key, processed, usedNames)
-    const parent = parentSchemaName === undefined ? ' ' : ` by \`${parentSchemaName}\`'s JSON-Schema definition\n`
-    const comment = `This interface was referenced${parent}via the \`patternProperty\` "${key.replace(/\*\//g, '*\\/')}".`
-    ast.comment = ast.comment ? `${ast.comment}\n\n${comment}` : comment
-    return {
-      ast,
-      isIndexSignature: false,
-      isPatternProperty: true,
-      isReadOnly: isReadOnly(value),
-      isRequired: isRequired(schema, key, value),
-      isUnreachableDefinition: false,
-      keyName: key,
-    }
-  })
+  const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => ({
+    ast: parse(value, options, key, processed),
+    isIndexSignature: false,
+    isPatternProperty: true,
+    isReadOnly: isReadOnly(value),
+    isRequired: isRequired(schema, key, value),
+    isUnreachableDefinition: false,
+    keyName: key,
+  }))
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
     : Object.entries(schema.$defs ?? {}).map(([key, value]) => ({
-        ast: parseUnreachableDefinition(value, key, options, processed, usedNames),
+        ast: parseUnreachableDefinition(value, key, options, processed),
         isIndexSignature: false,
         isPatternProperty: false,
         isRequired: isRequired(schema, key, value),
@@ -1364,7 +1310,7 @@ function parseSchema(
       break
     default:
       indexSignatureMembers = patternProperties.concat({
-        ast: parse(schema.additionalProperties, options, '[k: string]', processed, usedNames),
+        ast: parse(schema.additionalProperties, options, INDEX_SIGNATURE_KEY, processed),
         isIndexSignature: false,
         isPatternProperty: true,
         isReadOnly: isReadOnly(schema.additionalProperties),
@@ -1382,16 +1328,16 @@ function parseSchema(
     ...requireKeys(undeclaredRequired(schema), key => {
       const declaration = findDeclaration(schema, key, scope)
       if (declaration === undefined) {
-        return valueType(schema, key, options, processed, usedNames)
+        return valueType(schema, key, options, processed)
       }
       // split off from an `allOf` (see `applySchemaTyping`): `parseRequired` adds the keys its
       // members declare, beside this interface
-      return schema[Intersection] ? undefined : declaredType(declaration, key, options, processed, usedNames)
+      return schema[Intersection] ? undefined : declaredType(declaration, key, options, processed)
     }),
   )
 
   if (!indexSignatureMembers.length && schema.additionalProperties === false) {
-    return asts.concat(unreachableDefinitions)
+    return {params: asts.concat(unreachableDefinitions)}
   }
 
   const members = indexSignatureMembers.map(_ => _.ast)
@@ -1402,13 +1348,7 @@ function parseSchema(
     indexSignature = members[0]
   } else {
     indexSignature = {
-      // Members with a standalone name carry their comment on their own declaration;
-      // the others' comments (which name their pattern) go on the index signature.
-      comment:
-        members
-          .filter(_ => !hasStandaloneName(_) && _.comment)
-          .map(_ => _.comment)
-          .join('\n\n') || undefined,
+      isOfPatterns: true,
       keyName: '[k: string]',
       type: 'UNION',
       params: members,
@@ -1437,6 +1377,9 @@ function parseSchema(
   // Declaration order as on master: types from patternProperties before unreachable definitions,
   // a signature that comes from additionalProperties alone after them.
   return patternProperties.length
-    ? asts.concat(indexSignatureParam, declaredOnly, unreachableDefinitions)
-    : asts.concat(unreachableDefinitions, indexSignatureParam)
+    ? {
+        params: asts.concat(indexSignatureParam, declaredOnly, unreachableDefinitions),
+        patternProperties: patternProperties.map(({ast, keyName}) => ({ast, pattern: keyName})),
+      }
+    : {params: asts.concat(unreachableDefinitions, indexSignatureParam)}
 }

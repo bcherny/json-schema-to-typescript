@@ -3,12 +3,12 @@
 import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname, relative, posix} from 'path'
+import {basename, join, resolve, dirname, relative, posix} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
-import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
+import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
 import {isPlainObject} from './objects'
-import {pathTransform, error, parseFileAsJSONSchema, justName, stripExtension, UserError} from './utils'
+import {pathTransform, error, parseFileAsJSONSchema, stripExtension, UserError} from './utils'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -252,7 +252,10 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
 
   const base = globBase(argIn)
   await processFiles(
-    files.map(file => [file, argOut && join(argOut, relative(base, dirname(file)), `${justName(file)}.d.ts`)]),
+    files.map(file => [
+      file,
+      argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
+    ]),
     argv,
   )
 }
@@ -271,7 +274,10 @@ function globBase(pattern: string): string {
 
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
   await processFiles(
-    getPaths(argIn).map(file => [file, argOut && `${pathTransform(argOut, argIn, file)}/${justName(file)}.d.ts`]),
+    getPaths(argIn).map(file => [
+      file,
+      argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
+    ]),
     argv,
   )
 }
@@ -370,21 +376,16 @@ function outputResult(result: string, outputPath: string | undefined): void {
 }
 
 async function processFile(argIn: string, outputPath: string | undefined, argv: Partial<Options>): Promise<string> {
-  const {filename, contents} = await readInput(argIn)
-  const schema = parseFileAsJSONSchema(filename, contents)
   // When writing to stdout, the Prettier config is the one for the .d.ts next to
   // the input (stdin: <cwd>/stdin.d.ts).
-  const configPath = outputPath || `${filename ? stripExtension(filename) : 'stdin'}.d.ts`
-  // Resolve $refs relative to the directory of the file being compiled, not
-  // process.cwd(), unless the user explicitly passed --cwd (see #324).
-  const cwd = filename ? dirname(resolve(process.cwd(), filename)) : undefined
-  // filename is null when input comes from stdin (no file to derive a name from), so fall
-  // back to the same placeholder name used elsewhere for schemas without a derivable name.
-  return compile(schema, filename ?? 'NoName', {
-    ...(cwd ? {cwd} : {}),
-    ...argv,
-    style: await styleFor(configPath, argv),
-  })
+  const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
+  const options = {...argv, style: await styleFor(configPath, argv)}
+  if (argIn) {
+    // $refs are relative to the directory of the file, unless the user explicitly passed --cwd (see #324)
+    return compileFromFile(argIn, options)
+  }
+  // There is no file to derive a name from, so the placeholder is used that other schemas without one get
+  return compile(parseFileAsJSONSchema(null, await readStream(process.stdin)), 'NoName', options)
 }
 
 /**
@@ -405,19 +406,6 @@ function getPaths(path: string, paths: string[] = []) {
   }
 
   return paths
-}
-
-async function readInput(argIn?: string): Promise<{filename: string | null; contents: string}> {
-  if (!argIn) {
-    return {
-      filename: null,
-      contents: await readStream(process.stdin),
-    }
-  }
-  return {
-    filename: argIn,
-    contents: readFileSync(resolve(process.cwd(), argIn), 'utf-8'),
-  }
 }
 
 async function readStream(stream: NodeJS.ReadStream): Promise<string> {
