@@ -765,9 +765,12 @@ function generateIndexSignatureType(
 
   addMember(indexSignature.ast)
   let needsUndefined = options.strictIndexSignatures
+  let hasAnySibling = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type
+      // TypeScript allows `{a?: any; [k: string]: boolean}`, but checks `a`'s value against the
+      // signature too, so only `any` there accepts everything that `a` does
+      hasAnySibling = true
       continue
     }
     if (!sibling.isRequired) {
@@ -782,7 +785,13 @@ function generateIndexSignatureType(
   // `unknown` absorbs every other member; so does an `any` among the index
   // signature's own members that the optimizer did not already collapse (a
   // `tsType: 'any'` patternProperty, say)
-  const top = memberASTs.some(isAny) ? 'any' : memberASTs.some(isUnknown) ? 'unknown' : undefined
+  const top = memberASTs.some(isAny)
+    ? 'any'
+    : memberASTs.some(isUnknown)
+      ? 'unknown'
+      : hasAnySibling
+        ? 'any'
+        : undefined
   if (top) {
     return options.strictIndexSignatures ? `${top} | undefined` : top
   }
