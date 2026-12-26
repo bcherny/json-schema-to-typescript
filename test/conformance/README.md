@@ -55,7 +55,7 @@ The suite tests one keyword at a time, at the top of a schema. To cover nesting,
 | `draft7/*.json` | the suite's required tests, drafts 4 to 2020-12 | the suite's |
 | `draft7/optional/*.json` | the optional tests about references: `OPTIONAL` in [run.js](run.js) | the suite's |
 | `draft7/mutation/*` | combinations of the required tests | the suite's |
-| `metaschemas/*` | each draft's [metaschema](metaschemas), the schema for schemas | every schema in the suite |
+| `metaschemas/*` | each draft's [metaschema](metaschemas), the schema for schemas | every schema in the suite. With the default options only, because checking them is slow |
 | `documents/*` | the [Arazzo](https://github.com/OAI/Arazzo-Specification) and [AsyncAPI](https://github.com/asyncapi/spec) schemas | each project's [example documents](documents) |
 | `options/*` | [options.json](options.json) | our own |
 

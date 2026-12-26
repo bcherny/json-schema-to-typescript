@@ -43,6 +43,8 @@ const MUTATION_COUNT = 1000
 const BASELINE = join(__dirname, 'baseline.json')
 const OPTIONS_BASELINE = join(__dirname, 'baseline-options.json')
 const DEFAULT = 'default' // the variant that baseline.json records
+// TypeScript takes seconds to check these, so they run with the default options only
+const onlyWithDefaults = id => id.startsWith('metaschemas/')
 const COLUMNS = ['valid instances rejected', 'valid instances', 'invalid instances accepted', 'invalid instances']
 
 const ROOT = join(__dirname, '..', '..')
@@ -323,7 +325,7 @@ function compare(expected, rows, totalsMatch, {filter, variant}) {
   if (!filter)
     for (const [v, {was, ids}] of seen)
       for (const id of Object.keys(was))
-        if (!ids.has(id)) gone.push(`${label({id, variant: v})}: in the baseline but not in this run`)
+        if (!ids.has(id) && (v === DEFAULT || !onlyWithDefaults(id))) gone.push(`${label({id, variant: v})}: in the baseline but not in this run`)
 
   if (!worse.length && !better.length && !gone.length) {
     // the rows all match, so totals that do not were edited or merged by hand
@@ -385,11 +387,11 @@ function describe(row, was, now) {
 }
 
 /**
- * Hand every group under every variant to `jobs` worker processes, BATCH groups at a time; a
+ * Hand every group under every variant to `jobs` worker processes, BATCH groups or one large one at a time; a
  * worker that goes quiet is killed and replaced.
  */
 function runAll(groups, variants, args) {
-  const queue = groups.flatMap(g => variants.map(variant => ({...g, variant})))
+  const queue = groups.flatMap(g => (onlyWithDefaults(g.id) ? [DEFAULT] : variants).map(variant => ({...g, variant})))
   const rows = []
   let live = 0
   return new Promise(done => {
@@ -400,7 +402,9 @@ function runAll(groups, variants, args) {
         current = null,
         timer = null
       const feed = () => {
-        batch = queue.splice(0, BATCH * variants.length)
+        const [first] = queue
+        const large = first && /^(metaschemas|documents)\//.test(first.id) // takes seconds, so it goes alone
+        batch = queue.splice(0, large ? queue.filter(g => g.id === first.id).length : BATCH * variants.length)
         child.send(batch.length ? {type: 'batch', groups: batch} : {type: 'done'})
       }
       const hung = () => {
