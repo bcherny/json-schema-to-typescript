@@ -51377,6 +51377,10 @@ export type Contact1 =
 /**
  * @deprecated
  */
+export type Tree = string | Tree[];
+/**
+ * @deprecated
+ */
 export type Pet = Animal &
   /**
    * @deprecated
@@ -51407,6 +51411,13 @@ export interface ExampleSchema {
   nickname?: Nickname;
   title?: Honorific;
   contact?: Contact;
+  /**
+   * Where to look.
+   * @deprecated
+   * Used to resolve @import declarations.
+   */
+  paths?: string;
+  tree?: Tree;
   pets?: Pet;
   size?: (string & Size) | number;
   branch?:

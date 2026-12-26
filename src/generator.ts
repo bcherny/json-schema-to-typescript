@@ -907,7 +907,7 @@ function getItemsComment(ast: AST): string | undefined {
   // TypeScript reads a JSDoc block tag (`@word` at line start or after whitespace)
   // anywhere in a comment as a tag of the declaration the comment sits on, so a
   // tagged item description (e.g. `@deprecated`) is not hoisted onto the array.
-  if (comments.size !== 1 || !comment || /(^|\s)@\w/.test(comment)) {
+  if (comments.size !== 1 || !comment || BLOCK_TAG.test(comment)) {
     return undefined
   }
   return 'Items: ' + comment
@@ -928,24 +928,20 @@ function commentOf(ast: ASTWithComment): string | undefined {
   throw malformedKeyword('description', 'a string', comment, ast.keyName ?? ast.standaloneName)
 }
 
+/** TypeScript reads `@word` as a tag wherever it starts a line or follows whitespace in a JSDoc comment */
+const BLOCK_TAG = /(^|\s)@\w/
+
 function generateComment(comment?: string, deprecated?: boolean): string {
-  const commentLines = ['/**']
-  if (typeof comment !== 'undefined') {
-    // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
-    // comment (the parts a description is put together from are not all escaped by the time they get here)
-    commentLines.push(
-      ...comment
-        .replace(/\*\//g, '* /')
-        .split(/\r\n|\r|\n/)
-        .map(_ => (_ === '' ? ' *' : ' * ' + _)),
-    )
-  }
+  // a line break is a line break however the schema's author's editor wrote it; and nothing in the text ends the
+  // comment (the parts a description is put together from are not all escaped by the time they get here)
+  const lines = comment === undefined ? [] : comment.replace(/\*\//g, '* /').split(/\r\n|\r|\n/)
   if (deprecated) {
-    // (last: whatever follows a tag is read as the text of that tag, not as the description)
-    commentLines.push(' * @deprecated')
+    // Whatever follows a tag is read as the text of that tag: this one goes after the description, but before
+    // a tag in it (`@import`, say), which would swallow it
+    const firstTag = lines.findIndex(_ => BLOCK_TAG.test(_))
+    lines.splice(firstTag === -1 ? lines.length : firstTag, 0, '@deprecated')
   }
-  commentLines.push(' */')
-  return commentLines.join('\n')
+  return ['/**', ...lines.map(_ => (_ === '' ? ' *' : ' * ' + _)), ' */'].join('\n')
 }
 
 function generateStandaloneEnum(ast: TEnum, options: Options): string {

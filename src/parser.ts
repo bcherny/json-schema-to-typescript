@@ -181,10 +181,9 @@ export function parse(
     }
     const ast = parseAsTypeWithCache(intersection, 'ALL_OF', options, keyName, processed, usedNames, alongside, schema)
     const {params} = ast as TIntersection
-    // `deprecated` is about the whole type: a declaration says so itself, not only the members below
-    if (hasStandaloneName(ast)) {
-      ast.deprecated = schema.deprecated
-    }
+    // `deprecated` is about the whole type, not only the members below. (Whether that gets a declaration to say it
+    // on is not settled yet: see `nameAnonymousRecursiveTypes`)
+    ast.deprecated = schema.deprecated
     types.forEach(type => {
       params.push(parseAsTypeWithCache(schema, type, options, keyName, processed, usedNames, scope))
     })

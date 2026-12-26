@@ -44,6 +44,18 @@ export const input = {
       $ref: '#/definitions/contact',
     },
     // The same type twice: only its name is printed
+    // A tag in the description would take what comes after it for its own text
+    paths: {
+      type: 'string',
+      deprecated: true,
+      description: 'Where to look.\nUsed to resolve @import declarations.',
+    },
+    // Gets a name only because it refers to itself
+    tree: {
+      deprecated: true,
+      oneOf: [{type: 'string'}, {type: 'array', items: {$ref: '#/properties/tree'}}],
+      anyOf: [{type: 'string'}, {type: 'array', items: {$ref: '#/properties/tree'}}],
+    },
     pets: {
       oneOf: [{$ref: '#/definitions/pet'}, {...pet}],
     },
