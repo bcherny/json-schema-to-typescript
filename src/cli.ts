@@ -4,7 +4,7 @@ import minimist from 'minimist'
 import {readFileSync, writeFileSync, existsSync, lstatSync, readdirSync, realpathSync, mkdirSync} from 'fs'
 import {isPlainObject, omit} from 'lodash'
 import {glob, isDynamicPattern} from 'tinyglobby'
-import {join, resolve, dirname} from 'path'
+import {join, resolve, dirname, relative, sep} from 'path'
 import {resolveConfig} from 'prettier'
 import {JSONParserError, JSONParserErrorGroup} from '@apidevtools/json-schema-ref-parser'
 import {compile, compileFiles, DEFAULT_OPTIONS, Options, ValidationError} from './index'
@@ -39,6 +39,7 @@ main(
       'format',
       'ignoreMinAndMaxItems',
       'imports',
+      'preserve-directory-structure',
       'inferStringEnumKeysFromValues',
       'readonly',
       'readonlyKeyword',
@@ -48,7 +49,8 @@ main(
       'unknownAny',
       'unreachableDefinitions',
     ],
-    default: defaultOptions,
+    default: {...defaultOptions, 'preserve-directory-structure': false},
+
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
   }),
@@ -145,9 +147,15 @@ async function main(argv: minimist.ParsedArgs) {
         )
       }
     }
+    if (argv['preserve-directory-structure'] && !argOut) {
+      throw new UsageError(
+        '--preserve-directory-structure needs an output directory (--output): preserved paths are written under the output directory.',
+      )
+    }
+
     // Process input as either glob, directory, or single file
     if (ISGLOB) {
-      await processGlob(argIn, argOut, argv as Partial<Options>)
+      await processGlob(argIn, argOut, argv as Partial<Options>, argv['preserve-directory-structure'])
     } else if (ISDIR) {
       await processDir(argIn, argOut, argv as Partial<Options>)
     } else {
@@ -212,7 +220,30 @@ function isDir(path: string): boolean {
   return existsSync(path) && lstatSync(path).isDirectory()
 }
 
-async function processGlob(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
+// Directory mirrored under --output when --preserve-directory-structure is set:
+// the static prefix of the glob pattern, before its first dynamic segment.
+function globBase(pattern: string): string {
+  const segments = pattern.split(/[\\/]/)
+  const staticSegments: string[] = []
+  for (const segment of segments) {
+    if (/[*?[\]{}()!+@]/.test(segment)) {
+      break
+    }
+    staticSegments.push(segment)
+  }
+  if (staticSegments.length === segments.length && staticSegments.length > 0) {
+    // A plain file path: mirror its directory, not the file itself.
+    staticSegments.pop()
+  }
+  return resolve(staticSegments.join(sep) || '.')
+}
+
+async function processGlob(
+  argIn: string,
+  argOut: string | undefined,
+  argv: Partial<Options>,
+  preserveDirectoryStructure = false,
+) {
   const files = await glob(argIn, {expandDirectories: false}) // execute glob pattern match
 
   if (files.length === 0) {
@@ -221,8 +252,16 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
     )
   }
 
+  const base = preserveDirectoryStructure ? globBase(argIn) : undefined
+
   await processFiles(
-    files.map(file => [file, argOut && `${argOut}/${justName(file)}.d.ts`]),
+    files.map(file => [
+      file,
+      argOut &&
+        (preserveDirectoryStructure && base
+          ? join(argOut, relative(base, dirname(resolve(file))), `${justName(file)}.d.ts`)
+          : `${argOut}/${justName(file)}.d.ts`),
+    ]),
     argv,
   )
 }
@@ -433,6 +472,12 @@ Boolean values can be set to false using the 'no-' prefix.
       array types, before falling back to emitting unbounded arrays. Increase
       this to improve precision of emitted types, decrease it to improve
       performance, or set it to -1 to ignore maxItems.
+  --preserve-directory-structure
+    When IN_FILE is a glob and --output is a directory, mirror each
+    matched file's path relative to the glob's static prefix under
+    the output directory, instead of flattening all outputs into it.
+    (off by default; requires --output.)
+
   --readonly
       Mark every property and index signature readonly, and every array type readonly T[]
   --readonlyKeyword

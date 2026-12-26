@@ -93,6 +93,7 @@ const OUTPUTS = [
   './test/resources/MultiSchema2/out',
   './test/resources/MultiSchema/extraArgs.d.ts',
   './test/resources/Imports/out',
+  './test/resources/MultiSchema2/preserve-out',
   './test/resources/123',
   './test/resources/dup.1.d.ts',
   './test/resources/dup.2.d.ts',
@@ -461,6 +462,28 @@ suite('CLI', () => {
       expect(readFileSync(path, 'utf-8')).toMatchSnapshot()
       rimraf.sync('./test/resources/MultiSchemaRefs/response/out')
     },
+  )
+
+  cliTest(
+    'glob input with --preserve-directory-structure mirrors nested paths under the output directory (#360)',
+    'node dist/src/cli.js -i "./test/resources/MultiSchema2/**/*.json" -o ./test/resources/MultiSchema2/preserve-out --preserve-directory-structure',
+    () => {
+      expect([...getPaths('./test/resources/MultiSchema2/preserve-out')].sort()).toEqual(
+        [
+          'test/resources/MultiSchema2/preserve-out/bar/SameDirName/MultiSchema2/e.d.ts',
+          'test/resources/MultiSchema2/preserve-out/bar/b.d.ts',
+          'test/resources/MultiSchema2/preserve-out/foo/a.d.ts',
+          'test/resources/MultiSchema2/preserve-out/foobar/c.d.ts',
+          'test/resources/MultiSchema2/preserve-out/foobar/fuzz/d.d.ts',
+        ].sort(),
+      )
+    },
+  )
+
+  cliErrorTest(
+    '--preserve-directory-structure without an output directory is an error',
+    'node dist/src/cli.js -i "./test/resources/MultiSchema2/**/*.json" --preserve-directory-structure',
+    '--preserve-directory-structure needs an output directory',
   )
 
   // https://github.com/bcherny/json-schema-to-typescript/issues/365: an unquoted glob the
