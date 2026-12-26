@@ -80,11 +80,34 @@ export interface SchemaSource {
   pointer: string
 }
 
+/**
+ * On a schema that comes from a file other than those being compiled, only with
+ * `declareExternallyReferenced: false`: the name its type has in that file (empty if none). See
+ * ./externalTypes
+ */
+export const ExternalName = Symbol('ExternalName')
+export interface ExternalOrigin {
+  name: string
+  /** Its key, if it is one of that file's `definitions` or `$defs` */
+  definitionKey?: string
+}
+export function copyExternalName(from: LinkedJSONSchema, to: JSONSchema): void {
+  if (from[ExternalName] !== undefined) {
+    Object.defineProperty(to, ExternalName, {
+      configurable: true,
+      enumerable: false,
+      value: from[ExternalName],
+      writable: false,
+    })
+  }
+}
+
 /** A dereferenced schema: every `$ref` is now the schema it pointed at */
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
+  [ExternalName]?: ExternalOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema

@@ -127,8 +127,8 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
  * definition) whose set operation matches anything is still declared, as an alias
  */
 function collapsed(ast: AST, to: TAny | TUnknown): AST {
-  const {comment, deprecated, isUnreachableDefinition, keyName, standaloneName} = ast
-  return {...to, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
+  const {comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName} = ast
+  return {...to, comment, deprecated, isExternal, isUnreachableDefinition, keyName, standaloneName}
 }
 
 const structuralTypes = new WeakMap<AST, string>()

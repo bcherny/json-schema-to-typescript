@@ -39,6 +39,10 @@ export interface AbstractAST {
    * declaring a copy.
    */
   source?: SchemaSource
+  /** The name another file gives this type, if it is from there: see `ExternalName` */
+  externalName?: string
+  /** Whether that is also its `standaloneName`, so that this file doesn't have to declare it */
+  isExternal?: boolean
 }
 
 export type ASTWithComment = AST & {comment: string}

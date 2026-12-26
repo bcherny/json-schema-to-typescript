@@ -88,8 +88,8 @@ type Declarations = {enums: string[]; interfaces: string[]; types: string[]}
  * Appends the declarations for every named type reachable from `ast` (itself included) to
  * `declarations`: enums and interfaces as such, everything else as a type alias. An array's
  * alias follows the declarations found in its items; any other declaration precedes the ones
- * found beneath it. A type another module declares (`imports` mode) is skipped, with all that
- * is beneath it.
+ * found beneath it. A type declared elsewhere (see `isDeclaredElsewhere`) is skipped, with all
+ * that is beneath it.
  */
 function collectDeclarations(
   ast: AST,
@@ -98,7 +98,7 @@ function collectDeclarations(
   processed: Set<AST>,
   declarations: Declarations,
 ): void {
-  if (processed.has(ast) || isImported(ast, scope)) {
+  if (processed.has(ast) || isDeclaredElsewhere(ast, scope)) {
     return
   }
   processed.add(ast)
@@ -106,7 +106,7 @@ function collectDeclarations(
   switch (ast.type) {
     case 'ARRAY':
       collectDeclarations(ast.params, options, scope, processed, declarations)
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
       return
@@ -114,12 +114,12 @@ function collectDeclarations(
       declarations.enums.push(declared(ast, scope, generateStandaloneEnum(ast, options)))
       return
     case 'INTERFACE':
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.interfaces.push(declared(ast, scope, generateStandaloneInterface(ast, options)))
       }
       break
     default:
-      if (shouldDeclare(ast, options, scope)) {
+      if (hasStandaloneName(ast)) {
         declarations.types.push(declared(ast, scope, generateStandaloneType(ast, options)))
       }
   }
@@ -140,34 +140,22 @@ function childASTs(ast: AST): AST[] {
   }
 }
 
-/**
- * Should we emit a standalone declaration for this AST node? The root type is always
- * declared, as are unreachable definitions (when `unreachableDefinitions` is on). Everything
- * else is reachable via a `$ref`, so it's only declared when `declareExternallyReferenced` is on.
- */
-function shouldDeclare(ast: AST, options: Options, scope: Scope): ast is ASTWithStandaloneName {
-  return (
-    hasStandaloneName(ast) &&
-    (ast.standaloneName === scope.rootASTName ||
-      options.declareExternallyReferenced ||
-      ast.isUnreachableDefinition === true)
-  )
-}
-
 /** A declaration on its way out: its `anchored` line breaks made plain ones, the linker (if any) told */
 function declared(ast: ASTWithStandaloneName, scope: Scope, declaration: string): string {
   scope.linker?.declared?.(ast)
   return declaration.includes('\r') ? declaration.replace(/\r(?!\n)/g, '\n') : declaration
 }
 
-/** In `imports` mode: a named type that another module declares (the root type never is) */
-function isImported(ast: AST, scope: Scope): boolean {
-  return (
-    scope.linker !== undefined &&
-    hasStandaloneName(ast) &&
-    ast.standaloneName !== scope.rootASTName &&
-    scope.linker.imports(ast)
-  )
+/**
+ * A named type that this output refers to but does not declare: one that another module declares
+ * (`imports` mode), or one from another file with `declareExternallyReferenced: false`, which the
+ * user provides. The root type is always declared.
+ */
+function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
+  if (!hasStandaloneName(ast) || ast.standaloneName === scope.rootASTName) {
+    return false
+  }
+  return ast.isExternal === true || scope.linker?.imports(ast) === true
 }
 
 export const generateType = memoize(generateRawType)
