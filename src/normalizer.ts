@@ -4,6 +4,7 @@ import {
   ExternalName,
   isBoolean,
   isPrimitive,
+  JSONSchemaTypeName,
   LinkedJSONSchema,
   markShared,
   NormalizedJSONSchema,
@@ -24,7 +25,6 @@ import {
 } from './utils'
 import {normalizeNullable} from './prenormalizer'
 import {Options} from './'
-import {draft3Types} from './validator'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
 import {DereferencedPaths} from './resolver'
 import {isDeepStrictEqual} from 'util'
@@ -79,10 +79,9 @@ rules.set('Remove `type=["null"]` if `enum=[null]`', schema => {
 
 rules.set('Destructure unary types', schema => {
   if (Array.isArray(schema.type) && schema.type.length === 1) {
-    schema.type = schema.type[0]
-    if (isPlainObject(schema.type)) {
-      draft3Types.add(schema)
-    }
+    const [type] = schema.type as unknown[]
+    // Draft 3 allows a schema in the list. All that is read of it is its `type`: any object, if it has none
+    schema.type = (isPlainObject(type) ? ((type as LinkedJSONSchema).type ?? 'object') : type) as JSONSchemaTypeName
   }
 })
 
