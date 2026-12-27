@@ -301,7 +301,9 @@ async function worker(library, withRoot, ...skip) {
     generated.push({schema, row, source})
   }
 
-  const check = typeChecker(require('typescript'))
+  // openapi-typescript has loaded a TypeScript of its own. Its users wouldn't load a second one, so measure with that.
+  const loaded = Object.values(require.cache).find(m => /[\\/]typescript[\\/]lib[\\/]typescript\.js$/.test(m.id))
+  const check = typeChecker((skip.length && loaded?.exports) || require('typescript'))
   check('export type Root = 1') // reads TypeScript's own files, which is not to be timed
   for (const {schema, row, source} of generated) {
     if (row.problem) continue
@@ -322,7 +324,7 @@ const NO_ROOT = 'no exported `Root`'
 
 /** Returns what is wrong with a module, if anything: its first error, or a `Root` that says nothing */
 function typeChecker(ts) {
-  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es5.d.ts']}
+  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es2022.d.ts']}
   const FILE = join(HERE, 'generated.ts').replaceAll('\\', '/') // only in memory, and TypeScript's paths have no \
   const host = ts.createCompilerHost(options)
   const {fileExists, getSourceFile} = host
