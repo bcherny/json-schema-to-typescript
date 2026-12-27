@@ -287939,6 +287939,7 @@ export type Parameter = (
   | WithName
   | {
       index: unknown;
+      [k: string]: unknown;
     }
 ) & {
   name?: string;

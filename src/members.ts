@@ -1,5 +1,4 @@
 import {Options} from './'
-import {nameOf} from './names'
 import type {DereferencedPaths} from './resolver'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
 import {isPlainObject, isSchemaLike, traverse} from './utils'
@@ -55,9 +54,12 @@ export function closeMembers(
   return () => toClose.forEach(_ => (_.additionalProperties = false))
 }
 
-/** Whether the type of a member can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
+/**
+ * Whether the type of a member can have a name. The normalizer hasn't run yet, so draft 4's `id` is still there, and
+ * `customName` can't be asked: it gets normalized schemas. So with that option, any member can have one.
+ */
 export function hasName(schema: LinkedJSONSchema, options: Options): boolean {
-  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id || nameOf(schema, undefined, options))
+  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id || options.customName)
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */

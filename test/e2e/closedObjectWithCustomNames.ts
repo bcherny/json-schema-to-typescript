@@ -1,4 +1,4 @@
-/** Like closedObjectWithNamedMember, for a name that only `customName` gives */
+/** Like closedObjectWithNamedMember, for a name that only `customName` gives. It gets normalized schemas, with `required` */
 export const input = {
   title: 'Parameter',
   type: 'object',
@@ -10,4 +10,7 @@ export const input = {
   ],
 }
 
-export const options = {customName: (schema: Record<string, string>) => schema['x-name']}
+export const options = {
+  customName: (schema: {'x-name'?: string; properties?: object; required: string[]}) =>
+    schema.properties && schema.required.length ? schema['x-name'] : undefined,
+}

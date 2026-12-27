@@ -485,8 +485,11 @@ const HOLDS_DATA = /\.(json|json5|jsonc|jsonschema|ya?ml)$/i
 function holdsSchema(path: string): boolean {
   try {
     const text = readFileSync(path, 'utf-8')
+    if (text.startsWith('/*') && text.includes(GENERATED)) {
+      return false
+    }
     if (HOLDS_DATA.test(path)) {
-      return Boolean(text.trim()) && !text.includes(GENERATED)
+      return Boolean(text.trim())
     }
     const schema: unknown = parseFileAsJSONSchema(path, text)
     return typeof schema === 'boolean' || (typeof schema === 'object' && schema !== null)
