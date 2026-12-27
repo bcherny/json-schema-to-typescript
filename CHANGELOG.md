@@ -94,7 +94,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   string | {a?: string; [k: string]: unknown}                            // after
   ```
 
-- **`not` is part of the type.** It used to be ignored ([#966](https://github.com/bcherny/json-schema-to-typescript/pull/966)):
+- **`not` is part of the type.** It used to be ignored ([#967](https://github.com/bcherny/json-schema-to-typescript/pull/967)):
 
   ```ts
   // {"properties": {"id": …, "url": …}, "not": {"required": ["id", "url"]}}
