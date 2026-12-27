@@ -288000,27 +288000,7 @@ export type Form = (
     }
   | {
       name?: never;
-      delivery: (
-        | {
-            method: "email";
-            /**
-             * Where to send it
-             */
-            address: string;
-          }
-        | {
-            method: "post";
-            street: string;
-            city: string;
-          }
-        | {
-            method: "none";
-          }
-      ) & {
-        method: "email" | "post" | "none";
-        note?: string;
-        [k: string]: unknown;
-      };
+      delivery: unknown;
     }
 ) & {
   fields?: Field[];

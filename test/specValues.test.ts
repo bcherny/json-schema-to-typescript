@@ -772,6 +772,51 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'a'}, {kind: 'b', when: 'x'}],
     {formatTypes: {'date-time': 'number'}},
   ],
+  [
+    'an if about a nullable property',
+    ifA(
+      {required: ['x']},
+      {kind: {enum: ['a', 'b', null]}},
+      {if: {properties: {kind: {type: 'string', nullable: true}}}, else: {required: ['y']}},
+    ),
+    [
+      {kind: 'a', x: 1},
+      {kind: null, x: 1},
+    ],
+    [{kind: 'a'}, {kind: 'c', x: 1}],
+  ],
+  [
+    'an if with the type any',
+    ifA({required: ['x']}, {}, {if: {properties: {kind: {type: 'any'}}}, else: {required: ['y']}}),
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'an if next to a $ref, where both say what a property is',
+    {
+      type: 'object',
+      properties: {
+        one: {$ref: '#/definitions/M', if: {properties: {k: {const: 'a'}}}, then: {properties: {x: {tsType: '1'}}}},
+      },
+      definitions: {M: {...ifA({properties: {x: text}, required: ['x']}, {k: {enum: ['a']}}), title: 'M'}},
+    },
+    [{one: {kind: 'a', k: 'a', x: 'x'}}, {one: {kind: 'b'}}],
+    [{one: {kind: 'a'}}, {one: {kind: 'c'}}],
+  ],
+  [
+    'an else that rules out a property which a default outside makes required',
+    {
+      allOf: [{$ref: '#/definitions/S'}],
+      properties: {foo: {type: 'number', default: 1}},
+      definitions: {S: {title: 'S', ...ifA({}, {}, {else: {properties: {foo: false}}})}},
+    },
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', foo: 1},
+    ],
+    [{kind: 'c', foo: 1}],
+    {removeOptionalIfDefaultExists: true},
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
@@ -788,5 +833,52 @@ suite('values of the keywords in the specification', () => {
     const file = program.getSourceFile('values.ts')!
     const wrong = ts.getPreEmitDiagnostics(program, file).map(_ => file.getLineAndCharacterOfPosition(_.start!).line)
     expect([...new Set(wrong)]).toEqual(invalid.map((_, i) => valid.length + i))
+  })
+})
+
+suite('if, then and else', () => {
+  const compileWith = (schema: object, options: Partial<Options> = {}) =>
+    compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: '', ...options})
+
+  test('a readOnly property that a then requires stays readonly', async () => {
+    const x = {type: 'string', readOnly: true}
+    const options = {readonlyKeyword: true}
+    const all = [
+      ifA({required: ['x']}, {x}),
+      ifA({required: ['x']}, {x: {...x, type: ['object', 'string'], properties: numbers}}),
+      ifA({required: ['x']}, {}, {anyOf: [{properties: {x}}, {properties: {x, y: text}}]}),
+    ]
+    for (const schema of all) {
+      expect((await compileWith(schema, options)).replace(/readonly x/g, '')).not.toMatch(/\bx\??:/)
+    }
+  })
+
+  test('nested objects are written once', async () => {
+    const nest = (depth: number): object =>
+      depth ? ifA({required: ['child']}, {child: nest(depth - 1)}) : {type: 'object', properties: numbers}
+    expect((await compileWith(nest(6))).match(/foo\?/g)).toHaveLength(1)
+  })
+
+  test('a definition keeps its union where others use it', async () => {
+    const kinds = seven.concat('p', 'q', 'r', 's')
+    const Base = {
+      title: 'Base',
+      type: 'object',
+      properties: {kind: {enum: kinds}},
+      required: ['kind'],
+      allOf: kinds.map(_ => ({if: {properties: {kind: {const: _}}}, then: {required: [`x-${_}`]}})),
+    }
+    const oneOf = kinds.map(_ => ({properties: {[_]: text}, required: [_]}))
+    const types = await compileWith({
+      definitions: {Base},
+      type: 'object',
+      properties: {base: {$ref: '#/definitions/Base'}, one: {allOf: [{$ref: '#/definitions/Base'}], oneOf}},
+    })
+    expect(types.match(/'?"?x-o1/g)).toHaveLength(1)
+  })
+
+  test('a then that adds nothing leaves the interface as it is', async () => {
+    const schema = ifA({minProperties: 2, not: {required: ['foo']}}, {foo: false})
+    expect(await compileWith(schema)).toContain('export interface T {')
   })
 })
