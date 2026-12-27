@@ -422,11 +422,12 @@ async function processFiles(
 function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
   const schemas = new Set(inputs.map(idOf))
   const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
+  const directories = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
   for (const [, outputPath] of results) {
     if (!outputPath) {
       continue
     }
-    assertWritable(outputPath, schemas)
+    assertWritable(outputPath, schemas, directories)
     for (let parent = dirname(outputPath); parent !== dirname(parent); parent = dirname(parent)) {
       if (outputs.has(resolve(parent))) {
         throw new UsageError(
@@ -435,19 +436,24 @@ function writeResults(results: (readonly [string, string | undefined])[], inputs
       }
     }
   }
-  // careful to do this serially
+  // careful to do this serially. (Directories first: a link can lead into one)
+  for (const [, outputPath] of results) {
+    if (outputPath && !isDir(dirname(outputPath))) {
+      mkdirSync(dirname(outputPath), {recursive: true})
+    }
+  }
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
 }
 
-function assertWritable(path: string, schemas: Set<string>): void {
+/** `directories` are those that will be made */
+function assertWritable(path: string, schemas: Set<string>, directories: Set<string | undefined>): void {
   if (!statSync(path, {throwIfNoEntry: false})) {
     if (isLink(path)) {
-      // It is made where the link leads, but directories for it aren't
-      const target = resolve(dirname(path), readlinkSync(path))
-      if (!isDir(dirname(target))) {
+      const target = resolve(realpathSync(dirname(path)), readlinkSync(path))
+      if (!isDir(dirname(target)) && !directories.has(realPathOf(dirname(target)))) {
         throw new UsageError(`Unable to write "${path}", which is a link to "${target}": there is no such directory.`)
       }
-      return assertWritable(target, schemas)
+      return assertWritable(target, schemas, directories)
     }
     let parent = dirname(path)
     while (!existsSync(parent) && !isLink(parent) && parent !== dirname(parent)) {
@@ -528,9 +534,6 @@ function outputResult(result: string, outputPath: string | undefined): void {
   if (!outputPath) {
     process.stdout.write(result)
   } else {
-    if (!isDir(dirname(outputPath))) {
-      mkdirSync(dirname(outputPath), {recursive: true})
-    }
     writeFileSync(outputPath, result)
   }
 }
@@ -575,12 +578,13 @@ function loadPrettier(path: string): Prettier | undefined {
 }
 
 /**
- * The files below a directory, also through links to other directories. What one of those links leads to is listed
- * once, however many links there are to it below that: there can be no end of ways through directories that link to
- * each other.
+ * The files below a directory, also through links to other directories. There can be no end of ways through
+ * directories that link to each other, so below such a link, others are passed over if they lead back into the
+ * directory (what is there is listed anyway), or to what is listed below the first link already.
  */
 function getPaths(path: string): string[] {
   const paths: string[] = []
+  const root = realpathSync(path)
   // `linked`: what is listed already below the link that led here, if any
   const list = (path: string, parents: string[], linked?: Set<string>) => {
     if (!isDir(path)) {
@@ -589,7 +593,7 @@ function getPaths(path: string): string[] {
     }
     const directory = realpathSync(path)
     const isNewLink = parents.length > 0 && isLink(path)
-    if (parents.includes(directory) || (isNewLink && linked?.has(directory))) {
+    if (parents.includes(directory) || (isNewLink && linked && (linked.has(directory) || isWithin(root, directory)))) {
       return
     }
     linked ??= isNewLink ? new Set() : undefined

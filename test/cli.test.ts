@@ -879,13 +879,6 @@ suite('CLI', () => {
       outputs: {'in/deep/sub/b.d.ts': TYPES},
     },
     {
-      name: 'a linked directory with a link to what is listed already',
-      files: {'in/m/a.json': S, 'other/b.json': S},
-      links: {'in/z': 'other', 'other/m': 'in/m'},
-      args: 'in out',
-      outputs: {'out/m/a.d.ts': TYPES, 'out/z/b.d.ts': TYPES, 'out/z/m/a.d.ts': TYPES},
-    },
-    {
       name: 'directories that all link to each other',
       files: Object.fromEntries(CLIQUE.map(_ => [`in/${_}/a.json`, S])),
       links: Object.fromEntries(CLIQUE.flatMap(a => CLIQUE.filter(b => b !== a).map(b => [`in/${a}/${b}`, `in/${b}`]))),
@@ -988,6 +981,29 @@ suite('CLI', () => {
         expect(error?.code).toBe(1)
         expect(stderr).toContain('error: Unable to write "out/b.d.ts", which is a link')
         expect(readdirSync(join(dir, 'out'))).toEqual(['b.d.ts'])
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
+
+    test('an output can be a link that leads into a directory that is not there yet', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        for (const path of ['in/sub', 'data/real', 'data/types']) {
+          mkdirSync(join(dir, path), {recursive: true})
+        }
+        for (const path of ['in/a.json', 'in/b.json', 'in/sub/c.json']) {
+          writeFileSync(join(dir, path), S)
+        }
+        symlinkSync('data/real', join(dir, 'out'))
+        symlinkSync('sub/a.d.ts', join(dir, 'out/a.d.ts'))
+        symlinkSync('../types/b.d.ts', join(dir, 'out/b.d.ts')) // (from where `out` leads)
+        const {error, stderr} = await run(`node "${CLI}" in out`, '', dir)
+        expect(stderr).toBe('')
+        expect(error).toBeNull()
+        for (const path of ['real/sub/a.d.ts', 'real/sub/c.d.ts', 'types/b.d.ts']) {
+          expect(readFileSync(join(dir, 'data', path), 'utf-8')).toContain(TYPES)
+        }
       } finally {
         rmSync(dir, {recursive: true})
       }
