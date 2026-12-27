@@ -132,7 +132,7 @@ If you use these options:
 - **A schema can have both `definitions` and [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4),** and both `id` and [`$id`](https://json-schema.org/draft-06/json-schema-release-notes) ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925), [#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
 - **`deprecated` can be a text,** such as `"Use port instead"` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 - **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property** ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
-- **A directory can be its own output.** `json2ts -i schemas -o schemas` failed the second time, on the `.d.ts` files of the first ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)).
+- **A directory can be its own output.** `json2ts -i schemas -o schemas` failed the second time, on the `.d.ts` files of the first ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
 
 ## 17.0.2
 
