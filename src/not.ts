@@ -2,7 +2,7 @@ import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {hasOwn, isPlainObject, isSchemaLike, keysWithDefaults, traverse, unwrapType} from './utils'
+import {hasOwn, isPlainObject, isSchemaLike, findDefaults, traverse, unwrapType} from './utils'
 
 /** `not: {required: ['a', 'b', 'c']}` is a union of three */
 const MAX_TOGETHER = 3
@@ -51,7 +51,7 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
       exclusions.set(schema, excludedKeys(schema))
     }
   }
-  const present = options.removeOptionalIfDefaultExists ? keysWithDefaults(rootSchema) : new Set<string>()
+  const isPresent = options.removeOptionalIfDefaultExists ? findDefaults(rootSchema) : () => false
   const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
   const changes = schemas.flatMap(schema => withoutTypesAndValues(schema) ?? [])
   const nothing = new Set(schemas.filter(_ => allowsAnything(_.not)))
@@ -59,8 +59,8 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
   schemas.forEach(({properties}) => mapUsers.set(properties, (mapUsers.get(properties) ?? 0) + 1))
   for (const schema of schemas) {
     const excluded = (exclusions.get(schema) ?? []).filter(
-      // (a union with a branch for objects without a property is of no use if they all have it)
-      _ => _.length === 1 || !(withoutUnions.has(schema) || _.some(key => present.has(key))),
+      // (with a `default` for `a`, a valid `{b: 1}` is read as one that has both)
+      _ => _.length === 1 || !(withoutUnions.has(schema) || _.some(key => isPresent(schema, key))),
     )
     if (excluded.length && !withoutAny.has(schema)) {
       const isMapShared = mapUsers.get(schema.properties)! > 1

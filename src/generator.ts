@@ -478,11 +478,11 @@ function generateIndexSignatureType(
       // `any` (even when optional) is assignable to every index signature type but `never`, so TypeScript
       // allows `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
-      acceptsAnything ||= indexSignature.ast.type === 'NEVER'
       acceptsAnything ||=
         params.includes(sibling) &&
-        sibling.siblingPatterns !== undefined &&
-        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
+        (indexSignature.ast.type === 'NEVER' ||
+          (sibling.siblingPatterns !== undefined &&
+            !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))))
       continue
     }
     if (!sibling.isRequired) {
@@ -749,23 +749,18 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  */
 const contradictsBases = memoize((ast: TInterface): boolean => {
   const membersOf = (_: TInterface) => _.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
-  const inherited = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
+  const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
       return []
     }
     all.add(base)
-    return [...membersOf(base), ...base.superTypes.flatMap(_ => inherited(_, all))]
+    return [...membersOf(base), ...base.superTypes.flatMap(_ => membersOfBase(_, all))]
   }
-  const sources = [membersOf(ast), ...ast.superTypes.map(_ => inherited(_))]
+  const sources = [membersOf(ast), ...ast.superTypes.map(_ => membersOfBase(_))]
   const isForSomeKeys = (_: TInterfaceParam) => _.isIndexSignature && _.keyTypes !== undefined
   const [own, ...ofBases] = sources
-  const inheritedByName = new Map(
-    ofBases
-      .flat()
-      .filter(_ => !_.isIndexSignature)
-      .map(_ => [_.keyName, _]),
-  )
-  if (own.some(_ => !_.isIndexSignature && changesInherited(_, inheritedByName.get(_.keyName)))) {
+  const inherited = ofBases.flat().filter(_ => !_.isIndexSignature)
+  if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
   return sources.some((members, i) =>
@@ -781,8 +776,8 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
  * (A property in `properties` that has another type is left alone: it narrows the inherited one as a rule, which an
  * interface may do.)
  */
-function changesInherited(param: TInterfaceParam, inherited: TInterfaceParam | undefined): boolean {
-  if (inherited === undefined) {
+function changesInherited(param: TInterfaceParam, inherited: TInterfaceParam): boolean {
+  if (param.keyName !== inherited.keyName) {
     return false
   }
   if (inherited.isRequired && !param.isRequired) {

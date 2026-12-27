@@ -17,12 +17,12 @@ import {
 } from './types/JSONSchema'
 import {
   allowedNames,
+  findDefaults,
   formatTypeOf,
   hasType,
   isPlainObject,
   isSchemaLike,
   justName,
-  keysWithDefaults,
   leadsToDefinition,
   log,
   narrowType,
@@ -520,7 +520,7 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
   return tooMany
 })
 
-const keysWithDefaultsOf = memoize(keysWithDefaults)
+const defaultsOf = memoize(findDefaults)
 
 // `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
 // it has an `address`. Up to draft 7 the keyword is `dependencies`.
@@ -550,7 +550,7 @@ rules.set('Turn required dependencies into unions', (schema, _, options, _key, _
     const isKnown =
       !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
     // (nor is there an object without a `card` if its `default` makes it required)
-    const isPresent = options.removeOptionalIfDefaultExists && keysWithDefaultsOf(rootSchema).has(key)
+    const isPresent = options.removeOptionalIfDefaultExists && defaultsOf(rootSchema)(schema, key)
     if (others.length && isKnown && !isPresent) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
@@ -564,8 +564,14 @@ rules.set('Turn required dependencies into unions', (schema, _, options, _key, _
     }
   }
   if (unions.length) {
-    if (![schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.length)) {
-      schema.properties ??= {} // (without any, only the `allOf` would count)
+    // Without any `properties`, only the `allOf` would count. But if the object is closed, `{}` would be for one without
+    // any, while the others can be in the `allOf`, `anyOf` or `oneOf`.
+    const isInParts =
+      schema.additionalProperties === false &&
+      !schema.extends &&
+      [schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.length)
+    if (!isInParts) {
+      schema.properties ??= {}
     }
     schema.allOf = [...(schema.allOf ?? []), ...unions]
   }

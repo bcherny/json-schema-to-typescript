@@ -154,6 +154,69 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{b: 1}, {b: true}],
   ],
   [
+    'dependentRequired next to an allOf that says nothing of the properties',
+    {type: 'object', allOf: [{minProperties: 1}, {}], dependentRequired: {card: ['address']}},
+    [{card: 'x', address: 'y'}, {other: 1}],
+    [{card: 'x'}],
+  ],
+  [
+    'dependentRequired next to an allOf and extends',
+    {
+      definitions: {
+        Id: {title: 'Id', type: 'object', properties: {id: text}, required: ['id']},
+        ...address.definitions,
+      },
+      type: 'object',
+      extends: {$ref: '#/definitions/Id'},
+      allOf: [{$ref: '#/definitions/Base'}],
+      dependentRequired: {card: ['address']},
+      additionalProperties: false,
+    },
+    [{id: 'x'}, {id: 'x', card: 'y', address: 'z'}],
+    [{}, {id: 1}, {id: 'x', card: 'y'}],
+  ],
+  [
+    'dependentRequired of a property with the name of another that has a default',
+    {
+      type: 'object',
+      properties: {
+        card: text,
+        address: text,
+        theme: {type: 'object', properties: {card: {type: 'string', default: ''}}},
+      },
+      dependentRequired: {card: ['address']},
+    },
+    [{}, {card: 'x', address: 'y'}],
+    [{card: 'x'}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'a pattern that forbids a property which a base has with any type',
+    {
+      definitions: {B: {title: 'B', type: 'object', properties: {'x-a': true}}},
+      type: 'object',
+      extends: {$ref: '#/definitions/B'},
+      patternProperties: {'^x-': false},
+    },
+    [{}, {other: 1}],
+    [{'x-b': 1}],
+    {unknownAny: false},
+  ],
+  [
+    'an optional property that one of two bases requires',
+    {
+      definitions: {
+        A: {title: 'A', type: 'object', properties: {b: text}, required: ['b']},
+        C: {title: 'C', type: 'object', properties: {b: text}},
+      },
+      type: 'object',
+      extends: [{$ref: '#/definitions/A'}, {$ref: '#/definitions/C'}],
+      properties: {b: text},
+    },
+    [{b: 'x'}],
+    [{}, {b: 1}],
+  ],
+  [
     'objects on one line, with a tsType that ends in a comment or has `//` in it',
     {
       type: 'object',

@@ -58,17 +58,37 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
-/** The names of the properties that have a `default`, in any schema. `removeOptionalIfDefaultExists` makes them required */
-export function keysWithDefaults(rootSchema: LinkedJSONSchema): Set<string> {
-  const keys = new Set<string>()
-  traverse(rootSchema, ({properties}) => {
-    for (const [key, value] of Object.entries(properties ?? {})) {
-      if (isPlainObject(value) && 'default' in value) {
-        keys.add(key)
+/**
+ * For `removeOptionalIfDefaultExists`, which makes every property with a `default` required: whether an object that
+ * `schema` is for always has a `key`. The `default` can also be in a schema that applies to the same object.
+ */
+export function findDefaults(rootSchema: LinkedJSONSchema): (schema: LinkedJSONSchema, key: string) => boolean {
+  const partsOf = ({allOf, anyOf, extends: bases, oneOf}: LinkedJSONSchema) =>
+    [allOf, anyOf, bases, oneOf].flat().filter(isPlainObject) as LinkedJSONSchema[]
+  const wholes = new Map<LinkedJSONSchema, LinkedJSONSchema[]>()
+  traverse(rootSchema, schema => {
+    for (const part of partsOf(schema)) {
+      const others = wholes.get(part)
+      if (others) {
+        others.push(schema)
+      } else {
+        wholes.set(part, [schema])
       }
     }
   })
-  return keys
+  return (schema, key) => {
+    const together = new Set([schema])
+    for (const one of together) {
+      wholes.get(one)?.forEach(_ => together.add(_))
+    }
+    for (const one of together) {
+      partsOf(one).forEach(_ => together.add(_))
+    }
+    return [...together].some(({properties}) => {
+      const property = properties && hasOwn(properties, key) ? properties[key] : undefined
+      return property !== undefined && isPlainObject(property) && 'default' in property
+    })
+  }
 }
 
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
