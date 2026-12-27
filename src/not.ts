@@ -1,8 +1,9 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
+import {findParts, hasOwnKeys, isClosedObject, membersOf} from './members'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {hasDefault, hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
+import {hasDefault, hasOwn, isPlainObject, unwrapType} from './utils'
 
 /** `not: {required: ['a', 'b', 'c']}` is a union of three */
 const MAX_TOGETHER = 3
@@ -22,18 +23,10 @@ const MAX_COMBINATIONS = 500
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.4
  */
-export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void {
-  let hasNot = false
-  traverse(rootSchema, schema => (hasNot ||= isPlainObject(schema) && 'not' in schema))
-  if (!hasNot) {
+export function applyNots(rootSchema: LinkedJSONSchema, schemas: LinkedJSONSchema[], options: Options): void {
+  if (!schemas.some(_ => isPlainObject(_) && 'not' in _)) {
     return
   }
-  const schemas: LinkedJSONSchema[] = []
-  traverse(rootSchema, (schema, _key, parent) => {
-    if (isSchemaLike(schema, parent)) {
-      schemas.push(schema)
-    }
-  })
 
   // Read them all before changing anything, as a `not` can lead to a schema with a `not` of its own
   const known = new Map<LinkedJSONSchema, boolean>()
@@ -84,70 +77,6 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
       delete schema.not
     }
   }
-}
-
-function membersOf({allOf, anyOf, oneOf}: LinkedJSONSchema): LinkedJSONSchema[] {
-  return [allOf, anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? _ : [])).filter(isPlainObject)
-}
-
-/**
- * The members of an `allOf`, `anyOf` or `oneOf`, at any depth, that are only ever used in a schema that `isWhole`. (A
- * definition can also be used by itself.)
- */
-function findParts(
-  rootSchema: LinkedJSONSchema,
-  schemas: LinkedJSONSchema[],
-  isWhole: (schema: LinkedJSONSchema) => boolean,
-): Set<LinkedJSONSchema> {
-  const members = new Set(schemas.flatMap(membersOf))
-  const alone = new Set([rootSchema, ...schemas.filter(_ => !members.has(_))])
-  for (const {
-    definitions: _definitions,
-    $defs: _$defs,
-    allOf: _allOf,
-    anyOf: _anyOf,
-    oneOf: _oneOf,
-    ...rest
-  } of schemas) {
-    for (const value of Object.values(rest).filter(_ => typeof _ === 'object' && _ !== null)) {
-      ;[value, ...Object.values(value)].forEach(_ => alone.add(_))
-    }
-  }
-  for (const schema of alone) {
-    if (isPlainObject(schema) && !isWhole(schema)) {
-      membersOf(schema).forEach(_ => alone.add(_))
-    }
-  }
-  const parts = new Set(schemas.filter(isWhole).flatMap(membersOf))
-  for (const part of parts) {
-    membersOf(part).forEach(_ => parts.add(_))
-  }
-  return new Set([...parts].filter(_ => !alone.has(_)))
-}
-
-/** Whether `schema` has an interface of its own, which says if an object can have other keys */
-function hasOwnKeys({type, properties}: LinkedJSONSchema): boolean {
-  return (type === undefined || type === 'object') && isPlainObject(properties)
-}
-
-/** Whether an object can only have the keys that `schema` lists */
-function isClosedObject(schema: LinkedJSONSchema, options: Options, known: Map<LinkedJSONSchema, boolean>): boolean {
-  if (!isPlainObject(schema)) {
-    return false
-  }
-  if (!known.has(schema)) {
-    known.set(schema, false) // (for one that leads to itself)
-    const {additionalProperties, allOf, anyOf, oneOf} = schema
-    const isClosed = (_: LinkedJSONSchema) => isClosedObject(_, options, known)
-    known.set(
-      schema,
-      additionalProperties === false ||
-        (additionalProperties === undefined && options.additionalProperties === false && hasOwnKeys(schema)) ||
-        (Array.isArray(allOf) && allOf.some(isClosed)) ||
-        [anyOf, oneOf].some(_ => Array.isArray(_) && _.length > 0 && _.every(isClosed)),
-    )
-  }
-  return known.get(schema)!
 }
 
 /** A member of an `allOf` that has only a `not`, which is as good as one on the schema itself */
