@@ -1,7 +1,19 @@
 #!/usr/bin/env node
 
 import minimist from 'minimist'
-import {readFileSync, writeFileSync, existsSync, lstatSync, statSync, readdirSync, realpathSync, mkdirSync} from 'fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'fs'
 import {createRequire} from 'module'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
@@ -233,6 +245,14 @@ function isSystemError(e: unknown): e is NodeJS.ErrnoException {
   return e instanceof Error && 'syscall' in e
 }
 
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 // check if path is an existing directory, or a link to one
 function isDir(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory()
@@ -272,6 +292,7 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
       file,
       argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
     ]),
+    base,
     argv,
   )
 }
@@ -296,8 +317,12 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
     file,
     argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
   ])
+  await processFiles(files, argIn, argv, schemas => assertInside(argOut, argIn, schemas))
+}
+
+/** Next to the schemas (`-i schemas -o schemas`), a linked directory leads the types out of there */
+function assertInside(argOut: string | undefined, argIn: string, files: [string, string | undefined][]): void {
   for (const [file, out] of files) {
-    // Next to the schemas (`-i schemas -o schemas`), a linked directory leads the types out of there
     const isLinked = !isWithin(realpathSync(argIn), realpathSync(dirname(file)))
     if (out && isLinked && !isWithin(realPathOf(argOut!), realPathOf(dirname(out)))) {
       throw new UsageError(
@@ -305,16 +330,18 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
       )
     }
   }
-  await processFiles(files, argv)
 }
 
 /**
  * Compiles each file to its output path (or stdout) -- one file at a time, or, with
- * `--imports`, as one set of modules that import shared types from each other.
+ * `--imports`, as one set of modules that import shared types from each other. All are below
+ * the directory `base`. `assertAllowed` gets those that are schemas.
  */
 async function processFiles(
   files: [string, string | undefined][],
+  base: string,
   argv: Partial<Options> & {imports?: boolean; input?: string; _?: string[]},
+  assertAllowed?: (files: [string, string | undefined][]) => void,
 ) {
   const declarations = new Set(files.map(([file]) => file).filter(isDeclarationFile))
   if (files.length && declarations.size === files.length) {
@@ -322,15 +349,19 @@ async function processFiles(
       'The input has no schemas, only TypeScript declaration files. Are the input and output swapped?',
     )
   }
-  files = withoutLinkedDuplicates(files.filter(([file]) => !declarations.has(file) && isSchemaFile(file)))
+  files = files.filter(([file]) => !declarations.has(file) && isSchemaFile(file))
   if (!files.length) {
     throw new UsageError(`There are no schemas in "${argv.input || argv._?.[0]}"`)
   }
+  assertAllowed?.(files)
+  files = withoutLinkedDuplicates(files, base)
+  // (links can lead two paths to one file)
+  const realOutputs = files.map(([, out]) => out && realPathOf(out))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // Modules need one path each, even when two would come out the same
     files.forEach(([file, out], i) => {
-      const other = files.slice(0, i).find(([, otherOut]) => otherOut === out)
+      const other = files.slice(0, i).find((_, j) => realOutputs[j] === realOutputs[i])
       if (other) {
         throw sameOutputError(other[0], file, out!)
       }
@@ -358,12 +389,13 @@ async function processFiles(
   // written last would be left. Copies of one schema lose nothing.
   const written = new Map<string, number>()
   results.forEach(([result, out], i) => {
-    if (!out) {
+    const realOutput = realOutputs[i]
+    if (!out || !realOutput) {
       return
     }
-    const other = written.get(out)
+    const other = written.get(realOutput)
     if (other === undefined) {
-      written.set(out, i)
+      written.set(realOutput, i)
     } else if (results[other][0] !== result) {
       throw sameOutputError(files[other][0], files[i][0], out)
     }
@@ -389,9 +421,18 @@ async function processFiles(
 /** Writes nothing at all if one of them can't be written, or would replace a schema */
 function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
   const schemas = new Set(inputs.map(idOf))
+  const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
   for (const [, outputPath] of results) {
-    if (outputPath) {
-      assertWritable(outputPath, schemas)
+    if (!outputPath) {
+      continue
+    }
+    assertWritable(outputPath, schemas)
+    for (let parent = dirname(outputPath); parent !== dirname(parent); parent = dirname(parent)) {
+      if (outputs.has(resolve(parent))) {
+        throw new UsageError(
+          `"${parent}" would be both the types of one schema and a directory with those of others. Rename one of them.`,
+        )
+      }
     }
   }
   // careful to do this serially
@@ -399,14 +440,25 @@ function writeResults(results: (readonly [string, string | undefined])[], inputs
 }
 
 function assertWritable(path: string, schemas: Set<string>): void {
-  if (!existsSync(path)) {
+  if (!statSync(path, {throwIfNoEntry: false})) {
+    if (isLink(path)) {
+      // It is made where the link leads, but directories for it aren't
+      const target = resolve(dirname(path), readlinkSync(path))
+      if (!isDir(dirname(target))) {
+        throw new UsageError(`Unable to write "${path}", which is a link to "${target}": there is no such directory.`)
+      }
+      return assertWritable(target, schemas)
+    }
     let parent = dirname(path)
-    while (!existsSync(parent) && parent !== dirname(parent)) {
+    while (!existsSync(parent) && !isLink(parent) && parent !== dirname(parent)) {
       parent = dirname(parent)
     }
     if (!isDir(parent)) {
-      throw new UsageError(`Unable to write "${path}": "${parent}" is a file and not a directory.`)
+      throw new UsageError(
+        `Unable to write "${path}": "${parent}" is ${isLink(parent) ? 'a link that leads nowhere' : 'a file and not a directory'}.`,
+      )
     }
+    accessSync(parent, constants.W_OK)
   } else if (isDir(path)) {
     throw new UsageError(
       `Unable to write "${path}", which is a directory. The output for one schema is a file, e.g. ${join(path, 'schema.d.ts')}`,
@@ -416,6 +468,8 @@ function assertWritable(path: string, schemas: Set<string>): void {
     throw new UsageError(
       `"${path}" is a schema, and would be replaced by types. Give another output path, e.g. ${stripExtension(path)}.d.ts, or quote the glob if you passed one.`,
     )
+  } else {
+    accessSync(path, constants.W_OK)
   }
 }
 
@@ -425,22 +479,27 @@ function holdsSchema(path: string): boolean {
   try {
     text = readFileSync(path, 'utf-8')
     const schema: unknown = parseFileAsJSONSchema(path, text)
-    return typeof schema === 'object' && schema !== null
+    return typeof schema === 'boolean' || (typeof schema === 'object' && schema !== null)
   } catch {
     return /\.(json|jsonschema|ya?ml)$/i.test(path) && Boolean(text.trim()) && !text.includes(GENERATED)
   }
 }
 
-/** One schema matched twice, through a symlink next to it, is compiled once. */
-function withoutLinkedDuplicates(files: [string, string | undefined][]): [string, string | undefined][] {
-  const seen = new Set<string>()
-  return files.filter(([file, outputPath]) => {
-    if (!outputPath) {
-      return true
+/**
+ * One schema with one output, matched twice because of a link, is compiled once: from its own path below `base`
+ * if that is one of them, since the types are next to it, and `$ref`s are relative to it.
+ */
+function withoutLinkedDuplicates(files: [string, string | undefined][], base: string): [string, string | undefined][] {
+  const kept = new Map<string, [string, string | undefined]>()
+  const isOwnPath = (file: string) => realpathSync(file) === join(realpathSync(base), relative(base, file))
+  for (const [file, outputPath] of files) {
+    const key = JSON.stringify(outputPath ? [realPathOf(outputPath), realpathSync(file)] : [file])
+    const other = kept.get(key)
+    if (!other || (isOwnPath(file) && !isOwnPath(other[0]))) {
+      kept.set(key, [file, outputPath])
     }
-    const key = JSON.stringify([outputPath, realpathSync(file)])
-    return !seen.has(key) && seen.add(key)
-  })
+  }
+  return [...kept.values()]
 }
 
 function sameOutputError(file: string, otherFile: string, outputPath: string): UsageError {
@@ -516,28 +575,30 @@ function loadPrettier(path: string): Prettier | undefined {
 }
 
 /**
- * The files below a directory, also through links to other directories. Within a linked one, links to what was listed
- * already are passed over: there can be no end of ways through directories that link to each other.
+ * The files below a directory, also through links to other directories. What one of those links leads to is listed
+ * once, however many links there are to it below that: there can be no end of ways through directories that link to
+ * each other.
  */
 function getPaths(path: string): string[] {
   const paths: string[] = []
-  const listed = new Set<string>()
-  const list = (path: string, parents: string[], isLinked: boolean) => {
+  // `linked`: what is listed already below the link that led here, if any
+  const list = (path: string, parents: string[], linked?: Set<string>) => {
     if (!isDir(path)) {
       paths.push(path)
       return
     }
     const directory = realpathSync(path)
-    const isLink = lstatSync(path).isSymbolicLink()
-    if (parents.includes(directory) || (isLinked && isLink && listed.has(directory))) {
+    const isNewLink = parents.length > 0 && isLink(path)
+    if (parents.includes(directory) || (isNewLink && linked?.has(directory))) {
       return
     }
-    listed.add(directory)
+    linked ??= isNewLink ? new Set() : undefined
+    linked?.add(directory)
     for (const item of readdirSync(directory).sort()) {
-      list(join(path, item), [...parents, directory], isLinked || (isLink && parents.length > 0))
+      list(join(path, item), [...parents, directory], linked)
     }
   }
-  list(path, [], false)
+  list(path, [])
   return paths
 }
 

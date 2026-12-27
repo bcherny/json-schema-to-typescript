@@ -616,7 +616,16 @@ export async function allInOrder<T>(promises: Promise<T>[]): Promise<T[]> {
 /** Throws `e`, and says which of several files it is about if it doesn't already */
 export function throwNamed(e: unknown, file: string): never {
   const isUnnamed = isStackOverflow(e) || (isUserError(e) && !(e instanceof RefError && e.file))
-  if (isUnnamed && !e.message.includes(file)) {
+  // (`a.json` isn't named by `../data.json`)
+  const isNamed =
+    e instanceof Error &&
+    e.message
+      .split(file)
+      .some(
+        (before, i, parts) =>
+          i < parts.length - 1 && /(^|[\s"'`(])$/.test(before) && /^($|[\s"'`),:;]|\.(\s|$))/.test(parts[i + 1]),
+      )
+  if (isUnnamed && !isNamed) {
     e.message += ` (in ${file})`
   }
   throw e

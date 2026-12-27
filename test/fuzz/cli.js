@@ -423,10 +423,10 @@ function readable(path) {
 function isSchema(path, content) {
   const text = content.replace(/^text: \uFEFF?/, '')
   if (/\.(json|jsonschema|ya?ml)$/i.test(path)) {
-    return /[{:]/.test(text)
+    return /[{:]|^\s*(true|false)\s*$/.test(text)
   }
   try {
-    return typeof (JSON.parse(text) ?? 0) === 'object'
+    return ['object', 'boolean'].includes(typeof (JSON.parse(text) ?? 0))
   } catch {
     return false
   }
