@@ -104,7 +104,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
   `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
 
-- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type ([#970](https://github.com/bcherny/json-schema-to-typescript/pull/970)):
 
   ```ts
   // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
