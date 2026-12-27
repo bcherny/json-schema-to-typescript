@@ -1,0 +1,43 @@
+# Public schemas
+
+Checks the types that we make for the schemas on [SchemaStore](https://www.schemastore.org), where editors get the schemas of `package.json`, GitHub workflows and about 1,000 other files. For most of them it also keeps example files, valid and invalid ones. [CI](../../.github/workflows/ci.yml) runs this on every pull request.
+
+```sh
+bun run build:server                     # it runs the build in dist/
+bun run schemastore                      # compare with the baseline; about 25 s
+bun run schemastore --update             # record a new baseline
+bun run schemastore --filter eslintrc --report rows.json     # a few schemas, in full detail
+```
+
+For each schema, the script makes the type and has TypeScript check it. Then it checks each example file against the type, as if you had written `const file: Root = {…}`.
+
+| 18.0.0, 1,041 schemas | |
+|-|-|
+| types that don't compile | 0 |
+| valid files that the type accepts | 2,634 of 2,639 (99.8%) |
+| invalid files that the type rejects | 1,276 of 1,890 (68%) |
+
+No type can reject every invalid file: many are only wrong in ways that TypeScript can't express, such as a number that is too large or a string that doesn't match a `pattern`.
+
+39 more schemas are left out, because they refer to a file on another website. Files that our parsers can't read are left out too.
+
+For the same numbers with other libraries, see [bench/compare](../../bench/compare/README.md).
+
+## When it fails
+
+The log lists every schema that got better or worse, as for the [conformance check](../conformance/README.md#when-it-fails).
+
+- **It got worse:** fix it. If a valid file can't fit, add it to [known-rejections.json](known-rejections.json) with the reason.
+- **It got better:** run `bun run schemastore --update` and commit [baseline.json](baseline.json).
+
+SchemaStore can't break this check, because baseline.json says which commit of it to use.
+
+## Newer schemas
+
+Every Monday, [another workflow](../../.github/workflows/daily.yml) runs `bun run schemastore --latest`, which uses SchemaStore as it is then. It only fails if a type doesn't compile, or rejects a valid file. Fix the bug or note the reason in known-rejections.json, then move to that commit:
+
+```sh
+bun run schemastore --latest --update
+```
+
+The schemas and files aren't in this repository. They are downloaded from [SchemaStore's](https://github.com/SchemaStore/schemastore) ([Apache 2.0](https://github.com/SchemaStore/schemastore/blob/master/LICENSE)).

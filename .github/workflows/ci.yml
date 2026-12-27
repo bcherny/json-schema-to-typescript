@@ -112,7 +112,8 @@ jobs:
   # default options and under every other one, and compare with the checked-in
   # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
-  # to record with `node test/conformance/run.js --update`. About 60 s of checks;
+  # to record with `node test/conformance/run.js --update`. Last, do the same for the
+  # schemas and files on SchemaStore (test/schemastore/README.md). About 90 s of checks;
   # Linux only, since neither depends on the platform.
   output:
     runs-on: ubuntu-latest
@@ -138,6 +139,9 @@ jobs:
       # also when the corpus step failed, so one run reports both
       if: ${{ !cancelled() }}
       run: bun run conformance --report conformance-report.json
+    - name: Public schemas and their example files, from a pinned commit of SchemaStore
+      if: ${{ !cancelled() }}
+      run: bun run schemastore
     - name: Upload the conformance report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7

@@ -114,6 +114,7 @@ module.exports = {
   jsonSchemaToTsAllKeywords: jsonSchemaToTs('{parseNotKeyword: true; parseIfThenElseKeywords: true}'),
   openapiTypescript: openapiTypescript({}),
   openapiTypescriptOpen: openapiTypescript({additionalProperties: true}),
+  openapiTypescriptLoose: openapiTypescript({additionalProperties: true, defaultNonNullable: false}),
   ours,
   quicktype,
   quicktypeSource,

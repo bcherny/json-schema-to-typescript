@@ -62,8 +62,6 @@ if (require.main === module) {
     })
 }
 
-module.exports = {fetchSuite, loadSuite} // for bench/compare
-
 // --------------------------------------------------------------------------- parent
 
 function parseArgs(argv) {
@@ -80,16 +78,21 @@ function parseArgs(argv) {
 }
 
 function fetchSuite() {
-  const dir = join(ROOT, 'node_modules', '.cache', `JSON-Schema-Test-Suite-${SUITE_COMMIT.slice(0, 7)}`)
-  if (existsSync(join(dir, 'tests'))) return dir
-  console.log(`fetching ${SUITE_REPO} @ ${SUITE_COMMIT.slice(0, 7)} into ${dir}`)
+  return fetchRepository(SUITE_REPO, SUITE_COMMIT)
+}
+
+/** Downloads a commit once, into node_modules/.cache/. Returns where it is */
+function fetchRepository(url, commit) {
+  const dir = join(ROOT, 'node_modules', '.cache', `${basename(url)}-${commit.slice(0, 7)}`)
+  if (existsSync(join(dir, '.done'))) return dir
+  console.log(`fetching ${url} @ ${commit.slice(0, 7)} into ${dir}`)
   mkdirSync(dir, {recursive: true})
   const git = (...argv) => execFileSync('git', argv, {cwd: dir, stdio: ['ignore', 'ignore', 'inherit']})
   git('init', '-q')
   // a required CI job should not go red on one dropped connection
   for (let attempt = 1; ; attempt++) {
     try {
-      git('fetch', '-q', '--depth', '1', SUITE_REPO, SUITE_COMMIT)
+      git('fetch', '-q', '--depth', '1', url, commit)
       break
     } catch (e) {
       if (attempt === 4) throw e
@@ -97,7 +100,8 @@ function fetchSuite() {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000 * attempt)
     }
   }
-  git('checkout', '-q', '--detach', 'FETCH_HEAD')
+  git('checkout', '-q', '--force', '--detach', 'FETCH_HEAD')
+  writeFileSync(join(dir, '.done'), '')
   return dir
 }
 
@@ -130,6 +134,13 @@ function loadSuite(suite, optional = false) {
 function metaschemaFile(url) {
   const [, name, path] = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/) ?? []
   return name && join(__dirname, 'metaschemas', `${path ?? name}.json`)
+}
+
+/** Where the schema with a URL is in a checkout of SchemaStore, if it is one: see test/schemastore */
+function schemaStoreFile(checkout, url) {
+  const [, name] = url.match(/^https?:\/\/(?:json|www)\.schemastore\.org\/([\w.-]+?)(?:\.json)?(?:#.*)?$/) ?? []
+  const file = name && join(checkout, 'src', 'schemas', 'json', `${name}.json`)
+  return file && existsSync(file) ? file : undefined
 }
 
 /** Each draft's metaschema, which describes schemas, with every schema that the suite has for that draft as a valid value. */
@@ -200,10 +211,10 @@ function validator(schema) {
  * Every valid file has to fit its type, or be in known-rejections.json with the reason. The baseline
  * only has counts, which `--update` would raise without a word. Returns what is wrong, a line for each.
  */
-function checkRejections(rows, files) {
-  const known = JSON.parse(readFileSync(join(__dirname, 'known-rejections.json'), 'utf8'))
+function checkRejections(rows, files, knownFile = join(__dirname, 'known-rejections.json')) {
+  const known = JSON.parse(readFileSync(knownFile, 'utf8'))
   const problems = []
-  for (const row of rows.filter(r => r.id.startsWith('files/'))) {
+  for (const row of rows.filter(r => files.some(f => f.id === r.id))) {
     if (row.state !== 'ok') {
       problems.push(`${row.id}: ${row.state}, ${JSON.stringify(row.detail)}`)
       continue
@@ -217,7 +228,7 @@ function checkRejections(rows, files) {
   }
   const names = new Set(files.flatMap(f => f.tests.filter(t => t.valid).map(t => t.description)))
   for (const name of Object.keys(known))
-    if (!names.has(name)) problems.push(`known-rejections.json lists ${name}, which is not a valid file in files/`)
+    if (!names.has(name)) problems.push(`known-rejections.json lists ${name}, which is not a valid file here`)
   return problems
 }
 
@@ -396,7 +407,7 @@ function stringifyOptions({variants, ...head}) {
  * job: the first because that is the point, the second so the baseline keeps
  * saying what master actually does. Prints what moved; returns true if nothing did.
  */
-function compare(expected, rows, totalsMatch, {filter, variant}) {
+function compare(expected, rows, totalsMatch, {filter, script = 'test/conformance/run.js', baseline = BASELINE}) {
   const worse = [],
     better = [],
     gone = []
@@ -422,8 +433,8 @@ function compare(expected, rows, totalsMatch, {filter, variant}) {
   if (!worse.length && !better.length && !gone.length) {
     // the rows all match, so totals that do not were edited or merged by hand
     if (!totalsMatch) {
-      console.log(`\nFAIL: every group matches ${show(BASELINE)} but its "totals" do not add up;`)
-      console.log('re-record it with `node test/conformance/run.js --update` rather than editing it.')
+      console.log(`\nFAIL: every group matches ${show(baseline)} but its "totals" do not add up;`)
+      console.log(`re-record it with \`node ${script} --update\` rather than editing it.`)
       return false
     }
     console.log(`\nOK: all ${rows.length} results match the baselines`)
@@ -435,17 +446,17 @@ function compare(expected, rows, totalsMatch, {filter, variant}) {
   if (worse.length) {
     console.log(`\nFAIL: ${worse.length} result(s) regressed against the baseline:\n`)
     worse.forEach(s => console.log(s + '\n'))
-    annotate('error', `conformance: ${worse.length} result(s) regressed, first: ${worse[0].split('\n')[0]}`)
+    annotate('error', `${script}: ${worse.length} result(s) regressed, first: ${worse[0].split('\n')[0]}`)
   }
   if (better.length) {
     console.log(`\n${worse.length ? 'Also, ' : 'FAIL: '}${better.length} result(s) improved on the baseline:\n`)
     better.forEach(s => console.log(s + '\n'))
     if (!worse.length) {
-      console.log('That is good news, but the baseline has to say so: run `node test/conformance/run.js --update`')
+      console.log(`That is good news, but the baseline has to say so: run \`node ${script} --update\``)
       console.log('(after `bun run build:server`) and commit the baselines with this change.')
       annotate(
         'error',
-        `conformance: ${better.length} result(s) improved; re-record the baselines (see the job log)`,
+        `${script}: ${better.length} result(s) improved; re-record the baselines (see the job log)`,
       )
     }
   }
@@ -471,7 +482,7 @@ function describe(row, was, now) {
   if (row.state === 'crash' || row.state === 'timeout') s += `\n    ${row.detail.message}`
   if (row.state === 'invalid-output') s += row.detail.diagnostics.map(d => `\n    ${d}`).join('')
   if (row.state === 'ok' && Array.isArray(was)) {
-    const show = f => (row.id.startsWith('files/') ? f.description : JSON.stringify(f.data)) // files are long
+    const show = f => (/^(files|schemastore)\//.test(row.id) ? f.description : JSON.stringify(f.data)) // files are long
     if (now[0] > was[0])
       s += row.detail.rejectsValid.map(f => `\n    rejects ${show(f)}: ${f.message}`).join('')
     if (now[2] > was[2]) s += row.detail.acceptsInvalid.map(f => `\n    accepts ${show(f)}`).join('')
@@ -586,6 +597,8 @@ function worker(suite, compiler) {
       if (m) return readFileSync(join(suite, 'remotes', decodeURIComponent(m[1])))
       const metaschema = metaschemaFile(url)
       if (metaschema) return readFileSync(metaschema)
+      const schema = schemaStoreFile(suite, url)
+      if (schema) return readFileSync(schema)
       throw new Error(`remote ${url} is not part of the test suite`)
     },
   }
@@ -740,4 +753,20 @@ function typeChecker(ts) {
     }
     return out
   }
+}
+
+// for bench/compare and test/schemastore
+module.exports = {
+  checkRejections,
+  compare,
+  fetchRepository,
+  fetchSuite,
+  loadSuite,
+  metaschemaFile,
+  printTotals,
+  runAll,
+  schemaStoreFile,
+  stringify,
+  summaries,
+  totals,
 }
