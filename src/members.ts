@@ -1,4 +1,5 @@
 import {Options} from './'
+import {nameOf} from './names'
 import type {DereferencedPaths} from './resolver'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
 import {isPlainObject, isSchemaLike, traverse} from './utils'
@@ -42,7 +43,9 @@ export function closeMembers(
   const parts = new Set(schemas.filter(isClosed))
   const toClose = new Set<LinkedJSONSchema>()
   for (const part of parts) {
-    for (const member of membersOf(part).filter(_ => onlyInClosed.has(_) && !hasName(_) && !dereferencedPaths.has(_))) {
+    for (const member of membersOf(part).filter(
+      _ => onlyInClosed.has(_) && !hasName(_, options) && !dereferencedPaths.has(_),
+    )) {
       parts.add(member)
       if (isJustProperties(member)) {
         toClose.add(member)
@@ -52,9 +55,9 @@ export function closeMembers(
   return () => toClose.forEach(_ => (_.additionalProperties = false))
 }
 
-/** Whether the type of `schema` can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
-export function hasName(schema: LinkedJSONSchema): boolean {
-  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id)
+/** Whether the type of a member can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
+export function hasName(schema: LinkedJSONSchema, options: Options): boolean {
+  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id || nameOf(schema, undefined, options))
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */

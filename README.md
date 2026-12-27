@@ -9,7 +9,7 @@
 
 Tested on [over 1,000 public schemas](test/schemastore/README.md), such as those of tsconfig.json and GitHub workflows: every type compiles, and 99.8% of the 2,649 valid example files fit.
 
-This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
+This describes 18.0.0-rc.2, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
 
 ## Example
 

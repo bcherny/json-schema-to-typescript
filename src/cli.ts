@@ -479,15 +479,19 @@ function assertWritable(path: string, schemas: Set<string>, directories: Set<str
   }
 }
 
+const HOLDS_DATA = /\.(json|json5|jsonc|jsonschema|ya?ml)$/i
+
 /** Whether there is a schema in a file, or was meant to be: types are neither JSON nor YAML */
 function holdsSchema(path: string): boolean {
-  let text = ''
   try {
-    text = readFileSync(path, 'utf-8')
+    const text = readFileSync(path, 'utf-8')
+    if (HOLDS_DATA.test(path)) {
+      return Boolean(text.trim()) && !text.includes(GENERATED)
+    }
     const schema: unknown = parseFileAsJSONSchema(path, text)
     return typeof schema === 'boolean' || (typeof schema === 'object' && schema !== null)
   } catch {
-    return /\.(json|jsonschema|ya?ml)$/i.test(path) && Boolean(text.trim()) && !text.includes(GENERATED)
+    return false // (types, or a file that can't be read)
   }
 }
 
@@ -580,10 +584,12 @@ function loadPrettier(path: string): Prettier | undefined {
 /**
  * The files below a directory, also through links to other directories. There can be no end of ways through
  * directories that link to each other, so below such a link, others are passed over if they lead back into the
- * directory (what is there is listed anyway), or to what is listed below the first link already.
+ * directory (what is there is listed anyway), or to what is listed below the first link already. A warning says so,
+ * unless the link leads to a directory that it is in: there is nothing to miss in going round in circles.
  */
 function getPaths(path: string): string[] {
   const paths: string[] = []
+  const passedOver: string[] = []
   const root = realpathSync(path)
   // `linked`: what is listed already below the link that led here, if any
   const list = (path: string, parents: string[], linked?: Set<string>) => {
@@ -593,7 +599,11 @@ function getPaths(path: string): string[] {
     }
     const directory = realpathSync(path)
     const isNewLink = parents.length > 0 && isLink(path)
-    if (parents.includes(directory) || (isNewLink && linked && (linked.has(directory) || isWithin(root, directory)))) {
+    if (parents.includes(directory)) {
+      return
+    }
+    if (isNewLink && linked && (linked.has(directory) || isWithin(root, directory))) {
+      passedOver.push(path)
       return
     }
     linked ??= isNewLink ? new Set() : undefined
@@ -603,6 +613,12 @@ function getPaths(path: string): string[] {
     }
   }
   list(path, [])
+  if (passedOver.length) {
+    const others = passedOver.length > 1 ? ` and ${passedOver.length - 1} more` : ''
+    console.error(
+      `warning: skipped "${passedOver[0]}"${others}: links in a linked directory, to directories that are read by another path already`,
+    )
+  }
   return paths
 }
 
