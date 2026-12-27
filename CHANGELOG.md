@@ -4,27 +4,15 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## Not released yet
-
-- **A directory of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them. A `.d.ts` file without this tool's default banner comment is never replaced: you get an error instead ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
-- **`json2ts` never replaces a schema with types.** `json2ts a.json b.json`, which an unquoted `*.json` can turn into, used to overwrite `b.json`. It is now an error, and so is a directory or glob without any schemas ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
-- **More paths and files work with `json2ts`:** links to directories, directories with a name like `(group)`, and schemas that start with a byte order mark. Mistakes such as a missing file are one line, without a stack trace ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
-- **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#976](https://github.com/bcherny/json-schema-to-typescript/pull/976)).
-- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref`, or have a `title`, `$id` or `id`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
-
-  ```ts
-  // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
-  ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
-  ({a: unknown} | …) & {a?: string; b?: string}                       // after
-  ```
-
-## 18.0.0-rc.1
+## 18.0.0-rc.2
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
 
 ```sh
-npm install json-schema-to-typescript@18.0.0-rc.1
+npm install json-schema-to-typescript@18.0.0-rc.2
 ```
+
+If you tried 18.0.0-rc.1, what is new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 
@@ -52,6 +40,8 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
 - **A glob keeps your folders.** With `-i 'schemas/**/*.json' -o out`, `schemas/v2/address.json` now goes to `out/v2/address.d.ts`, not `out/address.d.ts`. Update imports of the files that moved ([#360](https://github.com/bcherny/json-schema-to-typescript/issues/360), [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
 - **An unknown flag is an error.** Before, a misspelled one was ignored. `json2ts --help` lists them all ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
+- **`json2ts` never replaces a JSON or YAML file with types.** `json2ts a.json b.json`, which an unquoted `*.json` can turn into, used to overwrite `b.json`. It is now an error ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
+- **A folder or glob without any schemas is an error,** and so is an empty path, such as `json2ts a.json "$OUT"` with `OUT` unset. Leave the path out to print the types ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
 
 ### New errors
 
@@ -122,6 +112,14 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
   `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
 
+- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref` or have a name, such as a `title` or one from `customName`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
+
+  ```ts
+  // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
+  ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
+  ({a: unknown} | …) & {a?: string; b?: string}                       // after
+  ```
+
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
 - **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
@@ -150,6 +148,9 @@ If you use these options:
 - **A schema can have both `definitions` and [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4),** and both `id` and [`$id`](https://json-schema.org/draft-06/json-schema-release-notes) ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925), [#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
 - **`deprecated` can be a text,** such as `"Use port instead"` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
 - **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property** ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
+- **A folder of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them, and stops with an error before it replaces one in there that lacks the default banner comment, as you may have written it yourself ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
+- **More paths and files work with `json2ts`:** links to folders, folders with a name like `(group)`, and schemas that start with a byte order mark. Mistakes such as a missing file are one line, without a stack trace ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
+- **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#976](https://github.com/bcherny/json-schema-to-typescript/pull/976)).
 
 ## 17.0.2
 

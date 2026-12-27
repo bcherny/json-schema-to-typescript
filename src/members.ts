@@ -1,4 +1,5 @@
 import {Options} from './'
+import {typeName} from './names'
 import type {DereferencedPaths} from './resolver'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
 import {isPlainObject, isSchemaLike, traverse} from './utils'
@@ -22,7 +23,8 @@ export function collectSchemas(rootSchema: LinkedJSONSchema): LinkedJSONSchema[]
  * The object has no other keys, so a member that lists some of them doesn't need to allow others. As
  * `{a: A; [k: string]: unknown}`, it would open the whole object.
  *
- * Returns the change, if any, as `applyNots` has to read the schemas before it, and adds closed members of its own.
+ * Returns the changes: `before` the normalizer's rules, but after `applyNots`, which has to read the schemas as they are
+ * and adds closed members of its own. And `after` the rules, as `customName` gets normalized schemas.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3
  */
@@ -31,25 +33,49 @@ export function closeMembers(
   schemas: LinkedJSONSchema[],
   dereferencedPaths: DereferencedPaths,
   options: Options,
-): (() => void) | undefined {
+): {before?(): void; after?(): void} {
   if (!options.additionalProperties || !schemas.some(_ => _.additionalProperties === false)) {
-    return // (they all are, or none is)
+    return {} // (they all are, or none is)
   }
   const known = new Map<LinkedJSONSchema, boolean>()
   const isClosed = (_: LinkedJSONSchema) => isClosedObject(_, options, known)
   const onlyInClosed = findParts(rootSchema, schemas, isClosed)
   // (a type with a name is also there for others to use, so it and all in it stay as they are)
-  const parts = new Set(schemas.filter(isClosed))
-  const toClose = new Set<LinkedJSONSchema>()
-  for (const part of parts) {
-    for (const member of membersOf(part).filter(_ => onlyInClosed.has(_) && !hasName(_) && !dereferencedPaths.has(_))) {
-      parts.add(member)
-      if (isJustProperties(member)) {
-        toClose.add(member)
-      }
-    }
+  const unnamed = new Set<LinkedJSONSchema>()
+  const unnamedIn = (schema: LinkedJSONSchema) =>
+    membersOf(schema).filter(_ => onlyInClosed.has(_) && !hasName(_) && !dereferencedPaths.has(_))
+  schemas.filter(isClosed).forEach(_ => unnamedIn(_).forEach(member => unnamed.add(member)))
+  const inside = new Map<LinkedJSONSchema, LinkedJSONSchema[]>()
+  for (const member of unnamed) {
+    // (what is in one that is closed itself is closed whatever its name)
+    inside.set(member, isClosed(member) ? [] : unnamedIn(member))
+    unnamedIn(member).forEach(_ => unnamed.add(_))
   }
-  return () => toClose.forEach(_ => (_.additionalProperties = false))
+  const toClose = [...unnamed].filter(isJustProperties)
+  if (!options.customName) {
+    return {before: () => toClose.forEach(_ => (_.additionalProperties = false))}
+  }
+  return {after: () => closeUnlessNamed(rootSchema, toClose, inside, options)}
+}
+
+/**
+ * Closes the members `toClose`, but none that `customName` gives a name once it's closed, and none that is `inside` one. If
+ * a rule made another schema of a member, that stays open: too wide a type, but not a wrong one.
+ */
+function closeUnlessNamed(
+  rootSchema: LinkedJSONSchema,
+  toClose: LinkedJSONSchema[],
+  inside: Map<LinkedJSONSchema, LinkedJSONSchema[]>,
+  options: Options,
+): void {
+  const left = new Set(collectSchemas(rootSchema)) // (rules can drop a member, or put a copy in its place)
+  const closed = toClose.filter(_ => _.additionalProperties === true) // (a rule may have changed it)
+  closed.forEach(_ => (_.additionalProperties = false))
+  const open = new Set([...inside.keys()].filter(_ => left.has(_) && typeName(options.customName?.(_, undefined))))
+  for (const schema of open) {
+    inside.get(schema)?.forEach(_ => open.add(_))
+  }
+  closed.filter(_ => open.has(_)).forEach(_ => (_.additionalProperties = true))
 }
 
 /** Whether the type of `schema` can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
