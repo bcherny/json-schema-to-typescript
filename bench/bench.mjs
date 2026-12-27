@@ -2,10 +2,11 @@
 // Compile-time and memory benchmark for compile(). See bench/README.md.
 //
 //   node bench/bench.mjs            (or: bun bench/bench.mjs)
-//   node bench/bench.mjs --format false --runs 3 --only fhir,k8s
+//   node bench/bench.mjs --runs 3 --only fhir,k8s
 //   node bench/bench.mjs --json out.json --profile cpu
+//   node bench/bench.mjs --against ../base
 //
-// Each schema x format runs in a fresh child process (so heap numbers don't bleed between cases):
+// Each schema runs in a fresh child process (so heap numbers don't bleed between cases):
 // one untimed warm-up compile, then `--runs` timed compiles. The child reports every run's
 // wall-clock time, the largest V8 heap it saw, and the kernel's peak RSS for the process.
 
@@ -28,7 +29,7 @@ const isBun = Boolean(process.versions.bun)
 
 // The fixed benchmark set: the repo's heaviest e2e fixtures plus a few vendored real-world schemas
 // (sources and licences in bench/fixtures/README.md). `options` are compile() options on top of the
-// case's own; `format` is overridden per run.
+// case's own.
 const CASES = [
   {name: 'fhir', e2e: 'realWorld.fhir.ts'},
   {name: 'azure', e2e: 'realWorld.azureDeploymentTemplate.ts'}, // ~60 remote $refs, served from test/__fixtures__
@@ -41,8 +42,16 @@ const CASES = [
   {name: 'githubWorkflow', file: 'fixtures/github-workflow.json'},
 ]
 
-function libraryPath(src) {
-  return src ? join(ROOT, 'src/index.ts') : join(ROOT, 'dist/src/index.js')
+/** @param root the folder of the checkout whose build to measure */
+function libraryPath(src, root = ROOT) {
+  return src ? join(ROOT, 'src/index.ts') : join(root, 'dist/src/index.js')
+}
+
+// With `--against`: how much slower or larger than the other build is too much. Both a share and a difference, as
+// a few milliseconds are a large share of a small schema. Noise stays well below these: see `compare`.
+const LIMITS = {
+  minMs: {unit: 'ms', ratio: 1.25, difference: 15},
+  maxRssMB: {unit: 'MB', ratio: 1.25, difference: 15},
 }
 
 async function main(opts) {
@@ -53,7 +62,6 @@ async function main(opts) {
   if (!existsSync(libraryPath(opts.src))) {
     throw new Error(`${libraryPath(opts.src)} not found: run \`bun run build:server\` first (or pass --src under bun)`)
   }
-  const formats = opts.format === 'both' ? [false, true] : [String(opts.format) === 'true']
   const only = opts.only ? String(opts.only).split(',') : null
   const cases = CASES.filter(c => !only || only.includes(c.name))
   const profileDir = opts.profile ? join(HERE, 'profiles') : null
@@ -66,7 +74,11 @@ async function main(opts) {
   const env = envInfo()
 
   console.log(`${env.runtime} on ${env.platform}, ${env.cpus}, ${env.memGB} GB; git ${env.gitSha}`)
-  console.log(`library: ${opts.src ? 'src/' : 'dist/'}   warm-up: 1   timed runs per case: ${opts.runs}\n`)
+  console.log(
+    opts.against
+      ? `before: ${opts.against}   after: ${ROOT}   the best of at least 3 runs each\n`
+      : `library: ${opts.src ? 'src/' : 'dist/'}   warm-up: 1   timed runs per case: ${opts.runs}\n`,
+  )
 
   // The child gets each case as a plain JSON file, so that loading it (transpiling a test/e2e
   // module takes longer than some compiles) stays out of the process being measured
@@ -76,15 +88,13 @@ async function main(opts) {
     for (const c of cases) {
       writeFileSync(join(caseDir, `${c.name}.json`), JSON.stringify(loadCase(c)))
     }
-    for (const format of formats) {
-      for (const c of cases) {
-        results.push(runCase(c, format, opts, caseDir, profileDir))
-      }
-      printTable(
-        format,
-        results.filter(_ => _.format === format),
-      )
+    if (opts.against) {
+      return compare(cases, opts, caseDir)
     }
+    for (const c of cases) {
+      results.push(runCase(c, opts, caseDir, profileDir))
+    }
+    printTable(results)
   } finally {
     rmSync(caseDir, {recursive: true, force: true})
   }
@@ -100,38 +110,86 @@ async function main(opts) {
   }
 }
 
-/** One case × format setting in a fresh child process; returns the child's result line, parsed */
-function runCase(c, format, opts, caseDir, profileDir) {
+/**
+ * Compares this build with the one in the checkout `opts.against`, and fails if this one is clearly worse. The two
+ * take turns, so that whatever else the machine does slows down both, and only the best of each counts: noise makes
+ * a compile slower, but never faster. What seems worse is measured some more before it counts.
+ */
+function compare(cases, opts, caseDir) {
+  if (opts.src) {
+    throw new Error('--against compares builds: leave out --src')
+  }
+  const against = resolve(opts.against)
+  if (!existsSync(libraryPath(false, against))) {
+    throw new Error(`${libraryPath(false, against)} not found: run \`bun run build:server\` there first`)
+  }
+  const failures = []
+  const rows = [['case', 'before ms', 'after ms', 'change', 'before MB', 'after MB', 'change']]
+  for (const c of cases) {
+    const best = {before: {}, after: {}}
+    const measure = rounds => {
+      for (let i = 0; i < rounds; i++) {
+        const turns = [
+          ['before', against],
+          ['after', ROOT],
+        ]
+        for (const [side, root] of i % 2 ? turns.reverse() : turns) {
+          const result = runCase(c, {...opts, runs: 1, minTime: 500}, caseDir, null, root)
+          for (const key of Object.keys(LIMITS)) {
+            best[side][key] = Math.min(best[side][key] ?? Infinity, result[key])
+          }
+        }
+      }
+    }
+    const worse = () =>
+      Object.entries(LIMITS).filter(([key, {ratio, difference}]) => {
+        const [before, after] = [best.before[key], best.after[key]]
+        return after > before * ratio && after - before > difference
+      })
+    try {
+      runCase(c, {...opts, runs: 0}, caseDir, null, against)
+    } catch {
+      rows.push([c.name, 'fails', '', '', '', '', ''])
+      runCase(c, {...opts, runs: 0}, caseDir) // (but it has to work now)
+      continue
+    }
+    measure(3)
+    if (worse().length) {
+      measure(5)
+    }
+    for (const [key, {unit}] of worse()) {
+      failures.push(
+        `${c.name}: ${Math.round(best.before[key])} ${unit} before, ${Math.round(best.after[key])} ${unit} after`,
+      )
+    }
+    const columns = Object.keys(LIMITS).flatMap(key => {
+      const [before, after] = [best.before[key], best.after[key]]
+      const change = Math.round((after / before - 1) * 100)
+      return [Math.round(before), Math.round(after), `${change > 0 ? '+' : ''}${change}%`]
+    })
+    rows.push([c.name, ...columns])
+  }
+  console.log(markdownTable(rows))
+  if (failures.length) {
+    console.log(`\nClearly slower, or takes clearly more memory:\n${failures.map(_ => `  ${_}`).join('\n')}`)
+    process.exitCode = 2 // (1 is for errors)
+  }
+}
+
+/** One case in a fresh child process; returns the child's result line, parsed */
+function runCase(c, opts, caseDir, profileDir, root = ROOT) {
   const execArgs = []
   if (!isBun) {
     execArgs.push('--expose-gc', '--max-old-space-size=4096')
     if (opts.profile === 'cpu') {
-      execArgs.push(
-        '--cpu-prof',
-        '--cpu-prof-dir',
-        profileDir,
-        '--cpu-prof-name',
-        `${c.name}.format-${format}.cpuprofile`,
-      )
+      execArgs.push('--cpu-prof', '--cpu-prof-dir', profileDir, '--cpu-prof-name', `${c.name}.cpuprofile`)
     }
     if (opts.profile === 'heap') {
-      execArgs.push(
-        '--heap-prof',
-        '--heap-prof-dir',
-        profileDir,
-        '--heap-prof-name',
-        `${c.name}.format-${format}.heapprofile`,
-      )
+      execArgs.push('--heap-prof', '--heap-prof-dir', profileDir, '--heap-prof-name', `${c.name}.heapprofile`)
     }
   }
-  const childArgs = [
-    '--child',
-    join(caseDir, `${c.name}.json`),
-    '--format',
-    String(format),
-    '--runs',
-    String(opts.runs),
-  ]
+  const childArgs = ['--child', join(caseDir, `${c.name}.json`), '--runs', String(opts.runs)]
+  childArgs.push('--library', root, '--min-time', String(opts.minTime ?? 0))
   const r = spawnSync(process.execPath, [...execArgs, SELF, ...(opts.src ? ['--src'] : []), ...childArgs], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -141,25 +199,26 @@ function runCase(c, format, opts, caseDir, profileDir) {
   const line = r.stdout.split('\n').find(_ => _.startsWith('{"name"'))
   if (r.status !== 0 || !line) {
     console.error(r.stdout, r.stderr)
-    throw new Error(`case ${c.name} (format: ${format}) failed`)
+    throw new Error(`case ${c.name} failed`)
   }
   return JSON.parse(line)
 }
 
 async function child(opts) {
-  const {compile} = opts.src ? await import(libraryPath(true)) : require(libraryPath(false))
+  const {compile} = opts.src ? await import(libraryPath(true)) : require(libraryPath(false, opts.library))
   const {name, schema, options} = JSON.parse(readFileSync(opts.child, 'utf8'))
   const compileOptions = {
     ...options,
-    format: String(opts.format) === 'true',
     $refOptions: {resolve: {http: fixturesResolver}},
   }
   const gc = globalThis.gc ?? (globalThis.Bun ? () => globalThis.Bun.gc(true) : () => {})
 
   const times = []
   let peakHeap = 0
+  let maxRss = 0
   let output = ''
-  for (let i = 0; i <= opts.runs; i++) {
+  const start = performance.now()
+  for (let i = 0; i <= opts.runs || performance.now() - start < opts['min-time']; i++) {
     gc()
     const t0 = performance.now()
     output = await compile(schema, name, compileOptions)
@@ -170,11 +229,13 @@ async function child(opts) {
     if (i > 0) {
       times.push(ms) // run 0 is the warm-up
     }
+    if (i <= opts.runs) {
+      maxRss = process.resourceUsage().maxRSS // (it grows with every run, and a faster build fits in more of them)
+    }
   }
   console.log(
     JSON.stringify({
       name,
-      format: compileOptions.format,
       schemaBytes: JSON.stringify(schema).length,
       outputBytes: output.length,
       outputMd5: createHash('md5').update(output).digest('hex'),
@@ -182,7 +243,7 @@ async function child(opts) {
       medianMs: median(times),
       minMs: Math.min(...times),
       peakHeapMB: mb(peakHeap),
-      maxRssMB: Math.round(process.resourceUsage().maxRSS / 1024),
+      maxRssMB: Math.round(maxRss / 1024),
     }),
   )
 }
@@ -232,7 +293,7 @@ function childEnv() {
   return env
 }
 
-function printTable(format, rows) {
+function printTable(rows) {
   const header = ['case', 'schema KB', 'output KB', 'median ms', 'min ms', 'peak heap MB', 'max RSS MB', 'output md5']
   const body = rows.map(r => [
     r.name,
@@ -254,7 +315,6 @@ function printTable(format, rows) {
     Math.max(...rows.map(_ => _.maxRssMB)),
     '',
   ])
-  console.log(`format: ${format}`)
   console.log(markdownTable([header, ...body]))
   console.log()
 }
@@ -294,15 +354,16 @@ function kb(bytes) {
 }
 
 const opts = minimist(process.argv.slice(2), {
-  string: ['format', 'only', 'json', 'profile', 'child', 'runs'],
+  string: ['only', 'json', 'profile', 'child', 'runs', 'against', 'library', 'min-time'],
   boolean: ['src', 'help'],
   alias: {h: 'help'},
-  default: {format: 'both', runs: 5},
+  default: {runs: 5},
   unknown: flag => {
     throw new Error(`unknown flag ${flag}`)
   },
 })
 opts.runs = Number(opts.runs)
+opts['min-time'] = Number(opts['min-time'] ?? 0)
 if (opts.child) {
   await child(opts)
 } else {

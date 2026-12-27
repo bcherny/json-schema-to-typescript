@@ -31,8 +31,7 @@ async function main() {
   }
 
   // The compiler succeeded, but did it emit valid TypeScript? Syntactically broken
-  // output is a real bug even though nothing threw — and with `format: false`
-  // there is no Prettier parse to catch it.
+  // output is a real bug even though nothing threw.
   const syntaxError = findSyntaxError(ts)
   if (syntaxError) {
     return {status: 'INVALID_TS', errorName: 'SyntaxError', message: syntaxError, frame: ''}

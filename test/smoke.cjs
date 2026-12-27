@@ -1,18 +1,19 @@
 // package.json declares `engines.node: >=22.19.0`, but the test suite runs under
 // bun rather than node, so it doesn't say anything about the oldest supported
-// versions. This script exercises the *built* package instead — the artifact
-// that actually ships — and CI runs it on the oldest node version we claim to
-// support, so the declared floor stays honest.
+// versions. This script exercises the *built* package instead. CI runs it on an
+// installed copy of the npm tarball, the artifact that actually ships, under the
+// oldest node version we claim to support, so the declared floor stays honest.
 //
-// Usage: node test/smoke.cjs
+// Usage: node test/smoke.cjs [package directory, by default this repository]
 
 const assert = require('assert')
 const {execFileSync} = require('child_process')
-const {join} = require('path')
+const {join, resolve} = require('path')
 
-const {compile, compileFromFile} = require('../dist/src/index.js')
+const PACKAGE = resolve(process.argv[2] ?? join(__dirname, '..'))
+const {compile, compileFromFile} = require(PACKAGE)
 
-const CLI = join(__dirname, '..', 'dist', 'src', 'cli.js')
+const CLI = join(PACKAGE, require(join(PACKAGE, 'package.json')).bin.json2ts)
 const YAML_SCHEMA = join(__dirname, 'resources', 'Schema.yaml')
 
 async function main() {

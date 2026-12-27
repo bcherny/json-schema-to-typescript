@@ -1,0 +1,6 @@
+{
+  "title": "Paint",
+  "type": "object",
+  "properties": {"color": {"enum": {"$ref": "colors.json"}}},
+  "additionalProperties": false
+}

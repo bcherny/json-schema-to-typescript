@@ -1,0 +1,36 @@
+{
+  "definitions": {
+    "Animal": {
+      "type": "object",
+      "properties": {
+        "age": {
+          "type": "number"
+        }
+      }
+    },
+    "Dog": {
+      "$ref": "#/definitions/Animal",
+      "properties": {
+        "collar": {
+          "title": "ExternalCollar",
+          "enum": ["green", "black"]
+        }
+      }
+    },
+    "Puppy": {
+      "$ref": "#/definitions/Animal",
+      "allOf": [
+        {
+          "title": "Small",
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

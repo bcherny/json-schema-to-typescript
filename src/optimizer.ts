@@ -1,4 +1,3 @@
-import {uniqBy} from 'lodash'
 import {Options} from '.'
 import {generateType} from './generator'
 import {
@@ -6,6 +5,7 @@ import {
   hasComment,
   hasStandaloneName,
   isLiteralUnion,
+  matchesAnything,
   omitStandaloneName,
   T_ANY,
   T_UNKNOWN,
@@ -16,26 +16,29 @@ import {
 } from './types/AST'
 import {log} from './utils'
 
-// nodes whose optimize() has returned; a recursive type can be rendered from inside itself before that
-const settled = new WeakSet<AST>()
+/**
+ * What each node visited so far optimized to, or undefined while its `optimize` has yet to return:
+ * a recursive type can be reached, and rendered, from inside itself before that
+ */
+type Processed = Map<AST, AST | undefined>
 
 /**
  * `processed` maps each node already visited to what it optimized to, so that a node reached
  * from several places (a definition with more than one referrer) optimizes to one node, not one
- * per referrer -- which matters when the result is a new node rather than the input, mutated
+ * per referrer -- which matters when the result is a new node rather than the input, mutated.
  */
-export function optimize(ast: AST, options: Options, processed = new Map<AST, AST>()): AST {
-  if (processed.has(ast)) {
-    return processed.get(ast)!
+export function optimize(ast: AST, options: Options, processed: Processed = new Map()): AST {
+  const done = processed.get(ast)
+  if (done !== undefined || processed.has(ast)) {
+    return done ?? ast // a node reached again through itself (a cycle) stays as it is
   }
-  processed.set(ast, ast) // a node reached again through itself (a cycle) stays as it is
+  processed.set(ast, undefined)
   const optimized = optimizeNode(ast, options, processed)
   processed.set(ast, optimized)
-  settled.add(ast).add(optimized)
   return optimized
 }
 
-function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST {
+function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
   switch (ast.type) {
     case 'ARRAY':
       return Object.assign(ast, {
@@ -44,6 +47,12 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
     case 'INTERFACE':
       return Object.assign(ast, {
         params: ast.params.map(_ => Object.assign(_, {ast: optimize(_.ast, options, processed)})),
+        superTypes: ast.superTypes.map(_ => optimize(_, options, processed)),
+      })
+    case 'TUPLE':
+      return Object.assign(ast, {
+        params: ast.params.map(_ => optimize(_, options, processed)),
+        spreadParam: ast.spreadParam && optimize(ast.spreadParam, options, processed),
       })
     case 'INTERSECTION':
     case 'UNION':
@@ -63,6 +72,7 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
         _ !== optimizedAST
       if (optimizedAST.params.some(nested)) {
         log('cyan', 'optimizer', '[A | (B | C)] -> [A | B | C]', optimizedAST)
+        drop(optimizedAST, ...optimizedAST.params.filter(nested).flatMap(_ => _.dropped ?? []))
         optimizedAST.params = optimizedAST.params.flatMap(_ => (nested(_) ? _.params : [_]))
       }
 
@@ -82,32 +92,47 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
         }
       }
 
+      // [A | never] -> [A]
+      if (optimizedAST.type === 'UNION') {
+        const isEmpty = (_: AST) => _.type === 'NEVER' && !hasStandaloneName(_)
+        if (optimizedAST.params.some(isEmpty) && !optimizedAST.params.every(isEmpty)) {
+          log('cyan', 'optimizer', '[A | never] -> [A]', optimizedAST)
+          optimizedAST.params = optimizedAST.params.filter(_ => !isEmpty(_))
+        }
+      }
+
       // [A, B, C, Any] -> Any
       if (optimizedAST.params.some(_ => _.type === 'ANY')) {
         log('cyan', 'optimizer', '[A, B, C, Any] -> Any', optimizedAST)
-        return collapsed(optimizedAST, T_ANY)
+        return collapse(optimizedAST, T_ANY)
       }
 
       // [A, B, C, Unknown] -> Unknown
       if (optimizedAST.params.some(_ => _.type === 'UNKNOWN')) {
         log('cyan', 'optimizer', '[A, B, C, Unknown] -> Unknown', optimizedAST)
-        return collapsed(optimizedAST, T_UNKNOWN)
+        return collapse(optimizedAST, T_UNKNOWN)
       }
 
       // [A (named), A] -> [A (named)]
       if (optimizedAST.params.some(_ => _.standaloneName !== undefined)) {
         const [first, ...rest] = optimizedAST.params
-        const type = generateStructuralType(first, options)
-        if (rest.every(_ => generateStructuralType(_, options) === type)) {
+        const type = generateStructuralType(first, options, processed)
+        if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
+          drop(optimizedAST, ...optimizedAST.params.filter(_ => _.standaloneName === undefined))
           optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
         }
       }
 
       // [A, B, B] -> [A, B]
-      const params = uniqBy(optimizedAST.params, _ => generateType(_, options))
+      const types = new Set<string>()
+      const params = optimizedAST.params.filter(_ => {
+        const {size} = types
+        return types.add(generateType(_, options)).size > size
+      })
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)
+        drop(optimizedAST, ...optimizedAST.params.filter(_ => !params.includes(_)))
         optimizedAST.params = params
       }
 
@@ -119,13 +144,24 @@ function optimizeNode(ast: AST, options: Options, processed: Map<AST, AST>): AST
   }
 }
 
+/** Notes that `ast` is without `members`, which are the same as others of its members */
+function drop(ast: TIntersection | TUnion, ...members: AST[]): void {
+  if (members.length) {
+    ast.dropped = [...(ast.dropped ?? []), ...members]
+  }
+}
+
 /**
- * `ast` with its members gone: what names, documents and places it stays, so that a root (or
- * definition) whose set operation matches anything is still declared, as an alias
+ * Makes `ast` a type without members: what names, documents and places it stays, so that a root (or definition) whose
+ * set operation matches anything is still declared, as an alias. It stays the same node, since a recursive type holds it
+ * already: with a new one, the type would be declared twice.
  */
-function collapsed(ast: AST, to: TAny | TUnknown): AST {
-  const {comment, deprecated, isUnreachableDefinition, keyName, standaloneName} = ast
-  return {...to, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
+function collapse(ast: TIntersection | TUnion, to: TAny | TUnknown): AST {
+  const {params: _params, dropped: _dropped, ...rest} = ast
+  for (const key of Object.keys(ast)) {
+    delete ast[key as keyof typeof ast]
+  }
+  return Object.assign(ast, rest, to)
 }
 
 const structuralTypes = new WeakMap<AST, string>()
@@ -135,13 +171,13 @@ const structuralTypes = new WeakMap<AST, string>()
  * copy that the memoized `generateType` has never seen, so that is a full render every time, and
  * the same named type sits in many unions: keep the result, once the node is settled.
  */
-function generateStructuralType(ast: AST, options: Options): string {
+function generateStructuralType(ast: AST, options: Options, processed: Processed): string {
   const cached = structuralTypes.get(ast)
   if (cached !== undefined) {
     return cached
   }
   const type = generateType(omitStandaloneName(ast), options)
-  if (settled.has(ast) && !rendersFromOtherNodes(ast)) {
+  if (processed.get(ast) !== undefined && !rendersFromOtherNodes(ast)) {
     structuralTypes.set(ast, type)
   }
   return type
@@ -159,26 +195,4 @@ function rendersFromOtherNodes(ast: AST): boolean {
     ast.type === 'INTERFACE' &&
     ast.params.some(_ => _.isIndexSignature && _.ast.type !== 'ANY' && _.ast.type !== 'UNKNOWN')
   )
-}
-
-/**
- * `any`, `unknown`, or a set operation over nothing but those (which is printed as its member) --
- * not one with no members at all, which the generator prints as an open object or `never`. A set
- * operation can be its own member (`allOf: [{$ref: '#'}]`): one met again matches nothing more.
- */
-function matchesAnything(ast: AST, seen = new Set<AST>()): boolean {
-  switch (ast.type) {
-    case 'ANY':
-    case 'UNKNOWN':
-      return true
-    case 'INTERSECTION':
-    case 'UNION':
-      if (seen.has(ast)) {
-        return false
-      }
-      seen.add(ast)
-      return ast.params.length > 0 && ast.params.every(_ => matchesAnything(_, seen))
-    default:
-      return false
-  }
 }

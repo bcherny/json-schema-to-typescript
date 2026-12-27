@@ -1,0 +1,4 @@
+[
+  {"$ref": "../ReferencedType.json", "required": ["age"]},
+  {"$ref": "../ReferencedType.json", "nullable": true}
+]

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- A link can hold anything, so nothing but the page's own files runs or loads here -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>JSON Schema to TypeScript</title>
+    <meta
+      name="description"
+      content="Paste a JSON Schema and see its TypeScript types as you type. Runs in your browser."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23123a6e'/%3E%3Cpath d='M12 7c-4 0-1 8-5 9 4 1 1 9 5 9M17 11l6 5-6 5' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css?v=__COMMIT__" />
+    <script type="module" src="main.js?v=__COMMIT__"></script>
+  </head>
+  <body>
+    <main>
+      <section id="schema" aria-label="JSON Schema">
+        <header>
+          <h1>JSON Schema</h1>
+          <label class="picker">
+            <span class="hidden">Example</span>
+            <select id="example"></select>
+          </label>
+          <span class="space"></span>
+          <button id="format" type="button">Format</button>
+        </header>
+        <div id="input" class="editor"></div>
+      </section>
+      <section id="types" aria-label="TypeScript">
+        <header>
+          <h1>TypeScript</h1>
+          <span id="time" aria-hidden="true"></span>
+          <span class="space"></span>
+          <button id="options-button" type="button" popovertarget="options">Options</button>
+          <button id="copy" type="button">Copy</button>
+          <button id="share" type="button" class="main">Copy link</button>
+        </header>
+        <div id="problem" role="status" hidden>
+          <p id="message"></p>
+          <button id="allow" type="button" hidden></button>
+        </div>
+        <div id="output" class="editor"></div>
+      </section>
+    </main>
+    <footer>
+      <p>Your schema stays in your browser. Links keep it after the #, which browsers don’t send to a server.</p>
+      <nav>
+        <a id="typescript-playground" target="_blank" rel="noopener">Open in TypeScript Playground</a>
+        <a
+          id="report"
+          href="https://github.com/bcherny/json-schema-to-typescript/issues/new?template=bug.yml"
+          target="_blank"
+          rel="noopener"
+          >Report on GitHub, with this schema</a
+        >
+        <a href="https://github.com/bcherny/json-schema-to-typescript" target="_blank" rel="noopener"
+          >json-schema-to-typescript <span id="version"></span
+        ></a>
+      </nav>
+    </footer>
+    <form id="options" popover aria-label="Options">
+      <button id="done" type="button" popovertarget="options" popovertargetaction="hide">Done</button>
+      <div id="controls"></div>
+      <p>The same on the command line:</p>
+      <div class="command">
+        <code id="command"></code>
+        <button id="copy-command" type="button">Copy</button>
+      </div>
+      <button id="reset" type="button">Reset options</button>
+    </form>
+    <noscript>This page needs JavaScript: it runs the library in your browser.</noscript>
+  </body>
+</html>

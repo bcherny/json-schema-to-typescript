@@ -1,0 +1,41 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`download a $ref to a file that is not there is one relative to the $id 1`] = `
+"export interface Main {
+  a?: AddressV1Address;
+  name?: "x";
+  nested?: V2Nested;
+  file?: Address1;
+}
+export interface AddressV1Address {
+  owner?: Person;
+  lives?: Main;
+}
+export interface Person {
+  name?: "x";
+}
+export interface V2Nested {
+  b?: Other;
+}
+export interface Other {
+  zip?: 2;
+}
+export interface Address1 {
+  c?: string;
+}
+"
+`;
+
+exports[`download a schema that we have is not downloaded 1`] = `
+"export interface Main {
+  a?: Person;
+}
+export interface Person {
+  lives?: Address;
+  root?: Main;
+}
+export interface Address {
+  zip?: 1;
+}
+"
+`;

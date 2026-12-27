@@ -1,9 +1,93 @@
-import {isPlainObject} from 'lodash'
 import {Options} from '.'
+import type {RefOptions} from './files'
+import type {Style} from './layout'
+import {isPlainObject} from './objects'
+import {UserError} from './utils'
 
-export function validateOptions({declarationStyle, formatTypes, maxItems}: Partial<Options>): void {
+const REF_OPTIONS = ['dereference', 'parse', 'resolve']
+const DEREFERENCE_OPTIONS = ['circular', 'externalReferenceResolution', 'maxDepth']
+
+/** (Until version 18 these were json-schema-ref-parser's options, of which there were more) */
+function validateRefOptions({dereference, ...rest}: Partial<RefOptions>): void {
+  const given = (options: object = {}) => Object.entries(options).flatMap(([key, _]) => (_ === undefined ? [] : [key]))
+  const unknown = [
+    ...given(rest).filter(_ => !REF_OPTIONS.includes(_)),
+    ...given(dereference)
+      .filter(_ => !DEREFERENCE_OPTIONS.includes(_))
+      .map(_ => `dereference.${_}`),
+    ...['json', 'text', 'yaml'].flatMap(parser =>
+      given(Object(rest.parse?.[parser]))
+        .filter(_ => _ === 'allowEmpty' || _ === 'encoding')
+        .map(_ => `parse.${parser}.${_}`),
+    ),
+  ]
+  if (unknown.length) {
+    throw new UserError(
+      `There is no option $refOptions.${unknown[0]}. Those that there are: resolve, parse, ` +
+        `${DEREFERENCE_OPTIONS.map(_ => `dereference.${_}`).join(', ')}.`,
+    )
+  }
+  const {circular} = dereference ?? {}
+  if (circular !== undefined && typeof circular !== 'boolean') {
+    throw new UserError(
+      `Expected options.$refOptions.dereference.circular to be a boolean, but was given ${JSON.stringify(circular)}.`,
+    )
+  }
+}
+
+const isBoolean = (_: unknown) => typeof _ === 'boolean'
+const isWholeNumber = (_: unknown) => Number.isInteger(_) && Number(_) >= 0
+const oneOf = (values: string[]) =>
+  [`one of ${values.join(', ')}`, (_: unknown) => values.includes(_ as string)] as const
+
+/** What each setting has to be */
+const STYLE: Record<keyof Style, readonly [string, (value: unknown) => boolean]> = {
+  bracketSpacing: ['a boolean', isBoolean],
+  endOfLine: oneOf(['auto', 'cr', 'crlf', 'lf']),
+  objectWrap: oneOf(['collapse', 'preserve']),
+  printWidth: ['a whole number', _ => isWholeNumber(_) || _ === Infinity],
+  quoteProps: oneOf(['as-needed', 'consistent', 'preserve']),
+  semi: ['a boolean', isBoolean],
+  singleQuote: ['a boolean', isBoolean],
+  tabWidth: ['a whole number', isWholeNumber],
+  trailingComma: oneOf(['all', 'es5', 'none']),
+  useTabs: ['a boolean', isBoolean],
+}
+
+/** (Other settings are fine: a project's whole Prettier config can go in here, and the rest of it does nothing) */
+function validateStyle(style: Partial<Style>): void {
+  // (`--style schema.json`)
+  if (typeof style !== 'object') {
+    throw new UserError(
+      `Expected options.style to be an object of settings, eg. {"semi": false}, but was given ${JSON.stringify(style)}.`,
+    )
+  }
+  for (const key of Object.keys(STYLE) as (keyof Style)[]) {
+    const [expected, isValid] = STYLE[key]
+    if (style[key] !== undefined && !isValid(style[key])) {
+      throw new UserError(
+        `Expected options.style.${key} to be ${expected}, but was given ${JSON.stringify(style[key])}.`,
+      )
+    }
+  }
+}
+
+export function validateOptions({
+  $refOptions,
+  cwd,
+  declarationStyle,
+  formatTypes,
+  maxItems,
+  style,
+}: Partial<Options>): void {
+  validateRefOptions($refOptions ?? {})
+  validateStyle(style ?? {})
+  // (the CLI hands over an array for a repeated flag)
+  if (cwd !== undefined && typeof cwd !== 'string') {
+    throw new UserError(`Expected options.cwd to be the path of a directory, but was given ${JSON.stringify(cwd)}.`)
+  }
   if (declarationStyle !== undefined && declarationStyle !== 'interface' && declarationStyle !== 'type') {
-    throw RangeError(
+    throw new UserError(
       `Expected options.declarationStyle to be "interface" or "type", but was given ${declarationStyle}.`,
     )
   }
@@ -11,13 +95,18 @@ export function validateOptions({declarationStyle, formatTypes, maxItems}: Parti
     formatTypes !== undefined &&
     !(isPlainObject(formatTypes) && Object.values(formatTypes).every(_ => typeof _ === 'string'))
   ) {
-    throw TypeError(
+    throw new UserError(
       `Expected options.formatTypes to map format names to TypeScript types (eg. {"date-time": "Date"}), but was given ${JSON.stringify(
         formatTypes,
       )}.`,
     )
   }
+  // `true` (a bare `--maxItems`) and strings used to slip through and be compared with `>` as
+  // if they were numbers (true as 1, a string as NaN); refuse everything that is not a number.
+  if (maxItems !== undefined && (typeof maxItems !== 'number' || Number.isNaN(maxItems))) {
+    throw new UserError(`Expected options.maxItems to be a number >= -1, but was given ${JSON.stringify(maxItems)}.`)
+  }
   if (maxItems !== undefined && maxItems < -1) {
-    throw RangeError(`Expected options.maxItems to be >= -1, but was given ${maxItems}.`)
+    throw new UserError(`Expected options.maxItems to be a number >= -1, but was given ${maxItems}.`)
   }
 }

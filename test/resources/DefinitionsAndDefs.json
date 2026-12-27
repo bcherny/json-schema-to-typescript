@@ -1,0 +1,26 @@
+{
+  "title": "Both",
+  "type": "object",
+  "properties": {
+    "old": {
+      "$ref": "#/definitions/Id"
+    },
+    "new": {
+      "$ref": "#/$defs/Id"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Id": {
+      "type": "string"
+    },
+    "Unused": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "Id": {
+      "type": "number"
+    }
+  }
+}

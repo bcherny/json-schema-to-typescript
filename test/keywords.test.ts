@@ -35,6 +35,8 @@ suite('keywords', () => {
       ['items', 'schemaOrSchemaArray'],
       ['prefixItems', 'schemaArray'],
       ['additionalItems', 'schemaOrBoolean'],
+      ['unevaluatedItems', 'schemaOrBoolean'],
+      ['propertyNames', 'schemaOrBoolean'],
       ['dependencies', 'schemaMap'],
       ['definitions', 'schemaMap'],
       ['$defs', 'schemaMap'],
@@ -49,9 +51,16 @@ suite('keywords', () => {
     expect(SCHEMA_HOLDING_KEYWORDS).toEqual([...SUBSCHEMA_KEYWORDS, ['extends', 'schemaOrSchemaArray']])
   })
 
-  test("traverse's definitions scan skips the keys it always has (utils.ts's former BLACKLISTED_KEYS)", () => {
+  test("traverse's definitions scan skips every keyword but `extends` and `examples`", () => {
     expect([...NOT_SCANNED_FOR_DEFINITIONS].sort()).toEqual(
       [
+        '$comment',
+        'deprecated',
+        'readOnly',
+        'writeOnly',
+        'const',
+        'tsType',
+        'tsEnumNames',
         'id',
         '$defs',
         '$id',
@@ -79,6 +88,9 @@ suite('keywords', () => {
         'format',
         'additionalProperties',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'dependentRequired',
+        'propertyNames',
         'definitions',
         'properties',
         'patternProperties',
@@ -96,7 +108,7 @@ suite('keywords', () => {
     )
   })
 
-  test("isSchemaLike's containers are the ones it always had (utils.ts's former JSON_SCHEMA_KEYWORDS)", () => {
+  test("isSchemaLike's containers: the keywords that hold a list or map of schemas, plus `enum` and `required`", () => {
     expect([...CONTAINER_KEYWORDS].sort()).toEqual(
       [
         '$defs',
@@ -105,7 +117,6 @@ suite('keywords', () => {
         'definitions',
         'dependencies',
         'enum',
-        'not',
         'oneOf',
         'patternProperties',
         'prefixItems',
@@ -183,6 +194,9 @@ suite('keywords', () => {
         'tsType',
         'type',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'dependentRequired',
+        'propertyNames',
       ].sort(),
     )
   })
@@ -241,6 +255,9 @@ suite('keywords', () => {
         'tsType',
         'type',
         'unevaluatedProperties',
+        'unevaluatedItems',
+        'dependentRequired',
+        'propertyNames',
         'uniqueItems',
       ].sort(),
     )
@@ -281,9 +298,10 @@ suite('keywords', () => {
 
     // `$ref` is gone by the time the parser runs (the resolver replaces every one), so it
     // needs no row; `$id` only tells `NAMED_SCHEMA` from `UNNAMED_SCHEMA`, which parse to the
-    // same shape; `tsType` is read by `typesOfSchema` itself rather than a matcher
+    // same shape; `tsType` and `not` are read by `typesOfSchema` itself rather than a matcher
     read.delete('$ref')
     read.delete('$id')
+    read.delete('not')
     expect(read.has('tsType')).toBe(true)
     for (const key of read) {
       expect(KEYWORDS).toHaveProperty([key, 'typed'])

@@ -1,0 +1,3 @@
+{
+  "https://raw.githubusercontent.com/actions/starter-workflows/e3c451d60f119b71caebf13c98ac45da6e15b4b7/ci/blank.yml": "`workflow_dispatch:` without a value is null, which its schema allows: it has `properties` and no `type`. We read that as \"this is an object\"."
+}

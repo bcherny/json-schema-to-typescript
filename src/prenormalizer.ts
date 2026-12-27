@@ -1,15 +1,24 @@
-import {isEmpty, isPlainObject} from 'lodash'
-import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {eachSchemaNode, hasType, traverse} from './utils'
-import {EXTENDING_KEYWORDS, META_KEYWORDS, TYPE_RELEVANT_KEYWORDS, VALIDATION_KEYWORDS} from './keywords'
+import {typeName} from './names'
+import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {isLinked} from './references'
+import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
+import {
+  EXTENDING_KEYWORDS,
+  META_KEYWORDS,
+  SCHEMA_LIST_KEYWORDS,
+  TYPE_RELEVANT_KEYWORDS,
+  VALIDATION_KEYWORDS,
+} from './keywords'
 
 /**
- * Rewrites that have to happen on the raw document, before it goes to the ref-parser --
- * each rule below says why it cannot wait for the normalizer. Rules work on plain JSON
- * (there is no `Parent` link yet) and change the schema in place.
+ * Rewrites that have to happen on the document as it was written, before `inlineReferences` --
+ * each rule below says why it cannot wait for the normalizer. Rules work on the plain JSON,
+ * before dereferencing, and change the schema in place.
  */
 type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
+/** The ones that only have something to do where there is a `$ref`, which most schemas haven't. They run first */
+const refRules = new Map<string, Rule>()
 
 /**
  * OpenAPI 3.0 `nullable: true` becomes `anyOf: [<schema>, {type: 'null'}]`, which the
@@ -43,7 +52,7 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
       delete schema[key]
     }
   }
-  if (isNamedEnum && !inner.title && enumName) {
+  if (isNamedEnum && !typeName(inner.title) && enumName) {
     inner.$id = enumName
   }
   // `readOnly` ends up in both places: it moved into the member with every other non-meta
@@ -58,14 +67,14 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
 
 /**
  * `nullable` next to a `$ref` has to be rewritten before dereferencing, while it still
- * visibly belongs to the referencing schema: the ref parser folds `$ref` siblings into a
+ * visibly belongs to the referencing schema: `inlineReferences` folds `$ref` siblings into a
  * copy of the target, where it would read as if the target itself were nullable (and
  * the copy would be emitted as a second, identical type). Everything else waits for the
  * normalizer's `nullable` rule, which also reaches schemas in other files, once
  * dereferencing has pulled them in.
  */
-rules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => {
-  if (schema.$ref) {
+refRules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => {
+  if (isLinked(schema.$ref)) {
     normalizeNullable(schema)
   }
 })
@@ -79,8 +88,15 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
   return TYPE_RELEVANT_KEYWORDS.has(key) && !isRequiredFlag(schema, key)
 }
 
+/** What the `$ref` leads to evaluates items too, so there is no telling here which are left: the array stays open */
+refRules.set('Drop `unevaluatedItems` next to a `$ref`', schema => {
+  if (isLinked(schema.$ref)) {
+    delete schema.unevaluatedItems
+  }
+})
+
 /**
- * The ref parser replaces a `$ref` that has sibling keywords with a shallow copy of its target,
+ * `inlineReferences` replaces a `$ref` that has sibling keywords with a shallow copy of its target,
  * the siblings merged in, and a keyword both have keeps the sibling's value: `properties` next
  * to a `$ref` shadow every property of the target, `required` its required list, `oneOf` its
  * alternatives -- and the copy takes the target's `title`, for a second, different type of the
@@ -107,13 +123,13 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * This and the two rules after it have to run before dereferencing, while a `$ref` can still be
  * told from its siblings.
  */
-rules.set('Compose a `$ref` with the siblings that extend its target', schema => {
-  if (typeof schema.$ref !== 'string' || 'tsType' in schema || 'tsEnumNames' in schema) {
+refRules.set('Compose a `$ref` with the siblings that extend its target', schema => {
+  if (!isLinked(schema.$ref) || 'tsType' in schema || 'tsEnumNames' in schema) {
     return
   }
   for (const key of ['properties', 'patternProperties', 'required'] as const) {
     const value = schema[key]
-    if ((isPlainObject(value) || Array.isArray(value)) && isEmpty(value)) {
+    if ((isPlainObject(value) || Array.isArray(value)) && Object.keys(value as object).length === 0) {
       delete schema[key]
     }
   }
@@ -132,7 +148,22 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
       delete schema[key]
     }
   }
-  if (!isEmpty(assertions)) {
+  // `unevaluatedProperties` counts the properties of all members, so it can't be the index signature of one: that would
+  // hold for the others' properties too, as in `A & {[k: string]: never}`. It can only close what the member declares
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-11.3
+  if ('unevaluatedProperties' in assertions) {
+    const isClosed =
+      assertions.unevaluatedProperties === false &&
+      ('properties' in assertions || 'required' in assertions) &&
+      !('patternProperties' in assertions)
+    if (!isClosed) {
+      delete assertions.unevaluatedProperties
+      if (Object.keys(assertions).length) {
+        assertions.unevaluatedProperties = true
+      }
+    }
+  }
+  if (Object.keys(assertions).length) {
     members.push(assertions)
   }
   delete schema.$ref
@@ -155,11 +186,19 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
  * for whoever wants the alias. The document root is left alone: its keywords describe the
  * type the document stands for (see `resolveRootRef`).
  */
-rules.set('Keep `$ref` siblings that have no say in the type on the referencing schema', (schema, document) => {
-  if (typeof schema.$ref !== 'string' || schema === document) {
+refRules.set('Keep `$ref` siblings that have no say in the type on the referencing schema', (schema, document) => {
+  if (!isLinked(schema.$ref) || schema === document) {
     return
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref')
+  if (
+    String(schema.$id).startsWith('#') &&
+    siblings.length > 1 &&
+    !siblings.some(key => key !== '$id' && asksForOwnType(schema, key))
+  ) {
+    delete schema.$id // draft 7's `$anchor`
+    siblings.splice(siblings.indexOf('$id'), 1)
+  }
   if (!siblings.length || siblings.some(key => asksForOwnType(schema, key))) {
     return
   }
@@ -178,130 +217,69 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
  * while the `$ref` is still visible, so the reference resolves to the target itself and the
  * object stays open, as it was before the keyword was supported.
  */
-rules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
-  if (schema.$ref) {
+refRules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
+  if (isLinked(schema.$ref)) {
     delete schema.unevaluatedProperties
   }
 })
 
 /**
- * $RefParser can't correctly dereference a schema whose root is itself a
- * `$ref`: it leaves `$ref: "#"` behind on the root instead of resolving it,
- * which trips the parser's "Refs should have been resolved by the resolver!"
- * invariant downstream. This holds regardless of what the `$ref` ultimately
- * points at -- a plain schema (#132) or another `$ref` (#740) -- so resolve
- * the root's own `$ref` chain ourselves first, via plain in-document JSON
- * Pointer lookups, before handing the schema off to $RefParser to resolve
- * everything else (which it does correctly once the root itself isn't a
- * `$ref`). The same goes for a file loaded through a `$ref`: $RefParser copes
- * with one hop at its root, but not with a chain, nor with a JSON Pointer into a
- * file whose root is a `$ref` -- so every document gets this, not only the one
- * being compiled. Only *internal* pointers (`#/...`) are handled here, since those
- * are the only ones affected; a root `$ref` to an external file/URL is left
- * for $RefParser to resolve, as before. A boolean schema at the end of the
- * chain joins the root's `allOf` ($RefParser 11 put the boolean in the whole
- * document's place, 16 reports a missing pointer).
+ * A `$ref` may stand in for a whole `allOf`, `anyOf`, `oneOf` or `prefixItems` list
+ * (`allOf: {$ref: "mixins.json"}`), and a mistake may put `true`, `null` or a string there.
+ * Only once dereferencing is done can what it leads to be judged (the resolver's
+ * `rejectNonSchemaLists`); the document is marked so that the walk that judges it runs for the
+ * documents that need it and no other. A schema object without a `$ref` is not marked: it is
+ * what a property named `allOf` looks like from the `properties` map holding it (the second walk
+ * visits such maps as nodes, and real schemas have such properties), and where it really sits in
+ * a list's place the parser reports it, as before.
  */
-function resolveRootRef(schema: JSONSchema): void {
-  if (!isPlainObject(schema) || typeof schema.$ref !== 'string' || !schema.$ref.startsWith('#/')) {
-    return
-  }
-
-  // Pointer lookups always walk this pristine snapshot of the original top level,
-  // never the live `schema` we're mutating below -- otherwise a target merged in by
-  // an earlier hop could shadow a same-named container (e.g. its own nested
-  // `definitions`) and cause a later hop to resolve against the wrong one.
-  const documentRoot: JSONSchema = {...schema}
-  // A key wins over any same-named key pulled in from a hop further down the chain,
-  // starting with the root's own keys and then growing as each hop's keys are
-  // claimed -- so the closest schema to the root always wins ties, matching how
-  // $RefParser itself merges a `$ref` with sibling keywords everywhere else.
-  const claimedKeys = new Set(Object.keys(schema).filter(key => key !== '$ref'))
-
-  const seenPointers = new Set<string>()
-  while (isPlainObject(schema) && typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
-    const pointer = schema.$ref
-    if (seenPointers.has(pointer)) {
-      break // circular root $ref; fall through to the same crash this had before this fix
-    }
-    seenPointers.add(pointer)
-
-    const target = pointer
-      .slice(2)
-      .split('/')
-      .reduce<unknown>((node, segment) => {
-        if (!isPlainObject(node) && !Array.isArray(node)) {
-          return undefined
-        }
-        const key = safeDecodeURIComponent(segment.replace(/~1/g, '/').replace(/~0/g, '~'))
-        // Only an own property is a real JSON Pointer match -- otherwise a segment
-        // like `__proto__` would resolve via the prototype chain instead of failing.
-        return Object.prototype.hasOwnProperty.call(node, key) ? (node as Record<string, unknown>)[key] : undefined
-      }, documentRoot)
-
-    if (typeof target === 'boolean') {
-      // A boolean schema, which the root cannot become in place: keep it as the root's one more
-      // `allOf` member instead, as a `$ref` below the root would be kept (`never` or `unknown`)
-      delete schema.$ref
-      setOwn(schema, 'allOf', [...(Array.isArray(schema.allOf) ? schema.allOf : []), target])
-      break
-    }
-    if (!isPlainObject(target)) {
-      break // not a schema in this document; let $RefParser handle/report it
-    }
-
-    delete schema.$ref
-    for (const [key, value] of Object.entries(target as Record<string, unknown>)) {
-      if (key === '$ref') {
-        setOwn(schema, key, value)
-      } else if (!claimedKeys.has(key)) {
-        setOwn(schema, key, value)
-        claimedKeys.add(key)
-      }
+rules.set('Mark a document in which a `$ref` or a non-schema stands in for a list of schemas', (schema, document) => {
+  // (property reads, nothing more: this runs on every node of every document)
+  for (const keyword of LIST_KEYWORDS) {
+    const held = schema[keyword]
+    if (held !== undefined && !Array.isArray(held) && (!isPlainObject(held) || typeof held.$ref === 'string')) {
+      Object.defineProperty(document, ListsToJudge, {value: true, configurable: true})
+      return
     }
   }
-}
+})
+const LIST_KEYWORDS = [...SCHEMA_LIST_KEYWORDS]
 
-// A JSON Pointer segment isn't guaranteed to be a valid percent-encoding (it may
-// contain a literal, unescaped `%`), so fall back to the raw segment rather than
-// letting decodeURIComponent throw.
-function safeDecodeURIComponent(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
+rules.set('Note which of `definitions` and `$defs` a document has', (schema, document) => {
+  for (const keyword of ['definitions', '$defs'] as const) {
+    if (schema[keyword] !== undefined && !document[DefinitionKeywords]?.has(keyword)) {
+      const value = new Set([...(document[DefinitionKeywords] ?? []), keyword])
+      Object.defineProperty(document, DefinitionKeywords, {value, configurable: true})
+    }
   }
-}
-
-// Schema keys are attacker/document-controlled and may include names like
-// `__proto__`: plain `obj[key] = value` assignment goes through the prototype
-// chain's setters, so a `__proto__` key would reassign obj's actual prototype
-// instead of setting a data property. Define the property directly instead.
-function setOwn(obj: object, key: string, value: unknown): void {
-  Object.defineProperty(obj, key, {value, writable: true, enumerable: true, configurable: true})
-}
+})
 
 /**
  * Runs the rules over one document, then resolves its root `$ref` (anything else a parser may
  * produce passes through) -- for the schema being compiled and for every file loaded for it.
  */
 export function prenormalizeDocument<T>(document: T): T {
-  if (isPlainObject(document)) {
-    // Every rule per node, wherever the ref parser will look for a `$ref`: `traverse` knows where
-    // subschemas live (and reads no `Parent` links, so a raw document is fine despite its parameter
-    // type) but not positions this tool has no keyword for, such as OpenAPI's
-    // `components/schemas/Pet/properties/owner`; `eachSchemaNode` reaches those, and skips only
-    // what sits under an instance-data keyword -- or a property that happens to be named like
-    // one, hence both walks. The rules are idempotent, and see the subschemas they create.
-    const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
-    traverse(document as LinkedJSONSchema, apply)
+  // A document that is an array is a list of schemas, for an `allOf: {$ref: "list.json"}`, or of plain
+  // values, which have nothing to rewrite
+  if (isPlainObject(document) || Array.isArray(document)) {
+    // Every rule per node, wherever there can be a `$ref`: `traverse` knows where
+    // subschemas live (a raw document is fine despite its parameter type) but not positions this
+    // tool has no keyword for, such as OpenAPI's `components/schemas/Pet/properties/owner`;
+    // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --
+    // or a property that happens to be named like one, hence both walks. The rules are
+    // idempotent, and see the subschemas they create.
+    const apply = (schema: JSONSchema) => {
+      if (isLinked(schema.$ref)) {
+        refRules.forEach(rule => rule(schema, document as JSONSchema))
+      }
+      rules.forEach(rule => rule(schema, document as JSONSchema))
+    }
+    for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
+      // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
+      // values in a file of their own. In an actual schema it's an error, which later phases raise.)
+      traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]), null, null, true)
+    }
     eachSchemaNode(document, apply)
-    resolveRootRef(document as JSONSchema)
   }
   return document
-}
-
-/** The entry point for the schema being compiled: the same rewrites as a loaded file gets */
-export function prenormalize(schema: JSONSchema): void {
-  prenormalizeDocument(schema)
 }

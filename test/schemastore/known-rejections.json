@@ -1,0 +1,7 @@
+{
+  "test/asmdef/test01.asmdef.json": "TypeScript reads `[\"Android\", \"iOS\"]` as `string[]` when the type is an intersection of a list with `minItems` and a list of an `enum`, `[unknown, ...unknown[]] & Platform[]`.",
+  "test/asmdef/test02.asmdef.json": "As test01.asmdef.json.",
+  "test/minecraft-loot-table/bastion-bridge.json": "`add: false`, which the schema allows by accident: it has `properties` and no `type`. We read that as \"this is an object\".",
+  "test/prometheus/prometheus.json": "`regex: null`, which the schema allows by accident: it has a `default` and no `type`. We take the type from the default, a string.",
+  "test/web-types/angular.web-types.json": "The schema has patterns with `(?!…)`. TypeScript can't express them, so their type applies to every key."
+}

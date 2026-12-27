@@ -1,43 +1,47 @@
-json-schema-to-typescript compiles files from JSONSchema to TypeScript in distinct phases:
+# Architecture
 
-#### 1. Validator
+`compile()` in [src/index.ts](src/index.ts) passes a schema through these phases, in order:
 
-TODO use an external validation library
+| Phase | What it does |
+|-|-|
+| 1. [Dereferencer](src/resolver.ts) | Replaces each `$ref` with the schema it points to, in the same file, another file or a URL. See [below](#how-refs-are-replaced). |
+| 2. [Validator](src/validator.ts) | Rejects schemas that contradict themselves, such as `minItems` above `maxItems`. |
+| 3. [Normalizer](src/normalizer.ts) | Rewrites the different ways to say the same thing into one, so that the parser has fewer cases. |
+| 4. [Parser](src/parser.ts) | Turns the schema into a [syntax tree](src/types/AST.ts) of the types to generate. |
+| 5. [Optimizer](src/optimizer.ts) | Simplifies the tree. For example, it removes duplicates from unions. |
+| 6. [Generator](src/generator.ts) | Turns the tree into TypeScript, with [src/syntax.ts](src/syntax.ts). |
+| 7. [Layout](src/layout.ts) | Decides where lines break, as [Prettier](https://prettier.io) would. See [below](#how-the-output-is-laid-out). |
 
-#### 2. Prenormalizer
+To see what each phase does to a schema, build with `bun run build:server`, then run:
 
-Rewrites the few things that have to be seen on the raw document, before the dereferencer folds each `$ref`'s sibling keywords into a copy of its target (eg. annotations or `nullable` next to a `$ref`, which belong to the referencing schema rather than to a copy of the referenced one; `properties`, `required` or `oneOf` next to a `$ref`, which extend the referenced schema and so are composed with it in an `allOf`; or a root schema that is itself a `$ref`).
+```sh
+VERBOSE=true node dist/src/cli.js schema.json
+```
 
-#### 3. Dereferencer
+## Good to know
 
-Resolves referenced schemas (in the file, on the local filesystem, or over the network). A document whose `$ref`s all point into itself is dereferenced in-process; anything else goes through [$RefParser](https://github.com/APIDevTools/json-schema-ref-parser), and the two give the same result (test/resolver.test.ts).
+- **Keywords:** [src/keywords.ts](src/keywords.ts) lists the JSON Schema keywords that the phases need to tell apart, and what each one holds. Start there to add a keyword.
+- **Shared schemas:** after dereferencing, one object can sit in several places in the schema. The dereferencer marks these as `Shared`. Copy a shared object before you change it for one place only.
 
-#### 4. Linker
+## How `$ref`s are replaced
 
-Adds links back from each node in a schema to its parent (available via the `Parent` symbol on each node), for convenience.
+A `$ref` such as `#/definitions/Address` only means something in the file as it was written, so the order matters:
 
-#### 5. Normalizer
+1. **Link:** `linkReferences()` in [src/references.ts](src/references.ts) reads the files (with [src/files.ts](src/files.ts)) and finds the object that each `$ref` leads to.
+2. **Rewrite:** the [prenormalizer](src/prenormalizer.ts) makes the rewrites that have to see the `$ref`s. For example, `properties` next to a `$ref` becomes an `allOf` of the two. Links stay right, because they are to objects and not to paths.
+3. **Inline:** `inlineReferences()` puts the objects in place. A `$ref` with more beside it becomes one new object, however often it is reached, so recursive schemas have an end.
 
-Normalizes input schemas so the parser can make more assumptions about schemas' properties and values.
+## Compiling several files together
 
-#### 6. Parser
+`compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).
 
-Parses JSONSchema to an intermediate representation for easy code generation.
+[src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
 
-#### 7. Optimizer
+## How the output is laid out
 
-Optimizes the IR to produce concise and readable TypeScript in step (8).
+Generated files should pass a project's `prettier --check`, but Prettier would be two thirds of our install. So we print its layout ourselves:
 
-#### 8. Generator
+- [src/syntax.ts](src/syntax.ts) has a function for each piece of TypeScript, such as `union()` or `tuple()`. It returns the text and the places where a line may break.
+- [src/layout.ts](src/layout.ts) breaks the lines that are too long. It is a small version of [Prettier's own algorithm](https://github.com/prettier/prettier/blob/main/commands.md).
 
-Converts the intermediate respresentation to TypeScript code.
-
-#### 9. Formatter
-
-Formats the code so it is properly indented, etc.
-
-#### Compiling a set of files (`compileFiles`, `--imports`)
-
-Each file goes through phases 1–7 on its own, with two additions: the dereferencer registers the file under its own path and stamps every node of every document it loads with the file and JSON Pointer it came from (`Source`, before any `$ref` is inlined; the parser copies it onto named AST nodes as `source`), and the other files of the set are served to it from memory. Then `src/modules.ts` runs the generator over every file twice: once to learn which of its own schemas each file declares and under what name, and once for real, with a linker that turns a named type owned by another file of the set into an `import type` instead of a declaration.
-
-All phases share one table of the JSON-Schema keywords they tell apart, and what each one holds: `src/keywords.ts`.
+[test/layout.test.ts](test/layout.test.ts) runs Prettier in four styles on the output for the cases in `test/e2e` that have no `tsType`, and fails if Prettier changes anything.

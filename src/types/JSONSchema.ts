@@ -1,5 +1,5 @@
 import {JSONSchema4, JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
-import {isPlainObject} from 'lodash'
+import {isPlainObject} from '../objects'
 
 export type SchemaType =
   | 'ALL_OF'
@@ -38,8 +38,9 @@ export interface JSONSchema extends JSONSchema4 {
   tsType?: string
   /**
    * property exists at least in https://json-schema.org/draft/2019-09/json-schema-validation.html#rfc.section.9.3
+   * (the spec asks for a boolean; a text says what to use instead)
    */
-  deprecated?: boolean
+  deprecated?: boolean | string
   /**
    * draft 7+ annotation (also OpenAPI): the value is managed by the owning authority
    * @see https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3
@@ -54,10 +55,28 @@ export interface JSONSchema extends JSONSchema4 {
    * `file.json#/definitions/X` pointer), so this is how such an entry keeps its name (#143).
    */
   [DefinitionKey]?: string
+  /** @see DefinitionKeywords */
+  [DefinitionKeywords]?: Set<'definitions' | '$defs'>
 }
 
-export const Parent = Symbol('Parent')
 export const Shared = Symbol('Shared')
+/** Marks a node held in more than one place (see `markSharedNodes`, resolver.ts) */
+export function markShared(node: object): void {
+  Object.defineProperty(node, Shared, {enumerable: false, value: true, writable: false})
+}
+/**
+ * Set on a document (the schema being compiled, or a file loaded for it) in which a keyword
+ * that holds a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`) holds a `$ref`
+ * standing in for the whole list, or no schema at all (`true`, `null`, a string), as the
+ * prenormalizer found it: what such a value leads to is judged by the resolver, once
+ * dereferencing is done, in a walk that only marked documents pay for.
+ */
+export const ListsToJudge = Symbol('ListsToJudge')
+/**
+ * Set the same way on every document: which of `definitions` and `$defs` it has, anywhere. Only if the
+ * documents have both between them can a schema end up with both (see `mergeDefinitions`).
+ */
+export const DefinitionKeywords = Symbol('DefinitionKeywords')
 /**
  * Where a schema node was read from: the file (as the resolver addressed it) and the
  * JSON Pointer inside that file. Only stamped when compiling a set of files together
@@ -69,18 +88,68 @@ export interface SchemaSource {
   pointer: string
 }
 
+/**
+ * On a schema that comes from a file other than those being compiled, only with
+ * `declareExternallyReferenced: false`: where it is from. See ./externalTypes
+ */
+export const ExternalOrigin = Symbol('ExternalOrigin')
+export interface JSONSchemaOrigin {
+  file: string
+  pointer: string
+  /** The types that compiling `file` on its own declares for it, as `nameEntry` gives them */
+  names: Set<string>
+  /** Where the type is from that this one is a copy of, if it is a `$ref` that only repeats the target's `type` */
+  copyOf?: JSONSchemaOrigin
+}
+export function copyExternalOrigin(from: LinkedJSONSchema, to: JSONSchema): void {
+  if (from[ExternalOrigin] !== undefined) {
+    Object.defineProperty(to, ExternalOrigin, {
+      configurable: true,
+      enumerable: false,
+      value: from[ExternalOrigin],
+      writable: false,
+    })
+  }
+}
+
+/** On a schema that a `$ref` led to (a copy of the target, if there was more beside it): whether its `$id` is from there, and whether it leads to a definition */
+export const Referenced = Symbol('Referenced')
+
+/** On a `$ref` that leads nowhere, or to what may not be read: the error, if it is used */
+export const Unresolved = Symbol('Unresolved')
+
+/** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
+export const WrittenIn = Symbol('WrittenIn')
+
+/** On a schema whose `$id` the normalizer made from the key of the property that it is in */
+export const NamedByKey = Symbol('NamedByKey')
+
+/**
+ * On what is there to be referred to: another file as a whole, or a schema in some `definitions`, `$defs` or the
+ * like, by `key`. (Those at the top of the document being compiled have a `DefinitionKey` too.)
+ */
+export const Origin = Symbol('Origin')
+export interface SchemaOrigin {
+  /** None if it is the document being compiled. Relative to the folder that all other files are in */
+  file?: string
+  key?: string
+  /** The keys of the properties and definitions around it, outermost first */
+  within: string[]
+  /** What it is listed in, outermost first: `['definitions']`, `['components', 'schemas']` */
+  groups?: string[]
+}
+
+/** A dereferenced schema: every `$ref` is now the schema it pointed at */
 export interface LinkedJSONSchema extends JSONSchema {
-  /**
-   * A reference to this schema's parent node, for convenience.
-   * `null` when this is the root schema.
-   */
-  [Parent]: LinkedJSONSchema | null
-  /**
-   * Set on a schema that is reachable from more than one parent node (the
-   * target of a `$ref`, usually), whose `Parent` is just the first one found.
-   */
+  /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
   [Source]?: SchemaSource
+  [ExternalOrigin]?: JSONSchemaOrigin
+  [Unresolved]?: Error
+  [Referenced]?: {isId: boolean; isDefinition: boolean}
+  [WrittenIn]?: {properties: object; key: string}
+  [NamedByKey]?: true
+  [Origin]?: SchemaOrigin
 
   additionalItems?: boolean | LinkedJSONSchema
   additionalProperties?: boolean | LinkedJSONSchema
@@ -122,7 +191,6 @@ export const Intersection = Symbol('Intersection')
  */
 export interface NormalizedJSONSchema extends Omit<LinkedJSONSchema, 'definitions' | 'id' | 'prefixItems'> {
   [Intersection]?: NormalizedJSONSchema
-  [Parent]: NormalizedJSONSchema | null
   [Types]: ReadonlySet<SchemaType>
 
   additionalItems?: boolean | NormalizedJSONSchema

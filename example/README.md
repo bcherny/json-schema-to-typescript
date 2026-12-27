@@ -1,15 +1,10 @@
-# json-schema-to-typescript example
+# Example
 
-## How to run the demo
+A small Node.js program that uses [json-schema-to-typescript](../README.md) to turn [person.json](person.json) into [person.d.ts](person.d.ts).
 
 ```sh
-# Using Yarn:
-yarn
-yarn build
-
-# Or, using NPM:
 npm install
 npm run build
 ```
 
-This will compile the example index.ts to JavaScript, and generate person.d.ts from person.json.
+`npm run build` compiles [index.ts](index.ts) and runs it.

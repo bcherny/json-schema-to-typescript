@@ -1,0 +1,49 @@
+name: Newest dependencies
+
+# Runs the tests with the newest dependencies that package.json allows, which is what
+# users get from a fresh install. If this fails on a change that didn't cause it, users
+# are affected already: fix it, or exclude the release in package.json. ci.yml runs this
+# on every pull request, and daily.yml every day.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    # npm picks the versions, as for users, and they replace the ones from bun.lock.
+    # The development tools stay as locked.
+    - name: Replace what users install with the newest versions
+      run: |
+        mkdir "$RUNNER_TEMP/fresh"
+        jq '{dependencies}' package.json > "$RUNNER_TEMP/fresh/package.json"
+        npm install --prefix "$RUNNER_TEMP/fresh" --ignore-scripts --no-audit --no-fund
+        npm ls --prefix "$RUNNER_TEMP/fresh" --all
+        cd "$RUNNER_TEMP/fresh/node_modules"
+        for package in [!@]* @*/*; do
+          rm -rf "$GITHUB_WORKSPACE/node_modules/$package"
+          mkdir -p "$GITHUB_WORKSPACE/node_modules/$(dirname "$package")"
+          cp -R "$package" "$GITHUB_WORKSPACE/node_modules/$package"
+        done
+    - name: Build
+      run: bun run build:server
+    - name: Run tests
+      run: bun test --timeout 300000
+      env:
+        CI: true
