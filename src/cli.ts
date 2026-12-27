@@ -255,7 +255,8 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
   const outputs = new Set(files.map(([, out]) => out && resolve(out)))
-  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file, outputs.has(resolve(file)))))
+  const banners = [DEFAULT_OPTIONS.bannerComment, argv.bannerComment]
+  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file, outputs.has(resolve(file)), banners)))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // Modules need one path each, even when two would come out the same
@@ -323,15 +324,24 @@ function sameOutputError(file: string, otherFile: string, outputPath: string): U
 /**
  * A directory of schemas may also have lists in it, for the schemas to refer to (`enum: {$ref:
  * "colors.json"}`). There is no type to declare for one, so it is passed over, and said to be. So are declaration
- * files, though nothing needs to be said about one that this run writes anew (`-i schemas -o schemas`).
+ * files, though nothing needs to be said about one that an earlier run made, and this one makes anew (`-i schemas -o
+ * schemas`). Any other in the place of an output may be somebody's work, so it is not written over.
+ *
+ * @param banners the comments that a file made by this tool can start with
  */
-function isSchemaFile(file: string, isOutput: boolean): boolean {
+function isSchemaFile(file: string, isOutput: boolean, banners: (string | undefined)[]): boolean {
+  const text = readFileSync(resolve(process.cwd(), file), 'utf-8')
   let schema: unknown
   try {
-    schema = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
+    schema = parseFileAsJSONSchema(file, text)
   } catch (e) {
     if (!(e instanceof UserError && /\.d\.[cm]?ts$/i.test(file))) {
       throw e
+    }
+    if (isOutput && !banners.some(_ => _ && text.replace(/\r/g, '').startsWith(_.replace(/\r/g, '')))) {
+      throw new UsageError(
+        `"${file}" would be written over, and doesn't start with the comment of a generated file. If it is one, delete it. If not, rename it, or choose another --output.`,
+      )
     }
     if (!isOutput) {
       console.error(`warning: skipped "${file}", which is a TypeScript declaration file and not a JSON Schema`)
