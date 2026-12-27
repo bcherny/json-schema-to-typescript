@@ -7,6 +7,8 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
+This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
+
 ## Example
 
 Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
