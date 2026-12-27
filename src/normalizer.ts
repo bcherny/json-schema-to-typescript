@@ -954,7 +954,7 @@ export function normalize(
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   applyNots(rootSchema, schemas, options)
-  close()
+  close?.()
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

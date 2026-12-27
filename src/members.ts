@@ -22,7 +22,7 @@ export function collectSchemas(rootSchema: LinkedJSONSchema): LinkedJSONSchema[]
  * The object has no other keys, so a member that lists some of them doesn't need to allow others. As
  * `{a: A; [k: string]: unknown}`, it would open the whole object.
  *
- * Returns the change, as `applyNots` has to read the schemas before it, and adds closed members of its own.
+ * Returns the change, if any, as `applyNots` has to read the schemas before it, and adds closed members of its own.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3
  */
@@ -31,9 +31,9 @@ export function closeMembers(
   schemas: LinkedJSONSchema[],
   dereferencedPaths: DereferencedPaths,
   options: Options,
-): () => void {
+): (() => void) | undefined {
   if (!options.additionalProperties || !schemas.some(_ => _.additionalProperties === false)) {
-    return () => {} // (they all are, or none is)
+    return // (they all are, or none is)
   }
   const known = new Map<LinkedJSONSchema, boolean>()
   const parts = [...findParts(rootSchema, schemas, _ => isClosedObject(_, options, known))].filter(
