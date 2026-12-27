@@ -193,12 +193,30 @@ jobs:
           exit $status
         fi
 
+  # Build the playground as playground.yml does. The tests in `build` cover what it does.
+  playground:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    - name: Build the library
+      run: bun run build:server
+    - name: Build and type-check the playground
+      working-directory: playground
+      run: bun install --frozen-lockfile && bun run typecheck && bun run build
+
   # Aggregate check. Branch protection requires this one job instead of each
   # matrix job by name, so the matrix can change without editing the required
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, newest-dependencies, bun, package, fuzz, output, speed]
+    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, playground]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed
