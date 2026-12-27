@@ -50135,6 +50135,7 @@ export type ParameterLocation =
       in?: "path";
       style?: "matrix" | "label" | "simple";
       required: true;
+      [k: string]: unknown;
     }
   /**
    * Parameter in query
@@ -50142,6 +50143,7 @@ export type ParameterLocation =
   | {
       in?: "query";
       style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
+      [k: string]: unknown;
     }
   /**
    * Parameter in header
@@ -50149,6 +50151,7 @@ export type ParameterLocation =
   | {
       in?: "header";
       style?: "simple";
+      [k: string]: unknown;
     }
   /**
    * Parameter in cookie
@@ -50156,6 +50159,7 @@ export type ParameterLocation =
   | {
       in?: "cookie";
       style?: "form";
+      [k: string]: unknown;
     };
 export type MediaType = ExampleXORExamples & {
   schema?: Schema | Reference;
@@ -50220,6 +50224,7 @@ export type HTTPSecurityScheme = {
   (
     | {
         scheme?: "bearer";
+        [k: string]: unknown;
       }
     /**
      * Non Bearer
@@ -50227,6 +50232,7 @@ export type HTTPSecurityScheme = {
     | {
         scheme?: unknown;
         bearerFormat?: never;
+        [k: string]: unknown;
       }
   );
 
@@ -52685,6 +52691,7 @@ exports[`allOfReachedTwice.ts 1`] = `
 
 export type Step = {
   uses: string;
+  [k: string]: unknown;
 } & {
   name?: string;
   parallel?: [Step, ...Step[]];
@@ -272880,6 +272887,7 @@ export type ParameterLocation =
       in?: "path";
       style?: "matrix" | "label" | "simple";
       required: true;
+      [k: string]: unknown;
     }
   /**
    * Parameter in query
@@ -272887,6 +272895,7 @@ export type ParameterLocation =
   | {
       in?: "query";
       style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
+      [k: string]: unknown;
     }
   /**
    * Parameter in header
@@ -272894,6 +272903,7 @@ export type ParameterLocation =
   | {
       in?: "header";
       style?: "simple";
+      [k: string]: unknown;
     }
   /**
    * Parameter in cookie
@@ -272901,6 +272911,7 @@ export type ParameterLocation =
   | {
       in?: "cookie";
       style?: "form";
+      [k: string]: unknown;
     };
 export type MediaType = ExampleXORExamples & {
   schema?: Schema | Reference;
@@ -272965,6 +272976,7 @@ export type HTTPSecurityScheme = {
   (
     | {
         scheme?: "bearer";
+        [k: string]: unknown;
       }
     /**
      * Non Bearer
@@ -272972,6 +272984,7 @@ export type HTTPSecurityScheme = {
     | {
         scheme?: unknown;
         bearerFormat?: never;
+        [k: string]: unknown;
       }
   );
 
@@ -273718,9 +273731,11 @@ exports[`intersection.5.ts 1`] = `
 export type Intersection5 = A | B;
 export type A = Base & {
   b?: B;
+  [k: string]: unknown;
 };
 export type B = Base & {
   x?: string;
+  [k: string]: unknown;
 };
 
 export interface Base {
@@ -278031,6 +278046,7 @@ export interface RefWithExtendingSiblings {
     | null;
   external?: Base1 & {
     middleName?: string;
+    [k: string]: unknown;
   };
   flagged: Base;
   nothingRequired?: Base;
@@ -284544,6 +284560,7 @@ export interface RequiredUndeclaredKeysRetypedMembers {
     | ({
         b: number;
         a: unknown;
+        [k: string]: unknown;
       } & {
         a?: string;
       });
@@ -284900,8 +284917,10 @@ exports[`ref.pointerThroughComposedRef.ts 1`] = `
 
 export type Dog = Animal & {
   chip?: number;
+  [k: string]: unknown;
 } & {
   collar?: Collar;
+  [k: string]: unknown;
 };
 export type Collar = "red" | "blue";
 export type ExternalCollar = "green" | "black";
@@ -285172,6 +285191,7 @@ export type Size = string & SizeEnum;
 export type Roles = RolesItems[] | string;
 export type Extensible = {
   name?: string;
+  [k: string]: unknown;
 } & {
   id?: string;
   [k: \`x-\${string}\`]: Extension;
@@ -286022,6 +286042,7 @@ export type Layout = {
   readonly arrayOfIntersection?:
     | readonly (Named & {
         readonly e?: string | undefined;
+        readonly [k: string]: unknown | undefined;
       })[]
     | undefined;
   readonly arrayOfObject?:
@@ -286050,6 +286071,7 @@ export type Layout = {
   readonly intersection?:
     | (Named & {
         readonly h: string;
+        readonly [k: string]: unknown | undefined;
       })
     | undefined;
   readonly intersectionOfUnions?: ((string | number) & ("x" | 1)) | undefined;
@@ -286315,6 +286337,7 @@ export interface Layout {
   )[];
   arrayOfIntersection?: (Named & {
     e?: string;
+    [k: string]: unknown;
   })[];
   arrayOfObject?: {
     f?: string;
@@ -286336,6 +286359,7 @@ export interface Layout {
   unionOfTupleAndString?: ([] | [string, ...unknown[]]) | string;
   intersection?: Named & {
     h: string;
+    [k: string]: unknown;
   };
   intersectionOfUnions?: (string | number) & ("x" | 1);
   longIntersection?: IntersectionMemberNumber1 &
@@ -287854,27 +287878,6 @@ export interface Closed {
 }
 export interface HasA {
   a: unknown;
-  [k: string]: unknown;
-}
-"
-`;
-
-exports[`unknownInRecursiveUnion.ts 1`] = `
-"/* eslint-disable */
-/**
- * This file was automatically generated by json-schema-to-typescript.
- * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
- * and run json-schema-to-typescript to regenerate this file.
- */
-
-/**
- * Any value
- */
-export type Value = unknown;
-export type List = Value[];
-
-export interface UnknownInRecursiveUnion {
-  value?: Value;
   [k: string]: unknown;
 }
 "

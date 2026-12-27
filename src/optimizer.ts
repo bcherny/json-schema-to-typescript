@@ -104,13 +104,13 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
       // [A, B, C, Any] -> Any
       if (optimizedAST.params.some(_ => _.type === 'ANY')) {
         log('cyan', 'optimizer', '[A, B, C, Any] -> Any', optimizedAST)
-        return collapse(optimizedAST, T_ANY)
+        return collapsed(optimizedAST, T_ANY)
       }
 
       // [A, B, C, Unknown] -> Unknown
       if (optimizedAST.params.some(_ => _.type === 'UNKNOWN')) {
         log('cyan', 'optimizer', '[A, B, C, Unknown] -> Unknown', optimizedAST)
-        return collapse(optimizedAST, T_UNKNOWN)
+        return collapsed(optimizedAST, T_UNKNOWN)
       }
 
       // [A (named), A] -> [A (named)]
@@ -152,16 +152,14 @@ function drop(ast: TIntersection | TUnion, ...members: AST[]): void {
 }
 
 /**
- * Makes `ast` a type without members: what names, documents and places it stays, so that a root (or definition) whose
- * set operation matches anything is still declared, as an alias. It stays the same node, since a recursive type holds it
- * already: with a new one, the type would be declared twice.
+ * `ast` with its members gone: what names, documents and places it stays, so that a root (or
+ * definition) whose set operation matches anything is still declared, as an alias
  */
-function collapse(ast: TIntersection | TUnion, to: TAny | TUnknown): AST {
-  const {params: _params, dropped: _dropped, ...rest} = ast
-  for (const key of Object.keys(ast)) {
-    delete ast[key as keyof typeof ast]
-  }
-  return Object.assign(ast, rest, to)
+function collapsed(ast: AST, to: TAny | TUnknown): AST {
+  const {comment, deprecated, isUnreachableDefinition, keyName, standaloneName} = ast
+  const {externalOrigin, mergedOrigins, mergedSources, source} = ast
+  const from = {externalOrigin, mergedOrigins, mergedSources, source}
+  return {...to, ...from, comment, deprecated, isUnreachableDefinition, keyName, standaloneName}
 }
 
 const structuralTypes = new WeakMap<AST, string>()

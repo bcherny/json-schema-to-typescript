@@ -58,6 +58,26 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
+/** `schema` and what it is made of: the schemas in its `allOf`, `anyOf`, `oneOf` and `extends`, at any depth */
+export function withParts(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  const parts = new Set([schema])
+  for (const {allOf, anyOf, extends: bases, oneOf} of parts) {
+    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && parts.add(_ as LinkedJSONSchema))
+  }
+  return [...parts]
+}
+
+/**
+ * Whether `key` has a `default` in `schema`, or in what it is made of. `removeOptionalIfDefaultExists` then makes it
+ * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
+ */
+export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
+  return withParts(schema).some(({properties}) => {
+    const property = properties && hasOwn(properties, key) ? properties[key] : undefined
+    return property !== undefined && isPlainObject(property) && 'default' in property
+  })
+}
+
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
 const KEYWORD_ORDER = new Map<string, number>([
   ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),
