@@ -43,6 +43,7 @@ import {
   log,
   narrowType,
   testPattern,
+  UserReferenceError,
 } from './utils'
 import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
@@ -544,7 +545,7 @@ function parseNonLiteral(
       if (schema[Unresolved]) {
         throw schema[Unresolved]
       }
-      throw new ReferenceError(
+      throw new UserReferenceError(
         `Failed to resolve $ref "${schema.$ref}"` +
           (schema[DefinitionKey] ? ` in definition "${schema[DefinitionKey]}"` : '') +
           '. This usually means the $ref is part of a cycle with no concrete base case, so it can never resolve to an actual type.',

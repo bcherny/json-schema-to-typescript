@@ -97,6 +97,10 @@ jobs:
       run: bun run build:server
     - name: Fuzz seeds 1..500
       run: bun run fuzz:ci
+    # Always the same cases, so that it fails on no pull request by chance. daily.yml tries new ones.
+    - name: Fuzz the command line
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:cli
     - name: Upload the fuzz report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7
