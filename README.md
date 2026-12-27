@@ -353,8 +353,8 @@ Pick by what you start from:
 | `$ref` to other files and URLs | yes | yes | you pass each schema in | yes |
 | Recursive schemas | yes | [some](bench/compare/results.md#recursive-schemas) | no | [some](bench/compare/results.md#recursive-schemas) |
 | Comments from `description` | yes | yes | no | yes |
-| Runs in the browser | yes, with [stand-ins for Node's modules](playground) | yes | nothing to run | no |
-| Real schemas typed without errors | 14 of 14 | 14 of 14, [some with gaps](bench/compare/results.md#14-real-schemas) | 6 of 9 in draft 7 | 12 of 14 |
+| Runs in the browser | yes, with [stand-ins for Node's modules](playground) | yes | nothing to run | yes, with stand-ins for Node's modules |
+| Real schemas typed without errors ([some have gaps](bench/compare/results.md#gaps)) | 14 of 14 | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
 | Valid values accepted, draft 7 | 95% | 93% | 98% | |
 | Invalid values rejected, draft 7 | 67% | 43% | 44% | |
 | Valid values accepted, 2020-12 | 96% | 93% | | 89% |

@@ -66,7 +66,16 @@ The schemas that a library can't type:
 - **json-schema-to-ts:** TypeScript gives up on Dependabot and GitHub workflows as too deep (`TS2589`). GitLab CI doesn't fit the library's own type for a JSON Schema (`TS2344`).
 - **openapi-typescript:** Dependabot and GitHub workflows give types that refer to a property that isn't there, or to themselves (`TS2339`, `TS2502`).
 
-A type can count as typed and still have gaps. quicktype types these as just `object`, so nothing inside them is checked: `services` in Docker Compose, `jobs` in GitHub workflows and `paths` in OpenAPI. This library and openapi-typescript type what is inside.
+### Gaps
+
+A type without errors can still leave out the main part of a schema. This shows whether each type rejects a number where the schema wants something else:
+
+| | json-schema-to-typescript | quicktype | json-schema-to-ts | openapi-typescript |
+|-|-|-|-|-|
+| a service's `image` in Docker Compose | rejects | accepts | rejects | rejects |
+| a job in GitHub workflows | rejects | accepts | no type | no type |
+| a path in OpenAPI 3.0 | rejects | accepts | not draft 7 | accepts |
+| a job in GitLab CI | accepts | rejects | no type | accepts |
 
 ## Recursive schemas
 
