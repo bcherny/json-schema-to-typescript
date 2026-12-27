@@ -712,18 +712,15 @@ suite('CLI', () => {
       )
       expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
 
-      // Nor is one that somebody wrote lost, in the place of an output
+      // Nor is it silent about replacing one that it may not have made, also through a link
       writeFileSync(join(dir, 'schemas/v2/a.d.ts'), 'export type Mine = string')
-      const failed = await compile()
-      expect(failed.error?.code).toBe(1)
-      expect(failed.stderr).toContain('a.d.ts" would be written over')
-      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toBe('export type Mine = string')
-
-      const withBanner = () => run(`node "${CLI}" -i in -o in --bannerComment "// Mine"`, undefined, dir)
-      mkdirSync(join(dir, 'in'))
-      writeFileSync(join(dir, 'in/b.json'), '{"type": "string"}')
-      expect(await withBanner()).toEqual({error: null, stdout: '', stderr: ''})
-      expect(await withBanner()).toEqual({error: null, stdout: '', stderr: ''})
+      symlinkSync(join(dir, 'schemas/v2'), join(dir, 'link'), 'junction')
+      const linked = await run(`node "${CLI}" -i schemas/v2 -o link`, undefined, dir)
+      expect(linked.error).toBeNull()
+      expect(linked.stderr.replace(/\\/g, '/')).toBe(
+        'warning: replaced "schemas/v2/a.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+      )
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
     } finally {
       rmSync(dir, {recursive: true})
     }
