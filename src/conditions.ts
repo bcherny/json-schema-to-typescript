@@ -17,6 +17,8 @@ const ABSENT: unique symbol = Symbol('ABSENT')
 /** TypeScript works out every combination of the unions in an intersection, and gets slow if there are many */
 const MAX_COMBINATIONS = 100
 const MAX_COMBINATIONS_OF_NAMED = 1000
+/** More `dependentRequired` lists than this are ignored */
+export const MAX_DEPENDENCIES = 5
 
 /** With an `else` for each of many values, each member could rule out what is for the others */
 const MAX_EXCLUDED = 500
@@ -144,6 +146,17 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
       hold(schema, schema.extends, true)
     }
   }
+  // (a `$ref` with something like `minProperties` beside it is a copy of its target, and should have the same type)
+  const copies = new Map<unknown, Schema>()
+  for (const schema of schemas) {
+    const copied = isPlainObject(schema.properties) ? copies.get(schema.properties) : undefined
+    if (copied) {
+      heldBy.get(schema)!.push(copied)
+      heldBy.get(copied)!.push(schema)
+    } else {
+      copies.set(schema.properties, schema)
+    }
+  }
   together.forEach(one => heldBy.get(one)?.forEach(_ => together.add(_)))
   return _ => !together.has(_)
 }
@@ -198,10 +211,11 @@ function findUnions(
   /** What to say of a property that is required. If that is nothing, the parser finds its type */
   const describe = (key: string): Schema | false | undefined => {
     const own = declared(key)
-    if (own.length ? own.every(isShort) && (isAlone || !own.some(saysNothing)) : isAlone && !elsewhere(key).length) {
+    // (the parser may find an `any`, which would undo what others say of the property)
+    const isFound = options.unknownAny || (declarationsOf(key, [schema]).length > 0 && !own.some(saysNothing))
+    if (isUnknown(key) || (own.length && isFound && own.every(isShort))) {
       return undefined
     }
-    // (`tsType`, as an `any` would undo what others say of the property)
     const isKept = own.length > 0 && own.every(isReadOnly)
     return own.length || !options.readonlyKeyword ? ({tsType: 'unknown', readOnly: isKept} as Schema) : false
   }
@@ -345,16 +359,22 @@ function groupByState(conditions: Schema[], key: string, states: State[]): (stat
 
 /** The properties that the `if`s in `schema` are about */
 function keysIn(schema: Schema): Set<string> {
-  const keys = new Set<string>()
-  const all = new Set<unknown>([schema.if, schema.then, schema.else])
-  for (const one of all) {
-    if (!isPlainObject(one)) {
-      continue
+  const tested = new Set<unknown>()
+  const branches = new Set<unknown>([schema])
+  for (const one of branches) {
+    if (isPlainObject(one)) {
+      tested.add((one as Schema).if)
+      ;[(one as Schema).then, (one as Schema).else, ...listOf((one as Schema).allOf)].forEach(_ => branches.add(_))
     }
-    const {allOf, anyOf, oneOf, not, properties, required, ...rest} = one as Schema
-    ;[...listOf(allOf), ...listOf(anyOf), ...listOf(oneOf), not, rest.if, rest.then, rest.else].forEach(_ => all.add(_))
-    Object.keys(isPlainObject(properties) ? properties! : {}).forEach(_ => keys.add(_))
-    ;(Array.isArray(required) ? required : []).forEach(_ => keys.add(_))
+  }
+  const keys = new Set<string>()
+  for (const one of tested) {
+    if (isPlainObject(one)) {
+      const {not, properties, required} = one as Schema
+      ;[...membersOf(one as Schema), not].forEach(_ => tested.add(_))
+      Object.keys(isPlainObject(properties) ? properties! : {}).forEach(_ => keys.add(_))
+      ;(Array.isArray(required) ? required : []).forEach(_ => keys.add(_))
+    }
   }
   return keys
 }
@@ -551,6 +571,7 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
   const factorsOf = (schema: Schema): number[] =>
     [
       ...(unions.get(schema) ?? []).map(_ => _.cases.length),
+      2 ** dependenciesOf(schema),
       ...listOf(schema.allOf).map(count),
       ...[schema.anyOf, schema.oneOf].map(_ => listOf(_).reduce((all, one) => all + count(one), 0)),
     ].filter(_ => _ > 1)
@@ -567,11 +588,19 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
     for (const one of [...[...together].filter(isOwn), ...[...together].filter(_ => !isOwn(_))]) {
-      if (isTooMany(schema, isOwn(one) ? MAX_COMBINATIONS : MAX_COMBINATIONS_OF_NAMED) && unions.delete(one)) {
+      const max = isOwn(one) ? MAX_COMBINATIONS : MAX_COMBINATIONS_OF_NAMED
+      if (unions.has(one) && isTooMany(schema, max)) {
+        unions.delete(one)
         known.clear()
       }
     }
   }
+}
+
+/** How many unions `dependentRequired` becomes */
+function dependenciesOf({dependencies, dependentRequired}: Schema): number {
+  const lists = [dependencies, dependentRequired].flatMap(_ => Object.values(_ ?? {})).filter(Array.isArray)
+  return lists.length > MAX_DEPENDENCIES ? 0 : lists.length
 }
 
 function product(numbers: number[]): number {

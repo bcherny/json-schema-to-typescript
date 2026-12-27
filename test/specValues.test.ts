@@ -910,6 +910,33 @@ suite('if, then and else', () => {
     expect(types.split('\n').length).toBeLessThan(1000)
   })
 
+  test('a property that is required keeps its type with unknownAny: false', async () => {
+    const schema = ifA({required: ['x']}, {}, {allOf: [{type: ['object', 'null'], properties: {x: {type: 'boolean'}}}]})
+    expect(await compileWith(schema, {unknownAny: false})).not.toContain('x: any')
+  })
+
+  test('a definition and a copy of it have the same type', async () => {
+    const Pet = {title: 'Pet', ...ifA({properties: {bark: {type: 'number'}}})}
+    const types = await compileWith({
+      type: 'object',
+      properties: {
+        a: {$ref: '#/definitions/Pet', minProperties: 1},
+        b: {$ref: '#/definitions/Pet', properties: {owner: text}},
+      },
+      definitions: {Pet},
+    })
+    expect(types).toContain('a?: Pet;')
+    expect(types.match(/^export (type|interface)/gm)).toHaveLength(2)
+  })
+
+  test('unions of dependentRequired count for the limit', async () => {
+    const kinds = Array.from({length: 100}, (_, i) => `k${i}`)
+    const allOf = kinds.map(_ => ({if: {properties: {kind: {const: _}}}, then: {required: [`x-${_}`]}}))
+    const schema = {type: 'object', properties: {kind: {enum: kinds}}, required: ['kind'], allOf}
+    expect(await compileWith(schema)).toContain('x-k1"')
+    expect(await compileWith({...schema, dependentRequired: {a: ['b'], c: ['d']}})).not.toContain('x-k1"')
+  })
+
   test('a then that adds nothing leaves the interface as it is', async () => {
     const schema = ifA({minProperties: 2, not: {required: ['foo']}}, {foo: false})
     expect(await compileWith(schema)).toContain('export interface T {')
