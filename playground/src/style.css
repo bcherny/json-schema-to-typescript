@@ -354,6 +354,15 @@ a {
   }
 }
 
+/* iOS zooms in on anything smaller when it gets the focus */
+@media (max-width: 760px), (pointer: coarse) {
+  .cm-editor .cm-scroller,
+  select,
+  input[type='number'] {
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 760px) {
   main {
     grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
@@ -368,13 +377,6 @@ a {
   select {
     height: 44px;
     padding: 0 10px;
-  }
-
-  /* (iOS zooms in on anything smaller when it gets the focus) */
-  .cm-editor .cm-scroller,
-  select,
-  input {
-    font-size: 16px;
   }
 
   #time,
@@ -414,13 +416,13 @@ a {
     margin-left: auto;
     background: var(--paper);
   }
+}
 
-  /* While the keyboard is there */
-  .short footer {
-    display: none;
-  }
+/* While the keyboard of a phone is there */
+.typing footer {
+  display: none;
+}
 
-  .short header {
-    padding-block: 2px;
-  }
+.typing header {
+  padding-block: 2px;
 }

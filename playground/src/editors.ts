@@ -40,7 +40,8 @@ export interface Input {
   text(): string
   /** @param isEdit whether undoing brings back what was there */
   setText(text: string, isEdit?: boolean): void
-  focus(): void
+  /** Scrolls to it, if this has the focus */
+  showCursor(): void
   /** Marks where a problem is, if that is known, or nothing */
   mark(problem?: Problem): void
 }
@@ -85,7 +86,11 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
       view.dispatch({effects: language.reconfigure(languageOf())})
       onChange()
     },
-    focus: () => view.focus(),
+    showCursor() {
+      if (view.hasFocus) {
+        view.dispatch({effects: EditorView.scrollIntoView(view.state.selection.main.head)})
+      }
+    },
     mark(problem) {
       const place = problem && placeOf(view.state, problem)
       const diagnostics = place ? [{...place, severity: 'error' as const, message: problem.message}] : []
