@@ -158,6 +158,15 @@ async function main(argv: minimist.ParsedArgs) {
     // Before anything is read: a flag without its value takes the path after it (`--style.semi schema.json`), and
     // standard input may never end
     validateOptions(argv as Partial<Options>)
+    // A --bannerComment that names an existing file is read from it (#255): a multi-line banner
+    // needs no shell substitution. Trailing newlines go, as `$(cat banner.txt)` would leave the
+    // same banner. Any other value, a directory included, stays the banner itself.
+    if (typeof argv.bannerComment === 'string' && argv.bannerComment !== '') {
+      const bannerFile = resolve(process.cwd(), argv.bannerComment)
+      if (isFile(bannerFile)) {
+        argv.bannerComment = readFileSync(bannerFile, 'utf-8').replace(/[\r\n]+$/, '')
+      }
+    }
     // (`(group)` and `[id]` are also the names of folders. And isDynamicPattern misses the star of `\{a,b\}/*`)
     const ISGLOB = argIn && !existsSync(argIn) && (isDynamicPattern(argIn) || /(?<!\\)[*?]/.test(argIn))
     const ISDIR = !!argIn && isDir(argIn)
@@ -256,6 +265,15 @@ function isLink(path: string): boolean {
 // check if path is an existing directory, or a link to one
 function isDir(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory()
+}
+
+// check if path is an existing file, or a link to one
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
 }
 
 /** Two paths to one file have the same. (Not `realpath`: what `/dev/stdin` leads to may have no path) */
@@ -632,6 +650,9 @@ Boolean values can be set to false using the 'no-' prefix.
 
   --additionalProperties
       Default value for additionalProperties, when it is not explicitly set
+  --bannerComment=XXX
+      Prepended to every file as a comment. XXX is the banner itself, or the
+      path of a file it is read from (eg. --bannerComment ./banner.txt)
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type
