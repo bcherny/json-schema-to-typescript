@@ -220,6 +220,10 @@ a {
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
 }
 
+#done {
+  display: none;
+}
+
 #controls label {
   display: flex;
   align-items: center;
@@ -350,6 +354,15 @@ a {
   }
 }
 
+/* iOS zooms in on anything smaller when it gets the focus */
+@media (max-width: 760px), (pointer: coarse) {
+  .cm-editor .cm-scroller,
+  select,
+  input[type='number'] {
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 760px) {
   main {
     grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
@@ -364,13 +377,6 @@ a {
   select {
     height: 44px;
     padding: 0 10px;
-  }
-
-  /* (iOS zooms in on anything smaller when it gets the focus) */
-  .cm-editor .cm-scroller,
-  select,
-  input {
-    font-size: 16px;
   }
 
   #time,
@@ -393,4 +399,30 @@ a {
   footer {
     padding: 8px 16px;
   }
+
+  #options {
+    inset: auto 0 0;
+    width: auto;
+    max-height: 85dvh;
+    border-radius: 14px 14px 0 0;
+  }
+
+  /* (it covers the button that opened it) */
+  #done {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: block;
+    margin-left: auto;
+    background: var(--paper);
+  }
+}
+
+/* While the keyboard of a phone is there */
+.typing footer {
+  display: none;
+}
+
+.typing header {
+  padding-block: 2px;
 }
