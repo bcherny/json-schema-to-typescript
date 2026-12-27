@@ -7,9 +7,7 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
-Tested on [over 1,000 public schemas](test/schemastore/README.md), such as those of tsconfig.json and GitHub workflows: every type compiles, and 99.8% of the 2,649 valid example files fit.
-
-This describes 18.0.0-rc.2, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
+This page describes version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
 
 ## Example
 
@@ -100,7 +98,7 @@ If [Prettier](https://prettier.io) is installed in your project, the CLI follows
 
 #### Keeping the types up to date
 
-Let a file watcher such as [nodemon](https://github.com/remy/nodemon) run the CLI when a schema changes (`npm install --save-dev nodemon`):
+To generate the types again before each build, and whenever a schema changes while you work, add scripts like these. They use [nodemon](https://github.com/remy/nodemon) to watch the files (`npm install --save-dev nodemon`):
 
 ```json
 // package.json
@@ -113,7 +111,7 @@ Let a file watcher such as [nodemon](https://github.com/remy/nodemon) run the CL
 }
 ```
 
-Run `npm run types:watch` while you work. As `build` also makes the types, you don't have to commit them.
+Run `npm run types:watch` while you work. You don't have to commit the types, because `npm run build` generates them.
 
 #### Compiling a directory of schemas that reference each other (experimental)
 
@@ -239,7 +237,7 @@ All options are optional.
 A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`. The root type can also take the file's name. To choose names yourself, use [`customName`](#options).
 
 - **Same title, same type:** schemas that are identical share one type.
-- **Same title, different types:** each is named after the place it is in, not numbered, so that adding one doesn't change what the others are called. A definition keeps its name.
+- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name.
 
   ```json
   {
@@ -324,7 +322,7 @@ await compileFromFile('order.json', {
 
 ## JSON Schema draft support
 
-Draft 4 is the baseline: the sections above cover its keywords. This table covers what later drafts added. All of it works whatever your `$schema` says.
+Versions of JSON Schema are called drafts. The sections above cover draft 4, and this table covers what later drafts added. All of it works whatever your `$schema` says.
 
 "Ignored" keywords could affect the type but don't yet. "Not expressible" ones have no TypeScript equivalent.
 
@@ -370,21 +368,12 @@ Pick by what you start from:
 |-|-|-|-|-|
 | Output | TypeScript types | types and parsing code, in 30+ languages | none: TypeScript computes the type | TypeScript types |
 | `$ref` to other files and URLs | yes | yes | you pass each schema in | yes |
-| Recursive schemas | yes | [some](bench/compare/results.md#recursive-schemas) | no | [some](bench/compare/results.md#recursive-schemas) |
+| Schemas that refer to themselves | yes | [some](bench/compare/results.md#recursive-schemas) | no | [some](bench/compare/results.md#recursive-schemas) |
 | Comments from `description` | yes | yes | no | yes |
-| Runs in the browser | yes, with [stand-ins for Node's modules](playground) | yes | nothing to run | yes, with stand-ins for Node's modules |
-| Real schemas typed without errors ([some have gaps](bench/compare/results.md#gaps)) | 14 of 14 | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
-| Valid values accepted, draft 7 | 95% | 93% | 98% | |
-| Invalid values rejected, draft 7 | 67% | 43% | 44% | |
-| Valid values accepted, 2020-12 | 96% | 93% | | 89% |
-| Invalid values rejected, 2020-12 | 57% | 37% | | 43% |
-| Valid files accepted, 950 public schemas | 99.8% | 95.2% | | |
-| Invalid files rejected, 950 public schemas | 67% | 57% | | |
-| Time to make types for 8 real schemas | 0.2 s | 0.6 s | 1.9 s, each time you type-check | 0.6 s |
-| Memory to make and type-check them | 152 MB | 186 MB | 268 MB | 187 MB |
+| Runs in the browser | yes, with [some setup](playground) | yes | nothing to run | yes, with some setup |
 | Install size | 3.4 MB | 12.8 MB | 0.5 MB | 15.8 MB |
 
-The values are from the official [JSON Schema test suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite), and the files are from [SchemaStore](https://www.schemastore.org). No library can reject everything invalid, because [TypeScript can't express](#not-expressible-in-typescript) rules such as `minimum`. An empty cell is a draft that the library isn't made for, or public schemas that are too slow for it to type. See [all results](bench/compare/results.md), and [how they were measured](bench/compare/README.md).
+We also [tested how accurate and how fast they are](bench/compare/results.md). This library was the fastest, and its types rejected the most invalid data. json-schema-to-ts accepted slightly more of the valid data.
 
 ## FAQ
 
@@ -420,7 +409,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the repo and run the tests, and
 
 ## Who uses JSON-Schema-to-TypeScript?
 
-Each link opens the file that uses it.
+Each link shows where they use it.
 
 - [Amazon](https://github.com/aws/aws-toolkit-vscode/blob/HEAD/packages/toolkit/scripts/build/generateConfigurationAttributes.ts)
 - [Apache Airflow](https://github.com/apache/airflow/blob/HEAD/ts-sdk/scripts/generate-supervisor.mjs)
