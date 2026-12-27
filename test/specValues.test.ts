@@ -57,6 +57,69 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [[], ['foo']],
     [['foo', 'bar'], [1]],
   ],
+  [
+    `additionalProperties, which is also for what an anyOf next to it lists: ${CORE}#section-10.3.2.3`,
+    {
+      type: 'object',
+      properties: numbers,
+      additionalProperties: false,
+      anyOf: [
+        {properties: {foo: {}}, required: ['foo']},
+        {properties: {bar: {}}, required: ['bar']},
+      ],
+    },
+    [{foo: 1}, {bar: 1}, {foo: 1, bar: 2, baz: 3}],
+    [{baz: 1}, {foo: 1, other: 2}, {foo: 'x'}],
+  ],
+  [
+    'additionalProperties next to an anyOf in an anyOf',
+    {
+      type: 'object',
+      properties: numbers,
+      additionalProperties: false,
+      allOf: [
+        {
+          anyOf: [
+            {properties: {foo: {}, bar: {}}, required: ['foo']},
+            {properties: {bar: {}}, required: ['bar']},
+          ],
+        },
+      ],
+    },
+    [
+      {foo: 1, baz: 3},
+      {bar: 1, baz: 3},
+    ],
+    [{foo: 1, other: 2}],
+  ],
+  [
+    'a member of an anyOf that counts properties, in a closed object',
+    {
+      type: 'object',
+      properties: numbers,
+      additionalProperties: false,
+      anyOf: [
+        {properties: {foo: {}}, minProperties: 1},
+        {properties: {bar: {}}, required: ['bar']},
+      ],
+    },
+    [{foo: 1}, {bar: 1}, {baz: 3}],
+    [{foo: 'x'}],
+  ],
+  [
+    `minItems in an anyOf, and the items next to it: ${VALIDATION}#section-6.4.2`,
+    {
+      type: 'object',
+      properties: {only: {$ref: '#/definitions/names', description: 'x'}, not: {$ref: '#/definitions/names'}},
+      definitions: {names: {type: 'array', items: {enum: ['a', 'b']}}},
+      anyOf: [
+        {properties: {only: {type: 'array', minItems: 1}, not: {type: 'array', maxItems: 0}}},
+        {properties: {only: {type: 'array', maxItems: 0}, not: {type: 'array', minItems: 1}}},
+      ],
+    },
+    [{only: ['a', 'b'], not: []}, {not: ['b']}, {only: ['a']}],
+    [{only: ['a'], not: ['b']}, {only: ['c']}, {only: ['a', 'c']}],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
