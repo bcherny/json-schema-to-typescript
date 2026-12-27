@@ -711,7 +711,7 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'b', when: 1}, {kind: 'c'}],
   ],
   [
-    'an if in a base, which has to be an interface',
+    'an if in a base',
     {
       type: 'object',
       properties: {foo: text},
@@ -817,6 +817,28 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'c', foo: 1}],
     {removeOptionalIfDefaultExists: true},
   ],
+  [
+    'an if about a nullable property with an allOf',
+    {
+      ...ifA({required: ['x']}, {kind: {nullable: true, allOf: [{$ref: '#/definitions/Kind'}]}}),
+      definitions: {Kind: {enum: ['a', 'b']}},
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}, {kind: null}],
+    [{kind: 'a'}, {kind: 'c'}],
+  ],
+  [
+    'a then about a property that another schema further out has a type for',
+    {
+      type: 'object',
+      allOf: [
+        {properties: {p: {type: 'array', items: {$ref: '#/definitions/S'}}}},
+        {properties: {p: {type: 'array', items: {type: 'object', properties: {when: {tsType: '1'}}}}}},
+      ],
+      definitions: {S: ifA({properties: {when: text}, required: ['when']})},
+    },
+    [{p: [{kind: 'a', when: 1}, {kind: 'b'}]}],
+    [{p: [{kind: 'a'}]}, {p: [{kind: 'b', when: 2}]}],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
@@ -875,6 +897,17 @@ suite('if, then and else', () => {
       properties: {base: {$ref: '#/definitions/Base'}, one: {allOf: [{$ref: '#/definitions/Base'}], oneOf}},
     })
     expect(types.match(/'?"?x-o1/g)).toHaveLength(1)
+  })
+
+  test("many kinds that rule out each other's properties don't make a list of all for each", async () => {
+    const kinds = Array.from({length: 100}, (_, i) => `k${i}`)
+    const allOf = kinds.map(_ => ({
+      if: {properties: {kind: {const: _}}},
+      then: {required: [`x-${_}`]},
+      else: {properties: {[`x-${_}`]: false}},
+    }))
+    const types = await compileWith({type: 'object', properties: {kind: {enum: kinds}}, required: ['kind'], allOf})
+    expect(types.split('\n').length).toBeLessThan(1000)
   })
 
   test('a then that adds nothing leaves the interface as it is', async () => {

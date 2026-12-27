@@ -1,4 +1,4 @@
-import {DESCRIPTIVE_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
+import {DESCRIPTIVE_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
 import {findParts, hasName, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
@@ -17,6 +17,9 @@ const ABSENT: unique symbol = Symbol('ABSENT')
 /** TypeScript works out every combination of the unions in an intersection, and gets slow if there are many */
 const MAX_COMBINATIONS = 100
 const MAX_COMBINATIONS_OF_NAMED = 1000
+
+/** With an `else` for each of many values, each member could rule out what is for the others */
+const MAX_EXCLUDED = 500
 
 /** The properties that an object has to have in some states of another property, and those that it can't have */
 interface Case {
@@ -65,16 +68,14 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
   if (!conditional.size) {
     return undefined
   }
-  const bases = new Set(schemas.flatMap(_ => _.extends as Schema | Schema[]))
   const known = new Map<Schema, boolean>()
   const isClosed = (_: Schema) => isClosedObject(_, options, known)
   const parts = findParts(rootSchema, schemas, isClosed)
-  const isAlone = findAlone(schemas, bases)
+  const isAlone = findAlone(schemas)
   const unions = new Map<Schema, Union[]>()
   for (const schema of schemas) {
     const own = [schema, ...listOf(schema.allOf)].filter(_ => conditional.has(_))
-    // (an interface can't extend a union)
-    if (own.length && !bases.has(schema)) {
+    if (own.length) {
       const found = findUnions(
         schema,
         own,
@@ -102,28 +103,61 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
   }
 }
 
-const MAY_HOLD_ONE = new Set(['allOf', 'anyOf', 'oneOf', 'type'])
-
-/** Finds the schemas that no other one goes with, as in an `allOf`, wherever they are used */
-function findAlone(schemas: Schema[], bases: ReadonlySet<unknown>): (schema: Schema) => boolean {
-  const holders = new Map<Schema, Schema[]>()
-  for (const schema of schemas) {
-    membersOf(schema).forEach(_ => holders.set(_, [...(holders.get(_) ?? []), schema]))
-  }
-  const known = new Map<Schema, boolean>()
-  const isAlone = (schema: Schema): boolean => {
-    if (!known.has(schema)) {
-      known.set(schema, false) // (for one that leads to itself)
-      const isOnlyFor = (holder: Schema) =>
-        holder.if === undefined &&
-        listOf(holder.allOf).length + (holder.anyOf ? 1 : 0) + (holder.oneOf ? 1 : 0) === 1 &&
-        Object.keys(holder).every(_ => MAY_HOLD_ONE.has(_) || !STRUCTURAL_KEYWORDS.has(_)) &&
-        isAlone(holder)
-      known.set(schema, !bases.has(schema) && (holders.get(schema) ?? []).every(isOnlyFor))
+/**
+ * Finds the schemas that no other one goes with, wherever they are used. One does if both are in an `allOf`, or if a member
+ * of such a list has a property that the other says something of too.
+ */
+function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
+  const heldBy = new Map<Schema, Schema[]>()
+  const together = new Set<Schema>()
+  const hold = (holder: Schema, held: unknown, isTogether: boolean) => {
+    for (const one of [held].flat()) {
+      if (isPlainObject(one)) {
+        heldBy.get(holder)!.push(one as Schema)
+        if (isTogether) {
+          together.add(one as Schema)
+        }
+      }
     }
-    return known.get(schema)!
   }
-  return isAlone
+  for (const schema of schemas) {
+    heldBy.set(schema, [])
+    const {allOf, anyOf, oneOf, properties} = schema
+    const members = membersOf(schema)
+    const all = everythingIn(schema)
+    const isJustHolder =
+      schema.if === undefined &&
+      listOf(allOf).length + (anyOf ? 1 : 0) + (oneOf ? 1 : 0) === 1 &&
+      Object.keys(schema).every(_ => MAY_HOLD_ONE.has(_) || !STRUCTURAL_KEYWORDS.has(_))
+    hold(schema, members, !isJustHolder)
+    for (const [key, one] of Object.entries(isPlainObject(properties) ? properties! : {})) {
+      hold(schema, one, members.length > 0 && declarationsOf(key, all).filter(_ => !saysNothing(_)).length > 1)
+    }
+    for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
+      if (!HELD_OTHERWISE.has(keyword)) {
+        const held: unknown = holds === 'schemaMap' ? Object.values(schema[keyword] ?? {}) : schema[keyword]
+        hold(schema, held, members.length > 0 && keyword !== 'then' && keyword !== 'else')
+      }
+    }
+    if (schema.extends !== undefined) {
+      together.add(schema)
+      hold(schema, schema.extends, true)
+    }
+  }
+  together.forEach(one => heldBy.get(one)?.forEach(_ => together.add(_)))
+  return _ => !together.has(_)
+}
+const MAY_HOLD_ONE = new Set(['allOf', 'anyOf', 'oneOf', 'type'])
+const HELD_OTHERWISE = new Set<string>([
+  ...['allOf', 'anyOf', 'oneOf', 'properties', 'extends'],
+  ...['definitions', '$defs', 'if', 'not'], // (these don't add to the type of the schema)
+])
+
+/** `schema` and the members of its `allOf`, `anyOf` and `oneOf`, at any depth */
+function everythingIn(schema: Schema): Set<Schema> {
+  const all = new Set([schema])
+  all.forEach(one => membersOf(one).forEach(_ => all.add(_)))
+  return all
 }
 
 function listOf(schemas: unknown): Schema[] {
@@ -148,8 +182,7 @@ function findUnions(
     [_.additionalProperties, _.unevaluatedProperties].every(_ => !isPlainObject(_) || isShapeless(_ as Schema))
   const canHaveOthers = !isClosed && [...wholes].every(isUntyped)
 
-  const everywhere = new Set([schema])
-  everywhere.forEach(one => membersOf(one).forEach(_ => everywhere.add(_)))
+  const everywhere = everythingIn(schema)
   const isUntypedEverywhere = isAlone && [...everywhere].every(isUntyped)
   const elsewhere = memo((key: string) => declarationsOf(key, everywhere))
   // With a `default`, a property that a valid object doesn't have is there in its type
@@ -188,7 +221,7 @@ function findUnions(
     const values = own.map(_ => valuesOf(_, options)).find(_ => _ !== undefined)
     const states: State[] = [...(values ?? [PRESENT]), ...(required.has(key) ? [] : ([ABSENT] as const))]
     const relevant = groupByState(about, key, states)
-    const cases = new Map<string, Case>()
+    const found: Case[] = []
     const news = new Set<string>()
     for (const state of states) {
       const demands: Demands = {required: new Set(), excluded: new Set(), properties: new Map()}
@@ -222,17 +255,21 @@ function findUnions(
           one.properties.push([name, description])
         }
       }
-      const id = JSON.stringify([
-        one.required,
-        one.excluded,
-        one.properties.map(([name, _]) => [name, _.tsType ?? idOf(_)]),
-      ])
+      found.push(one)
+      properties.forEach(([name]) => news.add(name))
+    }
+    if (found.reduce((all, _) => all + _.excluded.length, 0) > MAX_EXCLUDED) {
+      found.forEach(_ => (_.excluded = []))
+    }
+    const cases = new Map<string, Case>()
+    for (const one of found) {
+      const described = one.properties.map(([name, _]) => [name, _.tsType ?? idOf(_)])
+      const id = JSON.stringify([one.required, one.excluded, described])
       if (cases.has(id)) {
-        cases.get(id)!.states.push(state)
+        cases.get(id)!.states.push(...one.states)
       } else {
         cases.set(id, one)
       }
-      properties.forEach(([name]) => news.add(name))
     }
     news.forEach(_ => typed.add(_))
     const all = [...cases.values()]
@@ -476,9 +513,10 @@ function valuesOf(schema: unknown, options: Options, seen: readonly unknown[] = 
       return [...new Set([...all.flat(), ...others])]
     }
   }
-  return listOf(allOf)
+  const common = listOf(allOf)
     .map(_ => valuesOf(_, options, next))
     .find(_ => _ !== undefined)
+  return common && [...new Set([...common, ...others])]
 }
 
 /** The schema of an object in that case, as `{properties: {by: {enum: ['email']}}, required: ['by', 'to']}` */
@@ -525,8 +563,7 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
     if (!isTooMany(schema, MAX_COMBINATIONS)) {
       continue
     }
-    const together = new Set([schema])
-    together.forEach(one => membersOf(one).forEach(_ => together.add(_)))
+    const together = everythingIn(schema)
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
     for (const one of [...[...together].filter(isOwn), ...[...together].filter(_ => !isOwn(_))]) {
