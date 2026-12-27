@@ -1,4 +1,4 @@
-import {describe, expect, test} from 'bun:test'
+import {beforeAll, describe, expect, test} from 'bun:test'
 import {existsSync, readFileSync} from 'fs'
 import {join} from 'path'
 import {deflateRawSync} from 'zlib'
@@ -77,8 +77,16 @@ test('formatting changes only the layout', () => {
 })
 
 describe('the worker', () => {
+  // As the page gets it, with a bundler's stand-ins for Node's modules
+  let script: string
+  beforeAll(async () => {
+    const entrypoints = [join(import.meta.dir, 'src/worker.ts')]
+    const {outputs} = await Bun.build({entrypoints, target: 'browser'})
+    script = URL.createObjectURL(new Blob([await outputs[0]!.text()], {type: 'text/javascript'}))
+  })
+
   async function ask(text: string, {options = {}, hosts = []}: Partial<Request> = {}): Promise<Response> {
-    const worker = new Worker(new URL('src/worker.ts', import.meta.url))
+    const worker = new Worker(script)
     try {
       return await new Promise((resolve, reject) => {
         worker.onmessage = ({data}) => data !== 'ready' && resolve(data)
