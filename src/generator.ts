@@ -475,9 +475,10 @@ function generateIndexSignatureType(
       continue
     }
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
-      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+      // `any` (even when optional) is assignable to every index signature type but `never`, so TypeScript
+      // allows `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
+      acceptsAnything ||= indexSignature.ast.type === 'NEVER'
       acceptsAnything ||=
         params.includes(sibling) &&
         sibling.siblingPatterns !== undefined &&
@@ -740,9 +741,11 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
 }
 
 /**
- * Whether TypeScript may not let it extend its bases because of an index signature for some keys, like
- * ``[k: `x-${string}`]: number``: everything else in the interface that is for such keys then has to be a `number` too
- * (TS2411, TS2413). In an intersection, a value just has to be both.
+ * Whether TypeScript may not let it extend its bases, while an intersection just has a value be both:
+ *
+ * - because of an index signature for some keys, like ``[k: `x-${string}`]: number``: everything else in the interface
+ *   that is for such keys then has to be a `number` too (TS2411, TS2413)
+ * - because of a property that a base has as well, and requires or gives another type (TS2430)
  */
 const contradictsBases = memoize((ast: TInterface): boolean => {
   const membersOf = (_: TInterface) => _.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
@@ -755,6 +758,16 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
   }
   const sources = [membersOf(ast), ...ast.superTypes.map(_ => inherited(_))]
   const isForSomeKeys = (_: TInterfaceParam) => _.isIndexSignature && _.keyTypes !== undefined
+  const [own, ...ofBases] = sources
+  const inheritedByName = new Map(
+    ofBases
+      .flat()
+      .filter(_ => !_.isIndexSignature)
+      .map(_ => [_.keyName, _]),
+  )
+  if (own.some(_ => !_.isIndexSignature && changesInherited(_, inheritedByName.get(_.keyName)))) {
+    return true
+  }
   return sources.some((members, i) =>
     members
       .filter(isForSomeKeys)
@@ -763,6 +776,21 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
       ),
   )
 })
+
+/**
+ * (A property in `properties` that has another type is left alone: it narrows the inherited one as a rule, which an
+ * interface may do.)
+ */
+function changesInherited(param: TInterfaceParam, inherited: TInterfaceParam | undefined): boolean {
+  if (inherited === undefined) {
+    return false
+  }
+  if (inherited.isRequired && !param.isRequired) {
+    return true
+  }
+  const isSameType = param.ast === inherited.ast || (param.ast.type === inherited.ast.type && !('params' in param.ast))
+  return !!param.isListed && !isSameType && !isAny(param.ast) && !isAny(inherited.ast) && !isUnknown(inherited.ast)
+}
 
 /** (`signature` is for some keys only) */
 function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolean {

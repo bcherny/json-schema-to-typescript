@@ -22,6 +22,7 @@ import {
   isPlainObject,
   isSchemaLike,
   justName,
+  keysWithDefaults,
   leadsToDefinition,
   log,
   narrowType,
@@ -519,10 +520,12 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
   return tooMany
 })
 
+const keysWithDefaultsOf = memoize(keysWithDefaults)
+
 // `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
 // it has an `address`. Up to draft 7 the keyword is `dependencies`.
 // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.4
-rules.set('Turn required dependencies into unions', (schema, _, _options, _key, _parent, _paths, rootSchema) => {
+rules.set('Turn required dependencies into unions', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   const lists = requiredDependencies(schema)
   if (!lists.length) {
     return
@@ -546,7 +549,9 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
     // (with several types, an undeclared one would be `unknown`, though something else may say what it is)
     const isKnown =
       !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
-    if (others.length && isKnown) {
+    // (nor is there an object without a `card` if its `default` makes it required)
+    const isPresent = options.removeOptionalIfDefaultExists && keysWithDefaultsOf(rootSchema).has(key)
+    if (others.length && isKnown && !isPresent) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
       const or = {
@@ -559,7 +564,9 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
     }
   }
   if (unions.length) {
-    schema.properties ??= {} // (without any, only the `allOf` would count)
+    if (![schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.length)) {
+      schema.properties ??= {} // (without any, only the `allOf` would count)
+    }
     schema.allOf = [...(schema.allOf ?? []), ...unions]
   }
 })

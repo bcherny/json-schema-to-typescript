@@ -2,7 +2,7 @@ import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
+import {hasOwn, isPlainObject, isSchemaLike, keysWithDefaults, traverse, unwrapType} from './utils'
 
 /** `not: {required: ['a', 'b', 'c']}` is a union of three */
 const MAX_TOGETHER = 3
@@ -51,13 +51,17 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
       exclusions.set(schema, excludedKeys(schema))
     }
   }
+  const present = options.removeOptionalIfDefaultExists ? keysWithDefaults(rootSchema) : new Set<string>()
   const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
   const changes = schemas.flatMap(schema => withoutTypesAndValues(schema) ?? [])
   const nothing = new Set(schemas.filter(_ => allowsAnything(_.not)))
   const mapUsers = new Map<unknown, number>()
   schemas.forEach(({properties}) => mapUsers.set(properties, (mapUsers.get(properties) ?? 0) + 1))
   for (const schema of schemas) {
-    const excluded = (exclusions.get(schema) ?? []).filter(_ => _.length === 1 || !withoutUnions.has(schema))
+    const excluded = (exclusions.get(schema) ?? []).filter(
+      // (a union with a branch for objects without a property is of no use if they all have it)
+      _ => _.length === 1 || !(withoutUnions.has(schema) || _.some(key => present.has(key))),
+    )
     if (excluded.length && !withoutAny.has(schema)) {
       const isMapShared = mapUsers.get(schema.properties)! > 1
       changes.push(excludeKeys(schema, excluded, parts.has(schema) || isClosed(schema), isMapShared))
@@ -224,7 +228,7 @@ function findTooMany(schemas: LinkedJSONSchema[], exclusions: ReadonlyMap<Linked
       }
     }
     if (combinations > MAX_COMBINATIONS) {
-      together.forEach(_ => withoutUnions.add(_))
+      together.forEach(_ => [_, ...[_.allOf ?? []].flat().filter(isOwnNot)].forEach(_ => withoutUnions.add(_)))
       branches.forEach(_ => withoutAny.add(_))
     }
   }

@@ -199,7 +199,8 @@ export function object(
     mayTerminate(type.doc) ? (i < members.length - 1 ? separator : last) : '',
   ])
   const edge = bracketSpacing ? line : softline
-  return {doc: group(['{', indent([edge, join(line, docs)]), edge, '}'], !mayFitOnLine), kind: 'object'}
+  const mustBreak = !mayFitOnLine || members.some(({type}) => endsInLineComment(type.doc))
+  return {doc: group(['{', indent([edge, join(line, docs)]), edge, '}'], mustBreak), kind: 'object'}
 }
 
 /**

@@ -1005,8 +1005,9 @@ function valueType(schema: NormalizedJSONSchema, key: string, options: Options, 
     const params = matching.map(([, patternSchema]) => {
       const ast = parse(patternSchema, options, key, processed)
       // the index signature had it parsed already, and a comment naming the pattern appended
-      // (see `parseSchema`) that the member does better without
-      return hasStandaloneName(ast) ? ast : {...ast, comment: patternSchema.description}
+      // (see `parseSchema`) that the member does better without. (One that is still being parsed, for
+      // a schema that leads back to itself, has nothing to copy yet.)
+      return !ast.type || hasStandaloneName(ast) ? ast : {...ast, comment: patternSchema.description}
     })
     return {
       ast: params.length === 1 ? params[0] : {params, type: 'INTERSECTION'},
@@ -1534,7 +1535,7 @@ function parseSchema(
         schema.additionalProperties !== false || matchingPatterns(schema, key).length
           ? valueType(schema, key, options, processed)
           : undefined,
-      ).map(_ => ({..._, isRequired: false})),
+      ).map(_ => ({..._, isListed: true, isRequired: false})),
     )
     return {params: asts.concat(unreachableDefinitions)}
   }
@@ -1670,6 +1671,7 @@ function parsePatterns(
           isReadOnly: other.isReadOnly && param.isReadOnly,
           isReference: false,
         }),
+        isListed: true,
         isPatternProperty: false,
         isRequired: false,
         keyName,

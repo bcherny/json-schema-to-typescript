@@ -58,6 +58,19 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
+/** The names of the properties that have a `default`, in any schema. `removeOptionalIfDefaultExists` makes them required */
+export function keysWithDefaults(rootSchema: LinkedJSONSchema): Set<string> {
+  const keys = new Set<string>()
+  traverse(rootSchema, ({properties}) => {
+    for (const [key, value] of Object.entries(properties ?? {})) {
+      if (isPlainObject(value) && 'default' in value) {
+        keys.add(key)
+      }
+    }
+  })
+  return keys
+}
+
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
 const KEYWORD_ORDER = new Map<string, number>([
   ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),

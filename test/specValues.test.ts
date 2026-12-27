@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import ts from 'typescript'
-import {compile, JSONSchema} from '../src'
+import {compile, JSONSchema, Options} from '../src'
 import {hasOnly} from './e2eCases'
 
 /**
@@ -14,7 +14,11 @@ const CORE = 'https://json-schema.org/draft/2020-12/json-schema-core'
 
 const numbers = {foo: {type: 'number'}, bar: {type: 'number'}, baz: {type: 'number'}}
 
-const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]][] = [
+const text = {type: 'string'}
+const address = {definitions: {Base: {title: 'Base', type: 'object', properties: {card: text, address: text}}}}
+const seven = [0, 1, 2, 3, 4, 5, 6].map(_ => `o${_}`)
+
+const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[], options?: Partial<Options>][] = [
   [
     `dependentRequired: ${VALIDATION}#section-6.5.4`,
     {type: 'object', properties: numbers, dependentRequired: {bar: ['foo']}},
@@ -57,19 +61,124 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [[], ['foo']],
     [['foo', 'bar'], [1]],
   ],
+  [
+    'propertyNames and a pattern that leads back to the schema',
+    {type: 'object', propertyNames: {enum: ['a', 'b']}, patternProperties: {'^a': {$ref: '#'}}},
+    [{}, {a: {a: {}}}],
+    [{a: 1}, {c: 1}],
+  ],
+  [
+    'a required property and a pattern that leads back to the schema',
+    {type: 'object', required: ['b'], patternProperties: {'^(a|b)$': {oneOf: [{$ref: '#'}, {type: 'null'}]}}},
+    [{b: null}, {b: {b: null}, a: null}],
+    [{}, {b: 1}],
+  ],
+  [
+    'dependentRequired of a closed object with its properties in allOf',
+    {
+      ...address,
+      type: 'object',
+      allOf: [{$ref: '#/definitions/Base'}],
+      dependentRequired: {card: ['address']},
+      unevaluatedProperties: false,
+    },
+    [{}, {address: 'x'}, {card: 'x', address: 'y'}],
+    [{card: 'x'}],
+  ],
+  [
+    'dependentRequired of an object with its properties in oneOf, closed by the option',
+    {...address, type: 'object', oneOf: [{$ref: '#/definitions/Base'}], dependentRequired: {card: ['address']}},
+    [{}, {address: 'x'}, {card: 'x', address: 'y'}],
+    [{card: 'x'}, {other: 'x'}],
+    {additionalProperties: false},
+  ],
+  [
+    'dependentRequired of a property that its default makes required',
+    {
+      type: 'object',
+      properties: {card: {type: 'string', default: ''}, address: text},
+      dependentRequired: {card: ['address']},
+    },
+    [{card: 'x'}, {card: 'x', address: 'y'}],
+    [{}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'not both of two properties that their defaults make required',
+    {
+      type: 'object',
+      properties: {a: {type: 'boolean', default: false}, b: {type: 'boolean', default: false}},
+      not: {required: ['a', 'b']},
+    },
+    [{a: true, b: false}],
+    [{}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'too many pairs of properties that exclude each other for TypeScript',
+    {
+      type: 'object',
+      properties: Object.fromEntries(seven.map(_ => [_, text])),
+      allOf: seven.flatMap((a, i) => seven.slice(i + 1).map(b => ({not: {required: [a, b]}}))),
+    },
+    [{}, {o1: 'x'}],
+    [{o1: 1}],
+  ],
+  [
+    'a property of any type that a pattern forbids',
+    {type: 'object', properties: {'x-a': true, b: text}, patternProperties: {'^x-': false}},
+    [{}, {b: 'x'}],
+    [{b: 1}],
+    {unknownAny: false},
+  ],
+  [
+    'an optional property from a pattern that a base requires',
+    {
+      definitions: {B: {title: 'B', type: 'object', properties: {b: text}, required: ['b']}},
+      type: 'object',
+      extends: {$ref: '#/definitions/B'},
+      patternProperties: {'^(a|b)$': text},
+    },
+    [{b: 'x'}, {a: 'x', b: 'y'}],
+    [{a: 'x'}, {b: 1}],
+  ],
+  [
+    'a property from a pattern that has another type in a base',
+    {
+      definitions: {B: {title: 'B', type: 'object', properties: {b: {type: ['number', 'string']}}}},
+      type: 'object',
+      extends: {$ref: '#/definitions/B'},
+      patternProperties: {'^(a|b)$': {type: ['boolean', 'string']}},
+    },
+    [{}, {b: 'x'}, {a: true}],
+    [{b: 1}, {b: true}],
+  ],
+  [
+    'objects on one line, with a tsType that ends in a comment or has `//` in it',
+    {
+      type: 'object',
+      properties: {
+        o: {type: 'object', properties: {a: {tsType: 'string // the id'}, b: {type: 'number'}}},
+        p: {type: 'object', properties: {a: {tsType: '`//${string}`'}, b: {type: 'number'}}},
+      },
+    },
+    [{o: {a: 'x', b: 1}, p: {a: '//x', b: 1}}],
+    [{o: {b: 'x'}}, {p: {a: 'x'}}],
+    {style: {objectWrap: 'collapse'}},
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
-  test.each(CASES)('%s', async (_name, schema, valid, invalid) => {
-    const types = await compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: ''})
+  test.each(CASES)('%s', async (_name, schema, valid, invalid, options = {}) => {
+    const types = await compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: '', ...options})
     const lines = [...valid, ...invalid].map((value, i) => `export const v${i}: T = ${JSON.stringify(value)}`)
     const source = [...lines, types].join('\n')
-    const options: ts.CompilerOptions = {strict: true, noEmit: true, types: []}
-    const host = ts.createCompilerHost(options)
+    const compilerOptions: ts.CompilerOptions = {strict: true, noEmit: true, types: []}
+    const host = ts.createCompilerHost(compilerOptions)
     const {readFile, fileExists} = host
     host.readFile = _ => (_ === 'values.ts' ? source : readFile.call(host, _))
     host.fileExists = _ => _ === 'values.ts' || fileExists.call(host, _)
-    const program = ts.createProgram(['values.ts'], options, host)
+    const program = ts.createProgram(['values.ts'], compilerOptions, host)
     const file = program.getSourceFile('values.ts')!
     const wrong = ts.getPreEmitDiagnostics(program, file).map(_ => file.getLineAndCharacterOfPosition(_.start!).line)
     expect([...new Set(wrong)]).toEqual(invalid.map((_, i) => valid.length + i))
