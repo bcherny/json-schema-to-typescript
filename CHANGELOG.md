@@ -7,7 +7,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 ## Not released yet
 
 - **A directory of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them. A `.d.ts` file without this tool's default banner comment is never replaced: you get an error instead ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
-- **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)).
+- **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#976](https://github.com/bcherny/json-schema-to-typescript/pull/976)).
 
 ## 18.0.0-rc.1
 
