@@ -39,11 +39,10 @@ export function closeMembers(
   const isClosed = (_: LinkedJSONSchema) => isClosedObject(_, options, known)
   const onlyInClosed = findParts(rootSchema, schemas, isClosed)
   // (a type with a name is also there for others to use, so it and all in it stay as they are)
-  const hasName = (_: LinkedJSONSchema) => Boolean(_[Shared] || _.title || _.$id || dereferencedPaths.has(_))
   const parts = new Set(schemas.filter(isClosed))
   const toClose = new Set<LinkedJSONSchema>()
   for (const part of parts) {
-    for (const member of membersOf(part).filter(_ => onlyInClosed.has(_) && !hasName(_))) {
+    for (const member of membersOf(part).filter(_ => onlyInClosed.has(_) && !hasName(_) && !dereferencedPaths.has(_))) {
       parts.add(member)
       if (isJustProperties(member)) {
         toClose.add(member)
@@ -51,6 +50,11 @@ export function closeMembers(
     }
   }
   return () => toClose.forEach(_ => (_.additionalProperties = false))
+}
+
+/** Whether the type of `schema` can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
+export function hasName(schema: LinkedJSONSchema): boolean {
+  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id)
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */

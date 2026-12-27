@@ -10,6 +10,7 @@ export const input = {
       anyOf: [
         {properties: {name: {}}, required: ['name']},
         {properties: {index: {}}, required: ['index']},
+        {id: 'Named', properties: {in: {}}, required: ['in']},
       ],
     },
   ],

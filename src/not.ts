@@ -1,5 +1,5 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
-import {findParts, hasOwnKeys, isClosedObject, membersOf} from './members'
+import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './members'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
@@ -33,7 +33,7 @@ export function applyNots(rootSchema: LinkedJSONSchema, schemas: LinkedJSONSchem
   const isClosed = (schema: LinkedJSONSchema) => isClosedObject(schema, options, known)
   const parts = findParts(rootSchema, schemas, isClosed)
   for (const part of findParts(rootSchema, schemas, hasOwnKeys)) {
-    if (!part[Shared] && !part.title && !part.$id) {
+    if (!hasName(part)) {
       parts.add(part)
     }
   }

@@ -287904,6 +287904,7 @@ export type Parameter = Location &
     | {
         index: unknown;
       }
+    | Named
   ) & {
     in?: string;
     name?: string;
@@ -287918,5 +287919,10 @@ export type Location =
       in: "query";
       [k: string]: unknown;
     };
+
+export interface Named {
+  in: unknown;
+  [k: string]: unknown;
+}
 "
 `;
