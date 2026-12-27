@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import ts from 'typescript'
-import {compile, JSONSchema} from '../src'
+import {compile, JSONSchema, Options} from '../src'
 import {hasOnly} from './e2eCases'
 
 /**
@@ -14,7 +14,18 @@ const CORE = 'https://json-schema.org/draft/2020-12/json-schema-core'
 
 const numbers = {foo: {type: 'number'}, bar: {type: 'number'}, baz: {type: 'number'}}
 
-const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]][] = [
+/** An object for which more holds if its `kind` is `a` */
+const ifA = (then: object, properties: object = {}, rest: object = {}) => ({
+  type: 'object',
+  properties: {kind: {enum: ['a', 'b']}, ...properties},
+  required: ['kind'],
+  if: {properties: {kind: {const: 'a'}}},
+  then,
+  ...rest,
+})
+const CLOSED = {additionalProperties: false}
+
+const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[], options?: Partial<Options>][] = [
   [
     `dependentRequired: ${VALIDATION}#section-6.5.4`,
     {type: 'object', properties: numbers, dependentRequired: {bar: ['foo']}},
@@ -254,19 +265,113 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'a', foo: {bar: 1}}, {kind: 'b'}],
     [{kind: 'a'}, {kind: 'b', foo: {other: 1}}, {kind: 'a', foo: {bar: 1, other: 1}}],
   ],
+  [
+    'a then that is a definition or an anyOf, of a closed object',
+    {
+      ...ifA({anyOf: [{required: ['x']}, {required: ['y']}]}, {x: {type: 'string'}, y: {}}, CLOSED),
+      allOf: [{if: {properties: {kind: {const: 'b'}}}, then: {$ref: '#/definitions/b'}}],
+      definitions: {b: {properties: {y: {type: 'string'}}, required: ['y']}},
+    },
+    [
+      {kind: 'a', x: '1'},
+      {kind: 'b', y: '1'},
+    ],
+    [{kind: 'a', x: '1', other: 1}, {kind: 'b', y: '1', other: 1}, {kind: 'b'}, {kind: 'b', y: 1}],
+  ],
+  [
+    'a then that says nothing about the type, with additionalProperties: false as the option',
+    {
+      ...ifA({type: 'object', minProperties: 2}, {x: {type: 'object', properties: numbers}}),
+      allOf: [{if: {properties: {kind: {const: 'a'}}}, then: {properties: {x: {type: 'object'}}, required: ['x']}}],
+    },
+    [{kind: 'a', x: {foo: 1}}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', x: {other: 1}}],
+    CLOSED,
+  ],
+  [
+    'a then about a property with a tsType, or with a type from its default',
+    ifA(
+      {properties: {when: {type: 'string', minLength: 1}, size: {default: 1}}, required: ['when', 'size']},
+      {when: {tsType: '1 | 2'}, size: {type: ['number', 'null']}},
+    ),
+    [{kind: 'a', when: 1, size: null}, {kind: 'b'}],
+    [
+      {kind: 'a', when: 1},
+      {kind: 'a', size: 1},
+      {kind: 'b', when: 'x'},
+    ],
+  ],
+  [
+    'an if next to a $ref, whose target has one too',
+    {
+      type: 'object',
+      properties: {
+        one: {type: 'object', $ref: '#/definitions/a', if: {properties: {kind: {const: 'b'}}}, then: {required: ['x']}},
+      },
+      definitions: {a: ifA({required: ['foo']}, {}, {else: {required: ['bar']}})},
+    },
+    [{one: {kind: 'a', foo: 1}}, {one: {kind: 'b', bar: 1, x: 1}}],
+    [{one: {kind: 'a', bar: 1}}, {one: {kind: 'b', foo: 1}}],
+  ],
+  [
+    'an if in a schema that is for lists too',
+    {...ifA({required: ['x']}, {}, {items: {type: 'string'}}), type: undefined},
+    [['x'], {kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'an if in an object where propertyNames list the keys',
+    ifA({required: ['x']}, {}, {propertyNames: {enum: ['kind', 'x']}}),
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'b', other: 1}],
+  ],
+  [
+    'an if that tests a schema which leads to itself',
+    {
+      ...ifA({required: ['x']}, {}, {if: {properties: {kind: {$ref: '#/definitions/value'}}}}),
+      definitions: {value: {anyOf: [{const: 'a'}, {$ref: '#/definitions/value'}]}},
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'a then that leads back to the schema',
+    {
+      ...ifA({$ref: '#/definitions/dog'}),
+      definitions: {dog: {allOf: [{$ref: '#'}, {properties: {bark: {type: 'string'}}}]}},
+    },
+    [{kind: 'a', bark: 'x'}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'ifs in many members of a oneOf',
+    {
+      oneOf: [1, 2, 3, 4, 5, 6, 7, 8].map(n =>
+        ifA({required: ['x']}, {n: {const: n}}, {required: ['kind', 'n'], title: `N${n}`}),
+      ),
+    },
+    [
+      {n: 1, kind: 'a', x: 1},
+      {n: 8, kind: 'b'},
+    ],
+    [
+      {n: 1, kind: 'a'},
+      {n: 9, kind: 'b'},
+    ],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
-  test.each(CASES)('%s', async (_name, schema, valid, invalid) => {
-    const types = await compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: ''})
+  test.each(CASES)('%s', async (_name, schema, valid, invalid, options = {}) => {
+    const types = await compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: '', ...options})
     const lines = [...valid, ...invalid].map((value, i) => `export const v${i}: T = ${JSON.stringify(value)}`)
     const source = [...lines, types].join('\n')
-    const options: ts.CompilerOptions = {strict: true, noEmit: true, types: []}
-    const host = ts.createCompilerHost(options)
+    const compilerOptions: ts.CompilerOptions = {strict: true, noEmit: true, types: []}
+    const host = ts.createCompilerHost(compilerOptions)
     const {readFile, fileExists} = host
     host.readFile = _ => (_ === 'values.ts' ? source : readFile.call(host, _))
     host.fileExists = _ => _ === 'values.ts' || fileExists.call(host, _)
-    const program = ts.createProgram(['values.ts'], options, host)
+    const program = ts.createProgram(['values.ts'], compilerOptions, host)
     const file = program.getSourceFile('values.ts')!
     const wrong = ts.getPreEmitDiagnostics(program, file).map(_ => file.getLineAndCharacterOfPosition(_.start!).line)
     expect([...new Set(wrong)]).toEqual(invalid.map((_, i) => valid.length + i))

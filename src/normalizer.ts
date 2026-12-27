@@ -953,7 +953,7 @@ export function normalize(
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
   let schemas = collectSchemas(rootSchema)
-  if (applyConditions(schemas, dereferencedPaths, options)) {
+  if (applyConditions(rootSchema, schemas, dereferencedPaths, options)) {
     schemas = collectSchemas(rootSchema)
   }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)

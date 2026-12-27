@@ -134,7 +134,8 @@ refRules.set('Compose a `$ref` with the siblings that extend its target', schema
     }
   }
   const siblings = Object.keys(schema).filter(key => key !== '$ref' && !isRequiredFlag(schema, key))
-  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key))) {
+  // (in a copy, an `if` would come with the `else` of the target)
+  if (!siblings.some(key => EXTENDING_KEYWORDS.has(key) || key === 'if')) {
     return
   }
   const members: JSONSchema[] = [{$ref: schema.$ref}]
