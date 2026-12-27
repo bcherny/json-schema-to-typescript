@@ -107,18 +107,24 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{foo: 'x'}],
   ],
   [
-    `minItems in an anyOf, and the items next to it: ${VALIDATION}#section-6.4.2`,
+    'an object with a not in an anyOf, which stays open',
+    {anyOf: [{type: 'object', properties: numbers, not: {required: ['foo', 'bar']}}, {type: 'string'}]},
+    [{foo: 1, other: 2}, {bar: 1, other: 2}, 'x'],
+    [{foo: 1, bar: 2}, 1],
+  ],
+  [
+    'an object that is closed or null, with an anyOf',
     {
-      type: 'object',
-      properties: {only: {$ref: '#/definitions/names', description: 'x'}, not: {$ref: '#/definitions/names'}},
-      definitions: {names: {type: 'array', items: {enum: ['a', 'b']}}},
+      type: ['object', 'null'],
+      properties: numbers,
+      additionalProperties: false,
       anyOf: [
-        {properties: {only: {type: 'array', minItems: 1}, not: {type: 'array', maxItems: 0}}},
-        {properties: {only: {type: 'array', maxItems: 0}, not: {type: 'array', minItems: 1}}},
+        {properties: {foo: {}}, required: ['foo']},
+        {properties: {bar: {}}, required: ['bar']},
       ],
     },
-    [{only: ['a', 'b'], not: []}, {not: ['b']}, {only: ['a']}],
-    [{only: ['a'], not: ['b']}, {only: ['c']}, {only: ['a', 'c']}],
+    [null, {foo: 1}, {bar: 1, baz: 3}],
+    [{foo: 1, other: 2}, {baz: 1}],
   ],
 ]
 

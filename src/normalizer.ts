@@ -32,7 +32,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
-import {collectSchemas, completeMembers} from './members'
+import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -952,8 +952,9 @@ export function normalize(
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
   const schemas = collectSchemas(rootSchema)
+  const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   applyNots(rootSchema, schemas, options)
-  completeMembers(rootSchema, schemas, options)
+  close()
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

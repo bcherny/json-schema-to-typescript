@@ -1,6 +1,7 @@
 import {Options} from './'
-import {LinkedJSONSchema, markShared, Shared} from './types/JSONSchema'
-import {hasOwn, isPlainObject, isSchemaLike, traverse} from './utils'
+import type {DereferencedPaths} from './resolver'
+import {LinkedJSONSchema, Shared} from './types/JSONSchema'
+import {isPlainObject, isSchemaLike, traverse} from './utils'
 
 /** All schemas in the document, each once */
 export function collectSchemas(rootSchema: LinkedJSONSchema): LinkedJSONSchema[] {
@@ -14,74 +15,45 @@ export function collectSchemas(rootSchema: LinkedJSONSchema): LinkedJSONSchema[]
 }
 
 /**
- * Tells the members of an `allOf`, `anyOf` or `oneOf` what the schema around them says of the same value, where
- * TypeScript needs to see it in the member too:
+ * Closes the members of an `allOf`, `anyOf` or `oneOf` that are part of a closed object:
  *
- * - `{properties: {a, b}, additionalProperties: false, anyOf: [{properties: {a: A}}, …]}`: a member that lists some of the
- *   properties doesn't allow others. As `{a: A; [k: string]: unknown}`, it would open the whole object.
- * - `{properties: {list: {type: 'array', items: I}}, anyOf: [{properties: {list: {type: 'array', minItems: 1}}}, …]}`: the
- *   member's list has the same items. TypeScript doesn't read `['x']` as a `[unknown, ...unknown[]] & 'x'[]`.
+ *     {properties: {a, b}, additionalProperties: false, anyOf: [{properties: {a: A}}, …]}
  *
- * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2
+ * The object has no other keys, so a member that lists some of them doesn't need to allow others. As
+ * `{a: A; [k: string]: unknown}`, it would open the whole object.
+ *
+ * Returns the change, as `applyNots` has to read the schemas before it, and adds closed members of its own.
+ *
+ * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3
  */
-export function completeMembers(rootSchema: LinkedJSONSchema, schemas: LinkedJSONSchema[], options: Options): void {
-  const wholes = schemas.filter(_ => isPlainObject(_) && hasOwnKeys(_) && membersOf(_).length > 0)
-  if (!wholes.length) {
-    return
+export function closeMembers(
+  rootSchema: LinkedJSONSchema,
+  schemas: LinkedJSONSchema[],
+  dereferencedPaths: DereferencedPaths,
+  options: Options,
+): () => void {
+  if (!options.additionalProperties || !schemas.some(_ => _.additionalProperties === false)) {
+    return () => {} // (they all are, or none is)
   }
-  wholes.forEach(shareItems)
   const known = new Map<LinkedJSONSchema, boolean>()
-  for (const part of findParts(rootSchema, schemas, _ => isClosedObject(_, options, known))) {
-    if (isOwn(part) && isJustProperties(part)) {
-      part.additionalProperties = false
-    }
-  }
-}
-
-/** Whether a schema is written in the place where it's used, and has no name */
-function isOwn(schema: LinkedJSONSchema): boolean {
-  return !schema[Shared] && !schema.title && !schema.$id
+  const parts = [...findParts(rootSchema, schemas, _ => isClosedObject(_, options, known))].filter(
+    _ => isJustProperties(_) && !_[Shared] && !_.title && !_.$id && !dereferencedPaths.has(_),
+  )
+  return () => parts.forEach(_ => (_.additionalProperties = false))
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */
 function isJustProperties(schema: LinkedJSONSchema): boolean {
   return (
-    hasOwnKeys(schema) && Object.keys(schema.properties!).length > 0 && OTHER_KEYS.every(_ => schema[_] === undefined)
+    hasOwnKeys(schema) &&
+    Object.keys(schema.properties!).length > 0 &&
+    ABOUT_OTHER_KEYS.every(_ => schema[_] === undefined)
   )
 }
-const OTHER_KEYS = [
+const ABOUT_OTHER_KEYS = [
   ...['additionalProperties', 'patternProperties', 'unevaluatedProperties', 'propertyNames'],
   ...['minProperties', 'enum', 'const', 'extends', 'tsType'],
 ]
-
-/** The type of all items of a list, also if the list is a definition (a `$ref` with other keywords is an `allOf` by now) */
-function itemsOf(schema: LinkedJSONSchema): LinkedJSONSchema | undefined {
-  const lists = isPlainObject(schema) ? [schema, ...(Array.isArray(schema.allOf) ? schema.allOf : [])] : []
-  const list = lists.find(_ => isPlainObject(_) && _.type === 'array' && isPlainObject(_.items))
-  return list?.items as LinkedJSONSchema | undefined
-}
-
-function shareItems(schema: LinkedJSONSchema): void {
-  const members = new Set(membersOf(schema).filter(isOwn))
-  for (const member of members) {
-    membersOf(member)
-      .filter(isOwn)
-      .forEach(_ => members.add(_))
-    for (const [key, list] of Object.entries(hasOwnKeys(member) ? member.properties! : {})) {
-      const items = hasOwn(schema.properties!, key) && itemsOf(schema.properties![key])
-      if (
-        items &&
-        isPlainObject(list) &&
-        isOwn(list) &&
-        list.type === 'array' &&
-        Object.keys(list).every(_ => ['type', 'minItems', 'maxItems'].includes(_))
-      ) {
-        markShared(items)
-        list.items = items
-      }
-    }
-  }
-}
 
 export function membersOf({allOf, anyOf, oneOf}: LinkedJSONSchema): LinkedJSONSchema[] {
   return [allOf, anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? _ : [])).filter(isPlainObject)
