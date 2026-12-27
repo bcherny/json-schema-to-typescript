@@ -40,10 +40,10 @@ The official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Sc
 
 The 14 published schemas that this repo tests with, such as Docker Compose, GitLab CI, tsconfig.json and a Kubernetes Deployment: [test/corpus](../../test/corpus/README.md) and [bench/fixtures](../fixtures/README.md). We chose them and fix what they break here, so expect this library to do well on them.
 
-- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. For json-schema-to-ts, only the 9 draft 7 schemas count.
+- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. Parts of it can be. For json-schema-to-ts, only the 9 draft 7 schemas count.
 - **Generate** is the time to make the types, including loading the library. **Type-check** is how long TypeScript then takes to read them. For json-schema-to-ts that is all the work, and it happens every time you compile or open the file.
-- **Times** are the median of 3 runs, for the schemas that every library can type.
-- **Memory** is the most that the process used for all 14 schemas, Node.js included. For json-schema-to-ts it is TypeScript's own use, including on schemas that it gives up on.
+- **Memory** is the most that one process used to do both, with Node.js and TypeScript included.
+- **Times and memory** are the median of 3 runs, for the schemas that every library can type.
 
 ## Install size
 

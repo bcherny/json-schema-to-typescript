@@ -54,17 +54,19 @@ From 2026-12-27: json-schema-to-typescript 18.0.0-rc.1, quicktype 27.0.0, json-s
 
 ## 14 real schemas
 
-| | schemas typed | time to generate 8 | time to type-check 8 | memory |
+| | schemas typed | time to generate 8 | time to type-check 8 | memory for those 8 |
 |-|-|-|-|-|
-| json-schema-to-typescript | 14 of 14 | 0.3 s | 0.1 s | 118 MB |
-| quicktype | 14 of 14 | 0.7 s | 0.1 s | 157 MB |
-| json-schema-to-ts | 6 of 9 | 0.0 s | 2.1 s | 591 MB |
-| openapi-typescript | 12 of 14 | 0.8 s | 0.1 s | 176 MB |
+| json-schema-to-typescript | 14 of 14 | 0.3 s | 0.1 s | 147 MB |
+| quicktype | 14 of 14 | 0.7 s | 0.1 s | 182 MB |
+| json-schema-to-ts | 6 of 9 | 0.0 s | 2.2 s | 239 MB |
+| openapi-typescript | 12 of 14 | 0.8 s | 0.1 s | 197 MB |
 
 The schemas that a library can't type:
 
-- **json-schema-to-ts:** Dependabot and GitHub workflows are recursive, which it doesn't support (`TS2589`). GitLab CI doesn't fit the library's own type for a JSON Schema (`TS2344`).
+- **json-schema-to-ts:** TypeScript gives up on Dependabot and GitHub workflows as too deep (`TS2589`). GitLab CI doesn't fit the library's own type for a JSON Schema (`TS2344`).
 - **openapi-typescript:** Dependabot and GitHub workflows give types that refer to a property that isn't there, or to themselves (`TS2339`, `TS2502`).
+
+A type can count as typed and still have gaps. quicktype types these as just `object`, so nothing inside them is checked: `services` in Docker Compose, `jobs` in GitHub workflows and `paths` in OpenAPI. This library and openapi-typescript type what is inside.
 
 ## Recursive schemas
 
