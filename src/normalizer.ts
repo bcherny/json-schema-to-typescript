@@ -34,6 +34,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
+import {readConditions} from './conditions'
 import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
@@ -965,8 +966,10 @@ export function normalize(
   }
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
+  const applyConditions = readConditions(rootSchema, schemas, options)
   applyNots(rootSchema, schemas, options)
   close.before?.()
+  applyConditions?.()
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

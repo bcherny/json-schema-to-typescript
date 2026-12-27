@@ -224,6 +224,20 @@ refRules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
 })
 
 /**
+ * A copy of the target would have a mix of this `if`, `then` and `else` and those of the target, so these are left out. As
+ * they can evaluate properties, the copy still can't be closed (see `emitsWhatItEvaluates` in normalizer.ts), which an
+ * empty `dependentSchemas` says too.
+ */
+refRules.set('Ignore an `if` next to a `$ref` that is copied', schema => {
+  if (isLinked(schema.$ref) && ['if', 'then', 'else'].some(_ => _ in schema)) {
+    delete schema.if
+    delete schema.then
+    delete schema.else
+    schema.dependentSchemas ??= {}
+  }
+})
+
+/**
  * A `$ref` may stand in for a whole `allOf`, `anyOf`, `oneOf` or `prefixItems` list
  * (`allOf: {$ref: "mixins.json"}`), and a mistake may put `true`, `null` or a string there.
  * Only once dereferencing is done can what it leads to be judged (the resolver's

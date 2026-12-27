@@ -1,4 +1,4 @@
-// Applicators this tool does not implement -- most `not`s (see not.ts), `if`/`then`/`else`, `dependencies` -- decide
+// Applicators this tool does not implement -- most `not`s (see not.ts), `if`s about any property's values, `dependencies` -- decide
 // which values validate, never which type they are: a schema with nothing else that shapes a type
 // is `unknown` like the empty schema (see anyForValidationOnlySchemas.ts), not an object. Next to
 // a keyword that does give a type, or as one `allOf` member among others that do, they change

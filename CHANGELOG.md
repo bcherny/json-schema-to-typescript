@@ -4,6 +4,19 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **Breaking: `if`, `then` and `else` are part of the type,** if the `if` tests a property for some of the values that the schema lists. They were ignored. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426)):
+
+  ```ts
+  // {"title": "Delivery", "properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
+  //  "if": {"properties": {"by": {"const": "email"}}}, "then": {"required": ["to"]}}
+  {by: 'email' | 'post'; to?: string}                                              // before
+  ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
+  ```
+
+  See [what is supported](docs/json-schema.md).
+
 ## 18.0.0-rc.2
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
