@@ -712,15 +712,20 @@ suite('CLI', () => {
       )
       expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
 
-      // Nor is it silent about replacing one that it may not have made, also through a link
+      // Nor does it replace one that somebody wrote, also not through a link
       writeFileSync(join(dir, 'schemas/v2/a.d.ts'), 'export type Mine = string')
       symlinkSync(join(dir, 'schemas/v2'), join(dir, 'link'), 'junction')
       const linked = await run(`node "${CLI}" -i schemas/v2 -o link`, undefined, dir)
-      expect(linked.error).toBeNull()
-      expect(linked.stderr.replace(/\\/g, '/')).toBe(
-        'warning: replaced "schemas/v2/a.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
-      )
-      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
+      expect(linked.error?.code).toBe(1)
+      expect(linked.stderr).toContain('a.d.ts" would be replaced')
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toBe('export type Mine = string')
+
+      const swapped = await run(`node "${CLI}" -i "schemas/v2/*.ts" -o types`, undefined, dir)
+      expect(swapped.error?.code).toBe(1)
+      expect(swapped.stderr).toContain('The input has no schemas')
+
+      writeFileSync(join(dir, 'schemas/v2/a.d.ts'), '{"type": "string",}')
+      expect((await run(`node "${CLI}" -i schemas/v2 -o types`, undefined, dir)).stderr).toContain('Error parsing JSON')
     } finally {
       rmSync(dir, {recursive: true})
     }
