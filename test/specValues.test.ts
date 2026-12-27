@@ -23,6 +23,7 @@ const ifA = (then: object, properties: object = {}, rest: object = {}) => ({
   then,
   ...rest,
 })
+const {type: _type, ...withoutType} = ifA({required: ['x']})
 const CLOSED = {additionalProperties: false}
 
 const text = {type: 'string'}
@@ -839,6 +840,62 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{p: [{kind: 'a', when: 1}, {kind: 'b'}]}],
     [{p: [{kind: 'a'}]}, {p: [{kind: 'b', when: 2}]}],
   ],
+  [
+    'an if next to a default that is not an object',
+    {
+      type: 'object',
+      properties: {
+        one: {...withoutType, default: false},
+        two: {allOf: [{...withoutType, if: undefined, default: 1}], if: withoutType.if, then: withoutType.then},
+      },
+    },
+    [{one: false}, {two: 1}, {one: {kind: 'a', x: 1}, two: {kind: 'b'}}],
+    [{one: 'a'}, {two: {kind: 'c'}}],
+  ],
+  [
+    'an if next to a default that is not an object, where only objects are allowed',
+    {
+      type: 'object',
+      properties: {
+        one: {...withoutType, allOf: [{default: 'x'}, {type: 'any'}]},
+        two: {
+          allOf: [{type: 'object'}, {...withoutType, if: undefined, default: 'x'}],
+          if: withoutType.if,
+          then: withoutType.then,
+        },
+      },
+    },
+    [{one: {kind: 'a', x: 1}}, {two: {kind: 'b'}}],
+    [{one: {kind: 'a'}}, {two: {kind: 'a'}}, {one: 'x'}, {two: 'x'}],
+  ],
+  [
+    'an if next to a type that allows anything',
+    {
+      type: 'object',
+      properties: {
+        one: {...withoutType, type: 'any'},
+        two: {allOf: [{...withoutType, type: 'any'}], if: withoutType.if, then: withoutType.then},
+      },
+    },
+    [{one: 'text'}, {one: {kind: 'b', other: 1}}, {two: 'text'}],
+    [],
+  ],
+  [
+    'an if about an object that has to be there',
+    ifA(
+      {},
+      {card: {type: 'object', properties: {no: {type: 'number'}}, required: ['no']}},
+      {
+        if: {required: ['card']},
+        then: {required: ['x']},
+      },
+    ),
+    [{kind: 'a'}, {kind: 'a', card: {no: 1}, x: 1}],
+    [
+      {kind: 'a', card: {no: 1}},
+      {kind: 'a', card: {}, x: 1},
+    ],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
@@ -879,6 +936,29 @@ suite('if, then and else', () => {
     const nest = (depth: number): object =>
       depth ? ifA({required: ['child']}, {child: nest(depth - 1)}) : {type: 'object', properties: numbers}
     expect((await compileWith(nest(6))).match(/foo\?/g)).toHaveLength(1)
+  })
+
+  test('an object that an if tests for is written once', async () => {
+    const nest = (depth: number): object => ({
+      type: 'object',
+      properties: depth ? {child: nest(depth - 1), a: text} : numbers,
+      ...(depth && {if: {required: ['child']}, then: {required: ['a']}}),
+    })
+    expect((await compileWith(nest(6))).match(/foo\?/g)).toHaveLength(1)
+  })
+
+  test('a $ref into an if that is left out leads to the same types as elsewhere', async () => {
+    const $ref = '#/definitions/F'
+    const types = await compileWith({
+      definitions: {F: {type: 'object', properties: numbers}},
+      type: 'object',
+      properties: {
+        p: {$ref, type: 'object', if: {required: ['foo']}, then: {properties: {z: {$ref, properties: {n: text}}}}},
+        r: {$ref: '#/properties/p/then'},
+      },
+    })
+    expect(types).toContain('export interface F {')
+    expect(types).toContain('z?: F & {')
   })
 
   test('a definition keeps its union where others use it', async () => {

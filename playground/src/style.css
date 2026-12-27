@@ -494,7 +494,7 @@ a {
     overflow: hidden;
   }
 
-  #input .cm-editor {
+  #input .cm-editor:not(.long-line) {
     width: calc(100% / 0.8125);
     height: calc(100% / 0.8125);
     transform: scale(0.8125);

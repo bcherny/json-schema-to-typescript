@@ -64,6 +64,17 @@ const indented = ViewPlugin.define(
   {decorations: ({lines}) => lines},
 )
 
+/** CodeMirror leaves out parts of lines from this length on, and finds the wrong ones if style.css scales the editor */
+const LONG_LINE = 20_000
+const longLine = EditorView.editorAttributes.compute(['doc'], ({doc}) => {
+  for (const line of doc.length < LONG_LINE ? [] : doc.iterLines()) {
+    if (line.length >= LONG_LINE) {
+      return {class: 'long-line'}
+    }
+  }
+  return {class: ''}
+})
+
 const common: Extension = [
   indented,
   lineNumbers(),
@@ -91,6 +102,7 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
   const languageOf = () => (yamlNow ? yaml() : json())
   const extensions = [
     common,
+    longLine,
     history(),
     indentOnInput(),
     lintGutter(),
