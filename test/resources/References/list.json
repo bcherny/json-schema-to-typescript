@@ -1,0 +1,1 @@
+{"title": "List", "type": "array", "items": {"$dynamicRef": "#item"}, "$defs": {"item": {"$dynamicAnchor": "item"}}}

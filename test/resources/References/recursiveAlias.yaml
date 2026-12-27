@@ -1,0 +1,8 @@
+type: object
+properties:
+  a: &a
+    $id: x/a
+    type: object
+    properties:
+      r: {$recursiveRef: '#'}
+      self: *a

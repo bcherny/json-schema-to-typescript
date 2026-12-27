@@ -1,8 +1,19 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
-import {ExecException, exec} from 'child_process'
-import {readFileSync, unlinkSync, readdirSync, existsSync, lstatSync, mkdirSync, symlinkSync} from 'fs'
-import {availableParallelism} from 'os'
-import {resolve, posix} from 'path'
+import {ExecException, exec, execFileSync} from 'child_process'
+import {
+  readFileSync,
+  unlinkSync,
+  readdirSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs'
+import {availableParallelism, tmpdir} from 'os'
+import {join, resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
 import {hasOnly} from './e2eCases'
 
@@ -114,6 +125,12 @@ suite('CLI', () => {
       './test/resources/SameName/linked/latest',
       'junction',
     )
+    if (process.platform !== 'win32') {
+      const nested = resolve('test/resources/SameName/folders/nested/a.json')
+      mkdirSync('./test/resources/SameName/linked/file')
+      symlinkSync(nested, './test/resources/SameName/linked/file/a.json')
+      symlinkSync(nested, './test/resources/SameName/linked/file/a.yaml')
+    }
     spawners.forEach(spawn => spawn())
   })
   afterAll(async () => {
@@ -218,7 +235,7 @@ suite('CLI', () => {
   cliErrorTest(
     '$refOptions: a flag set to false is off',
     `node dist/src/cli.js -i ./test/resources/cycle.3.json ${quote}--$refOptions.resolve.external=false${quote}`,
-    'Failed to resolve $ref "./cycle.4.json"',
+    'Unable to follow $ref "./cycle.4.json" to another file: $refOptions.resolve.external is off',
   )
 
   cliTest(
@@ -231,7 +248,7 @@ suite('CLI', () => {
   )
 
   // https://github.com/bcherny/json-schema-to-typescript/issues/199: an explicit `false` for a
-  // style flag has to reach Prettier as a boolean, however it is spelled
+  // style flag has to become a boolean, however it is spelled
   for (const flag of ['--no-style.singleQuote', '--style.singleQuote false', '--style.singleQuote=false']) {
     cliTest(
       `file in (-i), style boolean with explicit false value (${flag}), pipe out`,
@@ -333,6 +350,44 @@ suite('CLI', () => {
     'node dist/src/cli.js -i ./test/resources/prettier-overrides/Enum.json',
     ({stdout}) => expect(stdout).toContain("  fstype?: 'ext3' | 'ext4' | 'btrfs'\n"),
   )
+
+  for (const flag of ['--no-bannerComment', '--bannerComment=']) {
+    cliTest(`${flag} leaves out the banner`, `node dist/src/cli.js -i ./test/resources/Enum.json ${flag}`, ({stdout}) =>
+      expect(stdout).toStartWith('export interface Enum {'),
+    )
+  }
+
+  // The config is read by the Prettier that is installed where the output goes or the command runs, if any
+  for (const [installed, line] of [
+    ['nowhere', '  fstype?: "ext3" | "ext4" | "btrfs";\n'],
+    ['next to the output', "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
+    ['in the working directory', "\tfstype?: 'ext3' | 'ext4' | 'btrfs';\n"],
+  ] as const) {
+    test(`Prettier config, with Prettier installed ${installed}`, () => {
+      const project = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        writeFileSync(join(project, '.prettierrc'), '{"semi": false}')
+        mkdirSync(join(project, 'cwd'))
+        if (installed !== 'nowhere') {
+          const folder = installed === 'in the working directory' ? 'cwd' : '.'
+          const prettier = join(project, folder, 'node_modules/prettier')
+          mkdirSync(prettier, {recursive: true})
+          writeFileSync(
+            join(prettier, 'index.js'),
+            'exports.resolveConfig = async path => path.endsWith(".d.ts") && {singleQuote: true, useTabs: true}',
+          )
+        }
+        const output = join(project, 'Enum.d.ts')
+        execFileSync('node', [CLI, '-i', resolve('test/resources/Enum.json'), '-o', output], {
+          env: {...process.env, NODE_PATH: ''}, // (where a global Prettier can be)
+          cwd: installed === 'in the working directory' ? join(project, 'cwd') : project,
+        })
+        expect(readFileSync(output, 'utf-8')).toContain(line)
+      } finally {
+        rmSync(project, {recursive: true})
+      }
+    })
+  }
 
   cliTest(
     'pipe in, Prettier config from the working directory, pipe out',
@@ -475,6 +530,28 @@ suite('CLI', () => {
       expect(stderr).toContain('Unexpected extra argument(s): ./test/resources/MultiSchema/b.yaml')
       expect(existsSync('./test/resources/MultiSchema/extraArgs.d.ts')).toBe(false)
     },
+  )
+
+  // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
+  cliFailTest(
+    'unknown flags are a one-line usage error naming each as it was typed, without its value',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-formt --no-format --unknownAny.x=1 -x --token secret',
+    ({code, stdout, stderr}) => {
+      expect(code).toBe(1)
+      expect(stdout).toBe('')
+      expect(stderr).toBe(
+        'error: Unknown option: --unknown-any, --no-formt, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
+  // Every option in --help, in each spelling that the CLI takes
+  cliTest(
+    'no known flag is taken for an unknown one',
+    `node ${CLI} -i ReferencedType.json --no-additionalProperties --bannerComment "// hi" --cwd=. --declarationStyle type --declareExternallyReferenced --no-enableConstEnums --inferStringEnumKeysFromValues=false --ignoreMinAndMaxItems --formatTypes.date-time=Date --no-imports --maxItems -1 --readonly --readonlyKeyword --removeOptionalIfDefaultExists --strictIndexSignatures --style.singleQuote --no-style.semi ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote} --undefinedOptionalProperties --unknownAny --unreachableDefinitions`,
+    ({stderr}) => expect(stderr).toBe(''),
+    undefined,
+    STDIN_CWD,
   )
 
   // A usage error is one `error: ...` line on stderr: the message, no stack trace around it
@@ -758,19 +835,21 @@ suite('CLI', () => {
     },
   )
 
-  // Both used to be written to a.d.ts, one over the other, with exit code 0
-  for (const flags of ['', ' --imports']) {
-    cliFailTest(
-      `a glob${flags} that matches two files of one name is a one-line usage error and writes nothing`,
-      `node dist/src/cli.js -i "./test/resources/SameName/folders/**/*.json" -o ./test/resources/SameName/out/glob${flags}`,
-      ({code, stderr}) => {
-        expect(code).toBe(1)
-        expect(stderr).toContain('test/resources/SameName/folders/a.json"')
-        expect(stderr).toContain('test/resources/SameName/folders/nested/a.json"')
-        expect(stderr).toContain('would both be written to "./test/resources/SameName/out/glob/a.d.ts"')
-        expect(stderr).toContain('pass their directory to --input')
-        expect(stderr.trimEnd().split('\n')).toHaveLength(1)
-        expect(existsSync('./test/resources/SameName/out/glob')).toBe(false)
+  // https://github.com/bcherny/json-schema-to-typescript/issues/360: every output used to go directly in --output
+  for (const [name, glob] of [
+    ['folders', 'folders/**/*.json'],
+    ['folders-in-braces', 'folders/{a,nested/a}.json'],
+    ['folders-escaped', 'fold\\ers/**/*.json'],
+    ['folders-dotdot-late', 'extensions/*/../../folders/**/*.json'],
+    ['folders-dotdot', 'extensions/../folders/**/*.json'],
+  ]) {
+    cliTest(
+      `a glob (${name}) keeps the folders below its first wildcard`,
+      `node dist/src/cli.js -i "./test/resources/SameName/${glob}" -o ./test/resources/SameName/out/${name}`,
+      () => {
+        const out = `./test/resources/SameName/out/${name}`
+        expect(readFileSync(`${out}/a.d.ts`, 'utf-8')).toContain('type Outer = string')
+        expect(readFileSync(`${out}/nested/a.d.ts`, 'utf-8')).toContain('type Inner = number')
       },
     )
   }
@@ -781,21 +860,38 @@ suite('CLI', () => {
     ({code, stderr}) => {
       expect(code).toBe(1)
       expect(stderr).toContain('would both be written to "test/resources/SameName/out/extensions/a.d.ts". Rename one')
-      expect(stderr).not.toContain('glob')
       expect(existsSync('./test/resources/SameName/out/extensions')).toBe(false)
     },
   )
 
   cliTest(
     'copies of one schema that share an output path are not an error',
-    'node dist/src/cli.js -i "./test/resources/SameName/copies/**/*.json" -o ./test/resources/SameName/out/copies',
+    'node dist/src/cli.js -i "./test/resources/SameName/copies/*" -o ./test/resources/SameName/out/copies',
     () => expect(readFileSync('./test/resources/SameName/out/copies/a.d.ts', 'utf-8')).toContain('b?: string'),
   )
 
+  // A link to a file needs a privilege on Windows
+  if (process.platform !== 'win32') {
+    cliTest(
+      'one schema matched twice, through a link next to it, is compiled once with --imports',
+      'node dist/src/cli.js -i "./test/resources/SameName/linked/file/*" -o ./test/resources/SameName/out/linked-file --imports',
+      () => {
+        const out = './test/resources/SameName/out/linked-file/a.d.ts'
+        expect(readFileSync(out, 'utf-8')).toContain('type Inner = number')
+      },
+    )
+  }
+
   cliTest(
-    'a schema that a glob matches twice, through a symlink, is compiled once',
+    'a glob follows linked folders, and keeps them',
     'node dist/src/cli.js -i "./test/resources/SameName/linked/**/*.json" -o ./test/resources/SameName/out/linked',
-    () => expect(readFileSync('./test/resources/SameName/out/linked/a.d.ts', 'utf-8')).toContain('type Inner = number'),
+    () => {
+      for (const folder of ['v2', 'latest']) {
+        expect(readFileSync(`./test/resources/SameName/out/linked/${folder}/a.d.ts`, 'utf-8')).toContain(
+          'type Inner = number',
+        )
+      }
+    },
   )
 
   cliTest(

@@ -1,34 +1,43 @@
-import {cloneDeep, deburr, isPlainObject as isPlainObjectOfAnyRealm, trim, upperFirst} from 'lodash'
 import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
-import {memoize} from './memoize'
+import {isPlainObject} from './objects'
+import {decodePercent, decodeSegment} from './pointer'
 import {styleText} from 'util'
 import {JSONSchema4} from 'json-schema'
-import {binaryTag, CORE_SCHEMA, load as loadYaml, mergeTag, omapTag, pairsTag, setTag, timestampTag} from 'js-yaml'
+import {
+  binaryTag,
+  CORE_SCHEMA,
+  load as loadYaml,
+  loadAll,
+  mergeTag,
+  omapTag,
+  pairsTag,
+  setTag,
+  timestampTag,
+} from 'js-yaml'
 import type {Options} from './'
-import {CONTAINER_KEYWORDS, JSON_DATA_KEYWORDS, NOT_SCANNED_FOR_DEFINITIONS, SUBSCHEMA_KEYWORDS} from './keywords'
+import {
+  CONTAINER_KEYWORDS,
+  JSON_DATA_KEYWORDS,
+  KEYWORDS,
+  NOT_SCANNED_FOR_DEFINITIONS,
+  SCHEMA_MAP_KEYWORDS,
+  SUBSCHEMA_KEYWORDS,
+} from './keywords'
 
-/**
- * lodash's `isPlainObject`, with a quick answer for what a schema is made of. The walks over a
- * document ask this of every value in it, and lodash builds a type tag to tell.
- */
-export function isPlainObject(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false
-  }
-  return Object.getPrototypeOf(value) === Object.prototype || isPlainObjectOfAnyRealm(value)
-}
+export {isPlainObject}
 
 function traverseObjectKeys(
   obj: LinkedJSONSchema,
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
+  scan: boolean,
 ) {
   for (const k of Object.keys(obj)) {
     const child = obj[k]
     if (child && typeof child === 'object' && !Array.isArray(child)) {
-      traverse(child, callback, processed, k, parent)
+      traverse(child, callback, processed, k, parent, scan)
     }
   }
 }
@@ -38,8 +47,9 @@ function traverseArray(
   parent: LinkedJSONSchema,
   callback: TraverseCallback,
   processed: Set<LinkedJSONSchema>,
+  scan: boolean,
 ) {
-  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent))
+  arr.forEach((s, k) => traverse(s, callback, processed, k.toString(), parent, scan))
 }
 
 /**
@@ -48,19 +58,51 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
+/** `schema` and what it is made of: the schemas in its `allOf`, `anyOf`, `oneOf` and `extends`, at any depth */
+export function withParts(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  const parts = new Set([schema])
+  for (const {allOf, anyOf, extends: bases, oneOf} of parts) {
+    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && parts.add(_ as LinkedJSONSchema))
+  }
+  return [...parts]
+}
+
+/**
+ * Whether `key` has a `default` in `schema`, or in what it is made of. `removeOptionalIfDefaultExists` then makes it
+ * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
+ */
+export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
+  return withParts(schema).some(({properties}) => {
+    const property = properties && hasOwn(properties, key) ? properties[key] : undefined
+    return property !== undefined && isPlainObject(property) && 'default' in property
+  })
+}
+
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
 const KEYWORD_ORDER = new Map<string, number>([
   ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),
   ...SUBSCHEMA_KEYWORDS.map(([keyword], order) => [keyword, order] as const),
 ])
 
+/**
+ * Visits a schema and its subschemas: what is under the keywords that hold those.
+ *
+ * Schemas can technically sit under any other key too (OpenAPI's `components`), and are found through the
+ * `$ref`s that lead to them. For before those are resolved, `scan` looks for them under every other key.
+ */
 export function traverse(
   schema: LinkedJSONSchema,
   callback: TraverseCallback,
   processed = new Set<LinkedJSONSchema>(),
   key: string | null = null,
   parent: LinkedJSONSchema | null = null,
+  scan = false,
 ): void {
+  // (it may be the caller's own: see `cloneDeepPlain`)
+  if (isOpaque(schema)) {
+    return
+  }
+
   // Handle recursive schemas (one lookup, not a `has` and an `add`: most nodes are new)
   const {size} = processed
   if (processed.add(schema).size === size) {
@@ -71,22 +113,22 @@ export function traverse(
 
   // One look at the node's own keys (rather than a probe for every subschema keyword there is,
   // most of which any one node lacks) finds the subschema keywords it has, visited first in
-  // keyword-table order, and the keys that definitions may technically sit under, visited after
-  const subschemaKeywords: number[] = []
-  const otherKeys: string[] = []
-  for (const key of Object.keys(schema)) {
+  // keyword-table order, and whether there are keys that definitions may technically sit under,
+  // visited after. The keywords are a bit each, as a list for each node adds up in a large schema.
+  const keys = Object.keys(schema)
+  let subschemaKeywords = 0
+  let hasOtherKeys = false
+  for (const key of keys) {
     const order = KEYWORD_ORDER.get(key)
     if (order === undefined) {
-      otherKeys.push(key)
+      hasOtherKeys = true
     } else if (order >= 0) {
-      subschemaKeywords.push(order)
+      subschemaKeywords |= 1 << order
     }
   }
 
-  if (subschemaKeywords.length > 1) {
-    subschemaKeywords.sort((a, b) => a - b)
-  }
-  for (const i of subschemaKeywords) {
+  for (; subschemaKeywords; subschemaKeywords &= subschemaKeywords - 1) {
+    const i = 31 - Math.clz32(subschemaKeywords & -subschemaKeywords) // (the lowest bit)
     const [keyword, holds] = SUBSCHEMA_KEYWORDS[i]
     const child = schema[keyword]
     if (!child) {
@@ -94,99 +136,98 @@ export function traverse(
     }
     switch (holds) {
       case 'schema':
-        traverse(child, callback, processed, null, schema)
+        traverse(child, callback, processed, null, schema, scan)
         break
       case 'schemaOrBoolean':
         if (typeof child === 'object') {
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaOrSchemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed)
+          traverseArray(child, schema, callback, processed, scan)
         } else {
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaArray':
         if (Array.isArray(child)) {
-          traverseArray(child, schema, callback, processed)
+          traverseArray(child, schema, callback, processed, scan)
         } else if (typeof child === 'object') {
           // a `$ref` standing in for the whole list, until dereferenced (the resolver judges what it led to)
-          traverse(child, callback, processed, null, schema)
+          traverse(child, callback, processed, null, schema, scan)
         }
         break
       case 'schemaMap':
-        traverseObjectKeys(child, schema, callback, processed)
+        traverseObjectKeys(child, schema, callback, processed, scan)
         break
     }
   }
   const intersection = (schema as NormalizedJSONSchema)[Intersection]
   if (intersection && Array.isArray(intersection.allOf)) {
-    traverseArray(intersection.allOf, schema, callback, processed)
+    traverseArray(intersection.allOf, schema, callback, processed, scan)
   }
 
-  for (const key of otherKeys) {
+  for (const key of hasOtherKeys ? keys : []) {
     const child = schema[key]
-    if (child && typeof child === 'object') {
-      traverseObjectKeys(child, child, callback, processed)
+    if (!child || typeof child !== 'object' || KEYWORD_ORDER.has(key)) {
+      continue
+    }
+    if (key === 'extends' && !Array.isArray(child)) {
+      traverse(child, callback, processed, null, schema, scan)
+    } else if (key === 'extends') {
+      traverseObjectKeys(child, schema, callback, processed, scan)
+    } else if (scan) {
+      traverseObjectKeys(child, child, callback, processed, scan)
     }
   }
 }
 
 /**
- * Walks every object/array reachable from `schema`, invoking `visit` on each plain
- * object node found outside instance data (`enum`, `default`...). `replace` swaps the node out in
- * its parent container, in place (a no-op for the root node, which has no parent).
- * Where `traverse` knows which keywords hold schemas and visits each node once, this
- * walk is keyword-agnostic (container objects such as a `properties` map are visited
- * too) and per occurrence:
- *
- * the same node object can be reachable from more than one parent/key (eg. two
- * schemas sharing a `$ref` node via a YAML alias, or a node the ref-parser already
- * folded into a cycle), so `visit` runs for every occurrence. Only the recursion
- * into a node's children is guarded against repeating -- via `seen` -- to keep
- * cycles from looping forever.
+ * Calls `visit` once with each plain object reachable from `schema`, outside instance data (`enum`, `default`...).
+ * Where `traverse` knows which keywords hold schemas, this walk is keyword-agnostic: container objects such as a
+ * `properties` map are visited too.
  */
 export function eachSchemaNode(
   schema: unknown,
-  visit: (node: JSONSchema, replace: (nextNode: JSONSchema) => void) => void,
+  visit: (node: JSONSchema) => void,
   seen = new Set<unknown>(),
-  parent?: any,
-  key?: string,
+  isMap = false,
 ): void {
-  if (!schema || typeof schema !== 'object') {
-    return
-  }
-
-  if (!Array.isArray(schema)) {
-    visit(schema as JSONSchema, nextNode => {
-      if (parent) {
-        parent[key!] = nextNode
-      }
-    })
-  }
-
-  if (seen.has(schema)) {
+  if (!schema || typeof schema !== 'object' || isOpaque(schema) || seen.has(schema)) {
     return
   }
   seen.add(schema)
+  if (!Array.isArray(schema)) {
+    visit(schema as JSONSchema)
+  }
 
   for (const childKey of Object.keys(schema)) {
-    // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
-    // underneath is not schema vocabulary
-    if (JSON_DATA_KEYWORDS.has(childKey)) {
-      continue
-    }
     const child = (schema as any)[childKey]
-    if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey)
+    // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
+    // underneath is not schema vocabulary (but in a map, `const` is the name of a schema)
+    if (child && typeof child === 'object' && (isMap || !JSON_DATA_KEYWORDS.has(childKey))) {
+      eachSchemaNode(child, visit, seen, !isMap && isSchemaMap(childKey, child, schema))
     }
   }
 }
 
 /**
- * Eg. `foo/bar/baz.json` => `baz`
+ * Tells a map of schemas from a schema that is itself called `properties` (under a key like OpenAPI's
+ * `schemas`). `{properties: {const: {}}}` could be either, and counts as a map if there is a keyword of
+ * another kind beside `properties`.
+ */
+function isSchemaMap(key: string, value: object, parent: object): boolean {
+  return (
+    SCHEMA_MAP_KEYWORDS.has(key) &&
+    Object.values(value).every(member => typeof member === 'boolean' || isPlainObject(member)) &&
+    (Object.keys(value).some(name => !JSON_DATA_KEYWORDS.has(name)) ||
+      Object.keys(parent).some(sibling => KEYWORD_ORDER.has(sibling) && !SCHEMA_MAP_KEYWORDS.has(sibling)))
+  )
+}
+
+/**
+ * What a `$ref` calls its target, a file or part of one. Eg. `foo/bar/baz.json` => `baz`, and `user.v1.json` => `user.v1`
  *
  * `$ref`s that point into a document (eg `other.json#/definitions/v1.Foo` or
  * `#/definitions/v1.Foo`) are not file paths, so the part after `#` is a JSON
@@ -196,102 +237,160 @@ export function eachSchemaNode(
 export function justName(filename = ''): string {
   const hashIndex = filename.indexOf('#')
   if (hashIndex !== -1) {
-    return basename(filename.slice(hashIndex + 1))
+    return decodeSegment(basename(filename.slice(hashIndex + 1)))
   }
-  return stripExtension(basename(filename))
+  return stripExtension(decodePercent(basename(filename.replace(/\?.*$/, ''))))
 }
 
 /**
- * The name for a root schema that carries none of its own: the file's name as an identifier,
- * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
+ * The name that `compile` was given, without its extension if it is a file's. Only these are: all of `user.v1` is
+ * the name.
  */
-export function rootNameFromFile(fileName: string): string {
-  return toSafeString(justName(fileName)) || 'NoName'
+export function stripSchemaExtension(name: string): string {
+  return name.replace(/\.(json|json5|jsonc|jsonschema|ya?ml|[cm]?[jt]s)$/i, '')
 }
 
-/** The name a schema asks for, before `generateName` makes it safe and unique */
-export function nameOf(
-  schema: LinkedJSONSchema,
-  keyNameFromDefinition: string | undefined,
-  options: Options,
-): string | undefined {
-  return options.customName?.(schema, keyNameFromDefinition) || schema.title || schema.$id || keyNameFromDefinition
-}
-
-/**
- * Avoid appending "js" to top-level unnamed schemas
- */
+/** The path without its file's extension, whatever that is */
 export function stripExtension(filename: string): string {
-  return filename.replace(extname(filename), '')
+  return filename.slice(0, filename.length - extname(filename).length)
+}
+
+/** The Latin letters up to U+017F that Unicode doesn't define as a basic letter with an accent */
+const LATIN_LETTERS: Record<string, string> = Object.fromEntries(
+  (
+    'Æ:Ae Ð:D Ø:O Þ:Th ß:ss æ:ae ð:d ø:o þ:th Đ:D đ:d Ħ:H ħ:h ı:i Ĳ:IJ ĳ:ij ĸ:k Ŀ:L ŀ:l Ł:L ł:l ' +
+    "ŉ:'n Ŋ:N ŋ:n Œ:Oe œ:oe Ŧ:T ŧ:t ſ:s"
+  )
+    .split(' ')
+    .map(_ => _.split(':')),
+)
+
+/**
+ * Accented Latin letters as basic ones: `é` => `e`, `ß` => `ss`. Goes no further than U+017F, since
+ * more would rename the types of existing schemas.
+ */
+function deburr(string: string): string {
+  return string
+    .replace(/[\u00c0-\u017f]/g, letter => LATIN_LETTERS[letter] ?? letter.normalize('NFD'))
+    .replace(/[\u0300-\u036f\u20d0-\u20ff\ufe20-\ufe2f]/g, '')
+}
+
+/** (`ẖ` has no capital of its own: it is an `H` with a mark after it. The capitals of Georgian are no ES5 letters) */
+function upperCase(string: string): string {
+  return deburr(string.replace(/[^\u10d0-\u10ff]+/g, _ => _.toUpperCase()).normalize('NFC'))
 }
 
 /**
  * Convert a string that might contain spaces or special characters to one that
- * can safely be used as a TypeScript interface or enum name.
+ * can safely be used as a TypeScript interface or enum name. Empty if nothing in it can.
+ *
+ * Letters of every script stay, as TypeScript allows: https://tc39.es/ecma262/#prod-IdentifierName. (Except those
+ * past U+FFFF, such as `𠮷`: with `target: ES5`, it takes none of them.)
+ * Accented Latin ones become basic ones (`Café` => `Cafe`).
  */
 export function toSafeString(string: string): string {
-  // identifiers in javaScript/ts:
-  // First character: a-zA-Z | _ | $
-  // Rest: a-zA-Z | _ | $ | 0-9
-
-  return upperFirst(
-    // remove accents, umlauts, ... by their basic latin letters
-    deburr(string)
-      // replace chars which are not valid for typescript identifiers with whitespace
-      .replace(/(^\s*[^a-zA-Z_$])|([^a-zA-Z_$\d])/g, ' ')
-      // uppercase leading underscores followed by lowercase
-      .replace(/^_[a-z]/g, match => match.toUpperCase())
-      // remove non-leading underscores followed by lowercase (convert snake_case)
-      .replace(/_[a-z]/g, match => match.substr(1, match.length).toUpperCase())
-      // uppercase letters after digits, dollars
-      .replace(/([\d$]+[a-zA-Z])/g, match => match.toUpperCase())
-      // uppercase first letter after whitespace
-      .replace(/\s+([a-zA-Z])/g, match => trim(match.toUpperCase()))
-      // remove remaining whitespace
-      .replace(/\s/g, '')
-      // strip any leading digits: they're valid elsewhere in an identifier, but
-      // never as the first character (this can be exposed after prior chars are stripped above)
-      .replace(/^\d+/, ''),
-  )
+  let name = safeStrings.get(string)
+  if (name === undefined) {
+    if (typeof string !== 'string' || string.length > MAX_LENGTH) {
+      return makeSafe(string)
+    }
+    // (a new string, as one that is a part of another keeps all of that in memory: a whole YAML file)
+    string = string.split('').join('')
+    name = makeSafe(string)
+    if (safeStrings.size >= MAX_SAFE_STRINGS) {
+      safeStrings.clear()
+    }
+    safeStrings.set(string, name)
+  }
+  return name
 }
 
-// The next counter to try for each name, per `usedNames` set, so that the search for a free name
-// carries on where the last one ended instead of counting up from 1 for every duplicate (a schema
-// with thousands of same-named types -- one copy of a definition per `$ref` that has a sibling
-// keyword, say -- would otherwise probe 1 + 2 + ... + n names). Names are only ever added to
-// `usedNames`, so every smaller counter is still taken and the result is the same smallest free
-// counter that counting from 1 would find.
-const nextCounters = memoize<Set<string>, [], Map<string, number>>(() => new Map())
+/** What `toSafeString` returned: a schema has the same few names in it many times over */
+const safeStrings = new Map<string, string>()
+const MAX_SAFE_STRINGS = 10_000
+const MAX_LENGTH = 200
 
+function makeSafe(string: string): string {
+  const name =
+    // one form for `é`, whether it was typed as one character or two; then without its accent
+    deburr(String(string ?? '').normalize('NFC'))
+      // replace chars which are not valid for typescript identifiers with whitespace
+      // (and punctuation such as `·`, which is valid but no part of a word)
+      .replace(/^\s*[^\p{ID_Start}_$]|[^\p{ID_Continue}$]|[^\p{L}\p{M}\p{N}_$]|[\u{10000}-\u{10ffff}]/gu, ' ')
+      // a mark is part of the letter before it. The one after an emoji is invisible
+      .replace(/\p{Variation_Selector}/gu, '')
+      .replace(/(^|[\s_$])\p{M}+/gu, '$1')
+      // uppercase leading underscores followed by lowercase
+      .replace(/^_\p{Ll}/gu, upperCase)
+      // remove non-leading underscores followed by lowercase (convert snake_case)
+      .replace(/_\p{Ll}/gu, match => upperCase(match.slice(1)))
+      // uppercase letters after digits, dollars (not `[\d$]+`, nor `\s+` below: a long run of them would take quadratic time)
+      .replace(/[\d$]\p{L}/gu, upperCase)
+      // uppercase first letter after whitespace
+      .replace(/\s\p{L}/gu, match => upperCase(match.trim()))
+      // remove remaining whitespace
+      .replace(/\s/g, '')
+      // strip any leading digits and combining marks: they're valid elsewhere in an identifier, but
+      // never as the first character (this can be exposed after prior chars are stripped above)
+      .replace(/^[^\p{ID_Start}_$]+/u, '')
+  return name.replace(/^./u, upperCase)
+}
+
+/** Whether `comment` has a JSDoc tag: TypeScript reads one (`@word`) at the start of a line or after a space */
+export function hasTag(comment: string): boolean {
+  return /(^|\s)@\w/.test(comment)
+}
+
+/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
 /**
- * Built-in type names a generated type must not take, or it shadows the global for the whole
- * file (`export type Symbol = string` -- #386). A name that lands here gets the same counter
- * suffix as a duplicate (`Symbol1`). Deliberately short: the built-ins from lib.es5 /
- * lib.es2015 that read as TypeScript's own types in an annotation, minus the ones real-world
- * schemas use as type names on purpose (`Date`, `Error`, `Function`, `String`, `Number`,
- * `Boolean`), which are left as the schema author wrote them.
+ * The only keys that an object can have, if its `propertyNames` lists them. Not if there are too many to print, since
+ * lists in each other's `additionalProperties` multiply, nor next to draft 3's `extends`, which may declare some
  */
-const RESERVED_TYPE_NAMES = new Set(['Array', 'Map', 'Object', 'Promise', 'RegExp', 'Set', 'Symbol'])
+export function allowedNames(schema: LinkedJSONSchema): string[] | undefined {
+  const names = hasOwn(schema, 'propertyNames') && !schema.extends ? stringsIn(schema.propertyNames) : undefined
+  return names && countNames(schema) <= MAX_NAMES ? names : undefined
+}
 
-export function generateName(from: string, usedNames: Set<string>) {
-  let name = toSafeString(from)
-  if (!name) {
-    name = 'NoName'
+const MAX_NAMES = 10_000
+
+function countNames(schema: unknown, seen = new Set<unknown>()): number {
+  if (!isPlainObject(schema) || seen.has(schema)) {
+    return 1
   }
+  seen.add(schema)
+  const {propertyNames, additionalProperties} = schema as LinkedJSONSchema
+  return (stringsIn(propertyNames)?.length || 1) * countNames(additionalProperties, seen)
+}
 
-  // taken or reserved: increment counter until we find a free name
-  if (usedNames.has(name) || RESERVED_TYPE_NAMES.has(name)) {
-    const counters = nextCounters(usedNames)
-    let counter = counters.get(name) ?? 1
-    while (usedNames.has(`${name}${counter}`)) {
-      counter++
-    }
-    counters.set(name, counter + 1)
-    name = `${name}${counter}`
+/** All strings that are valid, if a schema lists them */
+function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined {
+  if (schema === false) {
+    return []
   }
+  if (!isPlainObject(schema) || seen.includes(schema)) {
+    return undefined
+  }
+  const {const: value, enum: values, type, allOf, anyOf} = schema as LinkedJSONSchema
+  if (value !== undefined || Array.isArray(values)) {
+    return [...new Set<unknown>(value === undefined ? values : [value])].filter(_ => typeof _ === 'string')
+  }
+  if (type === 'null') {
+    return []
+  }
+  const listsIn = (members: unknown) =>
+    Array.isArray(members) ? members.map(_ => stringsIn(_, [...seen, schema])) : [undefined]
+  // (`nullable` next to an `enum`, and a `description` next to a `$ref`, make these)
+  const lists = listsIn(anyOf)
+  return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
+}
 
-  usedNames.add(name)
-  return name
+export function testPattern(pattern: string, key: string): boolean {
+  for (const flags of ['u', '']) {
+    try {
+      return new RegExp(pattern, flags).test(key)
+    } catch {}
+  }
+  return false
 }
 
 export function error(...messages: any[]): void {
@@ -370,33 +469,63 @@ export function hasType(schema: JSONSchema, type: JSONSchemaTypeName): boolean {
   return schema.type === type || (Array.isArray(schema.type) && schema.type.includes(type))
 }
 
+// `any` was a type in draft 3, which also allowed custom ones; those are not supported, as they read like typos:
+// https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.1
+export const TYPE_NAMES = new Set<unknown>([
+  'any',
+  'array',
+  'boolean',
+  'integer',
+  'null',
+  'number',
+  'object',
+  'string',
+  null,
+])
+
 type TypeKeyword = JSONSchemaTypeName | JSONSchemaTypeName[]
+
+/**
+ * The one type in a `type` list of one, else `type` as it is. Draft 3 allows a schema in the list.
+ * All that is read of it is its own `type`: with none, anything goes.
+ */
+export function unwrapType(type: TypeKeyword | undefined): TypeKeyword | undefined {
+  if (!Array.isArray(type) || type.length !== 1) {
+    return type
+  }
+  const only: unknown = type[0]
+  return isPlainObject(only) ? (only as JSONSchema).type : type[0]
+}
 
 /**
  * What is left of `schema`'s `type` once a schema of type `bound` must hold too (`integer` being
  * the whole-number part of `number`): `false` if no type is left, the narrower `type` if some of
  * it goes, `undefined` if `bound` takes nothing away (or `schema` declares no `type` to narrow).
+ * What names no type at all stays, for the parser to report.
  */
 export function narrowType(schema: JSONSchema | boolean, bound: TypeKeyword): TypeKeyword | false | undefined {
-  if (typeof schema !== 'object' || !schema || schema.type === undefined || schema.type === 'any') {
+  const type = typeof schema === 'object' && schema ? unwrapType(schema.type) : undefined
+  if (type === undefined || type === 'any') {
     return undefined
   }
   const bounds: readonly JSONSchemaTypeName[] = Array.isArray(bound) ? bound : [bound]
   if (bounds.includes('any')) {
     return undefined
   }
-  const types: readonly JSONSchemaTypeName[] = Array.isArray(schema.type) ? schema.type : [schema.type]
-  const narrowed = types.flatMap((type): JSONSchemaTypeName[] =>
-    bounds.includes(type) || (type === 'integer' && bounds.includes('number'))
-      ? [type]
-      : type === 'number' && bounds.includes('integer')
+  const types: readonly JSONSchemaTypeName[] = Array.isArray(type) ? type : [type]
+  const narrowed = types.flatMap((name): JSONSchemaTypeName[] =>
+    bounds.includes(name) ||
+    (name === 'integer' && bounds.includes('number')) ||
+    !(TYPE_NAMES.has(name) || (Array.isArray(type) && isPlainObject(name)))
+      ? [name]
+      : name === 'number' && bounds.includes('integer')
         ? ['integer']
         : [],
   )
   if (!narrowed.length) {
     return false
   }
-  if (narrowed.length === types.length && narrowed.every((type, i) => type === types[i])) {
+  if (narrowed.length === types.length && narrowed.every((name, i) => name === types[i])) {
     return undefined
   }
   return narrowed.length === 1 ? narrowed[0] : narrowed
@@ -471,6 +600,49 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  */
 export class UserError extends Error {}
 
+/** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
+export function leadsToDefinition($ref: string): boolean {
+  const pointer = $ref.split('#')[1] ?? ''
+  if (pointer === '' || pointer === '/') {
+    return true // (a whole file)
+  }
+  const [group, key] = pointer.split('/').slice(-2).map(decodeSegment)
+  return (
+    key !== undefined &&
+    (group === 'definitions' || group === '$defs' || (!hasOwn(KEYWORDS, group) && !hasOwn(KEYWORDS, key)))
+  )
+}
+
+/** A `$ref` that leads nowhere, or to a file that can't be read. `file` is the one at fault, unless that is the schema being compiled */
+export class RefError extends UserError {
+  constructor(
+    message: string,
+    readonly file?: string,
+    readonly cause?: unknown,
+    /** Whether that is because there is no such file */
+    readonly isMissing = false,
+  ) {
+    super(message)
+  }
+}
+
+/** Undefined if there is nothing in it. Dates are strings, as in JSON, unless it needs one of js-yaml@4's other tags */
+export function parseYAML(text: string): unknown {
+  try {
+    return loadYaml(text, {schema: CORE_SCHEMA.withTags(mergeTag)})
+  } catch {}
+  try {
+    return loadYaml(text, {schema: JS_YAML_4_SCHEMA})
+  } catch (e) {
+    try {
+      if (!loadAll(text, {schema: JS_YAML_4_SCHEMA}).length) {
+        return undefined // (only comments)
+      }
+    } catch {}
+    throw e
+  }
+}
+
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
     try {
@@ -505,20 +677,9 @@ export function formatTypeOf(schema: JSONSchema, options: Options): string | und
 
 /**
  * Deep-copies a schema so that compiling never touches the caller's object.
- * The arrays and plain objects it is made of -- the nodes the resolver marks and
- * the normalizer rewrites, i.e. nearly all of any schema -- are copied here, by
- * their own enumerable string keys. The rare value that is neither (a `Date`
- * from a YAML timestamp, a `RegExp` or class instance under a custom keyword)
- * is handed to lodash's `cloneDeep`, because `traverse` may still reach it and
- * stamp it; what lodash cannot copy (a function, an `Error`) is carried over by
- * reference, as it was when lodash copied the whole schema. A node reachable
- * along several paths, or through a cycle, is copied exactly once, so the copy
- * shares structure wherever the input does.
- *
- * lodash's `cloneDeep` used to do all of this, but its seen-set fails its own
- * "is `Map` native" check under bun (see memoize.ts) and falls back to a list it
- * scans linearly, making the clone quadratic in the number of schema nodes:
- * 37 of the 43 seconds a 10,000-definition schema took to compile.
+ * Arrays, plain objects and class instances are copied by their own enumerable keys. Any
+ * other value (see `isOpaque`) is carried over by reference. A node reachable along several paths, or through
+ * a cycle, is copied exactly once, so the copy shares structure wherever the input does.
  */
 export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>()): T {
   if (typeof value !== 'object' || value === null) {
@@ -536,17 +697,28 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
     return copy as T
   }
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null && !isPlainObject(value)) {
-    // Copied as an array member so that lodash hands back what it cannot copy instead of `{}`
-    const [copy] = cloneDeep([value])
-    copies.set(value, copy)
-    return copy
+  if (isOpaque(value)) {
+    return value
+  }
+  if (!isPlainObject(value)) {
+    const instance = Object.create(Object.getPrototypeOf(value))
+    copies.set(value, instance)
+    for (const key of Reflect.ownKeys(value)) {
+      if (Object.prototype.propertyIsEnumerable.call(value, key)) {
+        const member = cloneDeepPlain((value as Record<PropertyKey, unknown>)[key], copies)
+        // (not by assignment, which could run into an accessor of the class)
+        Object.defineProperty(instance, key, {value: member, writable: true, enumerable: true, configurable: true})
+      }
+    }
+    return instance
   }
   const copy: Record<string, unknown> = {}
   copies.set(value, copy)
   for (const key of Object.keys(value)) {
     const member = cloneDeepPlain((value as Record<string, unknown>)[key], copies)
+    if (member === undefined) {
+      continue // JSON has no `undefined`: `{enum: undefined}`, written in code, is `{}`
+    }
     if (key === '__proto__') {
       // An own `__proto__` key (JSON.parse makes those) must stay an own key, not set the prototype
       Object.defineProperty(copy, key, {value: member, writable: true, enumerable: true, configurable: true})
@@ -555,4 +727,18 @@ export function cloneDeepPlain<T>(value: T, copies = new Map<object, unknown>())
     }
   }
   return copy as T
+}
+
+/**
+ * Whether an object holds its data somewhere other than under its keys, as those of the language and
+ * the platform do: a date, a `Map`, a `URL`... It can be a value in a schema, but not a schema.
+ */
+export function isOpaque(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !isPlainObject(value) &&
+    Object.prototype.toString.call(value) !== '[object Object]'
+  )
 }

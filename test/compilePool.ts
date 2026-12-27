@@ -1,5 +1,4 @@
 import {statSync} from 'fs'
-import {sortBy} from 'lodash'
 import {availableParallelism} from 'os'
 import {join} from 'path'
 import {pathToFileURL} from 'url'
@@ -29,12 +28,11 @@ function startPool() {
   // away. A test that asks for a case nobody has picked up yet moves it to the
   // front, so a filtered run (`bun test -t`) doesn't wait behind the big ones
   // (and bun doesn't wait for the workers still busy with them when it exits).
-  const queue = sortBy(
-    getTestCases()
-      .filter(([, testCase]) => !testCase.error)
-      .map(([name]) => name),
-    name => -statSync(join(E2E_DIR, name)).size,
-  )
+  const size = (name: string) => statSync(join(E2E_DIR, name)).size
+  const queue = getTestCases()
+    .filter(([, testCase]) => !testCase.error)
+    .map(([name]) => name)
+    .sort((a, b) => size(b) - size(a))
 
   const replies = new Map(queue.map(name => [name, Promise.withResolvers<Reply>()]))
 
@@ -50,8 +48,8 @@ function startPool() {
   // Half the logical CPUs measured faster than all of them on a 4-vCPU machine:
   // beyond two or three workers the biggest fixture is the critical path anyway,
   // and extra workers only slow it down.
-  const size = Math.min(queue.length, Math.max(2, Math.floor(availableParallelism() / 2)))
-  for (let i = 0; i < size; i++) {
+  const workers = Math.min(queue.length, Math.max(2, Math.floor(availableParallelism() / 2)))
+  for (let i = 0; i < workers; i++) {
     const worker = new Worker(pathToFileURL(join(__dirname, 'compileWorker.ts')))
     worker.onmessage = ({data}: MessageEvent<Reply>) => {
       replies.get(data.name)!.resolve(data)

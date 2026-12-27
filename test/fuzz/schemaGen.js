@@ -338,7 +338,7 @@ function generateOptions(seed) {
     // Never let a fuzzed schema reach the network or the filesystem.
     $refOptions: {resolve: {file: false, http: false}},
   }
-  if (chance(rng, 0.5)) options.format = false
+  chance(rng, 0.5) // (was an option that is gone: the known findings need the same random numbers as before)
   if (chance(rng, 0.3)) options.unreachableDefinitions = true
   if (chance(rng, 0.4)) options.inferStringEnumKeysFromValues = true
   if (chance(rng, 0.25)) options.strictIndexSignatures = true

@@ -1,0 +1,57 @@
+name: Playground
+
+# Puts the playground (playground/README.md) on GitHub Pages. In the repository's settings,
+# Pages > Source has to be "GitHub Actions".
+#
+# This can't publish to npm: npm trusts only publish.yml, in the `npm-publish` environment.
+# And only the `deploy` job can change the page, while only `build` runs dependencies.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playground
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'bcherny/json-schema-to-typescript'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Use Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+        no-cache: true # other workflows can write the cache
+    - name: Install dependencies
+      run: bun install --frozen-lockfile --ignore-scripts
+    - name: Build the library
+      run: bun run build:server
+    - name: Build the playground
+      working-directory: playground
+      run: bun install --frozen-lockfile --ignore-scripts && bun run build
+    - name: Upload it
+      uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      with:
+        path: playground/dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write # Pages checks which workflow a page comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+    - name: Deploy to GitHub Pages
+      id: deploy
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
