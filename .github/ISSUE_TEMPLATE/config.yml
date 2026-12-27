@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Try it in the playground
-    url: https://borischerny.com/json-schema-to-typescript/
+    url: https://bcherny.github.io/json-schema-to-typescript/
     about: Paste a schema and see the generated TypeScript, before filing.
   - name: Options and FAQ
     url: https://github.com/bcherny/json-schema-to-typescript#options
