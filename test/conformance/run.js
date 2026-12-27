@@ -87,7 +87,9 @@ function fetchRepository(url, commit) {
   if (existsSync(join(dir, '.done'))) return dir
   console.log(`fetching ${url} @ ${commit.slice(0, 7)} into ${dir}`)
   mkdirSync(dir, {recursive: true})
-  const git = (...argv) => execFileSync('git', argv, {cwd: dir, stdio: ['ignore', 'ignore', 'inherit']})
+  // (a git hook sets these, and then git would change your repository instead)
+  const {GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env} = process.env
+  const git = (...argv) => execFileSync('git', argv, {cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit']})
   git('init', '-q')
   // a required CI job should not go red on one dropped connection
   for (let attempt = 1; ; attempt++) {
@@ -133,7 +135,8 @@ function loadSuite(suite, optional = false) {
 /** Where the metaschema with a URL is, if it is one */
 function metaschemaFile(url) {
   const [, name, path] = url.match(/^https?:\/\/json-schema\.org\/(draft-0\d(?=\/schema)|draft\/([^#]*))/) ?? []
-  return name && join(__dirname, 'metaschemas', `${path ?? name}.json`)
+  const file = name && join(__dirname, 'metaschemas', `${path ?? name}.json`)
+  return file && existsSync(file) ? file : undefined
 }
 
 /** Where the schema with a URL is in a checkout of SchemaStore, if it is one: see test/schemastore */
@@ -470,7 +473,9 @@ function compare(expected, rows, totalsMatch, {filter, script = 'test/conformanc
 
 const RANK = {ok: 0, 'invalid-output': 1, crash: 2, timeout: 3}
 function isWorse(was, now) {
-  if (Array.isArray(was) && Array.isArray(now)) return now[0] > was[0] || now[2] > was[2]
+  if (Array.isArray(was) && Array.isArray(now)) {
+    return now[0] > was[0] || now[2] > was[2] || now[1] < was[1] || now[3] < was[3]
+  }
   return RANK[Array.isArray(now) ? 'ok' : now] > RANK[Array.isArray(was) ? 'ok' : was]
 }
 

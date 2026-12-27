@@ -38,7 +38,7 @@ The official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Sc
 
 ## SchemaStore
 
-The public schemas on [SchemaStore](https://www.schemastore.org), each with the example files that it keeps for it. TypeScript checks every file against the type, with the same [script](../../test/schemastore/README.md) that tests this library. Only schemas that need no other file count.
+The public schemas on [SchemaStore](https://www.schemastore.org), each with the example files that it keeps for it. TypeScript checks every file against the type, with the same [script](../../test/schemastore/README.md) that tests this library. Only schemas whose `$ref`s all start with `#` count.
 
 - Files of a **schema without a type** count as neither accepted nor rejected.
 - **openapi-typescript** makes a property with a `default` required, because a server fills it in. These are files that people write, so one row turns that off (`defaultNonNullable`). It isn't made for these drafts of JSON Schema either.

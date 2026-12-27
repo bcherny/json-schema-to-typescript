@@ -8,12 +8,12 @@
     "invalid files"
   ],
   "totals": {
-    "groups": 1041,
+    "groups": 1045,
     "crash": 0,
     "invalid-output": 0,
     "timeout": 0,
     "valid instances rejected": 5,
-    "valid instances": 2639,
+    "valid instances": 2649,
     "invalid instances accepted": 614,
     "invalid instances": 1890
   },
@@ -683,6 +683,10 @@
     "schemastore/nest-cli": [0,5,0,4],
     "schemastore/netlify": [0,3,0,8],
     "schemastore/nightwatch": [0,6,0,0],
+    "schemastore/ninjs-1.0": [0,0,0,0],
+    "schemastore/ninjs-1.1": [0,1,0,0],
+    "schemastore/ninjs-1.2": [0,1,0,0],
+    "schemastore/ninjs-1.3": [0,8,0,0],
     "schemastore/ninjs-1.4": [0,9,0,0],
     "schemastore/ninjs-2.0": [0,9,0,2],
     "schemastore/nodehawkrc": [0,0,0,0],

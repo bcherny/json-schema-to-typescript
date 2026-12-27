@@ -38,8 +38,9 @@ async function main() {
   const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {}
   const commit = args.latest ? latestCommit() : baseline.commit
   const checkout = conformance.fetchRepository(REPOSITORY, commit)
-  const {groups, skipped} = loadSchemas(checkout, args)
+  const {groups, skipped, unread} = loadSchemas(checkout, args)
   console.log(`${groups.length} schemas of SchemaStore @ ${commit.slice(0, 7)}; ${skipped} need a file from elsewhere`)
+  console.log(`Example files that can't be read: ${unread.join(', ') || 'none'}`)
 
   const started = Date.now()
   const rows = await conformance.runAll(groups, ['default'], {...args, suite: checkout})
@@ -52,8 +53,8 @@ async function main() {
 
   if (args.latest && !args.update) return reportNew(rows, baseline)
 
-  const problems = args.filter ? [] : conformance.checkRejections(rows.filter(r => r.state === 'ok'), groups, KNOWN_REJECTIONS)
-  if (args.update) {
+  const problems = args.filter ? [] : conformance.checkRejections(rows, groups, KNOWN_REJECTIONS)
+  if (args.update && rows.every(_ => _.state === 'ok')) {
     const current = {
       '//': 'Written by `node test/schemastore/run.js --update`; compared row by row in CI. See test/schemastore/README.md.',
       commit,
@@ -73,7 +74,7 @@ async function main() {
       {...args, script: 'test/schemastore/run.js', baseline: BASELINE},
     )
   if (problems.length) {
-    console.log('\nFAIL: known-rejections.json is out of date (see README.md):\n')
+    console.log('\nFAIL: fix these, or bring known-rejections.json up to date (see README.md):\n')
     problems.forEach(_ => console.log(_ + '\n'))
   }
   process.exit(matches && !problems.length ? 0 : 1)
@@ -124,6 +125,7 @@ function reportNew(rows, baseline) {
 function loadSchemas(checkout, {filter, 'self-contained': isSelfContained}) {
   const folder = join(checkout, 'src', 'schemas', 'json')
   const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\ufeff/, ''))
+  const unread = []
   const names = readdirSync(folder)
     .filter(_ => _.endsWith('.json') && _.includes(filter))
     .map(_ => _.slice(0, -5))
@@ -133,14 +135,17 @@ function loadSchemas(checkout, {filter, 'self-contained': isSelfContained}) {
       id: `schemastore/${name}`,
       description: `${name}.json`,
       schema: absolute(read(file)),
-      tests: [...loadFiles(checkout, 'test', name, true), ...loadFiles(checkout, 'negative_test', name, false)],
+      tests: [
+        ...loadFiles(checkout, 'test', name, true, unread),
+        ...loadFiles(checkout, 'negative_test', name, false, unread),
+      ],
     }
   })
-  return {groups: groups.filter(Boolean), skipped: groups.filter(_ => !_).length}
+  return {groups: groups.filter(Boolean), skipped: groups.filter(_ => !_).length, unread}
 }
 
 /** SchemaStore checks in its own CI that the files in `test` are valid, and those in `negative_test` aren't */
-function loadFiles(checkout, folder, name, valid) {
+function loadFiles(checkout, folder, name, valid, unread) {
   const dir = join(checkout, 'src', folder, name)
   if (!existsSync(dir)) return []
   return readdirSync(dir)
@@ -152,23 +157,34 @@ function loadFiles(checkout, folder, name, valid) {
         const data = JSON.parse(JSON.stringify(parse(readFileSync(join(dir, file), 'utf8'))))
         return [{description: `${folder}/${name}/${file}`, data, valid}]
       } catch {
-        return [] // a comment in a JSON file, or several documents in a YAML file
+        unread.push(`${folder}/${name}/${file}`) // such as several documents in a YAML file
+        return []
       }
     })
 }
 
-/** Whether all `$ref`s lead to other schemas here, or, if it `isSelfContained`, to the same one */
+/** Whether all `$ref`s lead to other schemas here, or, if it `isSelfContained`, are all like `#/definitions/foo` */
 function canRead(checkout, file, read, isSelfContained) {
   const files = new Set([file])
   for (const one of files) {
-    for (const ref of refsOf(read(one))) {
+    const schema = read(one)
+    const ids = new Set(idsOf(schema))
+    for (const ref of refsOf(schema)) {
       const url = new URL(ref, BASE).href
+      if (ids.has(url.split('#')[0]) && !isSelfContained) continue
       const other = conformance.metaschemaFile(url) ?? conformance.schemaStoreFile(checkout, url)
       if (!other || isSelfContained) return false
       files.add(other)
     }
   }
   return true
+}
+
+/** The addresses that a schema, and those in it, say they have */
+function idsOf(schema) {
+  if (!schema || typeof schema !== 'object') return []
+  const own = [schema.$id, schema.id].filter(_ => typeof _ === 'string' && URL.canParse(_)).map(_ => _.split('#')[0])
+  return [...own, ...Object.values(schema).flatMap(idsOf)]
 }
 
 /** The addresses in the `$ref`s of a schema, but not `#/definitions/foo` */
