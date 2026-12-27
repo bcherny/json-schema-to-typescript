@@ -29,6 +29,7 @@
     "dist",
     "example",
     "node_modules",
+    "playground",
     "test"
   ]
 }

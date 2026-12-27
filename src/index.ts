@@ -11,6 +11,7 @@ import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
 import type {RefOptions} from './files'
+import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {
@@ -26,7 +27,6 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
@@ -399,7 +399,7 @@ async function parseDocument(
     _options.declareExternallyReferenced ? undefined : compiledFiles,
   )
   if (process.env.VERBOSE) {
-    if (isDeepStrictEqual(schema, dereferencedSchema)) {
+    if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
     } else {
       log('green', 'dereferencer', time(), '✅ Result:', dereferencedSchema)

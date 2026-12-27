@@ -1,6 +1,6 @@
 {
   "name": "json-schema-to-typescript",
-  "version": "17.0.2",
+  "version": "18.0.0-rc.1",
   "description": "compile json schema to typescript typings",
   "main": "dist/src/index.js",
   "bin": {
@@ -20,8 +20,8 @@
     "build": "bun run lint && bun run clean && bun run build:server",
     "build:server": "tsc -d",
     "clean": "shx rm -rf dist && mkdir dist",
-    "format": "prettier \"{src,test}/*.ts\" --write",
-    "format-check": "prettier \"{src,test}/*.ts\" --check",
+    "format": "prettier \"{src,test,playground,playground/src}/*.ts\" --write",
+    "format-check": "prettier \"{src,test,playground,playground/src}/*.ts\" --check",
     "fuzz:ci": "node test/fuzz/ci.js --start 1 --seeds 500 --out fuzz-report.json",
     "corpus": "node test/corpus/run.js --e2e",
     "conformance": "node test/conformance/run.js",

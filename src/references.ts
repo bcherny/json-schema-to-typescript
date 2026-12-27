@@ -1,5 +1,4 @@
 import {sep} from 'path'
-import {isDeepStrictEqual} from 'util'
 import {messageOf, toPath} from './files'
 import {
   JSON_DATA_KEYWORDS,
@@ -8,6 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
+import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
@@ -759,7 +759,7 @@ export async function linkReferences(
   const main = addDocument(root, location)
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) =>
-    locationOf('.', at) === locationOf('.', location) && isDeepStrictEqual(other, root)
+    locationOf('.', at) === locationOf('.', location) && isDeepEqual(other, root)
   await load()
   await followAll()
   if (dynamicRefs.length && set) {
@@ -769,7 +769,7 @@ export async function linkReferences(
     await followAll()
   }
   for (const document of documents.values()) {
-    document.isMain = document === main || isDeepStrictEqual(document.root, root)
+    document.isMain = document === main || isDeepEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
   const ledTo = new Map<Document, Set<Document>>()
@@ -1083,7 +1083,7 @@ function isObject(value: unknown): value is JSONSchema {
 
 /** Whether two values are the same, of those that can't lead back to themselves */
 function repeats(value: unknown, other: unknown): boolean {
-  return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepStrictEqual(value, other))
+  return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepEqual(value, other))
 }
 
 /** `name`, as opposed to nothing or `/a/pointer` */

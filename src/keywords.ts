@@ -258,5 +258,8 @@ export const VALIDATION_KEYWORDS = keywordsWhere(
  */
 export const STRUCTURAL_KEYWORDS = keywordsWhere(({typed}) => typed === true)
 
+/** Keywords that say nothing about which values are valid */
+export const DESCRIPTIVE_KEYWORDS = keywordsWhere(({meta, annotation}) => meta === true || annotation === true)
+
 /** @see Keyword.annotation */
 export const ANNOTATION_KEYWORDS = keywordsWhere(({annotation}) => annotation === true)

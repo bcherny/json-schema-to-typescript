@@ -1,6 +1,6 @@
-import {isDeepStrictEqual} from 'util'
 import {ExternalOrigin, JSONSchemaOrigin} from './types/JSONSchema'
 import {TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {isDeepEqual} from './objects'
 import {decodeSegment, inDocumentPointerValue} from './pointer'
 import type {PointerOf} from './references'
 import {AST, ASTWithStandaloneName} from './types/AST'
@@ -93,7 +93,7 @@ export class ExternalTags {
     eachObject(schema, node => {
       const target = this.origins.get(node[TAG] as string)
       const ref = this.origins.get(node[REF] as string)
-      const isCopy = target && 'type' in target && isDeepStrictEqual(target.type, node.type)
+      const isCopy = target && 'type' in target && isDeepEqual(target.type, node.type)
       if (ref?.mereCopy && isCopy) {
         ref.origin.copyOf = target.origin
       }
@@ -150,7 +150,7 @@ export function rootTargetPointers(document: unknown): string[] {
       !isPlainObject(target) ||
       // (a name for the root is only that)
       !isMereCopy(node === document ? withoutName(node as Node) : (node as Node)) ||
-      (type !== undefined && !isDeepStrictEqual(type, (target as Node).type))
+      (type !== undefined && !isDeepEqual(type, (target as Node).type))
     ) {
       break
     }

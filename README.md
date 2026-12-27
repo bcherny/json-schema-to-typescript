@@ -7,9 +7,11 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
+This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
+
 ## Example
 
-Try it in the [live demo](https://borischerny.com/json-schema-to-typescript-browser/).
+Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
 
 Input:
 
@@ -162,7 +164,7 @@ const [address, person] = await compileFiles([
 
 Each function takes [options](#options) as its last argument and resolves to TypeScript source: a string, or for `compileFiles` one string per file, in order. None of them writes files. `compileFiles` only uses `outputPath` to work out import paths: `.ts` and `.d.ts` are imported as `.js`, `.mts` as `.mjs`, and `.cts` as `.cjs`.
 
-For complete programs, see the [Node.js example](example) and the [live demo's source](https://github.com/bcherny/json-schema-to-typescript-browser), which runs the library in the browser.
+For complete programs, see the [Node.js example](example) and the [playground's worker](playground/src/worker.ts), which runs the library in the browser.
 
 ## Options
 
@@ -203,6 +205,8 @@ All options are optional.
 | `additionalProperties` | an index signature: `[k: string]: T` |
 | `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
 | `items: {…}` | `T[]` |
+| `not: {required: ["a", "b"]}` | a union: `{a?: never} \| {b?: never}` |
+| `not: {}` | `never` |
 | `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
@@ -270,7 +274,7 @@ These keywords are ignored, because a TypeScript type can't check them:
 - Strings: `pattern`, `minLength`, `maxLength`, and `format` (but see the `formatTypes` [option](#options))
 - Arrays: `uniqueItems`
 - Objects: `maxProperties`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
-- `not` and `disallow`
+- `disallow`, and `not`, unless it forbids properties (`not: {required: ["a"]}`), a type that `type` lists, or a value of the `enum`
 - The "exactly one" part of `oneOf`, which is treated like `anyOf`
 
 ## `$ref`s to other files
