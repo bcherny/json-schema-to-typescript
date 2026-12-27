@@ -20,6 +20,9 @@ const MAX_COMBINATIONS_OF_NAMED = 1000
 /** More `dependentRequired` lists than this are ignored */
 export const MAX_DEPENDENCIES = 5
 
+/** Any value in JSON. (With `unknown`, a property that is optional elsewhere could still be `undefined`) */
+const ANYTHING = '{} | null'
+
 /** With an `else` for each of many values, each member could rule out what is for the others */
 const MAX_EXCLUDED = 500
 
@@ -54,7 +57,7 @@ interface Union {
  *       if: {properties: {by: {const: 'email'}}},
  *       then: {required: ['to']}
  *     }
- *     ({by: 'email'; to: unknown} | {by: 'post' | 'fax'}) & {by: 'email' | 'post' | 'fax'; to?: string}
+ *     ({by: 'email'; to: string} | {by: 'post' | 'fax'}) & {by: 'email' | 'post' | 'fax'; to?: string}
  *
  * A member says which properties there are, and what is in them only if nothing else does. So it repeats what other schemas
  * say, or adds to `unknown`. Any other type may not go with theirs in TypeScript, though both schemas can hold: a
@@ -217,7 +220,7 @@ function findUnions(
       return undefined
     }
     const isKept = own.length > 0 && own.every(isReadOnly)
-    return own.length || !options.readonlyKeyword ? ({tsType: 'unknown', readOnly: isKept} as Schema) : false
+    return own.length || !options.readonlyKeyword ? ({tsType: ANYTHING, readOnly: isKept} as Schema) : false
   }
 
   const typed = new Set<string>()
@@ -560,47 +563,76 @@ function toMember({key, isReadOnly: isKept}: Union, {states, required, excluded,
 
 /** Removes unions that together, through `allOf`, `anyOf` and `oneOf`, have too many combinations */
 function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void {
-  const known = new Map<Schema, number>()
-  const count = (schema: Schema): number => {
-    if (!known.has(schema)) {
-      known.set(schema, 1) // (for one that leads to itself)
-      known.set(schema, product(factorsOf(schema)))
-    }
-    return known.get(schema)!
+  if (!unions.size) {
+    return
   }
-  const factorsOf = (schema: Schema): number[] =>
+  const dependencies = countDependencies(schemas)
+  const factorsOf = (schema: Schema, count: (_: Schema) => number, own: Union[] = []): number[] =>
     [
-      ...(unions.get(schema) ?? []).map(_ => _.cases.length),
-      2 ** dependenciesOf(schema),
+      ...own.map(_ => _.cases.length),
+      2 ** (dependencies.get(schema) ?? 0),
       ...listOf(schema.allOf).map(count),
       ...[schema.anyOf, schema.oneOf].map(_ => listOf(_).reduce((all, one) => all + count(one), 0)),
     ].filter(_ => _ > 1)
-
-  const isTooMany = (schema: Schema, max: number) => {
-    const factors = factorsOf(schema)
-    return factors.length > 1 && product(factors) > max
+  const counter = (all: ReadonlyMap<Schema, Union[]>) => {
+    const known = new Map<Schema, number>()
+    const count = (schema: Schema): number => {
+      if (!known.has(schema)) {
+        known.set(schema, 1) // (for one that leads to itself)
+        known.set(schema, product(factorsOf(schema, count, all.get(schema))))
+      }
+      return known.get(schema)!
+    }
+    return count
   }
-  for (const schema of unions.size ? schemas : []) {
+  const countOthers = counter(new Map())
+  let count = counter(unions)
+  // (there can be many without these unions, such as the members of a long `oneOf`)
+  const isTooMany = (schema: Schema, max: number) => {
+    const factors = factorsOf(schema, count, unions.get(schema))
+    return factors.length > 1 && product(factors) > Math.max(max, 2 * product(factorsOf(schema, countOthers)))
+  }
+  for (const schema of schemas) {
     if (!isTooMany(schema, MAX_COMBINATIONS)) {
       continue
     }
-    const together = everythingIn(schema)
+    const together = [...everythingIn(schema)].filter(_ => unions.has(_))
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
-    for (const one of [...[...together].filter(isOwn), ...[...together].filter(_ => !isOwn(_))]) {
-      const max = isOwn(one) ? MAX_COMBINATIONS : MAX_COMBINATIONS_OF_NAMED
-      if (unions.has(one) && isTooMany(schema, max)) {
-        unions.delete(one)
-        known.clear()
+    for (const [some, max] of [
+      [together.filter(isOwn), MAX_COMBINATIONS],
+      [together.filter(_ => !isOwn(_)), MAX_COMBINATIONS_OF_NAMED],
+    ] as const) {
+      // (more at a time each time, as there can be thousands)
+      for (let from = 0, size = 1; from < some.length && isTooMany(schema, max); from += size, size *= 2) {
+        some.slice(from, from + size).forEach(_ => unions.delete(_))
+        count = counter(unions)
       }
     }
   }
 }
 
-/** How many unions `dependentRequired` becomes */
-function dependenciesOf({dependencies, dependentRequired}: Schema): number {
-  const lists = [dependencies, dependentRequired].flatMap(_ => Object.values(_ ?? {})).filter(Array.isArray)
-  return lists.length > MAX_DEPENDENCIES ? 0 : lists.length
+/** How many unions `dependentRequired` becomes, as in the normalizer */
+function countDependencies(schemas: Schema[]): Map<Schema, number> {
+  const counts = new Map<Schema, number>()
+  for (const schema of schemas) {
+    const {dependencies, dependentRequired, properties, required, type} = schema
+    if (type === undefined ? isPlainObject(properties) : [type].flat().includes('object')) {
+      const lists = [dependencies, dependentRequired].flatMap(_ => Object.values(_ ?? {})).filter(Array.isArray)
+      const isNews = (_: unknown) => !Array.isArray(required) || !required.includes(_ as string)
+      const count = lists.filter(_ => _.some(isNews)).length
+      if (count) {
+        counts.set(schema, count)
+      }
+    }
+  }
+  for (const schema of counts.size ? schemas : []) {
+    const together = [...allOfs(schema)]
+    if (together.reduce((all, _) => all + (counts.get(_) ?? 0), 0) > MAX_DEPENDENCIES) {
+      together.forEach(_ => counts.delete(_))
+    }
+  }
+  return counts
 }
 
 function product(numbers: number[]): number {

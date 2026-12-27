@@ -935,6 +935,27 @@ suite('if, then and else', () => {
     const schema = {type: 'object', properties: {kind: {enum: kinds}}, required: ['kind'], allOf}
     expect(await compileWith(schema)).toContain('x-k1"')
     expect(await compileWith({...schema, dependentRequired: {a: ['b'], c: ['d']}})).not.toContain('x-k1"')
+    // (these become no unions: there are too many together, or what they need is required anyway)
+    const lists = [
+      {a: ['b'], c: ['d'], e: ['f']},
+      {g: ['h'], i: ['j'], k: ['l']},
+    ]
+    const members = lists.map(dependentRequired => ({type: 'object', dependentRequired}))
+    expect(await compileWith({...schema, allOf: [...allOf, ...members]})).toContain('x-k1"')
+    const given = {required: ['kind', 'b', 'd'], dependentRequired: {a: ['b'], c: ['d']}}
+    expect(await compileWith({...schema, ...given})).toContain('x-k1"')
+  })
+
+  test('members of a long oneOf keep their unions next to a dependentRequired', async () => {
+    const oneOf = Array.from({length: 60}, (_, i) => ifA({required: ['x']}, {[`p${i}`]: text}))
+    const types = await compileWith({type: 'object', dependentRequired: {card: ['address']}, oneOf})
+    expect(types.match(/\bx: /g)).toHaveLength(60)
+  })
+
+  test('a property that is required can not be undefined, whatever its type is', async () => {
+    const schema = ifA({required: ['x']}, {x: {type: 'object', properties: {deep: text}}})
+    const types = await compileWith(schema)
+    expect(types).toContain('x: {} | null;')
   })
 
   test('a then that adds nothing leaves the interface as it is', async () => {

@@ -288000,7 +288000,7 @@ export type Form = (
     }
   | {
       name?: never;
-      delivery: unknown;
+      delivery: {} | null;
     }
 ) & {
   fields?: Field[];
