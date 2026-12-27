@@ -174,7 +174,7 @@ suite('compileFiles', () => {
   })
 
   test('the other files of the set are served from memory, not read again through $ref', async () => {
-    // With the $ref parser's own file resolver switched off, a.json's $refs to b.json and
+    // With the file resolver switched off, a.json's $refs to b.json and
     // common.json can only resolve because compileFiles already holds their contents
     const inputs = inputsOf(SETS.memo)
     expect(await compileFiles(inputs, {...OPTIONS, $refOptions: {resolve: {file: false}}})).toEqual(

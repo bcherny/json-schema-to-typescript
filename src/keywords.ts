@@ -72,7 +72,10 @@ export const KEYWORDS = {
   items: {holds: 'schemaOrSchemaArray', typed: true},
   prefixItems: {holds: 'schemaArray', typed: true}, // 2020-12; the normalizer renames it to the tuple form of `items`
   additionalItems: {holds: 'schemaOrBoolean', refines: true},
+  unevaluatedItems: {holds: 'schemaOrBoolean', refines: true}, // 2019-09; the normalizer folds it into `additionalItems`
+  propertyNames: {holds: 'schemaOrBoolean', refines: true}, // draft 6; only names that it lists
   dependencies: {holds: 'schemaMap'}, // or, per name, a string array
+  dependentRequired: {holds: 'data', refines: true}, // 2019-09
   definitions: {holds: 'schemaMap', meta: true},
   $defs: {holds: 'schemaMap', meta: true},
   not: {holds: 'schema'},
@@ -147,26 +150,14 @@ function holdsSchemas(holds: Holds): holds is SchemaHolds {
  */
 const LEGACY = {
   /**
-   * Observable. `traverse` never visited `extends` as a subschema position: the definitions
-   * scan at its end reaches an `extends` array's members instead (and, for a single `extends`
-   * schema, that schema's children rather than the schema itself).
+   * `traverse` visits what is in `extends` at its end, along with what the definitions scan finds
    */
   notTraversed: new Set<KeywordName>(['extends']),
   /**
-   * ...and its definitions scan still descends into these. Observable for `const`, `examples`
-   * and `extends`, whose object values get walked (and normalized) as if they were definitions.
+   * ...so the scan has to go through it. And through `examples`, where some keep schemas for `$ref`s to lead
+   * to: without the rewrites of the prenormalizer, those would come out wrong
    */
-  scannedForDefinitions: new Set<KeywordName>([
-    'extends',
-    '$comment',
-    'deprecated',
-    'readOnly',
-    'writeOnly',
-    'examples',
-    'const',
-    'tsType',
-    'tsEnumNames',
-  ]),
+  scannedForDefinitions: new Set<KeywordName>(['extends', 'examples']),
   /**
    * `isSchemaLike` also counts these as containers whose direct children are not schemas, for
    * an object the definitions scan finds directly under one: they hold values and names.
@@ -193,8 +184,8 @@ export const SUBSCHEMA_KEYWORDS: typeof SCHEMA_HOLDING_KEYWORDS = SCHEMA_HOLDING
 
 /**
  * Every keyword (bar the `LEGACY` carve-outs above). Definitions can technically sit under any
- * key, so `traverse` also looks for them one level below each key of a schema that is not one
- * of these.
+ * key, so `traverse` can also look for them one level below each key of a schema that is not
+ * one of these.
  */
 export const NOT_SCANNED_FOR_DEFINITIONS = keywordsWhere((_, name) => !LEGACY.scannedForDefinitions.has(name))
 
@@ -206,6 +197,9 @@ export const NOT_SCANNED_FOR_DEFINITIONS = keywordsWhere((_, name) => !LEGACY.sc
 export const CONTAINER_KEYWORDS = keywordsWhere(
   ({holds}, name) => holds === 'schemaArray' || holds === 'schemaMap' || LEGACY.containers.has(name),
 )
+
+/** Keywords that hold a map from names to schemas (`properties`, `$defs`): the keys in it aren't keywords */
+export const SCHEMA_MAP_KEYWORDS = keywordsWhere(({holds}) => holds === 'schemaMap')
 
 /** Keywords that hold a list of schemas (`allOf`, `anyOf`, `oneOf`, `prefixItems`), and nothing else */
 export const SCHEMA_LIST_KEYWORDS = keywordsWhere(({holds}) => holds === 'schemaArray')
@@ -258,11 +252,14 @@ export const VALIDATION_KEYWORDS = keywordsWhere(
  * bar fallbacks). A schema with none of them -- only bounds on values (`pattern`, `maximum`),
  * annotations, `format`, `nullable`, refinements of a type nothing there establishes
  * (`additionalItems` without `items`), definitions for other schemas to use (`$defs`), applicators
- * this tool does not implement (`not`, `if`/`then`/`else`, `dependencies`), which decide which
+ * this tool does not implement (`not`, `if`/`then`/`else`, `dependentSchemas`), which decide which
  * values validate but never which type they are, or keys this tool has never heard of -- says
  * nothing about which type a value is: it is the empty schema.
  */
 export const STRUCTURAL_KEYWORDS = keywordsWhere(({typed}) => typed === true)
+
+/** Keywords that say nothing about which values are valid */
+export const DESCRIPTIVE_KEYWORDS = keywordsWhere(({meta, annotation}) => meta === true || annotation === true)
 
 /** @see Keyword.annotation */
 export const ANNOTATION_KEYWORDS = keywordsWhere(({annotation}) => annotation === true)

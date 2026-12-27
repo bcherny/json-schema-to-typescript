@@ -4,21 +4,31 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
-import type {ParserOptions as $RefOptions} from '@apidevtools/json-schema-ref-parser'
-import {endsWith, merge} from 'lodash'
 import {dirname, resolve} from 'path'
-import type {Options as PrettierOptions} from 'prettier'
-import {format} from './formatter'
-import {generate} from './generator'
+import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
+import {Style, toFile} from './layout'
+import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {optimize} from './optimizer'
-import {nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed, UsedNames} from './parser'
-import {dereference, describeValue, SchemaSet} from './resolver'
-import {prenormalize} from './prenormalizer'
-import {cloneDeepPlain, error, stripExtension, log, parseFileAsJSONSchema, readVerbose, UserError} from './utils'
-import {validate} from './validator'
+import type {RefOptions} from './files'
+import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
+import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {
+  cloneDeepPlain,
+  error,
+  isOpaque,
+  log,
+  parseFileAsJSONSchema,
+  readVerbose,
+  stripExtension,
+  stripSchemaExtension,
+  UserError,
+  isPlainObject,
+} from './utils'
+import {MalformedKeywordError, validate} from './validator'
 import {isDeepStrictEqual} from 'util'
 import {validateOptions} from './optionValidator'
+import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
@@ -30,11 +40,9 @@ export type {EnumJSONSchema, JSONSchema, NamedEnumJSONSchema, CustomTypeJSONSche
 
 export interface Options {
   /**
-   * [$RefParser](https://github.com/APIDevTools/json-schema-ref-parser) Options, used when resolving `$ref`s.
-   * `dereference.maxDepth` (default 500) bounds how deep dereferencing may nest before it is reported as a
-   * `$ref` cycle; raise it for schemas that genuinely nest or chain `$ref`s deeper than that.
+   * How to resolve `$ref`s: how files and URLs are read and parsed, and what `$ref`s are relative to.
    */
-  $refOptions: $RefOptions
+  $refOptions: RefOptions
   /**
    * Default value for additionalProperties, when it is not explicitly set.
    */
@@ -58,7 +66,8 @@ export interface Options {
    */
   declarationStyle: 'interface' | 'type'
   /**
-   * Declare external schemas referenced via `$ref`?
+   * Declare the types that come from other files, through a `$ref`? If not, the output refers to
+   * them all the same, and you provide them.
    */
   declareExternallyReferenced: boolean
   /**
@@ -70,11 +79,6 @@ export interface Options {
    */
   inferStringEnumKeysFromValues: boolean
   /**
-   * Format the output with Prettier? With `false` it is still indented and readable, and large
-   * schemas compile two to three times faster in about half the memory.
-   */
-  format: boolean
-  /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
    * emitted verbatim (and `tsType`, `enum` and `const` take precedence). Formats not listed here
@@ -83,6 +87,7 @@ export interface Options {
   formatTypes: Record<string, string>
   /**
    * Ignore maxItems and minItems for `array` types, preventing tuples being generated.
+   * A schema that is already a tuple (`items: [A, B]`) keeps its minItems.
    */
   ignoreMinAndMaxItems: boolean
   /**
@@ -112,9 +117,10 @@ export interface Options {
    */
   strictIndexSignatures: boolean
   /**
-   * A [Prettier](https://prettier.io/docs/en/options.html) configuration.
+   * How to lay out the generated code. The settings have the names and values that
+   * [Prettier](https://prettier.io/docs/options) gives them, and give the same result.
    */
-  style: PrettierOptions
+  style: Partial<Style>
   /**
    * Generate code for `definitions` that aren't referenced by the schema?
    */
@@ -144,7 +150,6 @@ export const DEFAULT_OPTIONS: Options = {
   declareExternallyReferenced: true,
   enableConstEnums: true,
   inferStringEnumKeysFromValues: false,
-  format: true,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
   maxItems: 20,
@@ -154,7 +159,10 @@ export const DEFAULT_OPTIONS: Options = {
   strictIndexSignatures: false,
   style: {
     bracketSpacing: false,
+    endOfLine: 'lf',
+    objectWrap: 'preserve',
     printWidth: 120,
+    quoteProps: 'as-needed',
     semi: true,
     singleQuote: false,
     tabWidth: 2,
@@ -168,7 +176,7 @@ export const DEFAULT_OPTIONS: Options = {
 
 export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
   const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compile(schema, stripExtension(filename), {cwd: dirname(filename), ...options})
+  return compileDocument(schema, stripExtension(filename), {cwd: dirname(resolve(filename)), ...options}, filename)
 }
 
 /**
@@ -190,6 +198,7 @@ export async function compileFiles(
   files: {filename: string; outputPath: string}[],
   options: Partial<Options> = {},
 ): Promise<string[]> {
+  validateOptions(options)
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -208,10 +217,15 @@ export async function compileFiles(
       const {
         ast,
         unreachableDefinitions,
-        hasCustomTypes,
         options: full,
-      } = await compileToAST(schema, name, {...options, cwd: dirname(file), unreachableDefinitions: true}, set)
-      return {file, outputPath, ast, unreachableDefinitions, hasCustomTypes, options: full}
+      } = await compileToAST(
+        schema,
+        stripExtension(name),
+        {...options, cwd: dirname(file), unreachableDefinitions: true},
+        {paths: [...contents.keys()], areKnown: true},
+        set,
+      )
+      return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
   return generateModules(modules)
@@ -233,65 +247,139 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
 function readSchemaFile(filename: string): string {
   try {
     return readFileSync(filename, 'utf8')
-  } catch {
-    throw new ReferenceError(`Unable to read file "${filename}"`)
+  } catch (error) {
+    throw new ReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
 }
 
-export async function compile(
+export function compile(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
+  return compileDocument(schema, name, options)
+}
+
+/** Where a schema called `name` may have been read from: that path, or without an extension one of the usual ones */
+function pathsFor(name: string | undefined, cwd = ''): string[] {
+  if (name === undefined) {
+    return [] // (JavaScript callers can leave the name out)
+  }
+  const names = stripSchemaExtension(name) !== name ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
+  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+}
+
+/** @param file the path that `schema` was read from, if that is known */
+async function compileDocument(
+  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
+  name: string,
+  options: Partial<Options>,
+  file?: string,
+): Promise<string> {
+  validateOptions(options)
+
   // Initial clone to avoid mutating the input. Downstream code reads schema
   // keys generically rather than validating them against a specific draft's
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
-  const _schema = cloneDeepPlain(schema) as JSONSchema4
-  const {
-    ast,
-    unreachableDefinitions,
-    hasCustomTypes,
-    options: _options,
-    time,
-  } = await compileToAST(_schema, name, options)
+  // (not kept here, as it is no longer needed once it is parsed: see `compileToAST`)
+  const clone = () => cloneDeepPlain(schema) as JSONSchema4
+  const compiledFiles =
+    file === undefined
+      ? {paths: pathsFor(name, options.cwd), areKnown: false}
+      : {paths: [resolve(file)], areKnown: true}
+  return compileToAST(
+    clone(),
+    file === undefined ? stripSchemaExtension(name ?? '') : name,
+    options,
+    compiledFiles,
+  ).then(({ast, unreachableDefinitions, options, time}) => {
+    const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
+    log('magenta', 'generator', time(), '✅ Result:', generated)
+    return generated
+  })
+}
 
-  const generated = generate(ast, _options, unreachableDefinitions)
-  if (process.env.VERBOSE) {
-    // (the guard spares joining the whole file when nobody is reading)
-    log('magenta', 'generator', time(), '✅ Result:', generated.join(''))
+/** An option that is `undefined` counts as not given, one of `style`'s included */
+function withDefaults(options: Partial<Options>): Options {
+  return {
+    ...DEFAULT_OPTIONS,
+    ...withoutUndefined(options),
+    // copied, since they are read after an `await`, when the caller may have changed them
+    $refOptions: copyRefOptions(options.$refOptions),
+    formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
+    style: {...DEFAULT_OPTIONS.style, ...withoutUndefined(options.style ?? {})},
   }
+}
 
-  const formatted = await format(generated, _options, {hasCustomTypes})
-  log('white', 'formatter', time(), '✅ Result:', formatted)
+/** (each part, such as `dereference`, is copied too) */
+function copyRefOptions($refOptions: RefOptions = {}): RefOptions {
+  const copy: Record<string, unknown> = withoutUndefined($refOptions)
+  for (const key in copy) {
+    copy[key] = isPlainObject(copy[key]) ? withoutUndefined(copy[key] as object) : copy[key]
+  }
+  return copy as RefOptions
+}
 
-  return formatted
+function withoutUndefined<T extends object>(options: T): Partial<T> {
+  const given: Partial<T> = {}
+  // (inherited options count: a caller may derive one set from another with `Object.create`)
+  for (const key in options) {
+    if (options[key] !== undefined) {
+      given[key] = options[key]
+    }
+  }
+  return given
+}
+
+interface Compiled {
+  ast: AST
+  unreachableDefinitions: AST[]
+  options: Options
+  /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
+  externalDocuments?: ExternalDocuments
+  time(): string
 }
 
 /**
  * Every phase up to the generator, on `schema` itself (the caller passes a copy it owns). `set`
- * is passed only when compiling a set of files together: see `compileFiles`.
+ * is passed only when compiling a set of files together: see `compileFiles`. `compiledFiles` are
+ * those that a type can be in without being external.
+ *
+ * The schema takes as much memory as the types made from it, so nothing may hold on to it once they are there: an
+ * `async` function would, until it is done, which is why this one isn't.
  */
-async function compileToAST(
+function compileToAST(
   schema: JSONSchema4,
   name: string,
   options: Partial<Options>,
+  compiledFiles: CompiledFiles,
   set?: SchemaSet,
-): Promise<{
-  ast: AST
-  unreachableDefinitions: AST[]
-  hasCustomTypes: boolean
-  options: Options
-  time(): string
-}> {
-  validateOptions(options)
-  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema))) {
+): Promise<Compiled> {
+  return parseDocument(schema, name, options, compiledFiles, set).then(_ => nameTypes(_, set))
+}
+
+/** What `parseDocument` made of a schema: types that have yet to get their names */
+interface Parsed extends Compiled {
+  reservedNames: ReturnType<typeof definitionNames>
+  documentsById: SchemaSet['documentsById']
+}
+
+/** The first phases: from the schema to types */
+async function parseDocument(
+  schema: JSONSchema4,
+  name: string,
+  options: Partial<Options>,
+  compiledFiles: CompiledFiles,
+  set?: SchemaSet,
+): Promise<Parsed> {
+  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
     throw new UserError(
       `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
     )
   }
 
-  const _options = merge({}, DEFAULT_OPTIONS, options)
+  const _options = withDefaults(options)
 
   readVerbose()
   const start = Date.now()
@@ -300,15 +388,16 @@ async function compileToAST(
   }
 
   // normalize options
-  if (!endsWith(_options.cwd, '/')) {
+  if (!_options.cwd.endsWith('/')) {
     _options.cwd += '/'
   }
 
-  // Rewrites that have to see the raw document, before dereferencing (see ./prenormalizer)
-  prenormalize(schema)
-  log('yellow', 'prenormalizer', time(), '✅ Result:', schema)
-
-  const {dereferencedPaths, dereferencedSchema} = await dereference(schema, _options, set)
+  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
+    schema,
+    _options,
+    set,
+    _options.declareExternallyReferenced ? undefined : compiledFiles,
+  )
   if (process.env.VERBOSE) {
     if (isDeepStrictEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -319,8 +408,10 @@ async function compileToAST(
 
   const errors = validate(dereferencedSchema, name)
   if (errors.length) {
-    errors.forEach(_ => error(_))
-    throw new ValidationError()
+    if (set?.externalKey === undefined) {
+      errors.forEach(_ => error(_))
+    }
+    throw new ValidationError(errors.join('\n'))
   }
   log('green', 'validator', time(), '✅ No change')
 
@@ -328,29 +419,226 @@ async function compileToAST(
   log('yellow', 'normalizer', time(), '✅ Result:', normalized)
 
   const processed: Processed = new Map()
-  const usedNames: UsedNames = new Set()
-  const parsed = parseRoot(normalized, name, _options, processed, usedNames)
-  // Definitions that aren't referenced anywhere in the schema still need to be
-  // declared. An object root declares them while its interface is parsed; for
-  // any other kind of root they are parsed here and handed to the generator.
-  const unreachableDefinitions = parseUnreachableDefinitions(normalized, _options, processed, usedNames)
-  nameAnonymousRecursiveTypes([parsed, ...unreachableDefinitions], processed, dereferencedPaths, usedNames)
+  let parsed: AST
+  let parsedDefinitions: AST[]
+  try {
+    parsed = parseRoot(normalized, name, _options, processed)
+    // Definitions that aren't referenced anywhere in the schema still need to be
+    // declared. An object root declares them while its interface is parsed; for
+    // any other kind of root they are parsed here and handed to the generator.
+    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+  } catch (e) {
+    throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
+  }
+  nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
+  return {
+    ast: parsed,
+    unreachableDefinitions: parsedDefinitions,
+    reservedNames: definitionNames(normalized, _options),
+    documentsById,
+    options: _options,
+    externalDocuments,
+    time,
+  }
+}
+
+/** The phases that work on types alone */
+async function nameTypes(
+  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, ...rest}: Parsed,
+  set?: SchemaSet,
+): Promise<Compiled> {
+  const {externalDocuments, options, time} = rest
+  const unreachableDefinitions = assignNames(
+    parsed,
+    parsedDefinitions,
+    reservedNames,
+    set !== undefined && set.externalKey === undefined,
+  )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const optimized = optimize(parsed, _options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, _options, optimizerMemo))
+  const optimized = optimize(parsed, options, optimizerMemo)
+  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  // The optimizer compares types by their text, some of them before it is done with the types within
+  forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
 
-  return {
-    ast: optimized,
-    unreachableDefinitions: optimizedUnreachableDefinitions,
-    hasCustomTypes: [...processed.values()].some(asts => [...asts.values()].some(_ => _.type === 'CUSTOM_TYPE')),
-    options: _options,
-    time,
+  if (externalDocuments?.size && set?.externalKey === undefined) {
+    await findExternalNames(
+      optimized,
+      optimizedUnreachableDefinitions,
+      externalDocuments,
+      documentsById,
+      options,
+      set?.files,
+    )
+  }
+
+  return {...rest, ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions}
+}
+
+/** Compiles the other files that named types are from, to find out under which names they declare those */
+async function findExternalNames(
+  ast: AST,
+  unreachableDefinitions: AST[],
+  documents: ExternalDocuments,
+  documentsById: SchemaSet['documentsById'],
+  options: Options,
+  set: SchemaSet['files'] = new Map(),
+): Promise<void> {
+  const contents = new Map([
+    ...[...set].map(([file, contents]) => [fileKey(file), contents] as const),
+    ...[...documents].map(([key, {contents}]) => [key, contents] as const),
+  ])
+  const textOf = textReader(contents)
+  const forOptions = optionsKey(options)
+  const declaredBy = new Map<string, Declared>()
+  const toCompile = new Set<string>()
+  // One level at a time, since what is only in a type that is left out doesn't matter
+  do {
+    // (one after another, as each may load many files)
+    for (const key of toCompile) {
+      const {path, document} = documents.get(key)!
+      const file: SchemaSet = {
+        file: /^https?:/i.test(path) ? path : key,
+        files: contents,
+        externalKey: key,
+        documentsById,
+      }
+      declaredBy.set(key, await declaredTypes(document, file, options, forOptions, textOf))
+    }
+    toCompile.clear()
+    findDeclarations(ast, unreachableDefinitions, {
+      imports(ast) {
+        const origins = originsOf(ast)
+        // (this file is to declare a type if it has it too)
+        if (!origins.every(_ => _ !== undefined)) {
+          return false
+        }
+        const unknown = origins.filter(_ => !declaredBy.has(_.file))
+        if (unknown.length) {
+          unknown.forEach(_ => toCompile.add(_.file))
+          return true
+        }
+        origins.forEach(({file, names, pointer}) =>
+          declaredBy
+            .get(file)!
+            .get(pointer)
+            ?.forEach(_ => names.add(_)),
+        )
+        return isDeclaredInOrigin(ast)
+      },
+    })
+  } while (toCompile.size)
+}
+
+type Declared = ReadonlyMap<string, ReadonlySet<string>>
+
+/**
+ * What `declaredTypes` found, by file and options, and the text of each file that it depends on. Without
+ * it, compiling a folder of schemas that refer to each other would compile each of them for each other one.
+ */
+const declaredCache = new Map<string, {texts: Map<string, string>; declared: Declared}>()
+const MAX_CACHED = 1000
+
+/** The types that compiling `file` on its own declares, as `nameEntry` gives them, by the `pointer` of their schemas */
+async function declaredTypes(
+  document: unknown,
+  file: SchemaSet,
+  options: Options,
+  forOptions: string | undefined,
+  textOf: (key: string) => string | undefined,
+): Promise<Declared> {
+  const key = file.externalKey!
+  const cacheKey = [key, forOptions, ...(file.documentsById ?? [])].join('\0')
+  const cached = declaredCache.get(cacheKey)
+  if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
+    return cached.declared
+  }
+  const rootTargets = rootTargetPointers(document)
+  // An unused definition that is malformed only gets in the way if all have to be declared
+  for (const unreachableDefinitions of [true, false]) {
+    const declared = new Map<string, Set<string>>()
+    try {
+      const copy = cloneDeepPlain(document) as JSONSchema4
+      const compiled = await compileToAST(
+        copy,
+        stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
+        {...options, unreachableDefinitions},
+        {paths: [], areKnown: true},
+        file,
+      )
+      findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
+        // (what is only in a type of a third file is not in this one's output, with this option)
+        imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
+        declared(ast) {
+          // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
+          for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
+            if (origin?.file === key) {
+              const {pointer} = origin
+              const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
+              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
+            }
+          }
+        },
+      })
+      if (forOptions !== undefined) {
+        const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
+        if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
+          if (declaredCache.size >= MAX_CACHED) {
+            declaredCache.clear()
+          }
+          declaredCache.set(cacheKey, {texts: new Map(texts), declared})
+        }
+      }
+      return declared
+    } catch (e) {
+      log('yellow', 'dereferencer', "Can't compile", key, 'on its own', e)
+    }
+  }
+  return new Map() // (such as a list of schemas)
+}
+
+/** Each file's text as last seen, so that comparing it to the same one again is instant */
+const lastTexts = new Map<string, string>()
+
+/** Reads the text of files, by `fileKey`; undefined for a file that isn't there, or isn't text */
+function textReader(contents: ReadonlyMap<string, unknown>): (key: string) => string | undefined {
+  const texts = new Map<string, string | undefined>()
+  return key => {
+    if (!texts.has(key)) {
+      const data = contents.get(key)
+      const text = data instanceof Uint8Array ? new TextDecoder().decode(data) : data
+      if (typeof text === 'string' && lastTexts.get(key) !== text) {
+        if (lastTexts.size >= MAX_CACHED) {
+          lastTexts.clear()
+        }
+        lastTexts.set(key, text)
+      }
+      texts.set(key, typeof text === 'string' ? lastTexts.get(key) : undefined)
+    }
+    return texts.get(key)
+  }
+}
+
+/**
+ * The same for options that give the same types (so not `cwd`, or how those are printed). Undefined if it can't
+ * tell: a function may return something else next time.
+ */
+function optionsKey(options: Options): string | undefined {
+  try {
+    return JSON.stringify({...options, bannerComment: '', cwd: '', style: {}}, (_, value: unknown) => {
+      if (typeof value === 'function') {
+        throw new TypeError("Can't compare functions")
+      }
+      return value instanceof RegExp ? String(value) : value
+    })
+  } catch {
+    return undefined
   }
 }
 
 export class ValidationError extends Error {}
 
 export {UserError} from './utils'
+export type {FileInfo, Parser, RefOptions, Resolver} from './files'

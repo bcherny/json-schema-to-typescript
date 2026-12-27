@@ -5,5 +5,5 @@
 // `()` output.
 export const input = {
   title: 'AllOfAllVacuous',
-  allOf: [{not: {}}, {if: {}, then: {}, else: {}}],
+  allOf: [{not: {type: 'string'}}, {if: {}, then: {}, else: {}}],
 }

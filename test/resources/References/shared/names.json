@@ -1,0 +1,7 @@
+{
+  "$defs": {
+    "T": {"$anchor": "t", "title": "T", "type": "object", "properties": {"v": {"$ref": "#v"}}},
+    "V": {"$anchor": "v", "title": "V", "type": "object", "properties": {"w": {"$ref": "#/$defs/W"}}},
+    "W": {"type": "string"}
+  }
+}

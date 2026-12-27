@@ -28,20 +28,17 @@ const HTTP_FIXTURES = join(ROOT, 'test', '__fixtures__')
 
 /**
  * Option sets layered over each entry's own options. `default` is what a user who
- * passes nothing gets (formatter included); the others switch on the options that
- * change emitted declarations the most, in two compatible groups, with the
- * formatter off since it cannot change whether the output type-checks.
+ * passes nothing gets; the others switch on the options that
+ * change emitted declarations the most, in two compatible groups.
  */
 const VARIANTS = {
   default: {},
   strict: {
-    format: false,
     strictIndexSignatures: true,
     undefinedOptionalProperties: true,
     unreachableDefinitions: true,
   },
   style: {
-    format: false,
     additionalProperties: false,
     declarationStyle: 'type',
     enableConstEnums: false,

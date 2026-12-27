@@ -1,0 +1,16 @@
+{
+  "title": "Order",
+  "type": "object",
+  "properties": {
+    "id": {"title": "OrderId", "type": "string"},
+    "customer": {"$ref": "customer.json"},
+    "previous": {"$ref": "customer.json", "description": "Who placed the order before this one"},
+    "status": {"$ref": "customer.json#/definitions/Status"},
+    "item": {"$ref": "#/definitions/Item"},
+    "gift": {"$ref": "customer.json#/definitions/Contact", "additionalProperties": false}
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Item": {"type": "object", "properties": {"sku": {"type": "string"}}, "additionalProperties": false}
+  }
+}
