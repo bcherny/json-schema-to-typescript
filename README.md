@@ -378,11 +378,13 @@ Pick by what you start from:
 | Invalid values rejected, draft 7 | 67% | 43% | 44% | |
 | Valid values accepted, 2020-12 | 96% | 93% | | 89% |
 | Invalid values rejected, 2020-12 | 57% | 37% | | 43% |
-| Time to make types for 8 real schemas | 0.3 s | 0.8 s | 2.4 s, each time you type-check | 0.8 s |
-| Memory to make and type-check them | 156 MB | 185 MB | 258 MB | 186 MB |
+| Valid files accepted, 950 public schemas | 99.8% | 95.2% | | |
+| Invalid files rejected, 950 public schemas | 67% | 57% | | |
+| Time to make types for 8 real schemas | 0.2 s | 0.6 s | 1.9 s, each time you type-check | 0.6 s |
+| Memory to make and type-check them | 152 MB | 186 MB | 268 MB | 187 MB |
 | Install size | 3.4 MB | 12.8 MB | 0.5 MB | 15.8 MB |
 
-The values are from the official [JSON Schema test suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). No library can reject every invalid one, because [TypeScript can't express](#not-expressible-in-typescript) rules such as `minimum`. An empty cell is a draft that the library isn't made for. See [all results](bench/compare/results.md), and [how they were measured](bench/compare/README.md).
+The values are from the official [JSON Schema test suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite), and the files are from [SchemaStore](https://www.schemastore.org). No library can reject everything invalid, because [TypeScript can't express](#not-expressible-in-typescript) rules such as `minimum`. An empty cell is a draft that the library isn't made for, or public schemas that are too slow for it to type. See [all results](bench/compare/results.md), and [how they were measured](bench/compare/README.md).
 
 ## FAQ
 
