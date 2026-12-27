@@ -58,6 +58,15 @@ export const input = {
     // A definition that is part of an object in one place, and used by itself in another
     part: {allOf: [{$ref: '#/definitions/Named'}, {$ref: '#/definitions/NotBoth'}]},
     whole: {$ref: '#/definitions/NotBoth'},
+    titled: {
+      type: 'object',
+      properties,
+      oneOf: [{title: 'WithA', ...required('a'), not: required('b')}, required('b')],
+    },
+    // Not by the property that is never there
+    minProperties: {type: 'object', properties, unevaluatedProperties: false, minProperties: 2, not: required('z')},
+    // A string is valid, also for the `not`
+    notOnlyObject: {properties, anyOf: [{type: 'string'}, {type: 'object'}], not: {type: 'object', ...required('a')}},
     // `null` stays valid
     nullable: {type: ['object', 'null'], properties, anyOf: [{not: required('a')}, required('b')]},
     requiredNextToIt: {...required('a'), not: required('b', 'c')},
@@ -65,8 +74,8 @@ export const input = {
     // What `not` leads to is read as it is written, also if it was used before
     before: {$ref: '#/definitions/HasA'},
     ref: {type: 'object', properties, not: {$ref: '#/definitions/HasA'}},
-    // TypeScript would have to try 128 combinations
-    many: {type: 'object', properties, allOf: ['c', 'd', 'e', 'f', 'g', 'h', 'i'].map(_ => implies(_, 'a'))},
+    // TypeScript would have to try 512 combinations
+    many: {type: 'object', properties, allOf: ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].map(_ => implies(_, 'a'))},
     notOfNot: {type: 'string', not: {$ref: '#/definitions/Not'}},
     cycle: {type: 'object', properties, not: {$ref: '#/definitions/Cycle'}},
     few: {type: 'object', properties, allOf: ['c', 'd'].map(_ => implies(_, 'a'))},

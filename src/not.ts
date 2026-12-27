@@ -1,5 +1,6 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {allowsAnything} from './typesOfSchema'
+import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
 import {hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
 
@@ -7,7 +8,7 @@ import {hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils
 const MAX_TOGETHER = 3
 
 /** TypeScript works out every combination of the unions in an intersection, and fails if there are too many */
-const MAX_COMBINATIONS = 100
+const MAX_COMBINATIONS = 500
 
 /**
  * Says what each `not` means with other keywords, as far as TypeScript can express it, and removes the `not`:
@@ -21,7 +22,7 @@ const MAX_COMBINATIONS = 100
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.4
  */
-export function applyNots(rootSchema: LinkedJSONSchema): void {
+export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void {
   let hasNot = false
   traverse(rootSchema, schema => (hasNot ||= isPlainObject(schema) && 'not' in schema))
   if (!hasNot) {
@@ -36,15 +37,18 @@ export function applyNots(rootSchema: LinkedJSONSchema): void {
 
   // Read them all before changing anything, as a `not` can lead to a schema with a `not` of its own
   const known = new Map<LinkedJSONSchema, boolean>()
-  const isShape = (schema: LinkedJSONSchema) => hasKeys(schema, known)
-  const isObject = (schema: LinkedJSONSchema) => schema.type === 'object' || isShape(schema)
-  const partsOfObjects = findParts(rootSchema, schemas, isObject)
-  const partsOfShapes = findParts(rootSchema, schemas, isShape)
+  const isClosed = (schema: LinkedJSONSchema) => isClosedObject(schema, options, known)
+  const parts = findParts(rootSchema, schemas, isClosed)
+  for (const part of findParts(rootSchema, schemas, hasOwnKeys)) {
+    if (!part[Shared] && !part.title && !part.$id) {
+      parts.add(part)
+    }
+  }
   const bases = new Set(schemas.flatMap(_ => _.extends as LinkedJSONSchema | LinkedJSONSchema[]))
   const exclusions = new Map<LinkedJSONSchema, string[][]>()
   for (const schema of schemas) {
     if (!bases.has(schema)) {
-      exclusions.set(schema, excludedKeys(schema, isObject(schema) || partsOfObjects.has(schema)))
+      exclusions.set(schema, excludedKeys(schema))
     }
   }
   const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
@@ -56,7 +60,7 @@ export function applyNots(rootSchema: LinkedJSONSchema): void {
     const excluded = (exclusions.get(schema) ?? []).filter(_ => _.length === 1 || !withoutUnions.has(schema))
     if (excluded.length && !withoutAny.has(schema)) {
       const isMapShared = mapUsers.get(schema.properties)! > 1
-      changes.push(excludeKeys(schema, excluded, isShape, partsOfShapes.has(schema), isMapShared))
+      changes.push(excludeKeys(schema, excluded, parts.has(schema) || isClosed(schema), isMapShared))
     }
   }
 
@@ -83,7 +87,8 @@ function findParts(
   schemas: LinkedJSONSchema[],
   isWhole: (schema: LinkedJSONSchema) => boolean,
 ): Set<LinkedJSONSchema> {
-  const alone = new Set([rootSchema])
+  const members = new Set(schemas.flatMap(membersOf))
+  const alone = new Set([rootSchema, ...schemas.filter(_ => !members.has(_))])
   for (const {
     definitions: _definitions,
     $defs: _$defs,
@@ -108,25 +113,29 @@ function findParts(
   return new Set([...parts].filter(_ => !alone.has(_)))
 }
 
-/** Whether the type of `schema` says which keys an object has, or that it can have others */
-function hasKeys(schema: LinkedJSONSchema, known: Map<LinkedJSONSchema, boolean>): boolean {
-  if (!isPlainObject(schema) || (schema.type !== undefined && schema.type !== 'object')) {
+/** Whether `schema` has an interface of its own, which says if an object can have other keys */
+function hasOwnKeys({type, properties}: LinkedJSONSchema): boolean {
+  return (type === undefined || type === 'object') && isPlainObject(properties)
+}
+
+/** Whether an object can only have the keys that `schema` lists */
+function isClosedObject(schema: LinkedJSONSchema, options: Options, known: Map<LinkedJSONSchema, boolean>): boolean {
+  if (!isPlainObject(schema)) {
     return false
   }
   if (!known.has(schema)) {
     known.set(schema, false) // (for one that leads to itself)
-    const {allOf, anyOf, oneOf} = schema
-    const has =
-      hasOwnKeys(schema) ||
-      (Array.isArray(allOf) && allOf.some(_ => hasKeys(_, known))) ||
-      [anyOf, oneOf].some(_ => Array.isArray(_) && _.length > 0 && _.every(_ => hasKeys(_, known)))
-    known.set(schema, has)
+    const {additionalProperties, allOf, anyOf, oneOf} = schema
+    const isClosed = (_: LinkedJSONSchema) => isClosedObject(_, options, known)
+    known.set(
+      schema,
+      additionalProperties === false ||
+        (additionalProperties === undefined && options.additionalProperties === false && hasOwnKeys(schema)) ||
+        (Array.isArray(allOf) && allOf.some(isClosed)) ||
+        [anyOf, oneOf].some(_ => Array.isArray(_) && _.length > 0 && _.every(isClosed)),
+    )
   }
   return known.get(schema)!
-}
-
-function hasOwnKeys({properties, patternProperties, additionalProperties}: LinkedJSONSchema): boolean {
-  return [properties, patternProperties, additionalProperties].some(isPlainObject)
 }
 
 /** A member of an `allOf` that has only a `not`, which is as good as one on the schema itself */
@@ -140,7 +149,7 @@ function isOwnNot(member: LinkedJSONSchema): boolean {
 }
 
 /** The properties that an object can't have, or can't have all of: `[['a'], ['b', 'c']]` */
-function excludedKeys(schema: LinkedJSONSchema, isObject: boolean): string[][] {
+function excludedKeys(schema: LinkedJSONSchema): string[][] {
   const {additionalProperties, allOf, patternProperties, properties, required, type, unevaluatedProperties} = schema
   if (
     schema.tsType !== undefined ||
@@ -160,8 +169,8 @@ function excludedKeys(schema: LinkedJSONSchema, isObject: boolean): string[][] {
   const max = unevaluatedProperties === undefined ? MAX_TOGETHER : properties ? 1 : 0
   return (
     [schema, ...(allOf ?? []).filter(isOwnNot)]
-      // A value of another type is valid for `required`, and so not for `not`, unless that names the type
-      .flatMap(({not}) => (isObject || !namesObject(not) ? requiredKeysOf(not) : []))
+      // A value of another type is valid for `required`, and so not for `not`. If that names the type, it isn't
+      .flatMap(({not}) => (type === 'object' || !namesObject(not) ? requiredKeysOf(not) : []))
       .map(keys => [...new Set(keys)].filter(_ => !given.includes(_)))
       .filter(keys => keys.length > 0 && keys.length <= max && keys.every(canHave))
   )
@@ -205,10 +214,9 @@ function findTooMany(schemas: LinkedJSONSchema[], exclusions: ReadonlyMap<Linked
     for (const one of together) {
       exclusions.get(one)?.forEach(_ => (combinations *= _.length))
       for (const members of [one.anyOf, one.oneOf]) {
-        const excluding = Array.isArray(members) ? members.filter(_ => exclusions.get(_)?.length) : []
-        if (excluding.length) {
-          combinations *= members!.length
-          branches.push(...excluding)
+        if (Array.isArray(members) && members.length) {
+          combinations *= members.length
+          branches.push(...members.filter(_ => exclusions.get(_)?.length))
         }
       }
       if (Array.isArray(one.allOf)) {
@@ -223,37 +231,33 @@ function findTooMany(schemas: LinkedJSONSchema[], exclusions: ReadonlyMap<Linked
   return {withoutUnions, withoutAny}
 }
 
-/** Prepares the change that leaves the keys out of `schema`, of which another one may have the keys (`isPart`) */
-function excludeKeys(
-  schema: LinkedJSONSchema,
-  excluded: string[][],
-  isShape: (schema: LinkedJSONSchema) => boolean,
-  isPart: boolean,
-  isMapShared: boolean,
-) {
-  const without = (keys: string[]) => Object.fromEntries(keys.map(_ => [_, false]))
+/** Prepares the change that leaves the keys out of `schema`. One that `isPart` of an object doesn't open it to others */
+function excludeKeys(schema: LinkedJSONSchema, excluded: string[][], isPart: boolean, isMapShared: boolean) {
+  const without = (keys: string[], isOpen: boolean) =>
+    ({
+      type: 'object',
+      properties: Object.fromEntries(keys.map(_ => [_, false])),
+      additionalProperties: isOpen,
+    }) as unknown as LinkedJSONSchema
   const single = excluded.filter(_ => _.length === 1).flat()
-  const allOf = schema.allOf?.filter(_ => !isOwnNot(_)) ?? []
-  const isShaped = isShape({anyOf: schema.anyOf, oneOf: schema.oneOf, allOf} as LinkedJSONSchema)
-  const hasOwnShape = hasOwnKeys(schema) || (schema.type === 'object' && !isShaped && !isPart)
-  // (a type that goes with one that has the keys says nothing of the others, which that one may not allow)
-  const rest = (isPart || isShaped || hasOwnShape) && {additionalProperties: false}
-  const isOnlyObject = isPart || !namesObject(schema.not)
+  const unions = excluded.filter(_ => _.length > 1)
 
   return () => {
-    if (isOnlyObject) {
-      schema.type = 'object'
-    }
-    if (hasOwnShape) {
+    const allOf = schema.allOf?.filter(_ => !isOwnNot(_)) ?? []
+    const isBare = !hasOwnKeys(schema) && schema.type === undefined && schema.additionalProperties === undefined
+    const isEmpty = !hasOwnKeys(schema) && schema.type === 'object' && membersOf({...schema, allOf}).length === 0
+    if (hasOwnKeys(schema) || isEmpty) {
       // (the same map if possible, as it says where its schemas are written)
       const properties = isMapShared || !schema.properties ? {...schema.properties} : schema.properties
-      schema.properties = Object.assign(properties, without(single))
+      schema.properties = Object.assign(properties, without(single, false).properties)
     } else if (single.length) {
-      allOf.push({type: 'object', properties: without(single), ...rest} as unknown as LinkedJSONSchema)
+      allOf.push(without(single, !isPart))
     }
-    for (const keys of excluded.filter(_ => _.length > 1)) {
-      const anyOf = keys.map(_ => ({type: 'object', properties: without([_]), ...rest}))
-      allOf.push({anyOf} as unknown as LinkedJSONSchema)
+    const isOpen = !isPart && !hasOwnKeys(schema)
+    allOf.push(...unions.map(keys => ({anyOf: keys.map(_ => without([_], isOpen))}) as LinkedJSONSchema))
+    schema.type = 'object'
+    if (isBare && schema.patternProperties === undefined) {
+      schema.additionalProperties = true // (whatever the option says of objects: it didn't name the type)
     }
     schema.allOf = allOf
     if (!allOf.length) {

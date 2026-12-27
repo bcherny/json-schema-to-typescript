@@ -50666,30 +50666,32 @@ exports[`realWorld.schemaStore.1.ts 1`] = `
  */
 
 export type JSONSchemaForNPMPackageJsonFiles = (
-  | (
+  | ((
       | {
           bundledDependencies?: never;
         }
       | {
           bundleDependencies?: never;
         }
-    )
-  | ({
+    ) & {
+      [k: string]: unknown;
+    })
+  | {
       bundleDependencies?: never;
-    } & {
       /**
        * Array of package names that will be bundled when publishing the package.
        */
       bundledDependencies: string[] | false;
-    })
-  | ({
+      [k: string]: unknown;
+    }
+  | {
       bundledDependencies?: never;
-    } & {
       /**
        * DEPRECATED: This field is honored, but "bundledDependencies" is the correct field name.
        */
       bundleDependencies: string[] | false;
-    })
+      [k: string]: unknown;
+    }
 ) & {
   /**
    * The name of the package.
@@ -279668,8 +279670,9 @@ export interface UndeclaredKeys {
   };
   vacuousAllOf?: {
     b?: never;
-    a: unknown;
     [k: string]: unknown;
+  } & {
+    a: unknown;
   };
   anyOfNullVacuousAllOf?:
     | ({
@@ -287633,6 +287636,12 @@ export type NotBoth =
       b?: never;
       [k: string]: unknown;
     };
+export type WithA = {
+  b?: never;
+  [k: string]: unknown;
+} & {
+  a: unknown;
+};
 
 export interface Not {
   nothing?: never;
@@ -287704,9 +287713,11 @@ export interface Not {
   inAllOf?: Named & {
     a?: never;
     z?: never;
+    [k: string]: unknown;
   };
   nextToRef?: Named & {
     a?: never;
+    [k: string]: unknown;
   };
   withValue?: {
     a?: string;
@@ -287763,6 +287774,28 @@ export interface Not {
       };
   part?: Named & NotBoth;
   whole?: NotBoth;
+  titled?: (
+    | WithA
+    | {
+        b: number;
+      }
+  ) & {
+    a?: string;
+    b?: number;
+    [k: string]: unknown;
+  };
+  minProperties?: {
+    a: string;
+    b: number;
+    z?: never;
+  };
+  notOnlyObject?:
+    | string
+    | {
+        a?: string;
+        b?: number;
+        [k: string]: unknown;
+      };
   nullable?:
     | ((
         | {
