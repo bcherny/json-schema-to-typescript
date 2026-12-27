@@ -34,6 +34,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
+import {MAX_DEPENDENCIES, readConditions} from './conditions'
 import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
@@ -501,9 +502,6 @@ function requiredDependencies(schema: LinkedJSONSchema): [string, string[]][] {
     .filter((_): _ is [string, string[]] => Array.isArray(_[1]) && _[1].every(_ => typeof _ === 'string'))
 }
 
-/** TypeScript works out every combination of the unions in an intersection, and fails if there are too many */
-const MAX_DEPENDENCIES = 5
-
 /** The schemas that together, through `allOf` or `extends`, have too many */
 const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
   const tooMany = new Set<unknown>()
@@ -965,8 +963,10 @@ export function normalize(
   }
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
+  const applyConditions = readConditions(rootSchema, schemas, options)
   applyNots(rootSchema, schemas, options)
   close.before?.()
+  applyConditions?.()
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

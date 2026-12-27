@@ -14,6 +14,17 @@ const CORE = 'https://json-schema.org/draft/2020-12/json-schema-core'
 
 const numbers = {foo: {type: 'number'}, bar: {type: 'number'}, baz: {type: 'number'}}
 
+/** An object for which more holds if its `kind` is `a` */
+const ifA = (then: object, properties: object = {}, rest: object = {}) => ({
+  type: 'object',
+  properties: {kind: {enum: ['a', 'b']}, ...properties},
+  required: ['kind'],
+  if: {properties: {kind: {const: 'a'}}},
+  then,
+  ...rest,
+})
+const CLOSED = {additionalProperties: false}
+
 const text = {type: 'string'}
 const address = {definitions: {Base: {title: 'Base', type: 'object', properties: {card: text, address: text}}}}
 const seven = [0, 1, 2, 3, 4, 5, 6].map(_ => `o${_}`)
@@ -342,6 +353,492 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [null, {foo: 1}, {bar: 1, baz: 3}],
     [{foo: 1, other: 2}, {baz: 1}],
   ],
+  [
+    `if, then and else, for one property: ${CORE}#section-10.2.2`,
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b', 'c']}, foo: {}},
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {foo: {type: 'number'}}, required: ['foo']},
+      else: {properties: {foo: {type: 'string'}}},
+    },
+    [{kind: 'a', foo: 1}, {kind: 'b'}, {kind: 'c', foo: 'x', other: 1}, {}, {foo: 'x'}],
+    [{kind: 'a'}, {kind: 'a', foo: 'x'}, {kind: 'b', foo: 1}, {foo: 1}, {kind: 'd'}],
+  ],
+  [
+    "an if that doesn't require the property, which holds without it",
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b']}, foo: {type: 'number'}},
+      if: {properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+    },
+    [{foo: 1}, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [{}, {kind: 'a'}],
+  ],
+  [
+    'several ifs in an allOf, of a closed object',
+    {
+      type: 'object',
+      properties: {...numbers, kind: {type: 'string', enum: ['foo', 'bar', 'baz']}},
+      required: ['kind'],
+      additionalProperties: false,
+      allOf: [
+        {if: {properties: {kind: {const: 'foo'}}}, then: {required: ['foo']}},
+        {if: {properties: {kind: {enum: ['foo', 'bar']}}}, then: {required: ['bar']}},
+      ],
+    },
+    [{kind: 'foo', foo: 1, bar: 2}, {kind: 'bar', bar: 1}, {kind: 'baz'}],
+    [{kind: 'foo', foo: 1}, {kind: 'foo', bar: 1}, {kind: 'bar', foo: 1}, {kind: 'baz', other: 1}, {bar: 1}],
+  ],
+  [
+    'an else with the next if',
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b', 'c']}},
+      required: ['kind'],
+      if: {properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+      else: {if: {properties: {kind: {const: 'b'}}}, then: {required: ['bar']}, else: false},
+    },
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', bar: 1},
+    ],
+    [{kind: 'a', bar: 1}, {kind: 'b', foo: 1}, {kind: 'c'}],
+  ],
+  [
+    'an if for true or false, and one for null',
+    {
+      type: 'object',
+      properties: {on: {type: 'boolean'}, by: {enum: [null, 'x']}},
+      required: ['on', 'by'],
+      allOf: [
+        {if: {properties: {on: {const: true}}}, then: {required: ['foo']}},
+        {if: {properties: {by: {const: null}}}, else: {required: ['bar']}},
+      ],
+    },
+    [
+      {on: true, by: null, foo: 1},
+      {on: false, by: null},
+      {on: false, by: 'x', bar: 1},
+    ],
+    [
+      {on: true, by: null},
+      {on: false, by: 'x'},
+      {on: true, by: 'x', bar: 1},
+    ],
+  ],
+  [
+    'an if for a property that can have any string, which only says what holds without it',
+    {
+      type: 'object',
+      properties: {name: {type: 'string'}},
+      if: {properties: {name: {const: 'x'}}},
+      then: {required: ['foo']},
+    },
+    [{foo: 1}, {name: 'y'}, {name: 'x', foo: 1}],
+    [{}, {name: 1}],
+  ],
+  [
+    'an if that tests two properties, which says what holds if one settles it',
+    {
+      type: 'object',
+      properties: {a: {enum: [1, 2]}, b: {enum: [1, 2]}},
+      required: ['a', 'b'],
+      if: {properties: {a: {const: 1}, b: {const: 1}}},
+      then: {required: ['foo']},
+      else: {required: ['bar']},
+    },
+    [
+      {a: 1, b: 1, foo: 1},
+      {a: 1, b: 2, bar: 1},
+      {a: 2, b: 2, bar: 1},
+    ],
+    [
+      {a: 1, b: 2},
+      {a: 2, b: 1},
+      {a: 3, b: 1, foo: 1},
+    ],
+  ],
+  [
+    'an if for whether there is a property',
+    {
+      type: 'object',
+      properties: {card: text, address: text},
+      if: {required: ['card']},
+      then: {required: ['address']},
+      else: {properties: {address: false}},
+    },
+    [{}, {card: 'x', address: 'y'}],
+    [{card: 'x'}, {address: 'y'}],
+  ],
+  [
+    'an if with a pattern, a not or an anyOf, for values that the schema lists',
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a1', 'a2', 'b']}},
+      required: ['kind'],
+      allOf: [
+        {if: {properties: {kind: {type: 'string', pattern: '^a'}}}, then: {required: ['foo']}},
+        {if: {not: {properties: {kind: {const: 'a1'}}}}, then: {required: ['bar']}},
+      ],
+    },
+    [
+      {kind: 'a1', foo: 1},
+      {kind: 'a2', foo: 1, bar: 1},
+      {kind: 'b', bar: 1},
+    ],
+    [{kind: 'a1'}, {kind: 'a2', foo: 1}, {kind: 'b'}],
+  ],
+  [
+    'an if in an object that is null or has other types',
+    {
+      type: ['object', 'null'],
+      properties: {kind: {enum: ['a', 'b']}},
+      required: ['kind'],
+      if: {type: 'object', properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+    },
+    [null, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [1, {kind: 'c'}],
+  ],
+  [
+    'an if next to unevaluatedProperties',
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b']}},
+      required: ['kind'],
+      if: {properties: {kind: {const: 'a'}}},
+      then: {properties: {foo: {type: 'number'}}, required: ['foo']},
+      unevaluatedProperties: false,
+    },
+    [{kind: 'a', foo: 1}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'a', foo: 'x'}],
+  ],
+  [
+    'an if about a part of a closed object, which stays closed',
+    {
+      type: 'object',
+      properties: {
+        kind: {enum: ['a', 'b']},
+        foo: {type: 'object', properties: {bar: {type: 'number'}}, additionalProperties: false},
+      },
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {foo: {type: 'object', required: ['bar']}}, required: ['foo']},
+    },
+    [{kind: 'a', foo: {bar: 1}}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', foo: {other: 1}}, {kind: 'a', foo: {bar: 1, other: 1}}],
+  ],
+  [
+    'a then that is a definition or an anyOf, of a closed object',
+    {
+      ...ifA({anyOf: [{required: ['x']}, {required: ['y']}]}, {x: {type: 'string'}, y: {}}, CLOSED),
+      allOf: [{if: {properties: {kind: {const: 'b'}}}, then: {$ref: '#/definitions/b'}}],
+      definitions: {b: {properties: {y: {type: 'string'}}, required: ['y']}},
+    },
+    [
+      {kind: 'a', x: '1'},
+      {kind: 'b', y: '1'},
+    ],
+    [{kind: 'a', x: '1', other: 1}, {kind: 'b', y: '1', other: 1}, {kind: 'b'}, {kind: 'b', y: 1}],
+  ],
+  [
+    'a then that says nothing about the type, with additionalProperties: false as the option',
+    {
+      ...ifA({type: 'object', minProperties: 2}, {x: {type: 'object', properties: numbers}}),
+      allOf: [{if: {properties: {kind: {const: 'a'}}}, then: {properties: {x: {type: 'object'}}, required: ['x']}}],
+    },
+    [{kind: 'a', x: {foo: 1}}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', x: {other: 1}}],
+    CLOSED,
+  ],
+  [
+    'a then about a property with a tsType, or with a type from its default',
+    ifA(
+      {properties: {when: {type: 'string', minLength: 1}, size: {default: 1}}, required: ['when', 'size']},
+      {when: {tsType: '1 | 2'}, size: {type: ['number', 'null']}},
+    ),
+    [{kind: 'a', when: 1, size: null}, {kind: 'b'}],
+    [
+      {kind: 'a', when: 1},
+      {kind: 'a', size: 1},
+      {kind: 'b', when: 'x'},
+    ],
+  ],
+  [
+    'an if next to a $ref, whose target has one too, which is the one that counts',
+    {
+      type: 'object',
+      properties: {
+        one: {type: 'object', $ref: '#/definitions/a', if: {properties: {kind: {const: 'b'}}}, then: {required: ['x']}},
+      },
+      definitions: {a: ifA({required: ['foo']}, {}, {else: {required: ['bar']}})},
+    },
+    [{one: {kind: 'a', foo: 1}}, {one: {kind: 'b', bar: 1}}, {one: {kind: 'b', bar: 1, x: 1}}],
+    [{one: {kind: 'a', bar: 1}}, {one: {kind: 'b', foo: 1}}],
+  ],
+  [
+    'an if in a schema that is for lists too',
+    {...ifA({required: ['x']}, {}, {items: {type: 'string'}}), type: undefined},
+    [['x'], {kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'an if in an object where propertyNames list the keys',
+    ifA({required: ['x']}, {}, {propertyNames: {enum: ['kind', 'x']}}),
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'b', other: 1}],
+  ],
+  [
+    'an if that tests a schema which leads to itself',
+    {
+      ...ifA({required: ['x']}, {}, {if: {properties: {kind: {$ref: '#/definitions/value'}}}}),
+      definitions: {value: {anyOf: [{const: 'a'}, {$ref: '#/definitions/value'}]}},
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'a then that leads back to the schema',
+    {
+      ...ifA({$ref: '#/definitions/dog'}),
+      definitions: {dog: {allOf: [{$ref: '#'}, {properties: {bark: {type: 'string'}}}]}},
+    },
+    [{kind: 'a', bark: 'x'}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'ifs in many members of a oneOf',
+    {
+      oneOf: [1, 2, 3, 4, 5, 6, 7, 8].map(n =>
+        ifA({required: ['x']}, {n: {const: n}}, {required: ['kind', 'n'], title: `N${n}`}),
+      ),
+    },
+    [
+      {n: 1, kind: 'a', x: 1},
+      {n: 8, kind: 'b'},
+    ],
+    [
+      {n: 1, kind: 'a'},
+      {n: 9, kind: 'b'},
+    ],
+  ],
+  [
+    'an if next to a $ref and unevaluatedProperties, which still allows other keys',
+    {
+      $ref: '#/definitions/a',
+      type: 'object',
+      if: {properties: {kind: {const: 'b'}}},
+      then: {properties: {x: text}},
+      definitions: {
+        a: {
+          type: 'object',
+          properties: {kind: {enum: ['a', 'b']}},
+          required: ['kind'],
+          unevaluatedProperties: false,
+        },
+      },
+    },
+    [{kind: 'a'}, {kind: 'b', x: 'x'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'an if next to a $ref with a type, with additionalProperties: false as the option',
+    {
+      type: 'object',
+      properties: {one: {$ref: '#/definitions/a', type: 'object', if: ifA({}).if, then: {required: ['x']}}},
+      definitions: {a: {type: 'object', properties: {kind: {enum: ['a', 'b']}, x: text}, required: ['kind']}},
+    },
+    [{one: {kind: 'a', x: 'x'}}, {one: {kind: 'b'}}],
+    [{one: {kind: 'c'}}, {one: {kind: 'b', other: 1}}],
+    CLOSED,
+  ],
+  [
+    'a then with a pattern that TypeScript has no type for',
+    ifA({patternProperties: {'^x[0-9]+$': text}, required: ['y']}),
+    [
+      {kind: 'a', x1: 'x', y: 1},
+      {kind: 'b', x1: 1},
+    ],
+    [{kind: 'a', x1: 'x'}],
+  ],
+  [
+    'a then about the items of a list with minItems',
+    ifA(
+      {properties: {list: {type: 'array', items: {enum: ['p', 'q']}}}, required: ['list']},
+      {list: {type: 'array', items: text, minItems: 1}},
+    ),
+    [{kind: 'a', list: ['p']}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', list: []}, {kind: 'b', list: [1]}],
+  ],
+  [
+    'two ifs for the same value that say something of the same property',
+    {
+      ...ifA({properties: {x: {type: ['string', 'number']}}}),
+      allOf: [{if: ifA({}).if, then: {properties: {x: {type: ['number', 'null']}}, required: ['x']}}],
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'a'}],
+  ],
+  [
+    'an if in an allOf, with another schema for the same property',
+    {allOf: [ifA({properties: {when: text}, required: ['when']}), {type: 'object', properties: {when: {tsType: '1'}}}]},
+    [{kind: 'a', when: 1}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', when: 'x'}],
+  ],
+  [
+    'a property only in the then that a pattern is for too',
+    ifA(
+      {properties: {'x-a': {type: ['string', 'number']}}},
+      {},
+      {patternProperties: {'^x-': {type: ['string', 'null']}}},
+    ),
+    [{kind: 'a', 'x-a': 'x'}, {kind: 'b'}],
+    [
+      {kind: 'a', 'x-a': 1},
+      {kind: 'a', 'x-a': true},
+    ],
+  ],
+  [
+    'a then about a property of a base',
+    {
+      ...ifA({properties: {when: {type: ['string', 'number']}}, required: ['when']}),
+      extends: {$ref: '#/definitions/Base'},
+      definitions: {Base: {title: 'Base', type: 'object', properties: {when: {type: ['string', 'null']}}}},
+    },
+    [{kind: 'a', when: 'x'}, {kind: 'b'}],
+    [{kind: 'b', when: 1}, {kind: 'c'}],
+  ],
+  [
+    'an if in a base',
+    {
+      type: 'object',
+      properties: {foo: text},
+      extends: {$ref: '#/definitions/Base'},
+      definitions: {Base: {title: 'Base', ...ifA({required: ['bar']})}},
+    },
+    [
+      {kind: 'a', bar: 1},
+      {kind: 'b', foo: 'x'},
+    ],
+    [{kind: 'c'}, {kind: 'b', foo: 1}],
+  ],
+  [
+    'minItems and an if next to a $ref to a list',
+    {
+      type: 'object',
+      properties: {list: {$ref: '#/definitions/list', minItems: 1, if: {maxItems: 1}, then: {items: {const: 'x'}}}},
+      definitions: {list: {type: 'array', items: text}},
+    },
+    [{list: ['x']}, {list: ['y', 'z']}],
+    [{list: []}, {list: [1]}],
+  ],
+  [
+    'an if next to unevaluatedProperties and minProperties',
+    ifA({properties: {foo: text}, required: ['foo']}, {}, {unevaluatedProperties: false, minProperties: 1}),
+    [{kind: 'a', foo: 'x'}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'a', foo: 1}],
+  ],
+  [
+    'a named then with an if of its own',
+    {
+      ...ifA({$ref: '#/definitions/Then'}, {size: {enum: [1, 2]}}),
+      definitions: {
+        Then: {
+          title: 'Then',
+          type: 'object',
+          properties: {foo: text},
+          required: ['foo'],
+          if: {properties: {size: {const: 1}}},
+          then: {required: ['bar']},
+        },
+      },
+    },
+    [
+      {kind: 'a', foo: 'x', size: 2},
+      {kind: 'a', foo: 'x', size: 1, bar: 1},
+      {kind: 'b', size: 1},
+    ],
+    [
+      {kind: 'a', size: 2},
+      {kind: 'a', foo: 1, size: 2},
+    ],
+  ],
+  [
+    'a then about a property that formatTypes has a type for',
+    ifA({properties: {when: {const: 'x'}}, required: ['when']}, {when: {type: 'string', format: 'date-time'}}),
+    [{kind: 'a', when: 1}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', when: 'x'}],
+    {formatTypes: {'date-time': 'number'}},
+  ],
+  [
+    'an if about a nullable property',
+    ifA(
+      {required: ['x']},
+      {kind: {enum: ['a', 'b', null]}},
+      {if: {properties: {kind: {type: 'string', nullable: true}}}, else: {required: ['y']}},
+    ),
+    [
+      {kind: 'a', x: 1},
+      {kind: null, x: 1},
+    ],
+    [{kind: 'a'}, {kind: 'c', x: 1}],
+  ],
+  [
+    'an if with the type any',
+    ifA({required: ['x']}, {}, {if: {properties: {kind: {type: 'any'}}}, else: {required: ['y']}}),
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [{kind: 'c'}],
+  ],
+  [
+    'an if next to a $ref, where both say what a property is',
+    {
+      type: 'object',
+      properties: {
+        one: {$ref: '#/definitions/M', if: {properties: {k: {const: 'a'}}}, then: {properties: {x: {tsType: '1'}}}},
+      },
+      definitions: {M: {...ifA({properties: {x: text}, required: ['x']}, {k: {enum: ['a']}}), title: 'M'}},
+    },
+    [{one: {kind: 'a', k: 'a', x: 'x'}}, {one: {kind: 'b'}}],
+    [{one: {kind: 'a'}}, {one: {kind: 'c'}}],
+  ],
+  [
+    'an else that rules out a property which a default outside makes required',
+    {
+      allOf: [{$ref: '#/definitions/S'}],
+      properties: {foo: {type: 'number', default: 1}},
+      definitions: {S: {title: 'S', ...ifA({}, {}, {else: {properties: {foo: false}}})}},
+    },
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', foo: 1},
+    ],
+    [{kind: 'c', foo: 1}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'an if about a nullable property with an allOf',
+    {
+      ...ifA({required: ['x']}, {kind: {nullable: true, allOf: [{$ref: '#/definitions/Kind'}]}}),
+      definitions: {Kind: {enum: ['a', 'b']}},
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}, {kind: null}],
+    [{kind: 'a'}, {kind: 'c'}],
+  ],
+  [
+    'a then about a property that another schema further out has a type for',
+    {
+      type: 'object',
+      allOf: [
+        {properties: {p: {type: 'array', items: {$ref: '#/definitions/S'}}}},
+        {properties: {p: {type: 'array', items: {type: 'object', properties: {when: {tsType: '1'}}}}}},
+      ],
+      definitions: {S: ifA({properties: {when: text}, required: ['when']})},
+    },
+    [{p: [{kind: 'a', when: 1}, {kind: 'b'}]}],
+    [{p: [{kind: 'a'}]}, {p: [{kind: 'b', when: 2}]}],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
@@ -358,5 +855,111 @@ suite('values of the keywords in the specification', () => {
     const file = program.getSourceFile('values.ts')!
     const wrong = ts.getPreEmitDiagnostics(program, file).map(_ => file.getLineAndCharacterOfPosition(_.start!).line)
     expect([...new Set(wrong)]).toEqual(invalid.map((_, i) => valid.length + i))
+  })
+})
+
+suite('if, then and else', () => {
+  const compileWith = (schema: object, options: Partial<Options> = {}) =>
+    compile({title: 'T', ...schema} as JSONSchema, 'T', {bannerComment: '', ...options})
+
+  test('a readOnly property that a then requires stays readonly', async () => {
+    const x = {type: 'string', readOnly: true}
+    const options = {readonlyKeyword: true}
+    const all = [
+      ifA({required: ['x']}, {x}),
+      ifA({required: ['x']}, {x: {...x, type: ['object', 'string'], properties: numbers}}),
+      ifA({required: ['x']}, {}, {anyOf: [{properties: {x}}, {properties: {x, y: text}}]}),
+    ]
+    for (const schema of all) {
+      expect((await compileWith(schema, options)).replace(/readonly x/g, '')).not.toMatch(/\bx\??:/)
+    }
+  })
+
+  test('nested objects are written once', async () => {
+    const nest = (depth: number): object =>
+      depth ? ifA({required: ['child']}, {child: nest(depth - 1)}) : {type: 'object', properties: numbers}
+    expect((await compileWith(nest(6))).match(/foo\?/g)).toHaveLength(1)
+  })
+
+  test('a definition keeps its union where others use it', async () => {
+    const kinds = seven.concat('p', 'q', 'r', 's')
+    const Base = {
+      title: 'Base',
+      type: 'object',
+      properties: {kind: {enum: kinds}},
+      required: ['kind'],
+      allOf: kinds.map(_ => ({if: {properties: {kind: {const: _}}}, then: {required: [`x-${_}`]}})),
+    }
+    const oneOf = kinds.map(_ => ({properties: {[_]: text}, required: [_]}))
+    const types = await compileWith({
+      definitions: {Base},
+      type: 'object',
+      properties: {base: {$ref: '#/definitions/Base'}, one: {allOf: [{$ref: '#/definitions/Base'}], oneOf}},
+    })
+    expect(types.match(/'?"?x-o1/g)).toHaveLength(1)
+  })
+
+  test("many kinds that rule out each other's properties don't make a list of all for each", async () => {
+    const kinds = Array.from({length: 100}, (_, i) => `k${i}`)
+    const allOf = kinds.map(_ => ({
+      if: {properties: {kind: {const: _}}},
+      then: {required: [`x-${_}`]},
+      else: {properties: {[`x-${_}`]: false}},
+    }))
+    const types = await compileWith({type: 'object', properties: {kind: {enum: kinds}}, required: ['kind'], allOf})
+    expect(types.split('\n').length).toBeLessThan(1000)
+  })
+
+  test('a property that is required keeps its type with unknownAny: false', async () => {
+    const schema = ifA({required: ['x']}, {}, {allOf: [{type: ['object', 'null'], properties: {x: {type: 'boolean'}}}]})
+    expect(await compileWith(schema, {unknownAny: false})).not.toContain('x: any')
+  })
+
+  test('a definition and a copy of it have the same type', async () => {
+    const Pet = {title: 'Pet', ...ifA({properties: {bark: {type: 'number'}}})}
+    const types = await compileWith({
+      type: 'object',
+      properties: {
+        a: {$ref: '#/definitions/Pet', minProperties: 1},
+        b: {$ref: '#/definitions/Pet', properties: {owner: text}},
+      },
+      definitions: {Pet},
+    })
+    expect(types).toContain('a?: Pet;')
+    expect(types.match(/^export (type|interface)/gm)).toHaveLength(2)
+  })
+
+  test('unions of dependentRequired count for the limit', async () => {
+    const kinds = Array.from({length: 100}, (_, i) => `k${i}`)
+    const allOf = kinds.map(_ => ({if: {properties: {kind: {const: _}}}, then: {required: [`x-${_}`]}}))
+    const schema = {type: 'object', properties: {kind: {enum: kinds}}, required: ['kind'], allOf}
+    expect(await compileWith(schema)).toContain('x-k1"')
+    expect(await compileWith({...schema, dependentRequired: {a: ['b'], c: ['d']}})).not.toContain('x-k1"')
+    // (these become no unions: there are too many together, or what they need is required anyway)
+    const lists = [
+      {a: ['b'], c: ['d'], e: ['f']},
+      {g: ['h'], i: ['j'], k: ['l']},
+    ]
+    const members = lists.map(dependentRequired => ({type: 'object', dependentRequired}))
+    expect(await compileWith({...schema, allOf: [...allOf, ...members]})).toContain('x-k1"')
+    const given = {required: ['kind', 'b', 'd'], dependentRequired: {a: ['b'], c: ['d']}}
+    expect(await compileWith({...schema, ...given})).toContain('x-k1"')
+  })
+
+  test('members of a long oneOf keep their unions next to a dependentRequired', async () => {
+    const oneOf = Array.from({length: 60}, (_, i) => ifA({required: ['x']}, {[`p${i}`]: text}))
+    const types = await compileWith({type: 'object', dependentRequired: {card: ['address']}, oneOf})
+    expect(types.match(/\bx: /g)).toHaveLength(60)
+  })
+
+  test('a property that is required can not be undefined, whatever its type is', async () => {
+    const schema = ifA({required: ['x']}, {x: {type: 'object', properties: {deep: text}}})
+    const types = await compileWith(schema)
+    expect(types).toContain('x: {} | null;')
+  })
+
+  test('a then that adds nothing leaves the interface as it is', async () => {
+    const schema = ifA({minProperties: 2, not: {required: ['foo']}}, {foo: false})
+    expect(await compileWith(schema)).toContain('export interface T {')
   })
 })

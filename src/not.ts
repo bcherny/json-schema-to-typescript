@@ -122,7 +122,7 @@ function excludedKeys(schema: LinkedJSONSchema): string[][] {
 }
 
 /** The keys that `{required: […]}` with nothing else requires. An `anyOf` of these is a list for each */
-function requiredKeysOf(schema: unknown): string[][] {
+export function requiredKeysOf(schema: unknown): string[][] {
   if (!isPlainObject(schema)) {
     return []
   }

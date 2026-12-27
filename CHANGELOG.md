@@ -4,15 +4,15 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## 18.0.0-rc.2
+## 18.0.0-rc.3
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
 
 ```sh
-npm install json-schema-to-typescript@18.0.0-rc.2
+npm install json-schema-to-typescript@18.0.0-rc.3
 ```
 
-If you tried 18.0.0-rc.1, what is new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.2, what is new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 
@@ -111,6 +111,17 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ```
 
   `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
+
+- **`if`, `then` and `else` are part of the type,** if the `if` tests a property for some of the values that the schema lists. They were ignored. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985)):
+
+  ```ts
+  // {"title": "Delivery", "properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
+  //  "if": {"properties": {"by": {"const": "email"}}}, "then": {"required": ["to"]}}
+  {by: 'email' | 'post'; to?: string}                                              // before
+  ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
+  ```
+
+  See [what is supported](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md).
 
 - **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref` or have a name, such as a `title` or one from `customName`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
 
