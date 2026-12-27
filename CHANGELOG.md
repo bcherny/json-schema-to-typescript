@@ -58,7 +58,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   - Remove `format: false` and `--no-format`. The output is always laid out. Without formatting, large schemas compiled up to a quarter faster than they do now.
   - `style` only takes `bracketSpacing`, `endOfLine`, `objectWrap`, `printWidth`, `quoteProps`, `semi`, `singleQuote`, `tabWidth`, `trailingComma` and `useTabs`. Other options, such as `plugins`, have no effect.
   - Your own code in `tsType`, `formatTypes` and `bannerComment` is printed as you wrote it, and not checked for mistakes. To format it, run `prettier --write` on the output.
-- **json-schema-ref-parser is no longer installed with it.** In [`$refOptions`](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#refs-to-other-files) ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+- **json-schema-ref-parser is no longer installed with it.** In [`$refOptions`](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md#refs-to-other-files) ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
   - These are gone, and an error: `continueOnError`; `encoding` and `allowEmpty` in `parse`; `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`.
   - Your own `read` and `parse` functions return a value or a promise, and get no callback. Their file has a `url`, `extension` and `data`, and no `hash`, `reference` or `baseUrl`. A local file's `url` is its path.
   - A `$ref` that can't be followed throws `UserError`.
@@ -66,7 +66,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
 ### Type names
 
-- **Types that want the same name are named after their place in the schema** ([the rules](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#type-names)). Enums too: `State1` is now, for example, `SpaceState`. Definitions keep their names. If you had both `Address` and `Address1`, also check your imports of `Address`: it can now be the other type. To choose a name, change the title or set [`customName`](https://github.com/bcherny/json-schema-to-typescript/blob/master/README.md#options) ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)).
+- **Types that want the same name are named after their place in the schema** ([the rules](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#type-names)). Enums too: `State1` is now, for example, `SpaceState`. Definitions keep their names. If you had both `Address` and `Address1`, also check your imports of `Address`: it can now be the other type. To choose a name, change the title or set [`customName`](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md) ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)).
 - **Identical schemas with the same title share one type,** also if their descriptions differ. Import `Point` instead of `Point1` ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
 - **The title of a plain type, such as `string` or `string[]`, is a comment.** To keep a type that you can import, move the schema to `definitions` ([#373](https://github.com/bcherny/json-schema-to-typescript/issues/373)):
 
@@ -364,7 +364,7 @@ These don't change any types, with one exception: two members of a union that ea
 
 ### New
 
-- **Share types between files.** `--imports` in the CLI and `compileFiles()` in code compile several schemas together. Each output file imports the types it shares instead of declaring them again. This is experimental. See [the README](https://github.com/bcherny/json-schema-to-typescript#compiling-a-directory-of-schemas-that-reference-each-other-experimental) ([#812](https://github.com/bcherny/json-schema-to-typescript/issues/812), closes [#258](https://github.com/bcherny/json-schema-to-typescript/issues/258)).
+- **Share types between files.** `--imports` in the CLI and `compileFiles()` in code compile several schemas together. Each output file imports the types it shares instead of declaring them again. This is experimental. See [how to use it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#share-types-between-files) ([#812](https://github.com/bcherny/json-schema-to-typescript/issues/812), closes [#258](https://github.com/bcherny/json-schema-to-typescript/issues/258)).
 - **The CLI uses your Prettier config.** It formats the output with the closest `.prettierrc` or `prettier.config.js`. `--style.*` flags still win. A config that can't be loaded is an error ([#832](https://github.com/bcherny/json-schema-to-typescript/issues/832), continues [#729](https://github.com/bcherny/json-schema-to-typescript/issues/729) by @hafzism, closes [#217](https://github.com/bcherny/json-schema-to-typescript/issues/217)).
 - **`compile()` accepts schemas typed as `JSONSchema6` or `JSONSchema7`,** as well as `JSONSchema4` ([#801](https://github.com/bcherny/json-schema-to-typescript/issues/801), [#720](https://github.com/bcherny/json-schema-to-typescript/issues/720), fixes [#359](https://github.com/bcherny/json-schema-to-typescript/issues/359)).
 - **Six new options.** Without them, output doesn't change:

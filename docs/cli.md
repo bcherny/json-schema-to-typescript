@@ -1,0 +1,88 @@
+# Command line
+
+[Install](../README.md#installation) the package first: without it, `npx json2ts` downloads an unrelated package that has the same name.
+
+```sh
+# one file, JSON or YAML
+npx json2ts -i foo.json -o foo.d.ts
+
+# stdin and stdout
+cat foo.json | npx json2ts > foo.d.ts
+
+# a directory, or a glob (quote it, so that your shell doesn't expand it)
+npx json2ts -i schemas/ -o types/
+npx json2ts -i 'schemas/**/*.json' -o types/
+```
+
+To run it without installing, use `npx --package=json-schema-to-typescript json2ts`.
+
+## Options
+
+Every [option](options.md) except `customName` is also a flag. Prefix a boolean with `no-` to turn it off, and use dots for nested options. `json2ts --help` lists the flags.
+
+```sh
+npx json2ts -i foo.json -o foo.d.ts --unreachableDefinitions --no-additionalProperties
+npx json2ts -i foo.json -o foo.d.ts --style.singleQuote --no-style.semi
+npx json2ts -i foo.json -o foo.d.ts '--$refOptions.dereference.externalReferenceResolution=root'
+```
+
+If [Prettier](https://prettier.io) is installed in your project, the output follows the closest [Prettier config](https://prettier.io/docs/configuration). `--style.*` flags override it.
+
+## Keep types up to date
+
+Generate the types before each build, so that you don't have to commit them. While you work, [nodemon](https://github.com/remy/nodemon) can generate them again when a schema changes (`npm install --save-dev nodemon`, then `npm run types:watch`).
+
+```json
+// package.json
+{
+  "scripts": {
+    "types": "json2ts -i schemas -o types",
+    "types:watch": "nodemon --watch schemas --ext json,yaml,yml --exec \"npm run types\"",
+    "build": "npm run types && tsc"
+  }
+}
+```
+
+## Share types between files
+
+By default, a type that several schemas use is declared again in each output. With `--imports`, which is experimental, the outputs import it from one another:
+
+```sh
+npx json2ts -i schemas/ -o types/ --imports
+```
+
+```json
+// schemas/address.json
+{
+  "title": "Address",
+  "type": "object",
+  "properties": {"city": {"type": "string"}},
+  "additionalProperties": false
+}
+// schemas/person.json
+{
+  "title": "Person",
+  "type": "object",
+  "properties": {"home": {"$ref": "address.json"}},
+  "additionalProperties": false
+}
+```
+
+```ts
+// types/address.d.ts
+export interface Address {
+  city?: string;
+}
+// types/person.d.ts
+import type {Address} from "./address.js";
+
+export interface Person {
+  home?: Address;
+}
+```
+
+- `--imports` needs an output directory, and can't be combined with `--cwd`.
+- A file's root type, its `definitions` and `$defs`, and other named types that its root type uses can be imported. Anything else is declared inline, as are types from URLs and from files that you don't compile with it.
+- If two names clash, the import is renamed: `import type {Thing as OrderThing}`.
+
+In code, use [`compileFiles`](api.md).
