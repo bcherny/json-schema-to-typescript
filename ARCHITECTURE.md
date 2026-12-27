@@ -37,6 +37,10 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
 
+## Importing a schema with no generated files
+
+TypeScript 7.1 and later runs [src/contentMapper.ts](src/contentMapper.ts), which package.json registers under `typescript`. It sends the text of each imported `.jsonschema` file over standard input, as [JSON-RPC](https://www.typescriptlang.org/docs/handbook/content-mappers/implementation.html), and type-checks what we answer in its place. It only asks again when that text or one of the `watchedFiles` changes.
+
 ## How the output is laid out
 
 Generated files should pass a project's `prettier --check`, but Prettier would be two thirds of our install. So we print its layout ourselves:

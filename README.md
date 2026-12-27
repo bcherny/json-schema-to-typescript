@@ -164,6 +164,43 @@ Each function takes [options](#options) as its last argument and resolves to Typ
 
 For complete programs, see the [Node.js example](example) and the [live demo's source](https://github.com/bcherny/json-schema-to-typescript-browser), which runs the library in the browser.
 
+### Import a schema, with no generated files (experimental)
+
+With [TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/) or later, you can import types from a schema itself. There is nothing to run or commit, and the types follow the schema as you edit it.
+
+```jsonc
+// tsconfig.json
+{
+  "contentMappers": [{"package": "json-schema-to-typescript"}]
+}
+```
+
+```ts
+import type {Config} from './config.jsonschema'
+```
+
+```sh
+npx tsc --runExternalCode
+```
+
+- **The file has to end in `.jsonschema`.** TypeScript doesn't allow this for `.json`. For a schema that has to keep its name, add a file that points to it, or to several:
+
+  ```json
+  // schemas.jsonschema
+  {
+    "$defs": {
+      "Config": {"$ref": "./config.json"},
+      "Address": {"$ref": "./address.yaml"}
+    }
+  }
+  ```
+
+- **`--runExternalCode`** is how TypeScript asks whether [content mappers](https://www.typescriptlang.org/docs/handbook/content-mappers/implementation.html), such as this one, may run. VS Code asks whether you trust the folder.
+- **Use `import type`,** which bundlers remove. The import has no value at runtime.
+- **[Options](#options)** go next to `package`, as in `"options": {"additionalProperties": false}`. Not available: `customName` and `cwd`. `unreachableDefinitions` is on by default.
+- **`$ref`s to URLs** are an error, so that opening a project downloads nothing. To allow them, set `"options": {"$refOptions": {"resolve": {"http": true}}}`.
+- **Tools that use an older TypeScript,** such as typescript-eslint, can't find the import. For those, [generate files](#cli).
+
 ## Options
 
 All options are optional.

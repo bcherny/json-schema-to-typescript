@@ -16,6 +16,19 @@
   "engines": {
     "node": ">=22.19.0"
   },
+  "typescript": {
+    "contentMapper": {
+      "exec": [
+        "node",
+        "dist/src/contentMapper.js"
+      ],
+      "compilerOptions": [],
+      "dynamicConfig": true,
+      "extensions": [
+        ".jsonschema"
+      ]
+    }
+  },
   "scripts": {
     "build": "bun run lint && bun run clean && bun run build:server",
     "build:server": "tsc -d",
@@ -67,7 +80,7 @@
     "@types/node": "^26.5.0",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
     "@typescript-eslint/parser": "^8.69.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "ajv": "^8.21.0",
     "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",
