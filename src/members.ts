@@ -1,7 +1,8 @@
 import {Options} from './'
+import {typeName} from './names'
 import type {DereferencedPaths} from './resolver'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {isPlainObject, isSchemaLike, traverse} from './utils'
+import {hasType, isPlainObject, isSchemaLike, traverse} from './utils'
 
 /** All schemas in the document, each once */
 export function collectSchemas(rootSchema: LinkedJSONSchema): LinkedJSONSchema[] {
@@ -54,17 +55,35 @@ export function closeMembers(
   return () => toClose.forEach(_ => (_.additionalProperties = false))
 }
 
-/**
- * Whether the type of a member can have a name. The normalizer hasn't run yet: draft 4's `id` is still there, and
- * `customName` gets a copy with the defaults that it otherwise sees.
- */
+/** Whether the type of a member can have a name. (The normalizer hasn't renamed draft 4's `id` yet) */
 export function hasName(schema: LinkedJSONSchema, options: Options): boolean {
-  if (schema[Shared] || schema.title || schema.$id || schema.id) {
-    return true
+  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id || typeName(customNameOf(schema, options)))
+}
+
+/** What `customName` returns for a schema that isn't normalized yet: it gets the same object as later, with defaults */
+function customNameOf(schema: LinkedJSONSchema, options: Options): string | undefined {
+  if (!options.customName) {
+    return
   }
-  const {customName, additionalProperties} = options
-  const required = Array.isArray(schema.required) ? schema.required : []
-  return Boolean(customName?.({additionalProperties, ...schema, required} as LinkedJSONSchema, undefined))
+  const defaults: LinkedJSONSchema = {}
+  if (isObjectType(schema)) {
+    if (!('required' in schema)) {
+      defaults.required = []
+    }
+    if (!('additionalProperties' in schema) && schema.patternProperties === undefined) {
+      defaults.additionalProperties = options.additionalProperties
+    }
+  }
+  Object.assign(schema, defaults)
+  try {
+    return options.customName(schema, undefined)
+  } finally {
+    Object.keys(defaults).forEach(_ => delete schema[_])
+  }
+}
+
+export function isObjectType(schema: LinkedJSONSchema): boolean {
+  return schema.properties !== undefined || hasType(schema, 'object') || hasType(schema, 'any')
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */

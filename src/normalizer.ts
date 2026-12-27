@@ -34,7 +34,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
-import {closeMembers, collectSchemas} from './members'
+import {closeMembers, collectSchemas, isObjectType} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -104,9 +104,6 @@ function lookFor(found: Found, schema: LinkedJSONSchema): void {
   found.nullable ||= schema.nullable !== undefined
 }
 
-function isObjectType(schema: LinkedJSONSchema) {
-  return schema.properties !== undefined || hasType(schema, 'object') || hasType(schema, 'any')
-}
 function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
