@@ -59,36 +59,19 @@ function traverseArray(
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
 /**
- * For `removeOptionalIfDefaultExists`, which makes every property with a `default` required: whether an object that
- * `schema` is for always has a `key`. The `default` can also be in a schema that applies to the same object.
+ * Whether `key` has a `default` in `schema`, or in what it is made of. `removeOptionalIfDefaultExists` then makes it
+ * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
  */
-export function findDefaults(rootSchema: LinkedJSONSchema): (schema: LinkedJSONSchema, key: string) => boolean {
-  const partsOf = ({allOf, anyOf, extends: bases, oneOf}: LinkedJSONSchema) =>
-    [allOf, anyOf, bases, oneOf].flat().filter(isPlainObject) as LinkedJSONSchema[]
-  const wholes = new Map<LinkedJSONSchema, LinkedJSONSchema[]>()
-  traverse(rootSchema, schema => {
-    for (const part of partsOf(schema)) {
-      const others = wholes.get(part)
-      if (others) {
-        others.push(schema)
-      } else {
-        wholes.set(part, [schema])
-      }
+export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
+  const together = new Set([schema])
+  for (const {allOf, anyOf, extends: bases, oneOf, properties} of together) {
+    const property = properties && hasOwn(properties, key) ? properties[key] : undefined
+    if (property !== undefined && isPlainObject(property) && 'default' in property) {
+      return true
     }
-  })
-  return (schema, key) => {
-    const together = new Set([schema])
-    for (const one of together) {
-      wholes.get(one)?.forEach(_ => together.add(_))
-    }
-    for (const one of together) {
-      partsOf(one).forEach(_ => together.add(_))
-    }
-    return [...together].some(({properties}) => {
-      const property = properties && hasOwn(properties, key) ? properties[key] : undefined
-      return property !== undefined && isPlainObject(property) && 'default' in property
-    })
+    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
   }
+  return false
 }
 
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */

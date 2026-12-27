@@ -191,6 +191,33 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
+    'dependentRequired next to another type that has a default',
+    {
+      type: 'object',
+      oneOf: [
+        {
+          type: 'object',
+          properties: {kind: {const: 'a'}, card: text, address: text},
+          dependentRequired: {card: ['address']},
+        },
+        {type: 'object', properties: {kind: {const: 'b'}, card: {type: 'number', default: 1}}, required: ['kind']},
+      ],
+    },
+    [
+      {kind: 'a', card: 'x', address: 'y'},
+      {kind: 'b', card: 1},
+    ],
+    [{kind: 'a', card: 'x'}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'not both of two properties, one with a default, in an allOf',
+    {type: 'object', properties: {a: {type: 'string', default: ''}, b: text}, allOf: [{not: {required: ['a', 'b']}}]},
+    [{a: 'x', b: 'y'}, {a: 'x'}],
+    [{b: 'y'}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
     'a pattern that forbids a property which a base has with any type',
     {
       definitions: {B: {title: 'B', type: 'object', properties: {'x-a': true}}},

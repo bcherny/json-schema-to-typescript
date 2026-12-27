@@ -17,8 +17,8 @@ import {
 } from './types/JSONSchema'
 import {
   allowedNames,
-  findDefaults,
   formatTypeOf,
+  hasDefault,
   hasType,
   isPlainObject,
   isSchemaLike,
@@ -520,8 +520,6 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
   return tooMany
 })
 
-const defaultsOf = memoize(findDefaults)
-
 // `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
 // it has an `address`. Up to draft 7 the keyword is `dependencies`.
 // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.4
@@ -550,7 +548,7 @@ rules.set('Turn required dependencies into unions', (schema, _, options, _key, _
     const isKnown =
       !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
     // (nor is there an object without a `card` if its `default` makes it required)
-    const isPresent = options.removeOptionalIfDefaultExists && defaultsOf(rootSchema)(schema, key)
+    const isPresent = options.removeOptionalIfDefaultExists && hasDefault(schema, key)
     if (others.length && isKnown && !isPresent) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}

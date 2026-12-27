@@ -2,7 +2,7 @@ import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {hasOwn, isPlainObject, isSchemaLike, findDefaults, traverse, unwrapType} from './utils'
+import {hasDefault, hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
 
 /** `not: {required: ['a', 'b', 'c']}` is a union of three */
 const MAX_TOGETHER = 3
@@ -51,17 +51,21 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
       exclusions.set(schema, excludedKeys(schema))
     }
   }
-  const isPresent = options.removeOptionalIfDefaultExists ? findDefaults(rootSchema) : () => false
   const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
+  if (options.removeOptionalIfDefaultExists) {
+    // With a `default` for `a`, a valid `{b: 1}` is read as one that has both `a` and `b`
+    for (const schema of schemas) {
+      if (exclusions.get(schema)?.some(_ => _.length > 1 && _.some(key => hasDefault(schema, key)))) {
+        withOwnNots(schema).forEach(_ => withoutUnions.add(_))
+      }
+    }
+  }
   const changes = schemas.flatMap(schema => withoutTypesAndValues(schema) ?? [])
   const nothing = new Set(schemas.filter(_ => allowsAnything(_.not)))
   const mapUsers = new Map<unknown, number>()
   schemas.forEach(({properties}) => mapUsers.set(properties, (mapUsers.get(properties) ?? 0) + 1))
   for (const schema of schemas) {
-    const excluded = (exclusions.get(schema) ?? []).filter(
-      // (with a `default` for `a`, a valid `{b: 1}` is read as one that has both)
-      _ => _.length === 1 || !(withoutUnions.has(schema) || _.some(key => isPresent(schema, key))),
-    )
+    const excluded = (exclusions.get(schema) ?? []).filter(_ => _.length === 1 || !withoutUnions.has(schema))
     if (excluded.length && !withoutAny.has(schema)) {
       const isMapShared = mapUsers.get(schema.properties)! > 1
       changes.push(excludeKeys(schema, excluded, parts.has(schema) || isClosed(schema), isMapShared))
@@ -152,6 +156,10 @@ function isOwnNot(member: LinkedJSONSchema): boolean {
   )
 }
 
+function withOwnNots(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  return [schema, ...(Array.isArray(schema.allOf) ? schema.allOf.filter(isOwnNot) : [])]
+}
+
 /** The properties that an object can't have, or can't have all of: `[['a'], ['b', 'c']]` */
 function excludedKeys(schema: LinkedJSONSchema): string[][] {
   const {additionalProperties, allOf, patternProperties, properties, required, type, unevaluatedProperties} = schema
@@ -228,7 +236,7 @@ function findTooMany(schemas: LinkedJSONSchema[], exclusions: ReadonlyMap<Linked
       }
     }
     if (combinations > MAX_COMBINATIONS) {
-      together.forEach(_ => [_, ...[_.allOf ?? []].flat().filter(isOwnNot)].forEach(_ => withoutUnions.add(_)))
+      ;[...together].flatMap(withOwnNots).forEach(_ => withoutUnions.add(_))
       branches.forEach(_ => withoutAny.add(_))
     }
   }
