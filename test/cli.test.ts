@@ -690,6 +690,47 @@ suite('CLI', () => {
     },
   )
 
+  test('a directory can be its own output, more than once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+    try {
+      mkdirSync(join(dir, 'schemas/v2'), {recursive: true})
+      const write = (type: string) => writeFileSync(join(dir, 'schemas/v2/a.json'), JSON.stringify({title: 'A', type}))
+      const compile = () => run(`node "${CLI}" -i schemas -o schemas`, undefined, dir)
+      write('string')
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      write('number')
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
+
+      // One that no schema leads to is skipped too, but not in silence. And a schema is a schema, whatever its name
+      writeFileSync(join(dir, 'schemas/old.d.ts'), 'export type Old = string')
+      writeFileSync(join(dir, 'schemas/odd.d.ts'), '{"title": "Odd", "type": "string"}')
+      const {error, stderr} = await compile()
+      expect(error).toBeNull()
+      expect(stderr.replace(/\\/g, '/')).toBe(
+        'warning: skipped "schemas/old.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+      )
+      expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
+
+      // Nor does it replace one that somebody wrote, also not through a link
+      writeFileSync(join(dir, 'schemas/v2/a.d.ts'), 'export type Mine = string')
+      symlinkSync(join(dir, 'schemas/v2'), join(dir, 'link'), 'junction')
+      const linked = await run(`node "${CLI}" -i schemas/v2 -o link`, undefined, dir)
+      expect(linked.error?.code).toBe(1)
+      expect(linked.stderr).toContain('a.d.ts" would be replaced')
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toBe('export type Mine = string')
+
+      const swapped = await run(`node "${CLI}" -i "schemas/v2/*.ts" -o types`, undefined, dir)
+      expect(swapped.error?.code).toBe(1)
+      expect(swapped.stderr).toContain('The input has no schemas')
+
+      writeFileSync(join(dir, 'schemas/v2/a.d.ts'), '{"type": "string",}')
+      expect((await run(`node "${CLI}" -i schemas/v2 -o types`, undefined, dir)).stderr).toContain('Error parsing JSON')
+    } finally {
+      rmSync(dir, {recursive: true})
+    }
+  })
+
   // ...while anything else that goes wrong still says where: the unreadable path here
   cliFailTest(
     'an unreadable input file reports the path it could not open',

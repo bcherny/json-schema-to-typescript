@@ -96,6 +96,23 @@ npx json2ts -i foo.json -o foo.d.ts '--$refOptions.dereference.externalReference
 
 If [Prettier](https://prettier.io) is installed in your project, the CLI follows the [Prettier config](https://prettier.io/docs/configuration) closest to the output file. `--style.*` flags override it. `json2ts --help` lists the flags.
 
+#### Keeping the types up to date
+
+Let a file watcher such as [nodemon](https://github.com/remy/nodemon) run the CLI when a schema changes (`npm install --save-dev nodemon`):
+
+```json
+// package.json
+{
+  "scripts": {
+    "types": "json2ts -i schemas -o types",
+    "types:watch": "nodemon --watch schemas --ext json,yaml,yml --exec \"npm run types\"",
+    "build": "npm run types && tsc"
+  }
+}
+```
+
+Run `npm run types:watch` while you work. As `build` also makes the types, you don't have to commit them.
+
 #### Compiling a directory of schemas that reference each other (experimental)
 
 By default each file is compiled on its own, so a type that several files share is declared again in each output. With `--imports`, the outputs import it from one another instead:
