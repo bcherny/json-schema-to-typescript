@@ -208,7 +208,8 @@ picker.addEventListener('change', () => {
   if (picker.value) {
     open({example: picker.value, options}, {isEdit: true})
   } else {
-    picker.value = example?.id ?? ''
+    open({schema: '', options}, {isEdit: true})
+    input.focus()
   }
 })
 
@@ -302,6 +303,21 @@ copyOnClick('share', async () => {
   }
   return toShare()
 })
+
+// The keyboard of a phone covers the page without making it smaller, so that the types would be under it
+
+const screen = window.visualViewport
+function fit() {
+  if (screen && screen.scale === 1) {
+    // (iOS also scrolls the page, even though it all fits)
+    document.body.style.translate = `0 ${screen.offsetTop}px`
+    document.body.style.height = `${screen.height}px`
+    document.body.classList.toggle('short', screen.height < 520)
+  }
+}
+screen?.addEventListener('resize', fit)
+screen?.addEventListener('scroll', fit)
+fit()
 
 $('version').textContent = VERSION
 if (location.protocol === 'http:' && location.hostname === REDIRECTED) {

@@ -40,6 +40,7 @@ export interface Input {
   text(): string
   /** @param isEdit whether undoing brings back what was there */
   setText(text: string, isEdit?: boolean): void
+  focus(): void
   /** Marks where a problem is, if that is known, or nothing */
   mark(problem?: Problem): void
 }
@@ -84,6 +85,7 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
       view.dispatch({effects: language.reconfigure(languageOf())})
       onChange()
     },
+    focus: () => view.focus(),
     mark(problem) {
       const place = problem && placeOf(view.state, problem)
       const diagnostics = place ? [{...place, severity: 'error' as const, message: problem.message}] : []
@@ -183,7 +185,9 @@ export function createOutput(parent: HTMLElement): Output {
       javascript({typescript: true}),
       keymap.of([...defaultKeymap, ...foldKeymap, ...searchKeymap]),
       EditorState.readOnly.of(true),
-      EditorView.contentAttributes.of({'aria-label': 'TypeScript'}),
+      // (else a tap brings up the keyboard, for text that can't be changed)
+      EditorView.editable.of(!matchMedia('(pointer: coarse)').matches),
+      EditorView.contentAttributes.of({'aria-label': 'TypeScript', tabindex: '0'}),
     ],
   })
   let timer: ReturnType<typeof setTimeout> | undefined
