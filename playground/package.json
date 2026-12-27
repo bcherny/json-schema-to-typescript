@@ -5,7 +5,7 @@
   "scripts": {
     "build": "bun build.ts",
     "start": "bun build.ts --serve",
-    "test": "bun test.ts",
+    "test": "bun test",
     "typecheck": "tsc"
   },
   "dependencies": {

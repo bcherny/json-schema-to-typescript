@@ -1,11 +1,11 @@
 import {describe, expect, test} from 'bun:test'
-import {existsSync} from 'fs'
+import {existsSync, readFileSync} from 'fs'
 import {join} from 'path'
 import {deflateRawSync} from 'zlib'
 import {DEFAULT_OPTIONS} from '../src'
 import {EXAMPLES} from './src/examples'
-import {isYAML} from './src/language'
-import {fromHash, toHash} from './src/link'
+import {formatJSON, isYAML} from './src/language'
+import {fromHash, toHash, TooLarge} from './src/link'
 import {OPTIONS, toCommand, toLibraryOptions} from './src/options'
 import type {Request, Response} from './src/protocol'
 
@@ -33,7 +33,8 @@ describe('links', () => {
   test('that are damaged, or unpack to too much, are an error', async () => {
     await expect(fromHash('#code=!!!')).rejects.toThrow()
     await expect(fromHash(linkTo('{"a": "some text to pack"}').slice(0, 20))).rejects.toThrow()
-    await expect(fromHash(linkTo(' '.repeat(50_000_000)))).rejects.toThrow('too large')
+    await expect(fromHash(linkTo(' '.repeat(50_000_000)))).rejects.toBeInstanceOf(TooLarge)
+    await expect(toHash({schema: ' '.repeat(50_000_000), options: {}})).rejects.toBeInstanceOf(TooLarge)
   })
 })
 
@@ -53,7 +54,26 @@ test('the examples exist', () => {
 
 test('YAML is told from JSON', () => {
   expect(['', ' {"a": 1}', '{', 'true', '[1]', '"a"'].filter(isYAML)).toEqual([])
-  expect(['title: A', '# {', '- a', 'true: 1'].filter(_ => !isYAML(_))).toEqual([])
+  expect(['"title": A\ntype: object', 'title: A', '# {', '- a', 'true: 1'].filter(_ => !isYAML(_))).toEqual([])
+})
+
+test('formatting changes only the layout', () => {
+  const text = '{"b":{"maximum":9223372036854775807,"a":[]},"1":[1.0,"{,}\\"[",{}],"c":true}'
+  expect(formatJSON(text)).toBe(`{
+  "b": {
+    "maximum": 9223372036854775807,
+    "a": []
+  },
+  "1": [
+    1.0,
+    "{,}\\"[",
+    {}
+  ],
+  "c": true
+}
+`)
+  const schema = JSON.stringify(EXAMPLES.map(_ => JSON.parse(readFileSync(join(import.meta.dir, _.file), 'utf8'))))
+  expect(formatJSON(schema)).toBe(JSON.stringify(JSON.parse(schema), null, 2) + '\n')
 })
 
 describe('the worker', () => {
@@ -61,7 +81,7 @@ describe('the worker', () => {
     const worker = new Worker(new URL('src/worker.ts', import.meta.url))
     try {
       return await new Promise((resolve, reject) => {
-        worker.onmessage = ({data}) => resolve(data)
+        worker.onmessage = ({data}) => data !== 'ready' && resolve(data)
         worker.onerror = reject
         worker.postMessage({id: 1, text, options, hosts} satisfies Request)
       })
@@ -109,6 +129,25 @@ describe('the worker', () => {
       expect(downloads).toBe(2)
     } finally {
       await server.stop(true)
+    }
+  })
+  test('says why a download failed, and follows no redirect', async () => {
+    let other = 0
+    const elsewhere = Bun.serve({port: 0, fetch: () => (other++, Response.json({type: 'string'}))})
+    const server = Bun.serve({
+      port: 0,
+      fetch: ({url}) =>
+        url.endsWith('moved.json') ? Response.redirect(elsewhere.url.href) : new Response('', {status: 404}),
+    })
+    try {
+      const hosts = [server.url.host]
+      const ask404 = ask(JSON.stringify({$id: server.url.href, properties: {a: {$ref: 'a.json'}}}), {hosts})
+      expect(await ask404).toMatchObject({problem: {message: expect.stringContaining('HTTP status 404')}})
+      const askMoved = ask(JSON.stringify({properties: {a: {$ref: `${server.url}moved.json`}}}), {hosts})
+      expect(await askMoved).toMatchObject({problem: {message: expect.stringContaining('it redirects')}})
+      expect(other).toBe(0)
+    } finally {
+      await Promise.all([server.stop(true), elsewhere.stop(true)])
     }
   })
 })

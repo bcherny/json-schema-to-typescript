@@ -162,7 +162,8 @@ select:hover {
 
 #problem {
   display: flex;
-  align-items: center;
+  flex: none;
+  align-items: safe center;
   gap: 12px;
   max-height: 40%;
   overflow: auto;
@@ -306,6 +307,24 @@ a {
   border-color: var(--line);
   background: var(--paper);
   color: var(--ink);
+}
+
+.cm-editor .cm-textfield,
+.cm-editor .cm-button {
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink);
+  font: 14px var(--ui);
+}
+
+.cm-editor .cm-searchMatch {
+  background: var(--select);
+}
+
+.cm-editor .cm-searchMatch-selected {
+  outline: 2px solid var(--key);
 }
 
 .cm-editor .cm-diagnostic {

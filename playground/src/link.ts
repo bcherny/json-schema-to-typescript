@@ -17,7 +17,13 @@ export interface State {
 /** A short link can unpack to gigabytes */
 const MAX_LENGTH = 10_000_000
 
+export class TooLarge extends Error {}
+
+/** Throws `TooLarge` if `fromHash` wouldn't take it */
 export async function toHash({example, schema, options}: State): Promise<string> {
+  if (schema && schema.length > MAX_LENGTH) {
+    throw new TooLarge()
+  }
   const params = [example === undefined ? `code=${await pack(schema ?? '')}` : `example=${example}`]
   for (const [key, value] of Object.entries(options)) {
     params.push(`${key}=${value}`)
@@ -25,7 +31,7 @@ export async function toHash({example, schema, options}: State): Promise<string>
   return `#${params.join('&')}`
 }
 
-/** Throws if the link is damaged */
+/** Throws `TooLarge`, or another error if the link is damaged */
 export async function fromHash(hash: string): Promise<State | undefined> {
   if (hash.startsWith('#schema=')) {
     return {schema: decodeURI(hash.slice('#schema='.length)), options: {}}
@@ -69,7 +75,7 @@ async function unpack(code: string): Promise<string> {
     text += decoder.decode(value, {stream: true})
     if (text.length > MAX_LENGTH) {
       await reader.cancel()
-      throw new Error('The schema in this link is too large')
+      throw new TooLarge()
     }
   }
 }

@@ -1,4 +1,4 @@
-/** The library's options that the page has a control for. test.ts checks the defaults against the library's own */
+/** The library's options that the page has a control for. playground.test.ts checks the defaults against the library's own */
 export interface Option {
   /** With a dot for what is in another option, as for the command line: `style.semi` */
   key: string

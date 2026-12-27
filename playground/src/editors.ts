@@ -75,7 +75,8 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
     text: () => view.state.doc.toString(),
     setText(text, isEdit = false) {
       if (isEdit) {
-        view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: text}, scrollIntoView: true})
+        const changes = {from: 0, to: view.state.doc.length, insert: text}
+        view.dispatch({changes, selection: {anchor: 0}, scrollIntoView: true})
         return
       }
       view.setState(EditorState.create({doc: text, extensions}))

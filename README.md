@@ -9,7 +9,7 @@
 
 ## Example
 
-Try it in the [playground](https://borischerny.com/json-schema-to-typescript/): it runs in your browser, and nothing you paste leaves it.
+Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
 
 Input:
 

@@ -19,3 +19,7 @@ export interface Problem {
   /** A site that a `$ref` leads to, which the person hasn't allowed */
   host?: string
 }
+
+export type ToWorker = Request | 'are you alive?'
+
+export type FromWorker = Response | 'ready' | 'alive'

@@ -3,13 +3,18 @@ import {compile} from '../../dist/src/index.js'
 import {parseFileAsJSONSchema, parseYAML} from '../../dist/src/utils.js'
 import {isYAML} from './language'
 import {toLibraryOptions} from './options'
-import type {Problem, Request, Response} from './protocol'
+import type {FromWorker, Problem, Request, Response, ToWorker} from './protocol'
 
 /*
  * Compiles schemas away from the page's own thread, so that typing never waits for it.
  */
 
-addEventListener('message', async ({data}: MessageEvent<Request>) => {
+const send = (message: FromWorker) => postMessage(message)
+
+addEventListener('message', async ({data}: MessageEvent<ToWorker>) => {
+  if (data === 'are you alive?') {
+    return send('alive')
+  }
   const start = performance.now()
   let response: Response
   try {
@@ -18,8 +23,9 @@ addEventListener('message', async ({data}: MessageEvent<Request>) => {
   } catch (error) {
     response = {id: data.id, problem: toProblem(error, data)}
   }
-  postMessage(response)
+  send(response)
 })
+send('ready')
 
 /** Why a `$ref` wasn't followed: it leads to a site that the person hasn't allowed */
 let refused: Problem | undefined
@@ -51,12 +57,35 @@ async function download(url: string, hosts: string[]): Promise<string | undefine
     missing ??= {message, $ref: file}
     return undefined // (then it may be relative to the URL of an `$id`)
   }
+  missing = undefined
   const {host} = new URL(url)
   if (!hosts.includes(host)) {
     refused ??= {message: `A $ref leads to ${url}, which has to be downloaded.`, $ref: url, host}
     throw new Error(refused.message)
   }
-  const response = await fetch(url, {credentials: 'omit', referrerPolicy: 'no-referrer'})
+  let text = downloads.get(url)
+  if (!text) {
+    text = fetchText(url)
+    downloads.set(url, text)
+    text.catch(() => setTimeout(() => downloads.delete(url), 10_000)) // (then it may work again)
+  }
+  return text
+}
+
+/** By URL, so that not each edit downloads them again. A new worker still finds them in the browser's cache */
+const downloads = new Map<string, Promise<string>>()
+
+async function fetchText(url: string): Promise<string> {
+  const response = await fetch(url, {
+    cache: 'force-cache',
+    credentials: 'omit',
+    redirect: 'manual', // (it may lead to a site that the person hasn't allowed)
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    throw new Error('it redirects to another address. Use that one in the $ref')
+  }
   if (!response.ok) {
     throw new Error(`HTTP status ${response.status}`)
   }

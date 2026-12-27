@@ -1,8 +1,8 @@
 import {createCompiler} from './compiler'
 import {createInput, createOutput} from './editors'
 import {EXAMPLES} from './examples'
-import {isYAML} from './language'
-import {fromHash, State, toHash} from './link'
+import {formatJSON, isYAML} from './language'
+import {fromHash, State, toHash, TooLarge} from './link'
 import {Option, Options, OPTIONS, toCommand, Value} from './options'
 import type {Response} from './protocol'
 
@@ -81,7 +81,7 @@ function linkOut() {
   const link = $<HTMLAnchorElement>('typescript-playground')
   link.hidden = !canTry
   if (canTry) {
-    link.href = `https://www.typescriptlang.org/play#src=${encodeURIComponent(typescript)}`
+    link.href = `https://www.typescriptlang.org/play#src=${encodeURIComponent(typescript.toWellFormed())}`
   }
 }
 
@@ -116,10 +116,17 @@ function saveLater() {
 async function save() {
   clearTimeout(saveTimer)
   const text = input.text()
-  const hash = await toHash({...(example ? {example: example.id} : {schema: text}), options})
+  let hash = location.pathname // (without one: better no link than an old one)
+  try {
+    hash = await toHash({...(example ? {example: example.id} : {schema: text}), options})
+  } catch (error) {
+    if (!(error instanceof TooLarge)) {
+      throw error
+    }
+  }
   if (text === input.text()) {
-    ownHash = hash
     history.replaceState(null, '', hash)
+    ownHash = location.hash
   }
 }
 
@@ -131,27 +138,51 @@ async function load() {
   let warning: string | undefined
   try {
     state = await fromHash(location.hash)
-  } catch {
-    warning = 'This link is damaged or cut off, so here is an example instead.'
+  } catch (error) {
+    const reason =
+      error instanceof TooLarge ? 'The schema in this link is too large' : 'This link is damaged or cut off'
+    warning = `${reason}, so here is an example instead.`
   }
-  await open(state ?? {example: EXAMPLES[0]!.id, options: {}}, warning)
+  await open(state ?? {example: EXAMPLES[0]!.id, options: {}}, {warning})
 }
 
-async function open(state: State, warning?: string) {
-  notice = warning
+let opened = 0
+
+/** @param isEdit whether undoing brings back what was there */
+async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?: boolean} = {}) {
+  const id = ++opened
+  const before = input.text()
   options = state.options
+  showOptions()
+  let {schema} = state
+  let known: (typeof EXAMPLES)[number] | undefined
+  if (schema === undefined) {
+    known = EXAMPLES.find(_ => _.id === state.example) ?? EXAMPLES[0]!
+    try {
+      const response = await fetch(`examples/${known.id}.json?v=${COMMIT}`)
+      if (!response.ok) {
+        throw new Error(`HTTP status ${response.status}`)
+      }
+      schema = await response.text()
+    } catch {
+      warning = `The example “${known.label}” couldn’t be downloaded.`
+    }
+    if (id !== opened || input.text() !== before) {
+      return // (there is something newer)
+    }
+  }
+  notice = warning
+  if (schema === undefined) {
+    update()
+    return
+  }
   hosts = []
   isNew = true
-  let {schema} = state
-  if (schema === undefined) {
-    const known = EXAMPLES.find(_ => _.id === state.example) ?? EXAMPLES[0]!
-    schema = await (await fetch(`examples/${known.id}.json?v=${COMMIT}`)).text()
-    example = {id: known.id, schema}
-  } else {
-    example = undefined
+  example = known && {id: known.id, schema}
+  input.setText(schema, isEdit)
+  if (schema === before) {
+    update() // (nothing changed for the editor to tell)
   }
-  showOptions()
-  input.setText(schema)
 }
 
 // The controls
@@ -162,20 +193,19 @@ picker.append(
 )
 picker.addEventListener('change', () => {
   if (picker.value) {
-    open({example: picker.value, options})
+    open({example: picker.value, options}, {isEdit: true})
   } else {
     picker.value = example?.id ?? ''
   }
 })
 
 $('format').addEventListener('click', () => {
-  let schema: unknown
   try {
-    schema = JSON.parse(input.text())
+    JSON.parse(input.text())
   } catch {
     return // (the page says already what is wrong with it)
   }
-  input.setText(JSON.stringify(schema, null, 2) + '\n', true)
+  input.setText(formatJSON(input.text()), true)
 })
 
 const controls = OPTIONS.map(option => {
@@ -237,10 +267,15 @@ function copyOnClick(id: string, text: () => string | Promise<string>) {
   const label = button.textContent
   button.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(await text())
+      const copied = Promise.resolve(text())
+      // Safari only allows this right in the click, so the text has to come later
+      const blob = copied.then(_ => new Blob([_], {type: 'text/plain'}))
+      blob.catch(() => {}) // (`copied` says so already)
+      const item = new ClipboardItem({'text/plain': blob})
+      await Promise.all([copied, navigator.clipboard.write([item])])
       button.textContent = 'Copied'
-    } catch {
-      button.textContent = 'Not allowed'
+    } catch (error) {
+      button.textContent = error instanceof TooLarge ? 'Too large' : 'Not allowed'
     }
     setTimeout(() => (button.textContent = label), 1500)
   })
@@ -249,6 +284,9 @@ copyOnClick('copy', () => output.text())
 copyOnClick('copy-command', () => $('command').textContent!)
 copyOnClick('share', async () => {
   await save()
+  if (!location.hash) {
+    throw new TooLarge()
+  }
   return location.href
 })
 
