@@ -18,6 +18,7 @@ import {
 import {
   allowedNames,
   formatTypeOf,
+  hasDefault,
   hasType,
   isPlainObject,
   isSchemaLike,
@@ -28,6 +29,7 @@ import {
   toSafeString,
   traverse,
   unwrapType,
+  withParts,
 } from './utils'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
@@ -522,7 +524,7 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
 // `{dependentRequired: {card: ['address']}}`: an object with a `card` has an `address`. In TypeScript, it has no `card`, or
 // it has an `address`. Up to draft 7 the keyword is `dependencies`.
 // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.4
-rules.set('Turn required dependencies into unions', (schema, _, _options, _key, _parent, _paths, rootSchema) => {
+rules.set('Turn required dependencies into unions', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   const lists = requiredDependencies(schema)
   if (!lists.length) {
     return
@@ -546,7 +548,9 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
     // (with several types, an undeclared one would be `unknown`, though something else may say what it is)
     const isKnown =
       !otherTypes.length || others.every(_ => Object.prototype.hasOwnProperty.call(schema.properties ?? {}, _))
-    if (others.length && isKnown) {
+    // (nor is there an object without a `card` if its `default` makes it required)
+    const isPresent = options.removeOptionalIfDefaultExists && hasDefault(schema, key)
+    if (others.length && isKnown && !isPresent) {
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
       const or = {
@@ -559,7 +563,15 @@ rules.set('Turn required dependencies into unions', (schema, _, _options, _key, 
     }
   }
   if (unions.length) {
-    schema.properties ??= {} // (without any, only the `allOf` would count)
+    // Without any `properties`, only the `allOf` would count. But if the object is closed, `{}` would be for one without
+    // any, while the others can be in the `allOf`, `anyOf` or `oneOf`.
+    const isInParts =
+      schema.additionalProperties === false &&
+      !schema.extends &&
+      withParts(schema).some(_ => _.properties ?? _.patternProperties)
+    if (!isInParts) {
+      schema.properties ??= {}
+    }
     schema.allOf = [...(schema.allOf ?? []), ...unions]
   }
 })

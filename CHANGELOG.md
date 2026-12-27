@@ -4,9 +4,17 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## 18.0.0 (not released yet)
+## Not released yet
 
-Being prepared on [this pull request](https://github.com/bcherny/json-schema-to-typescript/pull/929).
+- **A directory of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them. A `.d.ts` file without this tool's default banner comment is never replaced: you get an error instead ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
+
+## 18.0.0-rc.1
+
+A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
+
+```sh
+npm install json-schema-to-typescript@18.0.0-rc.1
+```
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 

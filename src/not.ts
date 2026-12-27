@@ -2,7 +2,7 @@ import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {allowsAnything} from './typesOfSchema'
 import {Options} from './'
 import {LinkedJSONSchema, Shared} from './types/JSONSchema'
-import {hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
+import {hasDefault, hasOwn, isPlainObject, isSchemaLike, traverse, unwrapType} from './utils'
 
 /** `not: {required: ['a', 'b', 'c']}` is a union of three */
 const MAX_TOGETHER = 3
@@ -49,6 +49,18 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
   for (const schema of schemas) {
     if (!bases.has(schema)) {
       exclusions.set(schema, excludedKeys(schema))
+    }
+  }
+  if (options.removeOptionalIfDefaultExists) {
+    // With a `default` for `a`, a valid `{b: 1}` is read as one that has both `a` and `b`
+    for (const schema of schemas) {
+      for (const one of withOwnNots(schema)) {
+        const lists = exclusions.get(one) ?? []
+        exclusions.set(
+          one,
+          lists.filter(_ => _.length === 1 || !_.some(key => hasDefault(schema, key))),
+        )
+      }
     }
   }
   const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
@@ -148,6 +160,10 @@ function isOwnNot(member: LinkedJSONSchema): boolean {
   )
 }
 
+function withOwnNots(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  return [schema, ...(Array.isArray(schema.allOf) ? schema.allOf.filter(isOwnNot) : [])]
+}
+
 /** The properties that an object can't have, or can't have all of: `[['a'], ['b', 'c']]` */
 function excludedKeys(schema: LinkedJSONSchema): string[][] {
   const {additionalProperties, allOf, patternProperties, properties, required, type, unevaluatedProperties} = schema
@@ -224,7 +240,7 @@ function findTooMany(schemas: LinkedJSONSchema[], exclusions: ReadonlyMap<Linked
       }
     }
     if (combinations > MAX_COMBINATIONS) {
-      together.forEach(_ => withoutUnions.add(_))
+      ;[...together].flatMap(withOwnNots).forEach(_ => withoutUnions.add(_))
       branches.forEach(_ => withoutAny.add(_))
     }
   }
