@@ -354,14 +354,14 @@ Pick by what you start from:
 | Recursive schemas | yes | [some](bench/compare/results.md#recursive-schemas) | no | [some](bench/compare/results.md#recursive-schemas) |
 | Comments from `description` | yes | yes | no | yes |
 | Runs in the browser | yes | yes | nothing to run | no |
-| Real schemas typed without errors | TBD | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
-| Valid values accepted, draft 7 | TBD | 93% | 98% | |
-| Invalid values rejected, draft 7 | TBD | 43% | 29% | |
-| Valid values accepted, 2020-12 | TBD | 93% | | 89% |
-| Invalid values rejected, 2020-12 | TBD | 37% | | 43% |
-| Time for 8 real schemas | TBD | 0.7 s | 2.2 s, each time you type-check | 0.8 s |
-| Memory for 14 real schemas | TBD | 157 MB | 591 MB | 175 MB |
-| Install size | TBD | 12.8 MB | 0.5 MB | 15.8 MB |
+| Real schemas typed without errors | 14 of 14 | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
+| Valid values accepted, draft 7 | 95% | 93% | 98% | |
+| Invalid values rejected, draft 7 | 67% | 43% | 29% | |
+| Valid values accepted, 2020-12 | 96% | 93% | | 89% |
+| Invalid values rejected, 2020-12 | 57% | 37% | | 43% |
+| Time to make types for 8 real schemas | 0.3 s | 0.7 s | 2.1 s, each time you type-check | 0.8 s |
+| Memory for 14 real schemas | 118 MB | 157 MB | 591 MB | 176 MB |
+| Install size | 3.4 MB | 12.8 MB | 0.5 MB | 15.8 MB |
 
 The values are from the official [JSON Schema test suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). No library can reject every invalid one, because [TypeScript can't express](#not-expressible-in-typescript) rules such as `minimum`. An empty cell is a draft that the library isn't made for. See [all results](bench/compare/results.md), and [how they were measured](bench/compare/README.md).
 
