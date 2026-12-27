@@ -55,11 +55,16 @@ export function closeMembers(
 }
 
 /**
- * Whether the type of a member can have a name. The normalizer hasn't run yet, so draft 4's `id` is still there, and
- * `customName` can't be asked: it gets normalized schemas. So with that option, any member can have one.
+ * Whether the type of a member can have a name. The normalizer hasn't run yet: draft 4's `id` is still there, and
+ * `customName` gets a copy with the defaults that it otherwise sees.
  */
 export function hasName(schema: LinkedJSONSchema, options: Options): boolean {
-  return Boolean(schema[Shared] || schema.title || schema.$id || schema.id || options.customName)
+  if (schema[Shared] || schema.title || schema.$id || schema.id) {
+    return true
+  }
+  const {customName, additionalProperties} = options
+  const required = Array.isArray(schema.required) ? schema.required : []
+  return Boolean(customName?.({additionalProperties, ...schema, required} as LinkedJSONSchema, undefined))
 }
 
 /** Whether `schema` lists properties, and says nothing of any others or of how many there are */
