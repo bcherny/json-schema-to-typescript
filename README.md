@@ -13,7 +13,7 @@ This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2,
 
 ## Example
 
-Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
+Try it in the [playground](https://bcherny.github.io/json-schema-to-typescript/), which runs in your browser.
 
 Input:
 
