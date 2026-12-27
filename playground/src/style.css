@@ -220,8 +220,23 @@ a {
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
 }
 
-#done {
+#done,
+#menu-button {
   display: none;
+}
+
+#menu {
+  inset: 44px 8px auto auto;
+  width: min(310px, calc(100vw - 16px));
+  max-height: calc(100dvh - 52px);
+  overflow: auto;
+  margin: 0;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
 }
 
 #controls label {
@@ -357,6 +372,7 @@ a {
 /* iOS zooms in on anything smaller when it gets the focus */
 @media (max-width: 760px), (pointer: coarse) {
   .cm-editor .cm-scroller,
+  .cm-editor .cm-textfield,
   select,
   input[type='number'] {
     font-size: 16px;
@@ -367,37 +383,143 @@ a {
   main {
     grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
   }
+}
 
+/*
+ * A phone, upright or on its side (the same as `isPhone` in main.ts): the code gets the screen.
+ * (The device's size, since the keyboard changes the page's. iOS never swaps the two)
+ */
+@media (max-width: 760px),
+  (pointer: coarse) and (max-device-width: 500px),
+  (pointer: coarse) and (max-device-height: 500px) {
   header {
     gap: 6px;
-    padding: 6px 8px 6px 16px;
+    padding: 0 4px 0 12px;
+  }
+
+  h1 {
+    font-size: 16px;
   }
 
   button,
   select {
-    height: 44px;
-    padding: 0 10px;
+    height: 40px;
   }
 
-  #time,
-  .space {
+  header button,
+  header select {
+    border-color: transparent;
+  }
+
+  header select {
+    padding: 0 4px;
+    color: var(--quiet);
+  }
+
+  #copy {
+    color: var(--key);
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  #menu-button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+  }
+
+  /* With the panes side by side, its button is in the middle */
+  @media (min-width: 761px) {
+    #menu {
+      right: calc(50% + 4px);
+    }
+  }
+
+  #menu button,
+  #menu a {
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 11px 16px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 22px;
+    text-align: start;
+    text-decoration: none;
+  }
+
+  #menu :is(button, a):active {
+    background: var(--hover);
+  }
+
+  #menu :focus-visible {
+    outline-offset: -2px;
+  }
+
+  #menu footer {
+    flex-flow: column;
+    color: inherit;
+    gap: 6px;
+    margin-top: 6px;
+    padding: 6px 0;
+  }
+
+  #menu nav {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  #menu footer p {
+    order: 1;
+    color: var(--quiet);
+    padding: 0 16px;
+  }
+
+  #problem {
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  /* 13px. The schema only looks that small: it stays at 16px for iOS (see above) */
+  #types .cm-editor .cm-scroller {
+    font-size: 13px;
+  }
+
+  #input {
+    overflow: hidden;
+  }
+
+  #input .cm-editor {
+    width: calc(100% / 0.8125);
+    height: calc(100% / 0.8125);
+    transform: scale(0.8125);
+    transform-origin: 0 0;
+  }
+
+  .cm-editor .cm-gutters {
     display: none;
   }
 
-  .picker {
-    flex: 1;
+  .cm-editor .cm-content {
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    flex-shrink: 1;
   }
 
-  .picker select {
-    width: 100%;
+  /* What wraps is indented further than its line (see `indented` in editors.ts) */
+  .cm-editor .cm-line {
+    --hang: calc((var(--indent, 0) + 2) * 1ch);
+    padding: 0 12px 0 calc(12px + var(--hang));
+    text-indent: calc(-1 * var(--hang));
   }
 
-  #types h1 {
-    flex: 1;
-  }
-
-  footer {
-    padding: 8px 16px;
+  .cm-editor .cm-placeholder {
+    text-indent: 0;
   }
 
   #options {
@@ -418,11 +540,11 @@ a {
   }
 }
 
-/* While the keyboard of a phone is there */
+/* While the keyboard of a tablet is there */
 .typing footer {
   display: none;
 }
 
 .typing header {
-  padding-block: 2px;
+  padding-block: 0;
 }

@@ -198,6 +198,59 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
   notice = warning
 }
 
+// The menu of a phone
+
+const menu = $('menu')
+const isPhone = matchMedia(
+  '(max-width: 760px), (pointer: coarse) and (max-device-width: 500px), (pointer: coarse) and (max-device-height: 500px)',
+)
+const movable = [$('share'), $('options-button'), $('format'), document.querySelector('footer')!].map(element => {
+  const place = document.createComment('')
+  element.before(place)
+  return {element, place}
+})
+function fillMenu() {
+  closeMenu()
+  for (const {element, place} of movable) {
+    if (isPhone.matches) {
+      menu.append(element)
+    } else {
+      place.after(element)
+    }
+  }
+}
+function closeMenu() {
+  if (menu.matches(':popover-open')) {
+    menu.hidePopover()
+  }
+}
+if ('popover' in HTMLElement.prototype) {
+  isPhone.addEventListener('change', fillMenu)
+  fillMenu()
+} else {
+  // (Safari before 17: everything stays where it is)
+  menu.hidden = $('menu-button').hidden = true
+}
+menu.addEventListener('beforetoggle', event => {
+  const {activeElement} = document
+  if (event.newState === 'open' && $('input').contains(activeElement)) {
+    ;(activeElement as HTMLElement).blur() // (the keyboard would cover the menu)
+  }
+})
+menu.addEventListener('click', event => {
+  const clicked = (event.target as Element).closest('button, a')
+  // ("Copy link" has something to say first)
+  if (clicked && clicked !== $('share')) {
+    closeMenu()
+  }
+})
+
+$('options').addEventListener('toggle', event => {
+  if ((event as ToggleEvent).newState === 'open' && isPhone.matches) {
+    $('done').focus() // (what opened it is gone, with the menu)
+  }
+})
+
 // The controls
 
 picker.append(
@@ -292,7 +345,12 @@ function copyOnClick(id: string, text: () => string | Promise<string>) {
     } catch (error) {
       button.textContent = error instanceof TooLarge ? 'Too large' : 'Not allowed'
     }
-    setTimeout(() => (button.textContent = label), 1500)
+    setTimeout(() => {
+      button.textContent = label
+      if (menu.contains(button)) {
+        closeMenu()
+      }
+    }, 1500)
   })
 }
 copyOnClick('copy', () => output.text())
