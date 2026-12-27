@@ -126,6 +126,134 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [null, {foo: 1}, {bar: 1, baz: 3}],
     [{foo: 1, other: 2}, {baz: 1}],
   ],
+  [
+    `if, then and else, for one property: ${CORE}#section-10.2.2`,
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b', 'c']}, foo: {}},
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {foo: {type: 'number'}}, required: ['foo']},
+      else: {properties: {foo: {type: 'string'}}},
+    },
+    [{kind: 'a', foo: 1}, {kind: 'b'}, {kind: 'c', foo: 'x', other: 1}, {}, {foo: 'x'}],
+    [{kind: 'a'}, {kind: 'a', foo: 'x'}, {kind: 'b', foo: 1}, {foo: 1}, {kind: 'd'}],
+  ],
+  [
+    "an if that doesn't require the property, which holds without it",
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b']}, foo: {type: 'number'}},
+      if: {properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+    },
+    [{foo: 1}, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [{}, {kind: 'a'}],
+  ],
+  [
+    'several ifs in an allOf, of a closed object',
+    {
+      type: 'object',
+      properties: {...numbers, kind: {type: 'string', enum: ['foo', 'bar', 'baz']}},
+      required: ['kind'],
+      additionalProperties: false,
+      allOf: [
+        {if: {properties: {kind: {const: 'foo'}}}, then: {required: ['foo']}},
+        {if: {properties: {kind: {enum: ['foo', 'bar']}}}, then: {required: ['bar']}},
+      ],
+    },
+    [{kind: 'foo', foo: 1, bar: 2}, {kind: 'bar', bar: 1}, {kind: 'baz'}],
+    [{kind: 'foo', foo: 1}, {kind: 'foo', bar: 1}, {kind: 'bar', foo: 1}, {kind: 'baz', other: 1}, {bar: 1}],
+  ],
+  [
+    'an else with the next if',
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b', 'c']}},
+      required: ['kind'],
+      if: {properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+      else: {if: {properties: {kind: {const: 'b'}}}, then: {required: ['bar']}, else: false},
+    },
+    [
+      {kind: 'a', foo: 1},
+      {kind: 'b', bar: 1},
+    ],
+    [{kind: 'a', bar: 1}, {kind: 'b', foo: 1}, {kind: 'c'}],
+  ],
+  [
+    'an if for true or false, and one for null',
+    {
+      type: 'object',
+      properties: {on: {type: 'boolean'}, by: {enum: [null, 'x']}},
+      required: ['on', 'by'],
+      allOf: [
+        {if: {properties: {on: {const: true}}}, then: {required: ['foo']}},
+        {if: {properties: {by: {const: null}}}, else: {required: ['bar']}},
+      ],
+    },
+    [
+      {on: true, by: null, foo: 1},
+      {on: false, by: null},
+      {on: false, by: 'x', bar: 1},
+    ],
+    [
+      {on: true, by: null},
+      {on: false, by: 'x'},
+      {on: true, by: 'x', bar: 1},
+    ],
+  ],
+  [
+    'an if for a property that can have any string, or that tests more than one, which says nothing',
+    {
+      type: 'object',
+      properties: {name: {type: 'string'}, a: {enum: [1, 2]}, b: {enum: [1, 2]}},
+      allOf: [
+        {if: {properties: {name: {const: 'x'}}}, then: {required: ['foo']}},
+        {if: {properties: {a: {const: 1}, b: {const: 1}}}, then: {required: ['foo']}},
+      ],
+    },
+    [{}, {name: 'y'}, {name: 'x', foo: 1}, {a: 1, b: 2}],
+    [{name: 1}],
+  ],
+  [
+    'an if in an object that is null or has other types',
+    {
+      type: ['object', 'null'],
+      properties: {kind: {enum: ['a', 'b']}},
+      required: ['kind'],
+      if: {type: 'object', properties: {kind: {const: 'a'}}},
+      then: {required: ['foo']},
+    },
+    [null, {kind: 'a', foo: 1}, {kind: 'b'}],
+    [1, {kind: 'c'}],
+  ],
+  [
+    'an if next to unevaluatedProperties',
+    {
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b']}},
+      required: ['kind'],
+      if: {properties: {kind: {const: 'a'}}},
+      then: {properties: {foo: {type: 'number'}}, required: ['foo']},
+      unevaluatedProperties: false,
+    },
+    [{kind: 'a', foo: 1}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'a', foo: 'x'}],
+  ],
+  [
+    'an if about a part of a closed object, which stays closed',
+    {
+      type: 'object',
+      properties: {
+        kind: {enum: ['a', 'b']},
+        foo: {type: 'object', properties: {bar: {type: 'number'}}, additionalProperties: false},
+      },
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {foo: {type: 'object', required: ['bar']}}, required: ['foo']},
+    },
+    [{kind: 'a', foo: {bar: 1}}, {kind: 'b'}],
+    [{kind: 'a'}, {kind: 'b', foo: {other: 1}}, {kind: 'a', foo: {bar: 1, other: 1}}],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {

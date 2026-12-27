@@ -32,6 +32,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
+import {applyConditions} from './conditions'
 import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
@@ -951,7 +952,10 @@ export function normalize(
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
-  const schemas = collectSchemas(rootSchema)
+  let schemas = collectSchemas(rootSchema)
+  if (applyConditions(schemas, dereferencedPaths, options)) {
+    schemas = collectSchemas(rootSchema)
+  }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   applyNots(rootSchema, schemas, options)
   close?.()

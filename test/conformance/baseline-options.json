@@ -8,7 +8,7 @@
   "variants": {
     "additionalProperties=false": {
       "documents/arazzo-1.1": [2,46,13,32],
-      "documents/asyncapi-3.1": [9,19,0,0],
+      "documents/asyncapi-3.1": [8,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
       "draft2019-09/mutation/allOf-pair(unevaluatedProperties.json#17, unevaluatedItems.json#15)": [0,0,3,3],
@@ -472,7 +472,7 @@
     },
     "combined: closed type aliases": {
       "documents/arazzo-1.1": [2,46,13,32],
-      "documents/asyncapi-3.1": [9,19,0,0],
+      "documents/asyncapi-3.1": [8,19,0,0],
       "draft2019-09/additionalProperties.json#4": [1,1,0,0],
       "draft2019-09/dependentSchemas.json#3": [2,2,1,2],
       "draft2019-09/mutation/allOf-pair(unevaluatedProperties.json#17, unevaluatedItems.json#15)": [0,0,3,3],

@@ -112,6 +112,15 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
+- **`if`, `then` and `else` are part of the type,** if the `if` tests one property for certain values and the schema lists all that it can have. They were ignored, and any other `if` still is. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+
+  ```ts
+  // {"properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
+  //  "if": {"properties": {"by": {"const": "email"}}}, "then": {"required": ["to"]}}
+  {by: 'email' | 'post'; to?: string}                                               // before
+  ({by: 'email'; to: unknown} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
+  ```
+
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
 - **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).

@@ -317,7 +317,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `propertyNames` | partial | the names in an `enum` or `const` become optional properties, and there are no others. `pattern` and the rest are ignored | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
 | **draft 7** | | | |
-| `if` / `then` / `else` | ignored | properties and `required` inside the branches contribute nothing | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
+| `if` / `then` / `else` | partial | as a union, `({kind: 'a'; size: number} \| {kind: 'b'}) & {…}`, if the `if` tests one property for certain values (`const`, `enum`) and `properties` lists all that it can have. Any other `if` is ignored | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
 | `readOnly` | supported | with the `readonlyKeyword` option, as a `readonly` modifier; ignored by default | [#131](https://github.com/bcherny/json-schema-to-typescript/issues/131) |
 | `writeOnly`, `$comment`, `contentMediaType`, `contentEncoding`, new `format`s | not expressible | formats are plain `string` unless mapped with the `formatTypes` option | |
 | **2019-09** | | | |
