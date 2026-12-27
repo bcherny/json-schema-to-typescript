@@ -29,6 +29,7 @@ import {
   toSafeString,
   traverse,
   unwrapType,
+  withParts,
 } from './utils'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
@@ -567,7 +568,7 @@ rules.set('Turn required dependencies into unions', (schema, _, options, _key, _
     const isInParts =
       schema.additionalProperties === false &&
       !schema.extends &&
-      [schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.length)
+      withParts(schema).some(_ => _.properties ?? _.patternProperties)
     if (!isInParts) {
       schema.properties ??= {}
     }

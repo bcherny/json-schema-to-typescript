@@ -218,6 +218,23 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
+    'not both of two properties, next to a pair with a default',
+    {
+      type: 'object',
+      properties: {a: {type: 'string', default: ''}, b: text, c: text, d: text},
+      allOf: [{not: {required: ['a', 'b']}}, {not: {required: ['c', 'd']}}],
+    },
+    [{a: 'x', b: 'y', c: 'z'}],
+    [{a: 'x', c: 'y', d: 'z'}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'dependentRequired of a closed object without properties',
+    {type: 'object', allOf: [{minProperties: 0}], dependentRequired: {card: ['address']}, additionalProperties: false},
+    [{}],
+    [{address: 1}],
+  ],
+  [
     'a pattern that forbids a property which a base has with any type',
     {
       definitions: {B: {title: 'B', type: 'object', properties: {'x-a': true}}},

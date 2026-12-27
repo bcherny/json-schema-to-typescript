@@ -51,15 +51,19 @@ export function applyNots(rootSchema: LinkedJSONSchema, options: Options): void 
       exclusions.set(schema, excludedKeys(schema))
     }
   }
-  const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
   if (options.removeOptionalIfDefaultExists) {
     // With a `default` for `a`, a valid `{b: 1}` is read as one that has both `a` and `b`
     for (const schema of schemas) {
-      if (exclusions.get(schema)?.some(_ => _.length > 1 && _.some(key => hasDefault(schema, key)))) {
-        withOwnNots(schema).forEach(_ => withoutUnions.add(_))
+      for (const one of withOwnNots(schema)) {
+        const lists = exclusions.get(one) ?? []
+        exclusions.set(
+          one,
+          lists.filter(_ => _.length === 1 || !_.some(key => hasDefault(schema, key))),
+        )
       }
     }
   }
+  const {withoutUnions, withoutAny} = findTooMany(schemas, exclusions)
   const changes = schemas.flatMap(schema => withoutTypesAndValues(schema) ?? [])
   const nothing = new Set(schemas.filter(_ => allowsAnything(_.not)))
   const mapUsers = new Map<unknown, number>()

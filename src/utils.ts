@@ -58,20 +58,24 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
+/** `schema` and what it is made of: the schemas in its `allOf`, `anyOf`, `oneOf` and `extends`, at any depth */
+export function withParts(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  const parts = new Set([schema])
+  for (const {allOf, anyOf, extends: bases, oneOf} of parts) {
+    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && parts.add(_ as LinkedJSONSchema))
+  }
+  return [...parts]
+}
+
 /**
  * Whether `key` has a `default` in `schema`, or in what it is made of. `removeOptionalIfDefaultExists` then makes it
  * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
  */
 export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
-  const together = new Set([schema])
-  for (const {allOf, anyOf, extends: bases, oneOf, properties} of together) {
+  return withParts(schema).some(({properties}) => {
     const property = properties && hasOwn(properties, key) ? properties[key] : undefined
-    if (property !== undefined && isPlainObject(property) && 'default' in property) {
-      return true
-    }
-    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
-  }
-  return false
+    return property !== undefined && isPlainObject(property) && 'default' in property
+  })
 }
 
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
