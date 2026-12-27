@@ -28,7 +28,9 @@ export async function toHash({example, schema, options}: State): Promise<string>
   for (const [key, value] of Object.entries(options)) {
     params.push(`${key}=${value}`)
   }
-  return `#${params.join('&')}`
+  const hash = `#${params.join('&')}`
+  // Sites that turn addresses into links, like GitHub, leave out a `_` at the end
+  return /[-_]$/.test(hash) ? `${hash}&end` : hash
 }
 
 /** Throws `TooLarge`, or another error if the link is damaged */
