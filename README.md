@@ -195,10 +195,13 @@ npx tsc --runExternalCode
   }
   ```
 
+  The types have these names, unless the schema has a `title`: then that is the name.
+
 - **`--runExternalCode`** is how TypeScript asks whether [content mappers](https://www.typescriptlang.org/docs/handbook/content-mappers/implementation.html), such as this one, may run. VS Code asks whether you trust the folder.
 - **Use `import type`,** which bundlers remove. The import has no value at runtime.
 - **[Options](#options)** go next to `package`, as in `"options": {"additionalProperties": false}`. Not available: `customName` and `cwd`. `unreachableDefinitions` is on by default.
 - **`$ref`s to URLs** are an error, so that opening a project downloads nothing. To allow them, set `"options": {"$refOptions": {"resolve": {"http": true}}}`.
+- **Files that a schema refers to** are followed only for schemas in the folder of `tsconfig.json` or below. Elsewhere they are an error, and you add a file that points to the schema, as above. After you add a schema that refers to other files, restart `tsc --watch` or the TypeScript server in your editor.
 - **Tools that use an older TypeScript,** such as typescript-eslint, can't find the import. For those, [generate files](#cli).
 
 ## Options
