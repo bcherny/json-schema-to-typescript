@@ -112,7 +112,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
-- **`if`, `then` and `else` are part of the type,** if the `if` tests one property for certain values and the schema lists all that it can have. They were ignored, and any other `if` still is. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+- **`if`, `then` and `else` are part of the type,** if the `if` tests one property for certain values and the schema lists all that it can have. They were ignored, and any other `if` still is. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#973](https://github.com/bcherny/json-schema-to-typescript/pull/973)):
 
   ```ts
   // {"properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
