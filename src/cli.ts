@@ -315,7 +315,7 @@ async function processFiles(files: [string, string | undefined][], argv: Partial
     }
     if (outputs.has(realpathSync.native(file))) {
       throw new UsageError(
-        `"${file}" would be replaced, and it doesn't look like a file that this tool made. Delete or rename it, or choose another --output.`,
+        `"${file}" would be replaced, and it lacks the default --bannerComment, so it may be somebody's work. Delete or rename it, or choose another --output.`,
       )
     }
     console.error(`warning: skipped "${file}", which is a TypeScript declaration file and not a JSON Schema`)
