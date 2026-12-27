@@ -254,7 +254,8 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
  * `--imports`, as one set of modules that import shared types from each other.
  */
 async function processFiles(files: [string, string | undefined][], argv: Partial<Options> & {imports?: boolean}) {
-  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file)))
+  const outputs = new Set(files.map(([, out]) => out && resolve(out)))
+  files = withoutLinkedDuplicates(files.filter(([file]) => isSchemaFile(file, outputs.has(resolve(file)))))
   let results: (readonly [string, string | undefined])[]
   if (argv.imports) {
     // Modules need one path each, even when two would come out the same
@@ -321,10 +322,22 @@ function sameOutputError(file: string, otherFile: string, outputPath: string): U
 
 /**
  * A directory of schemas may also have lists in it, for the schemas to refer to (`enum: {$ref:
- * "colors.json"}`). There is no type to declare for one, so it is passed over, and said to be.
+ * "colors.json"}`). There is no type to declare for one, so it is passed over, and said to be. So are declaration
+ * files, though nothing needs to be said about one that this run writes anew (`-i schemas -o schemas`).
  */
-function isSchemaFile(file: string): boolean {
-  const schema: unknown = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
+function isSchemaFile(file: string, isOutput: boolean): boolean {
+  let schema: unknown
+  try {
+    schema = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
+  } catch (e) {
+    if (!(e instanceof UserError && /\.d\.[cm]?ts$/i.test(file))) {
+      throw e
+    }
+    if (!isOutput) {
+      console.error(`warning: skipped "${file}", which is a TypeScript declaration file and not a JSON Schema`)
+    }
+    return false
+  }
   if (!Array.isArray(schema)) {
     return true
   }
