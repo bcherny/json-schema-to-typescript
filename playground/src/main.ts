@@ -31,6 +31,7 @@ const output = createOutput($('output'))
 const compile = createCompiler(show)
 
 function update() {
+  notice = undefined
   const text = input.text()
   if (example && text !== example.schema) {
     example = undefined
@@ -45,11 +46,8 @@ function update() {
 function show(response: Response) {
   const problem = 'problem' in response ? response.problem : undefined
   input.mark(problem)
-  if (!isNew) {
-    notice = undefined
-  }
   $('problem').hidden = !problem && !notice
-  $('message').textContent = problem?.message ?? notice ?? ''
+  $('message').textContent = [notice, problem?.message].filter(Boolean).join('\n')
   const host = problem?.host
   $('allow').hidden = !host
   $('output').classList.toggle('stale', Boolean(problem))
@@ -171,9 +169,12 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
       return // (there is something newer)
     }
   }
-  notice = warning
   if (schema === undefined) {
     update()
+    if (!isEdit) {
+      clearTimeout(saveTimer) // (the link is still right, and may work the next time)
+    }
+    notice = warning
     return
   }
   hosts = []
@@ -183,6 +184,7 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
   if (schema === before) {
     update() // (nothing changed for the editor to tell)
   }
+  notice = warning
 }
 
 // The controls
@@ -291,5 +293,9 @@ copyOnClick('share', async () => {
 })
 
 $('version').textContent = VERSION
-addEventListener('hashchange', load)
-load()
+if (location.protocol === 'http:' && location.hostname === 'borischerny.com') {
+  location.protocol = 'https:' // (github.io redirects to http, where browsers allow no copying)
+} else {
+  addEventListener('hashchange', load)
+  load()
+}
