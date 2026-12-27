@@ -13,8 +13,17 @@ import {
 } from '@codemirror/language'
 import {lintGutter, setDiagnostics} from '@codemirror/lint'
 import {highlightSelectionMatches, search, searchKeymap} from '@codemirror/search'
-import {Compartment, EditorState, Extension, StateEffect, StateField} from '@codemirror/state'
-import {Decoration, DecorationSet, drawSelection, EditorView, keymap, lineNumbers, placeholder} from '@codemirror/view'
+import {Compartment, EditorState, Extension, RangeSetBuilder, StateEffect, StateField} from '@codemirror/state'
+import {
+  Decoration,
+  DecorationSet,
+  drawSelection,
+  EditorView,
+  keymap,
+  lineNumbers,
+  placeholder,
+  ViewPlugin,
+} from '@codemirror/view'
 import {tags} from '@lezer/highlight'
 import {isYAML} from './language'
 import type {Problem} from './protocol'
@@ -26,7 +35,37 @@ const colors = HighlightStyle.define([
   {tag: tags.comment, color: 'var(--quiet)'},
 ])
 
+/** Tells style.css how far each line in sight is indented, for where long lines wrap */
+const indented = ViewPlugin.define(
+  view => {
+    const find = () => {
+      const lines = new RangeSetBuilder<Decoration>()
+      for (const {from, to} of view.visibleRanges) {
+        for (let at = from; at <= to;) {
+          const line = view.state.doc.lineAt(at)
+          // (deeper, there would be no room left for the text)
+          const indent = Math.min(/^ */.exec(line.text)![0].length, 16)
+          lines.add(line.from, line.from, Decoration.line({attributes: {style: `--indent: ${indent}`}}))
+          at = line.to + 1
+        }
+      }
+      return lines.finish()
+    }
+    const plugin = {
+      lines: find(),
+      update({docChanged, viewportChanged}: {docChanged: boolean; viewportChanged: boolean}) {
+        if (docChanged || viewportChanged) {
+          plugin.lines = find()
+        }
+      },
+    }
+    return plugin
+  },
+  {decorations: ({lines}) => lines},
+)
+
 const common: Extension = [
+  indented,
   lineNumbers(),
   foldGutter(),
   drawSelection(),

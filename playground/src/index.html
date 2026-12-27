@@ -33,6 +33,13 @@
           </label>
           <span class="space"></span>
           <button id="format" type="button">Format</button>
+          <button id="menu-button" type="button" popovertarget="menu" aria-label="More">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
+            </svg>
+          </button>
         </header>
         <div id="input" class="editor"></div>
       </section>
@@ -68,6 +75,8 @@
         ></a>
       </nav>
     </footer>
+    <!-- On a phone, main.ts moves here what the page has no room for -->
+    <div id="menu" popover role="group" aria-label="More"></div>
     <form id="options" popover aria-label="Options">
       <button id="done" type="button" popovertarget="options" popovertargetaction="hide">Done</button>
       <div id="controls"></div>
