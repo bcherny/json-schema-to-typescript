@@ -201,7 +201,9 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
 // The menu of a phone
 
 const menu = $('menu')
-const isPhone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)')
+const isPhone = matchMedia(
+  '(max-width: 760px), (pointer: coarse) and (max-device-width: 500px), (pointer: coarse) and (max-device-height: 500px)',
+)
 const movable = [$('share'), $('options-button'), $('format'), document.querySelector('footer')!].map(element => {
   const place = document.createComment('')
   element.before(place)
@@ -222,8 +224,13 @@ function closeMenu() {
     menu.hidePopover()
   }
 }
-isPhone.addEventListener('change', fillMenu)
-fillMenu()
+if ('popover' in HTMLElement.prototype) {
+  isPhone.addEventListener('change', fillMenu)
+  fillMenu()
+} else {
+  // (Safari before 17: everything stays where it is)
+  menu.hidden = $('menu-button').hidden = true
+}
 menu.addEventListener('beforetoggle', event => {
   const {activeElement} = document
   if (event.newState === 'open' && $('input').contains(activeElement)) {
@@ -235,6 +242,12 @@ menu.addEventListener('click', event => {
   // ("Copy link" has something to say first)
   if (clicked && clicked !== $('share')) {
     closeMenu()
+  }
+})
+
+$('options').addEventListener('toggle', event => {
+  if ((event as ToggleEvent).newState === 'open' && isPhone.matches) {
+    $('done').focus() // (what opened it is gone, with the menu)
   }
 })
 

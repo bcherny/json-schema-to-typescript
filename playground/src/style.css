@@ -385,8 +385,13 @@ a {
   }
 }
 
-/* A phone, upright or on its side (the same as `isPhone` in main.ts): the code gets the screen */
-@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+/*
+ * A phone, upright or on its side (the same as `isPhone` in main.ts): the code gets the screen.
+ * (The device's size, since the keyboard changes the page's. iOS never swaps the two)
+ */
+@media (max-width: 760px),
+  (pointer: coarse) and (max-device-width: 500px),
+  (pointer: coarse) and (max-device-height: 500px) {
   header {
     gap: 6px;
     padding: 0 4px 0 12px;
@@ -422,6 +427,13 @@ a {
     place-items: center;
     width: 44px;
     padding: 0;
+  }
+
+  /* With the panes side by side, its button is in the middle */
+  @media (min-width: 761px) {
+    #menu {
+      right: calc(50% + 4px);
+    }
   }
 
   #menu button,
@@ -506,6 +518,10 @@ a {
     text-indent: calc(-1 * var(--hang));
   }
 
+  .cm-editor .cm-placeholder {
+    text-indent: 0;
+  }
+
   #options {
     inset: auto 0 0;
     width: auto;
@@ -521,13 +537,6 @@ a {
     display: block;
     margin-left: auto;
     background: var(--paper);
-  }
-}
-
-/* On its side, the menu's button is in the middle */
-@media (min-width: 761px) and (pointer: coarse) and (max-height: 500px) {
-  #menu {
-    right: calc(50% + 4px);
   }
 }
 
