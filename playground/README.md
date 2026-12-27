@@ -1,6 +1,6 @@
 # Playground
 
-The page at [borischerny.com/json-schema-to-typescript](https://borischerny.com/json-schema-to-typescript/): JSON Schema on the left, our types on the right as you type.
+The page at [bcherny.github.io/json-schema-to-typescript](https://bcherny.github.io/json-schema-to-typescript/): JSON Schema on the left, our types on the right as you type.
 
 ```sh
 bun install && bun run build:server   # in the folder above: the page runs the library from its dist/
@@ -18,7 +18,7 @@ bun start                             # http://localhost:8080, built again each 
 | [options.ts](src/options.ts) | The options that have a control. Add one here |
 | [playground.test.ts](playground.test.ts) | Tests, which `bun run test` in the folder above runs too |
 
-[playground.yml](../.github/workflows/playground.yml) puts it on GitHub Pages with each change to master.
+[playground.yml](../.github/workflows/playground.yml) puts it on GitHub Pages with each change to master. GitHub [redirects](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/about-custom-domains-and-github-pages) that address to the account's own domain, but always link to github.io.
 
 ## Links come from strangers
 

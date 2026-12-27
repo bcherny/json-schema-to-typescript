@@ -9,6 +9,9 @@ import type {Problem, Response} from './protocol'
 declare const COMMIT: string
 declare const VERSION: string
 
+/** The page's address, which GitHub redirects to `REDIRECTED`, over http */
+const ADDRESS = 'https://bcherny.github.io/json-schema-to-typescript/'
+const REDIRECTED = 'borischerny.com'
 const REPOSITORY = 'https://github.com/bcherny/json-schema-to-typescript'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -87,7 +90,7 @@ function linkOut() {
 
 $('report').addEventListener('click', event => {
   const fields = {
-    playground: location.href,
+    playground: toShare(),
     schema: input.text(),
     invocation: toCommand(options, isYAML(input.text())),
     actual: problem?.message ?? output.text(),
@@ -128,6 +131,11 @@ async function save() {
     history.replaceState(null, '', hash)
     ownHash = location.hash
   }
+}
+
+/** The link to give to others */
+function toShare(): string {
+  return location.hostname === REDIRECTED ? ADDRESS + location.hash : location.href
 }
 
 async function load() {
@@ -292,12 +300,12 @@ copyOnClick('share', async () => {
   if (!location.hash) {
     throw new TooLarge()
   }
-  return location.href
+  return toShare()
 })
 
 $('version').textContent = VERSION
-if (location.protocol === 'http:' && location.hostname === 'borischerny.com') {
-  location.protocol = 'https:' // (github.io redirects to http, where browsers allow no copying)
+if (location.protocol === 'http:' && location.hostname === REDIRECTED) {
+  location.protocol = 'https:' // (browsers allow no copying over http)
 } else {
   addEventListener('hashchange', load)
   load()

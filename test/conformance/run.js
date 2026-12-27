@@ -713,13 +713,13 @@ const literal = data =>
     .replace(/\u2029/g, '\\u2029')
 
 /**
- * Type-check a set of in-memory files as one program (strict, lib.es5 only) and
+ * Type-check a set of in-memory files as one program (strict, without the DOM's types) and
  * return the diagnostics per file. Each group is its own directory with its own
  * modules, so groups cannot see each other; sharing the program just saves setup,
  * as does parsing the lib files once per worker rather than once per program.
  */
 function typeChecker(ts) {
-  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es5.d.ts']}
+  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es2022.d.ts']}
   const VROOT = '/conformance/'
   const host = ts.createCompilerHost(options)
   const {getSourceFile, fileExists, directoryExists} = host

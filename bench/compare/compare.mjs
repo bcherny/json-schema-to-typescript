@@ -268,42 +268,42 @@ function schemaFiles() {
 
 function realSchemas(dir) {
   const timed = COMPARED.filter(l => 'package' in l)
-  const runs = new Map(timed.map(l => [l, []]))
-  for (let i = 0; i < SPEED_RUNS; i++) {
-    for (const [l, results] of runs) {
-      const {status, stdout, stderr} = spawnSync(process.execPath, [SELF, '--worker', l.speed ?? l.run, l.run], {
-        cwd: ROOT,
-        env,
-        encoding: 'utf8',
-        maxBuffer: 1 << 28,
-      })
-      if (status) throw new Error(`${l.name}: ${stderr}`)
-      results.push(JSON.parse(stdout.split('\n').find(line => line.startsWith('{"memory"'))))
-    }
+  const run = (l, skip) => {
+    const {status, stdout, stderr} = spawnSync(process.execPath, [SELF, '--worker', l.speed ?? l.run, l.run, ...skip], {
+      cwd: ROOT,
+      env,
+      encoding: 'utf8',
+      maxBuffer: 1 << 28,
+    })
+    if (status) throw new Error(`${l.name}: ${stderr}`)
+    return JSON.parse(stdout.split('\n').find(line => line.startsWith('{"memory"')))
   }
+
+  // A library that gives up on a schema is done sooner, so time and memory are for the schemas that all of them type
+  const typed = new Map(timed.map(l => [l, run(l, []).rows]))
+  const failed = new Set([...typed.values()].flatMap(rows => rows.filter(r => r.problem).map(r => r.schema)))
+  const runs = new Map(timed.map(l => [l, []]))
+  for (let i = 0; i < SPEED_RUNS; i++) for (const [l, results] of runs) results.push(run(l, [...failed]))
   writeFileSync(
     join(dir, 'real-schemas.json'),
-    JSON.stringify(Object.fromEntries([...runs].map(([l, r]) => [l.name, r])), null, 1),
+    JSON.stringify(Object.fromEntries([...runs].map(([l, r]) => [l.name, {typed: typed.get(l), runs: r}])), null, 1),
   )
 
-  // A library that gives up on a schema is done sooner, so the times are for the schemas that all of them type
-  const failed = new Set([...runs.values()].flatMap(([{rows}]) => rows.filter(r => r.problem).map(r => r.schema)))
   const median = numbers => numbers.sort((a, b) => a - b)[Math.floor(numbers.length / 2)]
-  const total = ({rows}, key) => rows.filter(r => !failed.has(r.schema)).reduce((sum, r) => sum + r[key], 0)
+  const total = ({rows}, key) => rows.reduce((sum, r) => sum + r[key], 0)
   const seconds = ms => `${(ms / 1000).toFixed(1)} s`
   console.log(`### ${schemaFiles().length} real schemas\n`)
-  console.log(
-    `| | schemas typed | generate ${schemaFiles().length - failed.size} | type-check ${schemaFiles().length - failed.size} | memory |\n|-|-|-|-|-|`,
-  )
+  const shared = schemaFiles().length - failed.size
+  console.log(`| | schemas typed | generate ${shared} | type-check ${shared} | memory for ${shared} |\n|-|-|-|-|-|`)
   for (const [l, results] of runs) {
-    const supported = results[0].rows.filter(r => !l.onlyDraft7 || r.draft7)
-    const typed = `${supported.filter(r => !r.problem).length} of ${supported.length}`
+    const supported = typed.get(l).filter(r => !l.onlyDraft7 || r.draft7)
+    const count = `${supported.filter(r => !r.problem).length} of ${supported.length}`
     console.log(
-      `| ${l.name} | ${typed} | ${seconds(median(results.map(r => r.load + total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} | ${Math.round(median(results.map(r => r.memory)))} MB |`,
+      `| ${l.name} | ${count} | ${seconds(median(results.map(r => r.load + total(r, 'generate'))))} | ${seconds(median(results.map(r => total(r, 'check'))))} | ${Math.round(median(results.map(r => r.memory)))} MB |`,
     )
   }
   console.log('\nNot typed:\n')
-  for (const [l, [{rows}]] of runs)
+  for (const [l, rows] of typed)
     for (const r of rows)
       if (r.problem && (!l.onlyDraft7 || r.draft7)) console.log(`- ${l.name}, ${r.schema}: ${r.problem}`)
 }
@@ -311,8 +311,9 @@ function realSchemas(dir) {
 /**
  * Runs one library over every schema, in a process of its own: loading the library counts, as it does for a CLI.
  * `withRoot` is the function whose output is sure to export `Root`, if that takes more work than `library` does.
+ * `skip` names the schemas to leave out. Without any, this is the run that finds out which ones the library types.
  */
-async function worker(library, withRoot) {
+async function worker(library, withRoot, ...skip) {
   // Its first schema, however small, loads the library
   const loading = performance.now()
   await libraries[library]({schema: {type: 'object', properties: {a: {type: 'string'}}}})
@@ -320,8 +321,10 @@ async function worker(library, withRoot) {
 
   const generated = []
   for (const file of schemaFiles()) {
+    const name = basename(file, '.json')
+    if (skip.includes(name)) continue
     const schema = JSON.parse(readFileSync(file, 'utf8'))
-    const row = {schema: basename(file, '.json'), draft7: /draft-07/.test(schema.$schema), generate: 0, check: 0}
+    const row = {schema: name, draft7: /draft-07/.test(schema.$schema), generate: 0, check: 0}
     const started = performance.now()
     let source
     try {
@@ -332,21 +335,22 @@ async function worker(library, withRoot) {
     row.generate = performance.now() - started
     generated.push({schema, row, source})
   }
-  // The most that the process has used so far, before TypeScript is loaded to check the types
-  let memory = process.resourceUsage().maxRSS / 1024
 
-  const check = typeChecker(require('typescript'))
+  // openapi-typescript has loaded a TypeScript of its own. Its users wouldn't load a second one, so measure with that.
+  const loaded = Object.values(require.cache).find(m => /[\\/]typescript[\\/]lib[\\/]typescript\.js$/.test(m.id))
+  const check = typeChecker((skip.length && loaded?.exports) || require('typescript'))
   check('export type Root = 1') // reads TypeScript's own files, which is not to be timed
   for (const {schema, row, source} of generated) {
     if (row.problem) continue
     const started = performance.now()
     row.problem = check(source)
     row.check = performance.now() - started
+    if (skip.length) continue // the other run looks for problems
     if (row.problem === NO_ROOT && withRoot !== library) row.problem = check(await libraries[withRoot]({schema}))
     if (row.problem === NO_ROOT) throw new Error(`${library}, ${row.schema}: ${NO_ROOT}`)
   }
-  // json-schema-to-ts does its work while TypeScript checks
-  if (library.startsWith('jsonSchemaToTs')) memory = process.resourceUsage().maxRSS / 1024
+  // The most that the process has used, with TypeScript: json-schema-to-ts does its work while TypeScript checks
+  const memory = process.resourceUsage().maxRSS / 1024
   console.log(JSON.stringify({memory, load, rows: generated.map(g => g.row)}))
   process.exit(0)
 }
@@ -355,7 +359,7 @@ const NO_ROOT = 'no exported `Root`'
 
 /** Returns what is wrong with a module, if anything: its first error, or a `Root` that says nothing */
 function typeChecker(ts) {
-  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es5.d.ts']}
+  const options = {strict: true, noEmit: true, types: [], lib: ['lib.es2022.d.ts']}
   const FILE = join(HERE, 'generated.ts').replaceAll('\\', '/') // only in memory, and TypeScript's paths have no \
   const host = ts.createCompilerHost(options)
   const {fileExists, getSourceFile} = host
@@ -381,5 +385,5 @@ function typeChecker(ts) {
   }
 }
 
-if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4])
+if (process.argv[2] === '--worker') await worker(...process.argv.slice(3))
 else main(minimist(process.argv.slice(2), {string: ['report']}))
