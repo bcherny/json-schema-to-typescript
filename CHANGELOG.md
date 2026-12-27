@@ -94,6 +94,16 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   string | {a?: string; [k: string]: unknown}                            // after
   ```
 
+- **`not` is part of the type.** It used to be ignored ([#967](https://github.com/bcherny/json-schema-to-typescript/pull/967)):
+
+  ```ts
+  // {"properties": {"id": …, "url": …}, "not": {"required": ["id", "url"]}}
+  {id?: string; url?: string}                                    // before
+  ({id?: never} | {url?: never}) & {id?: string; url?: string}   // after
+  ```
+
+  `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
+
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
 - **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).

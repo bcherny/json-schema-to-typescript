@@ -772,7 +772,7 @@ function parseBranches(
     })
     const partial = new Map(
       keys.flatMap(key => {
-        const found = findDeclarationIn(member, key) ? undefined : findPartialDeclaration(member, key)
+        const found = findDeclarationIn(member, key) !== undefined ? undefined : findPartialDeclaration(member, key)
         return found
           ? [[key, {type: declaredType(found.declaration, key, options, processed), others: found.others}] as const]
           : []
@@ -814,7 +814,7 @@ function parseRequired(
   const declarations = new Map(
     keys.map(key => {
       const declaration = findDeclaration(schema, key, scope)
-      const found = declaration ? {declaration, others: []} : findPartialDeclaration(schema, key)
+      const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(schema, key)
       if (found && (ownTypes.length || found.others.length)) {
         partial.set(key, {
           type: declaredType(found.declaration, key, options, processed),
@@ -1128,7 +1128,7 @@ function findPartialDeclaration(
   if (parts) {
     const member = parts.member as NormalizedJSONSchema
     const declaration = findDeclarationIn(member, key)
-    const found = declaration ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
     return found && {...found, others: [...othersOf(parts.others, parts.holder), ...found.others]}
   }
   const others = otherTypesThanObject(schema)
@@ -1140,7 +1140,7 @@ function findPartialDeclaration(
   }
   for (const member of (schema[Intersection] ?? schema).allOf ?? []) {
     const declaration = findDeclarationIn(member, key)
-    const found = declaration ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
     if (found) {
       return {...found, others: [...others, ...found.others]}
     }

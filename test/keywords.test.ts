@@ -298,9 +298,10 @@ suite('keywords', () => {
 
     // `$ref` is gone by the time the parser runs (the resolver replaces every one), so it
     // needs no row; `$id` only tells `NAMED_SCHEMA` from `UNNAMED_SCHEMA`, which parse to the
-    // same shape; `tsType` is read by `typesOfSchema` itself rather than a matcher
+    // same shape; `tsType` and `not` are read by `typesOfSchema` itself rather than a matcher
     read.delete('$ref')
     read.delete('$id')
+    read.delete('not')
     expect(read.has('tsType')).toBe(true)
     for (const key of read) {
       expect(KEYWORDS).toHaveProperty([key, 'typed'])
