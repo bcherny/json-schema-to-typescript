@@ -9,7 +9,7 @@
 
 ## Example
 
-Try it in the [live demo](https://borischerny.com/json-schema-to-typescript-browser/).
+Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
 
 Input:
 
@@ -162,7 +162,7 @@ const [address, person] = await compileFiles([
 
 Each function takes [options](#options) as its last argument and resolves to TypeScript source: a string, or for `compileFiles` one string per file, in order. None of them writes files. `compileFiles` only uses `outputPath` to work out import paths: `.ts` and `.d.ts` are imported as `.js`, `.mts` as `.mjs`, and `.cts` as `.cjs`.
 
-For complete programs, see the [Node.js example](example) and the [live demo's source](https://github.com/bcherny/json-schema-to-typescript-browser), which runs the library in the browser.
+For complete programs, see the [Node.js example](example) and the [playground's worker](playground/src/worker.ts), which runs the library in the browser.
 
 ## Options
 
