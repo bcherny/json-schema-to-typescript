@@ -1,6 +1,8 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
-import {ExecException, exec, execFileSync} from 'child_process'
+import {ExecException, exec, execFileSync, spawnSync} from 'child_process'
 import {
+  closeSync,
+  openSync,
   readFileSync,
   unlinkSync,
   readdirSync,
@@ -13,7 +15,7 @@ import {
   writeFileSync,
 } from 'fs'
 import {availableParallelism, tmpdir} from 'os'
-import {join, resolve, posix} from 'path'
+import {dirname, join, resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
 import {hasOnly} from './e2eCases'
 
@@ -690,18 +692,354 @@ suite('CLI', () => {
     },
   )
 
-  // ...while anything else that goes wrong still says where: the unreadable path here
+  test('a directory can be its own output, more than once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+    try {
+      mkdirSync(join(dir, 'schemas/v2'), {recursive: true})
+      const write = (type: string) => writeFileSync(join(dir, 'schemas/v2/a.json'), JSON.stringify({title: 'A', type}))
+      const compile = () => run(`node "${CLI}" -i schemas -o schemas`, undefined, dir)
+      write('string')
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      write('number')
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
+
+      // One that no schema leads to is skipped too, but not in silence. And a schema is a schema, whatever its name
+      writeFileSync(join(dir, 'schemas/old.d.ts'), 'export type Old = string')
+      writeFileSync(join(dir, 'schemas/odd.d.ts'), '{"title": "Odd", "type": "string"}')
+      const {error, stderr} = await compile()
+      expect(error).toBeNull()
+      expect(stderr.replace(/\\/g, '/')).toBe(
+        'warning: skipped "schemas/old.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+      )
+      expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
+
+      // Nor does it replace one that somebody wrote, also not through a link
+      writeFileSync(join(dir, 'schemas/v2/a.d.ts'), 'export type Mine = string')
+      symlinkSync(join(dir, 'schemas/v2'), join(dir, 'link'), 'junction')
+      const linked = await run(`node "${CLI}" -i schemas/v2 -o link`, undefined, dir)
+      expect(linked.error?.code).toBe(1)
+      expect(linked.stderr).toContain('a.d.ts" would be replaced')
+      expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toBe('export type Mine = string')
+
+      const swapped = await run(`node "${CLI}" -i "schemas/v2/*.ts" -o types`, undefined, dir)
+      expect(swapped.error?.code).toBe(1)
+      expect(swapped.stderr).toContain('The input has no schemas')
+
+      writeFileSync(join(dir, 'schemas/v2/a.d.ts'), '{"type": "string",}')
+      expect((await run(`node "${CLI}" -i schemas/v2 -o types`, undefined, dir)).stderr).toContain('Error parsing JSON')
+    } finally {
+      rmSync(dir, {recursive: true})
+    }
+  })
+
   cliFailTest(
-    'an unreadable input file reports the path it could not open',
+    'an unreadable input file is one error line with the path it could not open',
     'node dist/src/cli.js -i ./test/resources/NoSuchFile.json',
     ({code, stderr}) => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: ')
       expect(stderr).toContain('ENOENT')
       expect(stderr).toContain('NoSuchFile.json')
-      expect(stderr).toMatch(/^\s+at /m) // a program error: the stack stays
+      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
     },
   )
+
+  // What test/fuzz/cli.js found, each in a folder of its own. Files are given by their text
+  const S = '{"title": "Foo", "type": "string"}'
+  const TYPES = 'export type Foo = string;'
+  const isWindows = process.platform === 'win32'
+  const CLIQUE = ['1', '2', '3', '4', '5', '6', '7', '8']
+  type Found = {
+    name: string
+    files: Record<string, string>
+    /** From where to where */
+    links?: Record<string, string>
+    args: string
+    input?: string
+    /** What stderr holds. (With forward slashes) */
+    error?: string
+    /** What stdout or, by path, files hold */
+    stdout?: string
+    outputs?: Record<string, string>
+  }
+  const found: Found[] = [
+    {name: 'an output that is the input', files: {'a.json': S}, args: 'a.json a.json', error: '"a.json" is a schema'},
+    {
+      name: 'an output that is another schema, as of an unquoted glob',
+      files: {'a.json': S, 'b.json': S},
+      args: 'a.json b.json',
+      error: '"b.json" is a schema',
+    },
+    {
+      name: 'an output that is a schema with a mistake in it',
+      files: {'a.json': S, 'b.json': '{"type": }'},
+      args: 'a.json b.json',
+      error: '"b.json" is a schema',
+    },
+    {
+      name: 'an output that is a schema that allows everything',
+      files: {'a.json': S, 'b.json': 'true'},
+      args: 'a.json b.json',
+      error: '"b.json" is a schema',
+    },
+    {
+      name: 'an output that is a directory',
+      files: {'a.json': S, 'out/b.txt': ''},
+      args: 'a.json out',
+      error: 'Unable to write "out", which is a directory',
+    },
+    {
+      name: 'an output below a file, and nothing is written for the others',
+      files: {'in/a.json': S, 'in/b/c.json': S, 'out/b': ''},
+      args: 'in out',
+      error: 'Unable to write "out/b/c.d.ts": "out/b" is a file',
+    },
+    {
+      name: 'an output that is a directory for another one',
+      files: {'in/a.json': S, 'in/a.d.ts/b.json': S},
+      args: 'in out',
+      error: '"out/a.d.ts" would be both',
+    },
+    {name: 'a path that is empty', files: {}, args: '""', input: S, error: 'A path is empty'},
+    {
+      name: 'a flag that took the path as its value',
+      files: {'a.json': S},
+      args: '--style.semi a.json',
+      input: S,
+      error: 'Expected options.style.semi to be a boolean, but was given "a.json"',
+    },
+    {
+      name: '--style on its own',
+      files: {'a.json': S},
+      args: '--style a.json',
+      input: S,
+      error: 'Expected options.style',
+    },
+    {
+      name: 'a schema that is nested too deeply',
+      files: {'a.json': '{"items":'.repeat(20_000) + '{}' + '}'.repeat(20_000)},
+      args: 'a.json',
+      error: 'nested too deeply: Maximum call stack size exceeded (in a.json)',
+    },
+    {
+      name: '--imports: a $ref that leads nowhere is said to be in its file',
+      files: {'in/a.json': '{"$ref": "#/nope"}'},
+      args: 'in out --imports',
+      error: 'in/a.json)',
+    },
+    {
+      name: 'a directory without schemas',
+      files: {'other/a.json': S},
+      links: {'in/up': 'in'},
+      args: 'in out',
+      error: 'There are no schemas in "in"',
+    },
+    {name: 'a file with a byte order mark', files: {'a.json': `\uFEFF${S}`}, args: 'a.json', stdout: TYPES},
+    {
+      name: 'a directory whose name looks like a glob',
+      files: {'(in) [x]/a.json': S},
+      args: '"(in) [x]" out',
+      outputs: {'out/a.d.ts': TYPES},
+    },
+    {
+      name: 'an output directory below one that is called .d.ts',
+      files: {'in/a.json': S},
+      args: 'in x.d.ts/out',
+      outputs: {'x.d.ts/out/a.d.ts': TYPES},
+    },
+    {
+      name: 'a glob below a directory that starts with !',
+      files: {'in/!x/a.json': S},
+      args: '"in/!x/*.json" out',
+      outputs: {'out/a.d.ts': TYPES},
+    },
+    {
+      name: 'a linked directory that leads the types out of the output directory',
+      files: {'in/a.json': S, 'other/b.json': S},
+      links: {'in/linked': 'other'},
+      args: 'in in',
+      error: '"in/linked/b.d.ts" is outside "in"',
+    },
+    {
+      name: 'a linked directory without schemas, next to which nothing is written',
+      files: {
+        'in/a.json': S,
+        'other/x.d.ts': `/*\n * This file was automatically generated by json-schema-to-typescript.\n */`,
+      },
+      links: {'in/linked': 'other'},
+      args: 'in in',
+      outputs: {'in/a.d.ts': TYPES},
+    },
+    {
+      name: 'a schema that a link leads to as well has the types of its own path',
+      files: {'in/deep/sub/b.json': '{"$ref": "../x.json"}', 'in/deep/x.json': S, 'in/x.json': '{"type": "number"}'},
+      links: {'in/a': 'in/deep/sub', 'in/z': 'in/deep/sub'},
+      args: 'in in',
+      outputs: {'in/deep/sub/b.d.ts': TYPES},
+    },
+    {
+      name: 'directories that all link to each other',
+      files: Object.fromEntries(CLIQUE.map(_ => [`in/${_}/a.json`, S])),
+      links: Object.fromEntries(CLIQUE.flatMap(a => CLIQUE.filter(b => b !== a).map(b => [`in/${a}/${b}`, `in/${b}`]))),
+      args: 'in out',
+      outputs: {'out/1/a.d.ts': TYPES, 'out/1/2/a.d.ts': TYPES, 'out/8/a.d.ts': TYPES},
+    },
+    {
+      name: 'a linked directory, and links in it: one to a directory, and one that leads back up',
+      files: {'in/a.json': S, 'other/b.json': S},
+      links: {link: 'in', 'in/linked': 'other', 'in/loop': 'in'},
+      args: 'link out',
+      outputs: {'out/a.d.ts': TYPES, 'out/linked/b.d.ts': TYPES},
+    },
+    ...(isWindows
+      ? []
+      : [
+          {
+            name: 'a $ref that ends like the path of its file is said to be in its file',
+            files: {'a.json': '{"$ref": "data.json"}', 'data.json': S},
+            args: ". out '--$refOptions.resolve.external=false'",
+            error: '(in a.json)',
+          },
+          {
+            name: 'an escaped glob below a directory with braces',
+            files: {'{a,b}/a.json': S},
+            args: "'\\{a,b\\}/*' out",
+            outputs: {'out/a.d.ts': TYPES},
+          },
+        ]),
+  ]
+  for (const {name, files, links = {}, args, input, error, stdout, outputs = {}} of found) {
+    test(`${error === undefined ? 'works' : 'is one error line, and changes nothing'}: ${name}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        for (const path in files) {
+          mkdirSync(dirname(join(dir, path)), {recursive: true})
+          writeFileSync(join(dir, path), files[path])
+        }
+        for (const path in links) {
+          mkdirSync(dirname(join(dir, path)), {recursive: true})
+          symlinkSync(join(dir, links[path]), join(dir, path), 'junction')
+        }
+        const before = readdirSync(dir)
+        const result = await run(`node "${CLI}" ${args}`, input ?? '', dir)
+        const stderr = result.stderr.replace(/\\+/g, '/')
+        if (error === undefined) {
+          expect(result.error).toBeNull()
+          expect(stderr).toBe('')
+          expect(result.stdout).toContain(stdout ?? '')
+          for (const path in outputs) {
+            expect(readFileSync(join(dir, path), 'utf-8')).toContain(outputs[path])
+          }
+        } else {
+          expect(result.error?.code).toBe(1)
+          expect(stderr).toStartWith('error: ')
+          expect(stderr).toContain(error)
+          expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+          expect(readdirSync(dir)).toEqual(before)
+          for (const path in files) {
+            expect(readFileSync(join(dir, path), 'utf-8')).toBe(files[path])
+          }
+        }
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
+  }
+
+  if (!isWindows && process.getuid?.() !== 0) {
+    test('writes nothing if one of the outputs is read-only', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        mkdirSync(join(dir, 'in'))
+        mkdirSync(join(dir, 'out'))
+        writeFileSync(join(dir, 'in/a.json'), S)
+        writeFileSync(join(dir, 'in/b.json'), S)
+        writeFileSync(join(dir, 'out/b.d.ts'), '', {mode: 0o444})
+        const {error, stderr} = await run(`node "${CLI}" in out`, '', dir)
+        expect(error?.code).toBe(1)
+        expect(stderr).toContain('out/b.d.ts')
+        expect(readdirSync(join(dir, 'out'))).toEqual(['b.d.ts'])
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
+  }
+
+  // They aren't files, and following them can lead nowhere
+  if (process.platform === 'linux') {
+    test('writes nothing if one of the outputs is a link that leads nowhere', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        for (const path of ['in', 'out']) {
+          mkdirSync(join(dir, path))
+        }
+        writeFileSync(join(dir, 'in/a.json'), S)
+        writeFileSync(join(dir, 'in/b.json'), S)
+        symlinkSync('nowhere/b.d.ts', join(dir, 'out/b.d.ts'))
+        const {error, stderr} = await run(`node "${CLI}" in out`, '', dir)
+        expect(error?.code).toBe(1)
+        expect(stderr).toContain('error: Unable to write "out/b.d.ts", which is a link')
+        expect(readdirSync(join(dir, 'out'))).toEqual(['b.d.ts'])
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
+
+    test('an output can be a link that leads into a directory that is not there yet', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+      try {
+        for (const path of ['in/sub', 'data/real', 'data/types']) {
+          mkdirSync(join(dir, path), {recursive: true})
+        }
+        for (const path of ['in/a.json', 'in/b.json', 'in/sub/c.json']) {
+          writeFileSync(join(dir, path), S)
+        }
+        symlinkSync('data/real', join(dir, 'out'))
+        symlinkSync('sub/a.d.ts', join(dir, 'out/a.d.ts'))
+        symlinkSync('../types/b.d.ts', join(dir, 'out/b.d.ts')) // (from where `out` leads)
+        const {error, stderr} = await run(`node "${CLI}" in out`, '', dir)
+        expect(stderr).toBe('')
+        expect(error).toBeNull()
+        for (const path of ['real/sub/a.d.ts', 'real/sub/c.d.ts', 'types/b.d.ts']) {
+          expect(readFileSync(join(dir, 'data', path), 'utf-8')).toContain(TYPES)
+        }
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
+
+    test('/dev/stdin and /dev/stdout can be files without a path', () => {
+      const [input, output] = ['in', 'out'].map(name => {
+        const path = join(tmpdir(), `json2ts-${process.pid}-${name}`)
+        writeFileSync(path, name === 'in' ? S : '')
+        const fd = openSync(path, 'r+')
+        unlinkSync(path)
+        return fd
+      })
+      try {
+        const {status, stderr} = spawnSync('node', [CLI, '/dev/stdin', '/dev/stdout'], {
+          stdio: [input, output, 'pipe'],
+          encoding: 'utf-8',
+        })
+        expect(stderr).toBe('')
+        expect(status).toBe(0)
+      } finally {
+        closeSync(input)
+        closeSync(output)
+      }
+    })
+  }
+  if (!isWindows) {
+    cliTest(
+      '/dev/stdin and /dev/stdout are paths too',
+      `cat test/resources/Enum.json | node ${CLI} /dev/stdin /dev/stdout | cat`,
+      ({stdout, stderr}) => {
+        expect(stderr).toBe('')
+        expect(stdout).toContain('export interface')
+      },
+    )
+  }
 
   // Input that does not parse is the user's mistake: one line with the parser's own reason
   // (and, where JSON.parse gives one, the position), no stack trace

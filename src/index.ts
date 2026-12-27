@@ -15,6 +15,7 @@ import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {
+  allInOrder,
   cloneDeepPlain,
   error,
   isOpaque,
@@ -23,7 +24,9 @@ import {
   readVerbose,
   stripExtension,
   stripSchemaExtension,
+  throwNamed,
   UserError,
+  UserReferenceError,
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
@@ -209,7 +212,7 @@ export async function compileFiles(
   assertDistinct(members, 'outputPath', 'would both be written to the same file')
 
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
-  const modules = await Promise.all(
+  const modules = await allInOrder(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
       const schema = parseFileAsJSONSchema(file, contents.get(file)!)
       const set: SchemaSet = {file, files: contents}
@@ -224,7 +227,7 @@ export async function compileFiles(
         {...options, cwd: dirname(file), unreachableDefinitions: true},
         {paths: [...contents.keys()], areKnown: true},
         set,
-      )
+      ).catch(e => throwNamed(e, name))
       return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
@@ -236,7 +239,7 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
   const seen = new Map<string, string>()
   for (const member of members) {
     if (seen.has(member[key])) {
-      throw new ReferenceError(
+      throw new UserReferenceError(
         `compileFiles: ${JSON.stringify(seen.get(member[key]))} and ${JSON.stringify(member.name)} ${what}`,
       )
     }
@@ -248,7 +251,7 @@ function readSchemaFile(filename: string): string {
   try {
     return readFileSync(filename, 'utf8')
   } catch (error) {
-    throw new ReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
+    throw new UserReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
 }
 

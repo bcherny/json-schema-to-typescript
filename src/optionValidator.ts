@@ -56,6 +56,12 @@ const STYLE: Record<keyof Style, readonly [string, (value: unknown) => boolean]>
 
 /** (Other settings are fine: a project's whole Prettier config can go in here, and the rest of it does nothing) */
 function validateStyle(style: Partial<Style>): void {
+  // (`--style schema.json`)
+  if (typeof style !== 'object') {
+    throw new UserError(
+      `Expected options.style to be an object of settings, eg. {"semi": false}, but was given ${JSON.stringify(style)}.`,
+    )
+  }
   for (const key of Object.keys(STYLE) as (keyof Style)[]) {
     const [expected, isValid] = STYLE[key]
     if (style[key] !== undefined && !isValid(style[key])) {

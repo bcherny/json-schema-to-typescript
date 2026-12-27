@@ -71,6 +71,7 @@ function main({report}) {
   console.log(`Node.js ${process.version}, TypeScript ${require('typescript').version}, ${cpus()[0].model}\n`)
 
   compliance(dir)
+  schemaStore(dir)
   installSizes()
   realSchemas(dir)
 }
@@ -139,6 +140,40 @@ function compliance(dir) {
     }
     console.log()
   }
+}
+
+// ---------------------------------------------------------------- SchemaStore
+
+/** The types of public schemas, checked against real files: see test/schemastore */
+function schemaStore(dir) {
+  const compared = [
+    ...COMPARED.filter(l => !l.onlyDraft7 && l.run !== 'jsonSchemaToTsAllKeywords'),
+    {name: 'openapi-typescript, `additionalProperties`, no `defaultNonNullable`', run: 'openapiTypescriptLoose'},
+  ]
+  const results = compared.map(l => {
+    const file = join(dir, `schemastore-${l.run}.json`)
+    rmSync(file, {force: true})
+    const args = ['test/schemastore/run.js', '--self-contained', '--report', file]
+    if (l.run !== 'ours') args.push('--compiler', `${LIBRARIES}#${l.run}`)
+    const {status, stdout, stderr} = spawnSync(process.execPath, args, {cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28})
+    if (status) throw new Error(`${l.run}: ${stdout}${stderr}`)
+    return {...l, rows: JSON.parse(readFileSync(file, 'utf8'))}
+  })
+  // We type all of these. Files of a schema that a library can't type count as neither accepted nor rejected
+  const all = results[0].rows.filter(r => r.state === 'ok')
+  const sum = (rows, count) => rows.filter(r => r.state === 'ok').reduce((n, r) => n + count(r.counts), 0)
+  const valid = sum(all, c => c[1])
+  const invalid = sum(all, c => c[3])
+  console.log(`### SchemaStore: ${results[0].rows.length} schemas, ${valid} valid files, ${invalid} invalid files\n`)
+  console.log('| | schemas without a type | valid files accepted | invalid files rejected |\n|-|-|-|-|')
+  const share = (a, b) => `${a} (${((100 * a) / b).toFixed(1)}%)`
+  for (const {name, rows} of results) {
+    const failed = rows.filter(r => r.state !== 'ok').length
+    console.log(
+      `| ${name} | ${failed} | ${share(sum(rows, c => c[1] - c[0]), valid)} | ${share(sum(rows, c => c[3] - c[2]), invalid)} |`,
+    )
+  }
+  console.log()
 }
 
 /** Whether a schema needs no other file: a library that only reads the schema it is given can't load one */

@@ -7,6 +7,8 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
+Tested on [over 1,000 public schemas](test/schemastore/README.md), such as those of tsconfig.json and GitHub workflows: every type compiles, and 99.8% of the 2,649 valid example files fit.
+
 This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
 
 ## Example
@@ -95,6 +97,23 @@ npx json2ts -i foo.json -o foo.d.ts '--$refOptions.dereference.externalReference
 ```
 
 If [Prettier](https://prettier.io) is installed in your project, the CLI follows the [Prettier config](https://prettier.io/docs/configuration) closest to the output file. `--style.*` flags override it. `json2ts --help` lists the flags.
+
+#### Keeping the types up to date
+
+Let a file watcher such as [nodemon](https://github.com/remy/nodemon) run the CLI when a schema changes (`npm install --save-dev nodemon`):
+
+```json
+// package.json
+{
+  "scripts": {
+    "types": "json2ts -i schemas -o types",
+    "types:watch": "nodemon --watch schemas --ext json,yaml,yml --exec \"npm run types\"",
+    "build": "npm run types && tsc"
+  }
+}
+```
+
+Run `npm run types:watch` while you work. As `build` also makes the types, you don't have to commit them.
 
 #### Compiling a directory of schemas that reference each other (experimental)
 
@@ -399,15 +418,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the repo and run the tests, and
 
 ## Who uses JSON-Schema-to-TypeScript?
 
-- [Alibaba](https://github.com/alibaba/lowcode-engine)
-- [Amazon](https://github.com/aws/aws-toolkit-vscode), [AWSLabs](https://github.com/awslabs/cdk8s)
-- [Expo](https://github.com/expo/expo)
-- [FormatJS](https://github.com/formatjs/formatjs)
-- [Microsoft](https://github.com/microsoft/mixed-reality-extension-sdk)
-- [Mozilla](https://github.com/mdn/browser-compat-data)
-- [Nx](https://github.com/nrwl/nx)
-- [RStudio](https://github.com/rstudio/rstudio)
-- [Sourcegraph](https://github.com/sourcegraph/sourcegraph)
-- [Stryker](https://github.com/stryker-mutator/stryker)
-- [Webpack](https://github.com/webpack/webpack)
+Each link opens the file that uses it.
+
+- [Amazon](https://github.com/aws/aws-toolkit-vscode/blob/HEAD/packages/toolkit/scripts/build/generateConfigurationAttributes.ts)
+- [Apache Airflow](https://github.com/apache/airflow/blob/HEAD/ts-sdk/scripts/generate-supervisor.mjs)
+- [Expo](https://github.com/expo/expo/blob/HEAD/packages/@expo/config-types/scripts/generate.js)
+- [Grafana](https://github.com/grafana/grafana/blob/HEAD/package.json)
+- [JupyterLab](https://github.com/jupyterlab/jupyterlab/blob/HEAD/packages/lsp/schema.js)
+- [Microsoft](https://github.com/microsoft/vscode/blob/HEAD/build/agentHost/generateCopilotMetadata.ts)
+- [Mozilla](https://github.com/mdn/browser-compat-data/blob/HEAD/scripts/generate-types.js)
+- [NASA](https://github.com/nasa/cumulus/blob/HEAD/packages/schemas/src/generate-types.ts)
+- [Oxc](https://github.com/oxc-project/oxc/blob/HEAD/apps/oxlint/scripts/generate-config-types.ts)
+- [Posit](https://github.com/rstudio/rstudio/blob/HEAD/src/node/desktop/scripts/generate.ts)
+- [Shopify](https://github.com/Shopify/cli/blob/HEAD/packages/app/src/cli/models/extensions/specifications/type-generation.ts)
+- [Sourcegraph](https://github.com/sourcegraph/create/blob/HEAD/package.json)
+- [Stryker](https://github.com/stryker-mutator/stryker-js/blob/HEAD/tasks/generate-json-schema-to-ts.js)
 - [See more](https://github.com/bcherny/json-schema-to-typescript/network/dependents?package_id=UGFja2FnZS0xNjUxOTM5Mg%3D%3D)

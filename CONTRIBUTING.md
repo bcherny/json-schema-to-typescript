@@ -53,7 +53,9 @@ CI also runs these. Run `bun run build:server` first.
 |-|-|
 | `bun run corpus` | Large real-world schemas compile to valid TypeScript ([more](test/corpus/README.md)) |
 | `bun run conformance` | Generated types match the JSON Schema spec as well as before, and accept real files ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
+| `bun run schemastore` | Over 1,000 public schemas compile, and real files fit their types ([more](test/schemastore/README.md)). Record improvements with `bun run schemastore --update` |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
+| `bun run fuzz:cli` | 2,000 random commands do what they should ([more](test/fuzz/README.md#the-command-line)) |
 
 If your change affects speed, compare `node bench/bench.mjs` before and after it ([more](bench/README.md)). CI doesn't run this one.
 

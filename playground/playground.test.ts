@@ -20,6 +20,17 @@ describe('links', () => {
     expect(await fromHash(await toHash(example))).toEqual(example)
   })
 
+  test('end in a character that sites do not take for punctuation', async () => {
+    // (varied enough that about one in ten ends so)
+    const words = (seed: number) => Array.from({length: 40}, (_, i) => ((seed * (i + 7) * 7919) % 9973).toString(36))
+    const schemas = Array.from({length: 100}, (_, i) => JSON.stringify({description: words(i + 1).join(' ')}))
+    const links = await Promise.all(schemas.map(schema => toHash({schema, options: {}})))
+    expect(links.filter(_ => !/[a-z0-9]$/i.test(_))).toEqual([])
+    const ended = links.findIndex(_ => _.endsWith('&end'))
+    expect(await fromHash(links[ended]!)).toEqual({schema: schemas[ended]!, options: {}})
+    expect(await fromHash(links[ended]!.replace('&end', ''))).toEqual({schema: schemas[ended]!, options: {}})
+  })
+
   test('of the previous demo still work', async () => {
     const schema = '{\n  "$ref": "#/definitions/a&b", "description": "50% = 1/2"\n}'
     expect(await fromHash(`#schema=${encodeURI(schema)}`)).toEqual({schema, options: {}})

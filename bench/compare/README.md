@@ -4,7 +4,7 @@ Measures the types that this library and others make from the same JSON Schemas:
 
 ```sh
 bun run build:server                               # it runs the build in dist/
-node bench/compare/compare.mjs                     # everything; about 2 minutes
+node bench/compare/compare.mjs                     # everything; about 6 minutes
 node bench/compare/compare.mjs --report results    # also save every result, value by value
 ```
 
@@ -35,6 +35,14 @@ The official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Sc
 - **A schema without a type** is one where the library fails or its output isn't valid TypeScript. None of its values count as accepted or rejected.
 - **With implied types** also counts values that a type rejects because it reads `properties` without a `type` as "this is an object", or `items` as "this is an array". The spec allows any other value there, but few people who write such a schema mean that. This library does it on purpose.
 - **Schemas that refer to another file** are left out, since not every library can load one.
+
+## SchemaStore
+
+The public schemas on [SchemaStore](https://www.schemastore.org), each with the example files that it keeps for it. TypeScript checks every file against the type, with the same [script](../../test/schemastore/README.md) that tests this library. Only schemas whose `$ref`s all start with `#` count.
+
+- Files of a **schema without a type** count as neither accepted nor rejected.
+- **openapi-typescript** makes a property with a `default` required, because a server fills it in. These are files that people write, so one row turns that off (`defaultNonNullable`). It isn't made for these drafts of JSON Schema either.
+- **json-schema-to-ts** is left out: TypeScript takes too long to work out its types for the larger schemas.
 
 ## Real schemas and speed
 

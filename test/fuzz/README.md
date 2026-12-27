@@ -49,6 +49,28 @@ Findings with the same error are reported once, with a schema shrunk to the smal
 | `--jobs N` | not available | cores, up to 4 | how many to run at once |
 | `--known FILE` | not available | known-findings.json | list of known findings |
 
+## The command line
+
+[cli.js](cli.js) makes random folders of schemas, with odd file names, links and broken files in them, and runs random `json2ts` commands on them.
+
+```sh
+bun run build:server
+bun run fuzz:cli                           # the 2,000 commands that CI tries
+bun run fuzz:cli --seed 7 --runs 10000     # others
+```
+
+If one breaks a rule, it prints the rule, the smallest case that still breaks it, and how to run that again. CI always tries the same commands, and [a daily run](../../.github/workflows/daily.yml) tries new ones.
+
+These are the rules:
+
+- A failure exits with 1, prints an error that names the file, without a stack trace, and writes nothing.
+- A success gives every schema its types, the same as the API gives.
+- No schema is changed, and nothing is written outside the output path.
+- Running a command again does the same. So does writing it in another way: `-o` or `--output=`, relative or absolute paths, options first or last.
+- No command takes longer than 20 seconds.
+
+Most commands run inside one process, which is much faster than starting Node.js for each. The last 20 (`--processes`) do start it.
+
 ## Changing these scripts
 
 - Git ignores `*.js` in this repo, so add new files with `git add -f`. They are plain JavaScript to stay out of the TypeScript build.

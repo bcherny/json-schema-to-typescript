@@ -4,7 +4,7 @@ import {EXAMPLES} from './examples'
 import {formatJSON, isYAML} from './language'
 import {fromHash, State, toHash, TooLarge} from './link'
 import {Option, Options, OPTIONS, toCommand, Value} from './options'
-import type {Response} from './protocol'
+import type {Problem, Response} from './protocol'
 
 declare const COMMIT: string
 declare const VERSION: string
@@ -21,6 +21,8 @@ let example: {id: string; schema: string} | undefined
 let hosts: string[] = []
 /** Whether what comes next is another schema, rather than an edit */
 let isNew = true
+/** What is wrong with the schema */
+let problem: Problem | undefined
 /** What to say about the link, until the first edit */
 let notice: string | undefined
 /** The hash that the page wrote itself */
@@ -31,6 +33,7 @@ const output = createOutput($('output'))
 const compile = createCompiler(show)
 
 function update() {
+  notice = undefined
   const text = input.text()
   if (example && text !== example.schema) {
     example = undefined
@@ -43,13 +46,10 @@ function update() {
 }
 
 function show(response: Response) {
-  const problem = 'problem' in response ? response.problem : undefined
+  problem = 'problem' in response ? response.problem : undefined
   input.mark(problem)
-  if (!isNew) {
-    notice = undefined
-  }
   $('problem').hidden = !problem && !notice
-  $('message').textContent = problem?.message ?? notice ?? ''
+  $('message').textContent = [notice, problem?.message].filter(Boolean).join('\n')
   const host = problem?.host
   $('allow').hidden = !host
   $('output').classList.toggle('stale', Boolean(problem))
@@ -90,7 +90,7 @@ $('report').addEventListener('click', event => {
     playground: location.href,
     schema: input.text(),
     invocation: toCommand(options, isYAML(input.text())),
-    actual: $('problem').hidden ? output.text() : $('message').textContent!,
+    actual: problem?.message ?? output.text(),
     version: `${VERSION} (${COMMIT})`,
     node: 'Browser playground',
   }
@@ -171,9 +171,13 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
       return // (there is something newer)
     }
   }
-  notice = warning
   if (schema === undefined) {
     update()
+    if (!before) {
+      clearTimeout(saveTimer) // (better the link that failed than one to nothing: it may work the next time)
+      ownHash = undefined
+    }
+    notice = warning
     return
   }
   hosts = []
@@ -183,6 +187,7 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
   if (schema === before) {
     update() // (nothing changed for the editor to tell)
   }
+  notice = warning
 }
 
 // The controls
@@ -291,5 +296,9 @@ copyOnClick('share', async () => {
 })
 
 $('version').textContent = VERSION
-addEventListener('hashchange', load)
-load()
+if (location.protocol === 'http:' && location.hostname === 'borischerny.com') {
+  location.protocol = 'https:' // (github.io redirects to http, where browsers allow no copying)
+} else {
+  addEventListener('hashchange', load)
+  load()
+}
