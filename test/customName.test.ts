@@ -70,3 +70,24 @@ test('what is inside a member that `customName` names stays open too', async () 
   const types = await typesOf(schema, _ => _['x-name'])
   expect(types.match(/\[k: string\]: unknown/g)).toHaveLength(3)
 })
+
+test('`customName` is not asked about members that the normalizer dropped or replaced', async () => {
+  const types = await typesOf(
+    closed({type: ['object', 'null'], properties: {a: {}}}, {type: 'array', properties: {a: {}}}, b),
+    _ => (_.properties && (_.required as string[]).length > 5 ? 'Long' : undefined),
+  )
+  expect(types).toContain('Root')
+})
+
+test('a type that is closed itself has closed members, whoever names it', async () => {
+  const schema = (name: object) =>
+    ({
+      oneOf: [
+        {...closed(a, b), ...name},
+        {type: 'object', properties: {c: text}, additionalProperties: false},
+      ],
+    }) as JSONSchema4
+  const types = await typesOf(schema({'x-name': 'Outer'}), _ => _['x-name'])
+  expect(types).toBe(await typesOf(schema({title: 'Outer'}), undefined))
+  expect(types).not.toContain('[k: string]')
+})

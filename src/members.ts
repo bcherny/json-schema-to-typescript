@@ -47,25 +47,31 @@ export function closeMembers(
   schemas.filter(isClosed).forEach(_ => unnamedIn(_).forEach(member => unnamed.add(member)))
   const inside = new Map<LinkedJSONSchema, LinkedJSONSchema[]>()
   for (const member of unnamed) {
-    inside.set(member, unnamedIn(member))
+    // (what is in one that is closed itself is closed whatever its name)
+    inside.set(member, isClosed(member) ? [] : unnamedIn(member))
     unnamedIn(member).forEach(_ => unnamed.add(_))
   }
   const toClose = [...unnamed].filter(isJustProperties)
   if (!options.customName) {
     return {before: () => toClose.forEach(_ => (_.additionalProperties = false))}
   }
-  return {after: () => closeUnlessNamed(toClose, inside, options)}
+  return {after: () => closeUnlessNamed(rootSchema, toClose, inside, options)}
 }
 
-/** Closes the members `toClose`, but none that `customName` gives a name once it's closed, and none that is `inside` one */
+/**
+ * Closes the members `toClose`, but none that `customName` gives a name once it's closed, and none that is `inside` one. If
+ * a rule made another schema of a member, that stays open: too wide a type, but not a wrong one.
+ */
 function closeUnlessNamed(
+  rootSchema: LinkedJSONSchema,
   toClose: LinkedJSONSchema[],
   inside: Map<LinkedJSONSchema, LinkedJSONSchema[]>,
   options: Options,
 ): void {
+  const left = new Set(collectSchemas(rootSchema)) // (rules can drop a member, or put a copy in its place)
   const closed = toClose.filter(_ => _.additionalProperties === true) // (a rule may have changed it)
   closed.forEach(_ => (_.additionalProperties = false))
-  const open = new Set([...inside.keys()].filter(_ => typeName(options.customName?.(_, undefined))))
+  const open = new Set([...inside.keys()].filter(_ => left.has(_) && typeName(options.customName?.(_, undefined))))
   for (const schema of open) {
     inside.get(schema)?.forEach(_ => open.add(_))
   }
