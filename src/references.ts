@@ -10,7 +10,7 @@ import {
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
-import {hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
+import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
 /*
  * Every `$ref` goes through here, in two steps, with the prenormalizer in between:
@@ -440,7 +440,7 @@ export async function linkReferences(
     refs.slice(started[0]).forEach(({node, reference}) => add(reference.$ref, reference.resource, node))
     dynamicRefs.slice(started[1]).forEach(({node, resource}) => add(node.$dynamicRef, resource, node))
     started = [refs.length, dynamicRefs.length]
-    await Promise.all(found.map(loadFile))
+    await allInOrder(found.map(loadFile))
   }
 
   async function loadFile(found: Found): Promise<void> {

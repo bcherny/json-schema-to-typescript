@@ -18,7 +18,7 @@ import {
   markShared,
 } from './types/JSONSchema'
 import {basename, resolve as pathResolve} from 'path'
-import {cloneDeepPlain, hasOwn, isPlainObject, log} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -333,7 +333,7 @@ function rejectNonSchemaTargets(
   if (misplaced.length) {
     const files = documents() as Record<string, unknown>
     const lines = new Set(misplaced.map(_ => describeNonSchemaTarget(_, files)))
-    throw new ReferenceError(
+    throw new UserReferenceError(
       `${[...lines].join('\n')}\nA $ref in place of a schema must lead to an object or a boolean.`,
     )
   }
@@ -484,7 +484,7 @@ function rejectNonSchemaLists(root: JSONSchema, writtenRefs: Map<unknown, string
         if (!Array.isArray(held) || ($ref !== undefined && !isSchemaList(held))) {
           const where = `${keyword} at ${trail.length ? trail.join('/') : 'the root'} must be a list of schemas`
           const wrapped = isPlainObject(held) ? standInWithSiblings(held as JSONSchema, writtenRefs) : undefined
-          throw new ReferenceError(
+          throw new UserReferenceError(
             wrapped
               ? `${where}: $ref "${wrapped.$ref}" leads to one, but the keywords beside it${wrapped.beside} make an object of it ` +
                   '(a $ref standing in for a whole list stands alone).'
@@ -637,9 +637,9 @@ function stampSource<T>(document: T, file: string): T {
 
 const DEFAULT_MAX_DEPTH = 500
 
-function tooDeep(maxDepth: number, path: string): ReferenceError {
+function tooDeep(maxDepth: number, path: string): UserReferenceError {
   const levels = path.split('/') // root (`#`) first
-  return new ReferenceError(
+  return new UserReferenceError(
     `$ref nesting goes deeper than ${maxDepth} levels at ${levels.slice(0, 7).join('/')}${levels.length > 7 ? '/…' : ''} -- ` +
       'if your schema really nests this deep, raise $refOptions.dereference.maxDepth.',
   )

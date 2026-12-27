@@ -1,6 +1,6 @@
 name: Daily
 
-# No commit announces a new release of a dependency, so look for a bad one every day.
+# No commit announces a new release of a dependency, so look for a bad one every day. And try new random cases.
 # This isn't in ci.yml, because GitHub disables a workflow that has a schedule after 60
 # days without activity in the repository, and pull requests need ci.yml.
 
@@ -13,6 +13,28 @@ permissions:
   contents: read
 
 jobs:
+  # New random cases every day (test/fuzz/README.md): the log has the smallest one that fails, and how to run it again
+  fuzz-cli:
+    if: github.repository == 'bcherny/json-schema-to-typescript'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    - name: Build
+      run: bun run build:server
+    - name: Fuzz the command line
+      run: bun run fuzz:cli --seed ${{ github.run_id }} --runs 30000 --processes 200
+
   newest-dependencies:
     if: github.repository == 'bcherny/json-schema-to-typescript'
     uses: ./.github/workflows/newest-dependencies.yml

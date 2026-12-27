@@ -600,6 +600,36 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  */
 export class UserError extends Error {}
 
+/** The same, where a `ReferenceError` was thrown before there was `UserError`: callers may look for one */
+export class UserReferenceError extends ReferenceError {}
+
+/** Like `Promise.all`, but of several errors it always throws that of the first promise, and not whichever came first */
+export async function allInOrder<T>(promises: Promise<T>[]): Promise<T[]> {
+  return (await Promise.allSettled(promises)).map(_ => {
+    if (_.status === 'rejected') {
+      throw _.reason
+    }
+    return _.value
+  })
+}
+
+/** Throws `e`, and says which of several files it is about if it doesn't already */
+export function throwNamed(e: unknown, file: string): never {
+  const isUnnamed = isStackOverflow(e) || (isUserError(e) && !(e instanceof RefError && e.file))
+  if (isUnnamed && !e.message.includes(file)) {
+    e.message += ` (in ${file})`
+  }
+  throw e
+}
+
+export function isStackOverflow(e: unknown): e is RangeError {
+  return e instanceof RangeError && /call stack/i.test(e.message)
+}
+
+export function isUserError(e: unknown): e is Error {
+  return e instanceof UserError || e instanceof UserReferenceError
+}
+
 /** Whether what `$ref` leads to is there to be referred to, rather than a part of another schema */
 export function leadsToDefinition($ref: string): boolean {
   const pointer = $ref.split('#')[1] ?? ''
@@ -644,6 +674,7 @@ export function parseYAML(text: string): unknown {
 }
 
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
+  contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
     try {
       return loadYaml(contents, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
