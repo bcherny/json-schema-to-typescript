@@ -8,6 +8,13 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **A directory of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them. A `.d.ts` file without this tool's default banner comment is never replaced: you get an error instead ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
 - **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#976](https://github.com/bcherny/json-schema-to-typescript/pull/976)).
+- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref`, or have a `title`, `$id` or `id`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
+
+  ```ts
+  // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
+  ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
+  ({a: unknown} | …) & {a?: string; b?: string}                       // after
+  ```
 
 ## 18.0.0-rc.1
 
