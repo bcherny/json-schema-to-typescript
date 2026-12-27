@@ -22,6 +22,7 @@ const VARIANTS = {
   },
   ignoreMinAndMaxItems: {ignoreMinAndMaxItems: true},
   inferStringEnumKeysFromValues: {inferStringEnumKeysFromValues: true},
+  keywordComments: {keywordComments: true},
   'maxItems=-1': {maxItems: -1},
   'maxItems=0': {maxItems: 0},
   readonly: {readonly: true},

@@ -94,6 +94,11 @@ export interface Options {
    */
   ignoreMinAndMaxItems: boolean
   /**
+   * Say in a comment what no type can show, as JSDoc tags with the names of the keywords: `@minimum 0`,
+   * `@pattern ^[a-z]+$`, `@default 1`...
+   */
+  keywordComments: boolean
+  /**
    * Maximum number of unioned tuples to emit when representing bounded-size array types,
    * before falling back to emitting unbounded arrays. Increase this to improve precision
    * of emitted types, decrease it to improve performance, or set it to `-1` to ignore
@@ -155,6 +160,7 @@ export const DEFAULT_OPTIONS: Options = {
   inferStringEnumKeysFromValues: false,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
+  keywordComments: false,
   maxItems: 20,
   readonly: false,
   readonlyKeyword: false,

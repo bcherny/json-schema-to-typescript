@@ -25,6 +25,7 @@ import {
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
+import {addBeforeKeywordTags, inlineKeywordTags, unmarkKeywordTags, withoutKeywordTags} from './keywordTags'
 import {hasTag, log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
@@ -597,7 +598,7 @@ function withItemsComment<A extends AST>(ast: A): A {
   if (itemsComment === undefined) {
     return ast
   }
-  return {...ast, comment: ast.comment ? ast.comment + '\n\n' + itemsComment : itemsComment}
+  return {...ast, comment: ast.comment ? addBeforeKeywordTags(ast.comment, itemsComment) : itemsComment}
 }
 
 function getItemsComment(ast: AST): string | undefined {
@@ -631,7 +632,7 @@ function getItemsComment(ast: AST): string | undefined {
   if (comments.size !== 1 || !comment || hasTag(comment)) {
     return undefined
   }
-  return 'Items: ' + comment
+  return 'Items: ' + inlineKeywordTags(comment)
 }
 
 function generateComment(comment?: string | null, deprecated?: boolean | string): Doc {
@@ -641,11 +642,11 @@ function generateComment(comment?: string | null, deprecated?: boolean | string)
     // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
     // link or code sample in the description could swallow it there: then it goes first, where nothing can.
     // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
-    const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
+    const rest = withoutKeywordTags(lines.join('\n')).replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
     const tag = typeof deprecated === 'string' ? commentLines(deprecation(deprecated)) : ['@deprecated']
     lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
   }
-  return syntax.blockComment(lines)
+  return syntax.blockComment(lines.map(unmarkKeywordTags))
 }
 
 /**

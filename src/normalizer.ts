@@ -32,6 +32,7 @@ import {
   withParts,
 } from './utils'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {describeKeywords} from './keywordTags'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -894,6 +895,19 @@ rules.set(
     }
   },
 )
+
+// (A pass of its own, once the rules above have made all the copies of schemas that they make: each gets its tags once)
+startNewPass((_, options) => options.keywordComments)
+
+rules.set('Add JSDoc comments for the keywords that no type can show', (schema, _, options, _key, parent) => {
+  if (!isSchemaLike(schema, parent) || typeof (schema.description ?? '') !== 'string') {
+    return
+  }
+  const description = describeKeywords(schema, options)
+  if (description !== undefined) {
+    schema.description = description
+  }
+})
 
 // Precalculation of the schema types is necessary because the ALL_OF type
 // is implemented in a way that mutates the schema object. Detection of the

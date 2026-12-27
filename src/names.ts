@@ -1,6 +1,7 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
 import {LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {sharedKeywordTags, withoutKeywordTags} from './keywordTags'
 import {hasTag, justName, toSafeString} from './utils'
 import {basename} from 'path'
 
@@ -581,10 +582,13 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
             deprecated: deprecated && deprecated !== areDeprecated ? deprecated : undefined,
           })
         }
-        kept.comment = joinComments([
-          shared,
-          ...[...same, ...all.filter(_ => !same.includes(_))].filter(_ => uncommentable.has(_)).map(_ => _.comment),
-        ])
+        kept.comment = joinComments(
+          [
+            shared,
+            ...[...same, ...all.filter(_ => !same.includes(_))].filter(_ => uncommentable.has(_)).map(_ => _.comment),
+          ],
+          (isDefined ? [kept] : all).map(_ => _.comment),
+        )
         kept.deprecated = areDeprecated || undefined
       }
     }
@@ -655,11 +659,14 @@ function findUncommentable(graph: Graph): Set<AST> {
   return found
 }
 
-function joinComments(all: unknown[]): string | undefined {
+/** @param described the comments on all types that the joined one is for: it only gets the limits that they all have */
+function joinComments(all: unknown[], described: (string | undefined)[]): string | undefined {
   const comments = all.filter(_ => _ !== undefined)
   // (one that isn't a string is an error, once it is printed)
   const invalid = comments.find(_ => typeof _ !== 'string') as string | undefined
-  return invalid ?? ([...new Set(comments)].join('\n\n') || undefined)
+  const texts = new Set(comments.flatMap(_ => (typeof _ === 'string' && withoutKeywordTags(_)) || (_ ? [] : _)))
+  const tags = comments.length ? sharedKeywordTags(described) : ''
+  return invalid ?? ([...texts, ...(tags ? [tags] : [])].join('\n\n') || undefined)
 }
 
 /**

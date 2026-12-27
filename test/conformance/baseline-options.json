@@ -240,6 +240,7 @@
       "options/untyped array with minItems": [0,2,1,1]
     },
     "inferStringEnumKeysFromValues": {},
+    "keywordComments": {},
     "maxItems=-1": {
       "draft2019-09/properties.json#1": [0,4,4,4],
       "draft2019-09/ref.json#5": [0,1,1,2],

@@ -21,6 +21,7 @@ export const OPTIONS: Option[] = [
   {key: 'strictIndexSignatures', label: 'Add undefined to index signatures', default: false},
   {key: 'undefinedOptionalProperties', label: 'Add undefined to optional properties', default: false},
   {key: 'ignoreMinAndMaxItems', label: 'Ignore minItems and maxItems', default: false},
+  {key: 'keywordComments', label: 'Add limits, patterns and defaults to comments', default: false},
   {key: 'maxItems', label: 'Most tuples to list for maxItems', default: 20},
   {key: 'style.semi', label: 'Semicolons', default: true},
   {key: 'style.singleQuote', label: 'Single quotes', default: false},

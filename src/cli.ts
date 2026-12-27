@@ -62,6 +62,7 @@ main(
       'ignoreMinAndMaxItems',
       'imports',
       'inferStringEnumKeysFromValues',
+      'keywordComments',
       'readonly',
       'readonlyKeyword',
       'removeOptionalIfDefaultExists',
@@ -668,6 +669,9 @@ Boolean values can be set to false using the 'no-' prefix.
       When IN_FILE is a directory or glob: import types that live in another of the
       compiled files from that file's module, instead of declaring a copy in each.
       (Experimental; off by default.)
+  --keywordComments
+      Add what no type can show to the comments, such as '@minimum 0' and
+      '@pattern ^[a-z]+$'
   --maxItems=N
       Maximum number of unioned tuples to emit when representing bounded-size
       array types, before falling back to emitting unbounded arrays. Increase

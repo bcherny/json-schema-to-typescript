@@ -96,7 +96,7 @@ Versions of JSON Schema are called drafts. The table above covers draft 4 and th
 
 Ignored for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
 
-Ignored because a TypeScript type can't check them:
+Ignored because a TypeScript type can't check them. The [`keywordComments` option](options.md) adds most of them to the comments:
 
 - **Numbers:** `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
 - **Strings:** `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you use the [`formatTypes` option](options.md))
