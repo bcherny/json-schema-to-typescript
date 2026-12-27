@@ -7,7 +7,7 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
-This page describes version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
+These docs describe version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
 
 ## Example
 
@@ -52,14 +52,14 @@ Requires Node.js 22.19 or later. On Node.js 16–20, install `json-schema-to-typ
 
 ## Usage
 
+Install the package first: without it, `npx json2ts` downloads an unrelated package.
+
 From the [command line](docs/cli.md), with JSON or YAML files:
 
 ```sh
 npx json2ts -i person.json -o person.d.ts   # one file
 npx json2ts -i schemas/ -o types/           # a directory
 ```
-
-Install the package first: without it, `npx json2ts` downloads an unrelated package.
 
 From [code](docs/api.md):
 

@@ -13,7 +13,8 @@
 | `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
 | `items: {…}` | `T[]` |
 | `not: {required: ["a", "b"]}` | a union: `{a?: never} \| {b?: never}` |
-| `not: {type: "null"}`, `not: {enum: ["a"]}` | leaves these out of the `type` or `enum` next to it |
+| `not: {type: "null"}` | leaves `null` out of the `type` next to it |
+| `not: {enum: ["a"]}` | leaves `"a"` out of the `enum` next to it |
 | `not: {}` | `never` |
 | `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |
@@ -88,7 +89,7 @@ Versions of JSON Schema are called drafts. The table above covers draft 4 and th
 | `$ref` next to other keywords | 2019-09 | Keywords that add to the target, such as `properties` or `required`, give `Foo & {…}`. Keywords that adjust it, such as `type`, `enum` or `additionalProperties`, give a changed copy, which may get a name of its own |
 | `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`, but the type stays open where another keyword may allow more |
 | `dependentRequired` | 2019-09 | A union: `{card?: never} \| {address: string}` if a `card` needs an `address`. With more than five in a schema, they are ignored. Lists in draft 4's `dependencies` work the same way |
-| `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The type it leads to, or `unknown` if there are several candidates |
+| `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching anchor in the schema you compile, or else the only one there is. `unknown` if several match |
 
 ## Not supported
 
