@@ -108,8 +108,8 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
   ```ts
   // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
-  ({a: string; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
-  ({a: string} | …) & {a?: string; b?: string}                       // after
+  ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
+  ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
