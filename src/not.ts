@@ -33,7 +33,7 @@ export function applyNots(rootSchema: LinkedJSONSchema, schemas: LinkedJSONSchem
   const isClosed = (schema: LinkedJSONSchema) => isClosedObject(schema, options, known)
   const parts = findParts(rootSchema, schemas, isClosed)
   for (const part of findParts(rootSchema, schemas, hasOwnKeys)) {
-    if (!hasName(part, options)) {
+    if (!hasName(part)) {
       parts.add(part)
     }
   }

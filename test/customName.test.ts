@@ -52,3 +52,21 @@ test('`customName` sees no defaults on a schema that never gets them', async () 
   )
   expect(types).not.toContain('[k: string]')
 })
+
+test('a member that `customName` names after its `const` stays open, like one with a title', async () => {
+  const one = {properties: {kind: {const: 'one'}}, required: ['kind']}
+  const two = {properties: {kind: {const: 'two'}}, required: ['kind']}
+  const schema = (...anyOf: object[]) => ({...closed(...anyOf), properties: {a: text, kind: text}}) as JSONSchema4
+  const types = await typesOf(schema(one, two), _ => {
+    const kind = _.properties?.kind
+    return typeof kind === 'object' && kind.enum ? String(kind.enum[0]) : undefined
+  })
+  expect(types).toBe(await typesOf(schema({...one, title: 'one'}, {...two, title: 'two'}), undefined))
+  expect(types).toContain('export interface One {\n  kind: "one";\n  [k: string]: unknown;\n}')
+})
+
+test('what is inside a member that `customName` names stays open too', async () => {
+  const schema = closed({properties: {a: {}}, 'x-name': 'Outer', anyOf: [a, b]} as JSONSchema4)
+  const types = await typesOf(schema, _ => _['x-name'])
+  expect(types.match(/\[k: string\]: unknown/g)).toHaveLength(3)
+})

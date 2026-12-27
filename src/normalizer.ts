@@ -34,7 +34,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
-import {closeMembers, collectSchemas, isObjectType} from './members'
+import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -104,6 +104,9 @@ function lookFor(found: Found, schema: LinkedJSONSchema): void {
   found.nullable ||= schema.nullable !== undefined
 }
 
+function isObjectType(schema: LinkedJSONSchema) {
+  return schema.properties !== undefined || hasType(schema, 'object') || hasType(schema, 'any')
+}
 function isArrayType(schema: LinkedJSONSchema) {
   return schema.items !== undefined || hasType(schema, 'array') || hasType(schema, 'any')
 }
@@ -963,11 +966,14 @@ export function normalize(
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   applyNots(rootSchema, schemas, options)
-  close?.()
+  close.before?.()
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {
       return
+    }
+    if (i === passes.length - 1) {
+      close.after?.() // (the last rule splits schemas in two)
     }
     traverse(rootSchema, (schema, key, parent) => {
       if (i === 0) {
