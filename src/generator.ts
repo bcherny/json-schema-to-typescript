@@ -24,6 +24,7 @@ import {
 } from './types/AST'
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
+import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
 import {hasTag, log, testPattern, toSafeString} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
@@ -376,8 +377,8 @@ function withUndefined(ast: AST, type: TypeText): TypeText {
 }
 
 /**
- * Named properties (own and inherited) that TypeScript checks against an interface's
- * index signature.
+ * Named properties (own and inherited) and other index signatures that TypeScript checks
+ * against an interface's index signature: those whose keys are all keys of it.
  */
 function getIndexSignatureSiblings(
   params: TInterfaceParam[],
@@ -404,7 +405,12 @@ function getIndexSignatureSiblings(
     }
   }
   collectInherited(superTypes)
-  return siblings
+  const {keyTypes} = indexSignature
+  return siblings.filter(sibling =>
+    sibling.isIndexSignature
+      ? sibling.keyTypes?.some(key => !keyTypes || keyTypes.some(_ => isWithin(key, _)))
+      : !keyTypes || keyTypes.some(_ => matchesKey(_, sibling.keyName)),
+  )
 }
 
 // Types that render without recursing into other ASTs.
@@ -464,14 +470,19 @@ function generateIndexSignatureType(
   let needsUndefined = options.strictIndexSignatures
   let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
+    if (isAny(sibling.ast) && sibling.isIndexSignature) {
+      acceptsAnything ||= indexSignature.keyTypes === undefined // (which is for the keys that no pattern matches)
+      continue
+    }
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type, so TypeScript allows
-      // `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+      // `any` (even when optional) is assignable to every index signature type but `never`, so TypeScript
+      // allows `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
       // which the schema doesn't
       acceptsAnything ||=
         params.includes(sibling) &&
-        sibling.siblingPatterns !== undefined &&
-        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))
+        (indexSignature.ast.type === 'NEVER' ||
+          (sibling.siblingPatterns !== undefined &&
+            !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))))
       continue
     }
     if (!sibling.isRequired) {
@@ -541,7 +552,6 @@ function generateIndexSignatureType(
 
 function generateInterface(ast: TInterface, options: Options, isDeclaration = false): TypeText {
   const params = ast.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
-  const indexSignature = params.find(_ => _.isIndexSignature)
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
@@ -550,8 +560,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   function propertyType(param: TInterfaceParam): TypeText {
     const type = typeText(param.ast, options)
     if (param.isIndexSignature) {
-      const widened =
-        param === indexSignature ? generateIndexSignatureType(param, params, ast.superTypes, options) : undefined
+      const widened = generateIndexSignatureType(param, params, ast.superTypes, options)
       // the widened type handles strictIndexSignatures itself
       return widened ?? (options.strictIndexSignatures ? withUndefined(param.ast, type) : type)
     }
@@ -560,7 +569,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
 
   const members = params.map((param): MemberText => {
     const {isRequired, isIndexSignature} = param
-    const name = isIndexSignature ? syntax.indexSignature() : names.shift()!
+    const name = isIndexSignature ? syntax.indexSignature(param.keyTypes) : names.shift()!
     // (a named type has its comment where it is declared, and maybe more to say about this property)
     const commented = param.ast.standaloneName
       ? {...param.ast, comment: param.comment, deprecated: param.deprecated}
@@ -723,7 +732,71 @@ function isMadeOf(ast: AST, part: AST, options: Options, seen = new Set<AST>()):
  * extend, and as the intersection itself otherwise (or when type aliases were asked for)
  */
 function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
-  return hasStandaloneName(ast) && options.declarationStyle !== 'type' && ast.superTypes.every(_ => isExtendable(_))
+  return (
+    hasStandaloneName(ast) &&
+    options.declarationStyle !== 'type' &&
+    ast.superTypes.every(_ => isExtendable(_)) &&
+    !contradictsBases(ast)
+  )
+}
+
+/**
+ * Whether TypeScript may not let it extend its bases, while an intersection just has a value be both:
+ *
+ * - because of an index signature for some keys, like ``[k: `x-${string}`]: number``: everything else in the interface
+ *   that is for such keys then has to be a `number` too (TS2411, TS2413)
+ * - because of a property that a base has as well, and requires or gives another type (TS2430)
+ */
+const contradictsBases = memoize((ast: TInterface): boolean => {
+  const membersOf = (_: TInterface) => _.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
+  const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
+    if (all.has(base) || base.type !== 'INTERFACE') {
+      return []
+    }
+    all.add(base)
+    return [...membersOf(base), ...base.superTypes.flatMap(_ => membersOfBase(_, all))]
+  }
+  const sources = [membersOf(ast), ...ast.superTypes.map(_ => membersOfBase(_))]
+  const isForSomeKeys = (_: TInterfaceParam) => _.isIndexSignature && _.keyTypes !== undefined
+  const [own, ...ofBases] = sources
+  const inherited = ofBases.flat().filter(_ => !_.isIndexSignature)
+  if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
+    return true
+  }
+  return sources.some((members, i) =>
+    members
+      .filter(isForSomeKeys)
+      .some(signature =>
+        sources.some((others, j) => i !== j && others.some(_ => _ !== signature && contradicts(signature, _))),
+      ),
+  )
+})
+
+/**
+ * (A property in `properties` that has another type is left alone: it narrows the inherited one as a rule, which an
+ * interface may do.)
+ */
+function changesInherited(param: TInterfaceParam, inherited: TInterfaceParam): boolean {
+  if (param.keyName !== inherited.keyName) {
+    return false
+  }
+  if (inherited.isRequired && !param.isRequired) {
+    return true
+  }
+  const isSameType = param.ast === inherited.ast || (param.ast.type === inherited.ast.type && !('params' in param.ast))
+  return !!param.isListed && !isSameType && !isAny(param.ast) && !isAny(inherited.ast) && !isUnknown(inherited.ast)
+}
+
+/** (`signature` is for some keys only) */
+function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolean {
+  const acceptsAnything = isAny(signature.ast) || isUnknown(signature.ast)
+  if (!other.isIndexSignature) {
+    return !acceptsAnything && signature.keyTypes!.some(_ => matchesKey(_, other.keyName))
+  }
+  if (!other.keyTypes) {
+    return !isAny(other.ast) && !isUnknown(other.ast)
+  }
+  return !acceptsAnything && signature.keyTypes!.some(a => other.keyTypes!.some(b => mayOverlap(a, b)))
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {
@@ -756,7 +829,8 @@ function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
     superType.type === 'INTERFACE' &&
     hasStandaloneName(superType) &&
     !isClosedEmptyObject(superType) &&
-    superType.superTypes.every(_ => isExtendable(_, seen))
+    superType.superTypes.every(_ => isExtendable(_, seen)) &&
+    !contradictsBases(superType)
   )
 }
 

@@ -1,5 +1,4 @@
 import {sep} from 'path'
-import {isDeepStrictEqual} from 'util'
 import {messageOf, toPath} from './files'
 import {
   JSON_DATA_KEYWORDS,
@@ -8,6 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
+import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
@@ -42,6 +42,8 @@ interface Resource {
   /** `$anchor`s and `$dynamicAnchor`s by name */
   anchors: Map<string, object>
   dynamicAnchors: Map<string, object>
+  /** What the paths in it that were followed lead to: large schemas have many references to each definition */
+  targets: Map<string, Target>
   /** The draft that it is written for */
   draft: Draft
 }
@@ -87,6 +89,11 @@ interface Place {
   resource?: Resource
 }
 
+/** (with all its keys from the start: added later, they take an object of their own) */
+function placeOf(holder?: object, key?: string): Place {
+  return {holder, key, kind: undefined, resource: undefined}
+}
+
 /** A reference whose file is to be read */
 interface Found {
   $ref: string
@@ -120,8 +127,6 @@ const HOLDS = new Map<string, Kind>([
   ['contains', 'schema'],
   ['contentSchema', 'schema'],
   ['dependentSchemas', 'map'],
-  ['propertyNames', 'schema'],
-  ['unevaluatedItems', 'schema'],
 ])
 
 interface Draft {
@@ -171,6 +176,7 @@ export async function linkReferences(
 ): Promise<{links: Links; documents: Document[]; pointerOf: PointerOf}> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
+  const roots = new Set<unknown>()
   const reading = new Map<string, Promise<void>>()
   /** The files that references lead to by their path, and that don't exist */
   const missingFiles = new Map<string, RefError>()
@@ -200,6 +206,7 @@ export async function linkReferences(
       isMain: false,
     }
     documents.set(location, document)
+    roots.add(root)
     const {$schema, definitions, $defs} = (isObject(root) ? root : {}) as JSONSchema
     // (without a `$schema`, by the spelling)
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
@@ -216,6 +223,7 @@ export async function linkReferences(
       uri,
       anchors: new Map(),
       dynamicAnchors: new Map(),
+      targets: new Map(),
       draft,
     }
     document.resources.push(resource)
@@ -242,7 +250,7 @@ export async function linkReferences(
       return
     }
     if (!place) {
-      places.set(node, (place = {}))
+      places.set(node, (place = placeOf()))
     }
     place.kind = kind
     if (kind === 'schema' && isObject(node)) {
@@ -254,7 +262,7 @@ export async function linkReferences(
       if (uri) {
         setNew(resource.document.unknownIds, uri, node)
         const outer = resource
-        resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map()}
+        resource = {...outer, node, uri, anchors: new Map(), dynamicAnchors: new Map(), targets: new Map()}
         candidates.set(node, {resource, outer})
       }
       for (const anchor of [name, $anchor, $dynamicAnchor]) {
@@ -290,7 +298,7 @@ export async function linkReferences(
         continue
       }
       if (!places.has(value)) {
-        places.set(value, {holder: node, key})
+        places.set(value, placeOf(node, key))
       }
       if (Array.isArray(node)) {
         visit(value, resource, kind)
@@ -305,7 +313,7 @@ export async function linkReferences(
   }
 
   function addReference(node: JSONSchema, resource: Resource, kind: Kind): Reference {
-    const reference = {$ref: node.$ref!, resource, kind}
+    const reference: Reference = {$ref: node.$ref!, resource, kind, target: undefined}
     referenceAt.set(node, reference)
     refs.push({node, reference})
     return reference
@@ -422,12 +430,17 @@ export async function linkReferences(
   }
 
   async function loadFiles(): Promise<void> {
-    const found = [
-      ...refs.slice(started[0]).map(({node, reference: {$ref, resource}}) => ({$ref, resource, node})),
-      ...dynamicRefs.slice(started[1]).map(({node, resource}) => ({$ref: node.$dynamicRef, resource, node})),
-    ]
+    const found: Found[] = []
+    const add = ($ref: unknown, resource: Resource, node: object) => {
+      // (most references lead to the document that they are in)
+      if (typeof $ref === 'string' && !$ref.startsWith('#')) {
+        found.push({$ref, resource, node})
+      }
+    }
+    refs.slice(started[0]).forEach(({node, reference}) => add(reference.$ref, reference.resource, node))
+    dynamicRefs.slice(started[1]).forEach(({node, resource}) => add(node.$dynamicRef, resource, node))
     started = [refs.length, dynamicRefs.length]
-    await Promise.all(found.map(async _ => typeof _.$ref === 'string' && loadFile(_ as Found)))
+    await Promise.all(found.map(loadFile))
   }
 
   async function loadFile(found: Found): Promise<void> {
@@ -540,6 +553,10 @@ export async function linkReferences(
       const node = !file && isWithin(from, target.node) ? document.root : target.node
       return {node, path: pathOf(document, node)}
     }
+    const known = target.targets.get(fragment)
+    if (known) {
+      return known
+    }
     for (const text of new Set([fragment, decodePercent(fragment)])) {
       if (isName(text)) {
         const node = target.anchors.get(text) ?? document.anchors.get(text)
@@ -551,10 +568,13 @@ export async function linkReferences(
       for (const {node} of new Set([target, document.resources[0]])) {
         const found = walk(node, target, text.slice(1).split('/').map(decodeSegment), passed)
         if (found) {
-          return {
-            node: found.node,
-            path: pathOf(resourceOf(found.node)?.document ?? document, found.node),
+          const path = pathOf(resourceOf(found.node)?.document ?? document, found.node)
+          const result = {node: found.node, path}
+          // (another `$ref` on the way may yet lead elsewhere, as more files and `$id`s are found)
+          if (!passed.size) {
+            target.targets.set(fragment, result)
           }
+          return result
         }
       }
     }
@@ -596,7 +616,9 @@ export async function linkReferences(
         i += key === keys[i] ? 0 : end - i - 1
         const value = node[key] as unknown
         if (isContainer(value) && !resourceOf(value)) {
-          places.set(value, {holder: node, key, ...places.get(value), resource}) // (it was taken for data)
+          // (it was taken for data)
+          const place = places.get(value)
+          places.set(value, {...(place?.holder ? place : placeOf(node, key)), kind: place?.kind, resource})
         }
         node = value
       } else if (typeof node.$ref === 'string') {
@@ -620,7 +642,7 @@ export async function linkReferences(
   }
 
   function pointerOf(node: object): string[] | undefined {
-    if (!places.get(node)?.holder && ![...documents.values()].some(_ => _.root === node)) {
+    if (!places.get(node)?.holder && !roots.has(node)) {
       return undefined
     }
     const keys: string[] = []
@@ -711,7 +733,9 @@ export async function linkReferences(
             resourceOf(target) ?? resource,
             kind === 'unknown' ? (places.get(target)?.kind ?? 'schema') : kind,
           )
-          await load()
+          if (started[0] < refs.length || started[1] < dynamicRefs.length) {
+            await load()
+          }
         }
       } else {
         const at = whereIs($ref, resource, node)?.location
@@ -735,7 +759,7 @@ export async function linkReferences(
   const main = addDocument(root, location)
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) =>
-    locationOf('.', at) === locationOf('.', location) && isDeepStrictEqual(other, root)
+    locationOf('.', at) === locationOf('.', location) && isDeepEqual(other, root)
   await load()
   await followAll()
   if (dynamicRefs.length && set) {
@@ -745,7 +769,7 @@ export async function linkReferences(
     await followAll()
   }
   for (const document of documents.values()) {
-    document.isMain = document === main || isDeepStrictEqual(document.root, root)
+    document.isMain = document === main || isDeepEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
   const ledTo = new Map<Document, Set<Document>>()
@@ -916,6 +940,10 @@ export function inlineReferences(
         throw tooDeep(maxDepth, `#/${trail.join('/')}`)
       }
       const value = node[key] as unknown
+      if (!isContainer(value)) {
+        trail.pop()
+        continue
+      }
       const reference = linkOf(value)
       const resolved = reference ? resolve(value as JSONSchema, reference) : value
       const result = standIns.get(resolved) ?? resolved
@@ -1055,7 +1083,7 @@ function isObject(value: unknown): value is JSONSchema {
 
 /** Whether two values are the same, of those that can't lead back to themselves */
 function repeats(value: unknown, other: unknown): boolean {
-  return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepStrictEqual(value, other))
+  return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepEqual(value, other))
 }
 
 /** `name`, as opposed to nothing or `/a/pointer` */

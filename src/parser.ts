@@ -1,7 +1,7 @@
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
-import {describeEnum, nameOf, rootNameFromFile, typeName} from './names'
+import {describeEnum, nameOf, Naming, rootNameFromFile, typeName} from './names'
 import type {AST, TInterface, TInterfaceParam, TIntersection, TNamedInterface, TTuple} from './types/AST'
 import {
   hasStandaloneName,
@@ -28,10 +28,13 @@ import {
   isBoolean,
   isPrimitive,
 } from './types/JSONSchema'
-import {ANNOTATION_KEYWORDS} from './keywords'
+import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
+import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
+import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
+  allowedNames,
   formatTypeOf,
   hasType,
   isOpaque,
@@ -43,7 +46,8 @@ import {
 } from './utils'
 import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
-export type Processed = Map<NormalizedJSONSchema, Map<SchemaType, AST>>
+/** What each schema became as each of its types. (By type first: most schemas have one, and a `Map` for each schema takes more memory than its type) */
+export type Processed = Map<SchemaType, Map<NormalizedJSONSchema, AST>>
 
 /**
  * The root of the document. From draft 6 on it may be a boolean schema on its own (`true`
@@ -93,7 +97,7 @@ export function parse(
     // way the intersection is the first call's to build: hand back its node -- finished,
     // or the placeholder that call fills in as it unwinds -- rather than pushing these
     // same types onto it a second time.
-    const seen = processed.get(intersection)?.get('ALL_OF')
+    const seen = processed.get('ALL_OF')?.get(intersection)
     if (seen) {
       return seen
     }
@@ -141,12 +145,14 @@ export function nameAnonymousRecursiveTypes(
   dereferencedPaths: DereferencedPaths,
 ): void {
   const refNames = new Map<AST, string>()
-  processed.forEach((asts, schema) => {
-    const name = justName(dereferencedPaths.get(schema))
-    if (name) {
-      asts.forEach(_ => refNames.set(_, name))
-    }
-  })
+  for (const asts of processed.values()) {
+    asts.forEach((ast, schema) => {
+      const name = justName(dereferencedPaths.get(schema))
+      if (name) {
+        refNames.set(ast, name)
+      }
+    })
+  }
 
   // The generator emits a named type by reference (and declares it separately), and
   // inlines everything else -- so it recurses forever exactly when some cycle is made
@@ -308,12 +314,12 @@ function parseAsTypeWithCache(
   checkSchema(schema, keyName)
 
   // If we've seen this node before, return it.
-  let cachedTypeMap = processed.get(schema)
-  if (!cachedTypeMap) {
-    cachedTypeMap = new Map()
-    processed.set(schema, cachedTypeMap)
+  let cache = processed.get(type)
+  if (!cache) {
+    cache = new Map()
+    processed.set(type, cache)
   }
-  const cachedAST = cachedTypeMap.get(type)
+  const cachedAST = cache.get(schema)
   if (cachedAST) {
     return cachedAST
   }
@@ -322,7 +328,7 @@ function parseAsTypeWithCache(
   // them in place using set(). This is to avoid cycles.
   // TODO: Investigate alternative approaches (lazy-computing nodes, etc.)
   const ast = {} as AST
-  cachedTypeMap.set(type, ast)
+  cache.set(schema, ast)
 
   // Update the AST in place. This updates the `processed` cache, as well
   // as any nodes that directly reference the node.
@@ -608,8 +614,10 @@ function parseNonLiteral(
           // it, and leave out a type that no member admits
           for (const key of ['anyOf', 'oneOf'] as const) {
             if (key in member) {
-              member[key] = member[key]!.flatMap(_ => narrowMember(_, type, options))
-              if (!member[key]!.length) {
+              member[key] = narrowMembers(member[key]!, type, options)
+              if (!member[key]) {
+                delete member[key]
+              } else if (!member[key].length) {
                 if (schema[key]!.length) {
                   log('yellow', 'parser', `No ${key} member admits "${type}": left out of the union`, schema)
                 }
@@ -762,7 +770,16 @@ function parseBranches(
       }
       return takesRest ? requiredKeyType(schema, key, scope, options, processed) : undefined
     })
-    return params.length ? {params: [ast, interfaceOf(params)], type: 'INTERSECTION'} : ast
+    const partial = new Map(
+      keys.flatMap(key => {
+        const found = findDeclarationIn(member, key) !== undefined ? undefined : findPartialDeclaration(member, key)
+        return found
+          ? [[key, {type: declaredType(found.declaration, key, options, processed), others: found.others}] as const]
+          : []
+      }),
+    )
+    const all = [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+    return all.length ? {params: [ast, ...all], type: 'INTERSECTION'} : ast
   })
 }
 
@@ -792,7 +809,21 @@ function parseRequired(
   processed: Processed,
 ): AST[] {
   const keys = undeclaredRequired(owner)
-  const declarations = new Map(keys.map(key => [key, findDeclaration(schema, key, scope)]))
+  const ownTypes = otherTypesThanObject(owner)
+  const partial = new Map<string, PartialKeyType>()
+  const declarations = new Map(
+    keys.map(key => {
+      const declaration = findDeclaration(schema, key, scope)
+      const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(schema, key)
+      if (found && (ownTypes.length || found.others.length)) {
+        partial.set(key, {
+          type: declaredType(found.declaration, key, options, processed),
+          others: [...ownTypes, ...found.others],
+        })
+      }
+      return [key, found?.declaration]
+    }),
+  )
   // the keys declared nowhere too, unless the owner has an interface of its own to list them or
   // may match something other than objects
   const takesRest =
@@ -805,14 +836,63 @@ function parseRequired(
       ),
     ]
   }
-  const params = requireKeys(keys, key => {
+  const strict = keys.filter(_ => !partial.has(_))
+  const params = requireKeys(strict, key => {
     const declaration = declarations.get(key)
     if (declaration !== undefined) {
       return declaredType(declaration, key, options, processed)
     }
     return takesRest ? valueType(owner, key, options, processed) : undefined
   })
-  return params.length ? [interfaceOf(params)] : []
+  return [...(params.length ? [interfaceOf(params)] : []), ...requiredOfObjects(partial, options, processed)]
+}
+
+/** The type of a property of the objects among the values, which can also be of the `others` */
+interface PartialKeyType {
+  type: KeyType
+  others: readonly OtherType[]
+}
+
+/** `{a: A} | null`: the keys are required of objects, and any value of the other types is valid */
+function requiredOfObjects(types: ReadonlyMap<string, PartialKeyType>, options: Options, processed: Processed): AST[] {
+  if (!types.size) {
+    return []
+  }
+  const others = new Map<JSONSchema4TypeName, NormalizedJSONSchema[]>()
+  for (const {type, holder} of [...types.values()].flatMap(_ => _.others)) {
+    others.set(type, [...(others.get(type) ?? []), holder])
+  }
+  const params = requireKeys([...types.keys()], key => types.get(key)!.type)
+  return [{params: [interfaceOf(params), ...[...others].map(_ => astOfType(..._, options, processed))], type: 'UNION'}]
+}
+
+/** Any value of the type, with what one of the `holders` says of the items or the `format` */
+function astOfType(
+  type: JSONSchema4TypeName,
+  holders: readonly NormalizedJSONSchema[],
+  options: Options,
+  processed: Processed,
+): AST {
+  switch (type) {
+    case 'array': {
+      const items = holders.map(_ => _.items).find(_ => isPlainObject(_)) as NormalizedJSONSchema | undefined
+      const params = items ? parse(items, options, undefined, processed) : options.unknownAny ? T_UNKNOWN : T_ANY
+      return {params, type: 'ARRAY'}
+    }
+    case 'boolean':
+      return {type: 'BOOLEAN'}
+    case 'integer':
+    case 'number':
+      return {type: 'NUMBER'}
+    case 'null':
+      return {type: 'NULL'}
+    case 'string': {
+      const formatType = holders.map(_ => formatTypeOf(_, options)).find(_ => _ !== undefined)
+      return formatType === undefined ? {type: 'STRING'} : {params: formatType, type: 'CUSTOM_TYPE'}
+    }
+    default:
+      return options.unknownAny ? T_UNKNOWN : T_ANY
+  }
 }
 
 /**
@@ -907,6 +987,10 @@ function requiredKeyType(
     : declaredType(declaration, key, options, processed)
 }
 
+function matchingPatterns(schema: NormalizedJSONSchema, key: string): [string, NormalizedJSONSchema][] {
+  return Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+}
+
 /**
  * The type `schema` gives a value at `key`, its `properties` aside: that of the
  * `patternProperties` the key matches (all of them), else that of `additionalProperties` -- whose
@@ -916,13 +1000,14 @@ function requiredKeyType(
  * `unknown`.
  */
 function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
-  const matching = Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+  const matching = matchingPatterns(schema, key)
   if (matching.length) {
     const params = matching.map(([, patternSchema]) => {
       const ast = parse(patternSchema, options, key, processed)
       // the index signature had it parsed already, and a comment naming the pattern appended
-      // (see `parseSchema`) that the member does better without
-      return hasStandaloneName(ast) ? ast : {...ast, comment: patternSchema.description}
+      // (see `parseSchema`) that the member does better without. (One that is still being parsed, for
+      // a schema that leads back to itself, has nothing to copy yet.)
+      return !ast.type || hasStandaloneName(ast) ? ast : {...ast, comment: patternSchema.description}
     })
     return {
       ast: params.length === 1 ? params[0] : {params, type: 'INTERSECTION'},
@@ -1018,6 +1103,66 @@ function findDeclarationIn(
   }
 }
 
+/** Of a property in a schema that is also for values of the `others`, so that a value doesn't have to be an object */
+interface PartialDeclaration {
+  declaration: NormalizedJSONSchema
+  others: readonly OtherType[]
+}
+
+/** A type that `holder` allows besides objects */
+interface OtherType {
+  type: JSONSchema4TypeName
+  holder: NormalizedJSONSchema
+}
+
+/** What `findDeclarationIn` passes over: a declaration in a schema for objects and other types */
+function findPartialDeclaration(
+  schema: NormalizedJSONSchema,
+  key: string,
+  seen = new Set<NormalizedJSONSchema>(),
+): PartialDeclaration | undefined {
+  if (isOpaque(schema) || seen.has(schema)) {
+    return undefined
+  }
+  seen.add(schema)
+  const parts = partsOfOtherTypes(schema)
+  if (parts) {
+    const member = parts.member as NormalizedJSONSchema
+    const declaration = findDeclarationIn(member, key)
+    const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    return found && {...found, others: [...othersOf(parts.others, parts.holder), ...found.others]}
+  }
+  const others = otherTypesThanObject(schema)
+  if (!isObjectOnly(schema) && !others.length) {
+    return undefined
+  }
+  if (hasProperty(schema, key)) {
+    return {declaration: schema.properties![key], others}
+  }
+  for (const member of (schema[Intersection] ?? schema).allOf ?? []) {
+    const declaration = findDeclarationIn(member, key)
+    const found = declaration !== undefined ? {declaration, others: []} : findPartialDeclaration(member, key, seen)
+    if (found) {
+      return {...found, others: [...others, ...found.others]}
+    }
+  }
+}
+
+/** If the `type` of `schema` lists `object`, the others that it lists */
+function otherTypesThanObject(schema: NormalizedJSONSchema): OtherType[] {
+  const {type} = schema
+  return Array.isArray(type) && type.includes('object')
+    ? othersOf(
+        type.filter(_ => _ !== 'object'),
+        schema,
+      )
+    : []
+}
+
+function othersOf(types: readonly JSONSchema4TypeName[], holder: LinkedJSONSchema): OtherType[] {
+  return types.map(type => ({type, holder: holder as NormalizedJSONSchema}))
+}
+
 /** True unless `schema`'s `type` says its instances may be something other than objects (`required` asks nothing of those) */
 function isObjectOnly(schema: NormalizedJSONSchema): boolean {
   return schema.type === undefined || schema.type === 'object'
@@ -1034,12 +1179,54 @@ function isNamed(schema: NormalizedJSONSchema, options: Options): boolean {
 }
 
 /**
+ * The `members` of an `anyOf`/`oneOf` that are for a value of the given `type` (see `narrowMember`), or `undefined` if
+ * they say no more about it than that. A member that is only read as another type, because it has `properties` for
+ * example, allows any value of this one. It is left out all the same if others name the type.
+ */
+function narrowMembers(
+  members: LinkedJSONSchema[],
+  type: JSONSchema4TypeName,
+  options: Options,
+): LinkedJSONSchema[] | undefined {
+  const forType = members.filter(_ => {
+    const said = saidTypes(_)
+    return !said?.isImplied || said.types.includes(type)
+  })
+  const narrowed = forType.flatMap(_ => narrowMember(_, type, options))
+  const isVacuous = narrowed.length
+    ? narrowed.every(_ => isOnlyType(_, type, options))
+    : forType.length < members.length
+  return isVacuous ? undefined : narrowed
+}
+
+/** Whether `schema` allows every value of the given `type`, and has no name for it */
+function isOnlyType(schema: LinkedJSONSchema, type: JSONSchema4TypeName, options: Options): boolean {
+  return (
+    isPlainObject(schema) &&
+    schema.type === type &&
+    !(schema as NormalizedJSONSchema)[Intersection] &&
+    !isNamed(schema as NormalizedJSONSchema, options) &&
+    Object.entries(schema).every(
+      ([key, value]) =>
+        !TYPE_RELEVANT_KEYWORDS.has(key) ||
+        key === 'type' ||
+        (key === 'required' && Array.isArray(value) && !value.length) ||
+        (key === 'additionalProperties' && value === true) ||
+        (key === 'minItems' && value === 0),
+    )
+  )
+}
+
+/**
  * `member` (of an `anyOf`/`oneOf`) as it applies to a value of the given `type`: left out if it
  * admits no such value, a copy typed `type` (its own members narrowed the same way) if that is
  * narrower than its `type` -- unless it is a declaration of its own, shared, or already split
  * into an intersection -- else as it is.
  */
 function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, options: Options): LinkedJSONSchema[] {
+  if (type === 'null' && Array.isArray(member.enum) && member.enum.includes(null)) {
+    return [member] // (its `type` may not say so anymore: see the normalizer)
+  }
   if (!admitsType(member, type)) {
     return []
   }
@@ -1164,20 +1351,33 @@ function nameFor(
   const definitionKey = (owner ?? schema)[DefinitionKey]
   const wish = nameOf(whole, definitionKey ?? (takesKey ? keyName : undefined), options)
   const isByKey = wish?.source === 'definition' && definitionKey === undefined
+  const title = typeof whole.title === 'string' ? whole.title : undefined
+  const origin = whole[Origin]
+  const isDefinitionCopy = whole[Referenced]?.isDefinition
+  const isProperty = whole[WrittenIn] !== undefined
   return {
     // (an enum can't do without a name, whatever its key or title)
     standaloneName:
       wish?.name ?? (takesKey ? nameByKey(definitionKey ?? keyName ?? (whole.title || undefined)) : undefined),
-    naming: {
-      source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
-      definitionKey,
-      title: typeof whole.title === 'string' ? whole.title : undefined,
-      origin: whole[Origin],
-      isDefinitionCopy: whole[Referenced]?.isDefinition,
-      isProperty: whole[WrittenIn] !== undefined,
-    },
+    naming:
+      wish || definitionKey !== undefined || title !== undefined || origin || isDefinitionCopy !== undefined
+        ? {
+            source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
+            definitionKey,
+            title,
+            origin,
+            isDefinitionCopy,
+            isProperty,
+          }
+        : isProperty
+          ? UNNAMED_PROPERTY
+          : UNNAMED,
   }
 }
+
+/** The `naming` of most types, which ask for no name: one for all, as a large schema has a hundred thousand of them */
+const UNNAMED: Naming = Object.freeze({source: 'key', isProperty: false} as const)
+const UNNAMED_PROPERTY: Naming = Object.freeze({source: 'key', isProperty: true} as const)
 
 /** The name of an `enum` whose key can't be one: `_404` */
 function nameByKey(key: string | undefined): string | undefined {
@@ -1202,6 +1402,9 @@ function newInterface(
   keyName?: string,
 ): TInterface {
   const {params, patternProperties} = parseSchema(schema, scope, options, processed)
+  const isClosed =
+    schema.additionalProperties === false ||
+    (allowedNames(schema) !== undefined ? !undeclaredRequired(schema).length : schema.patternProperties !== undefined)
   // `extends` holds schemas once dereferenced, whatever the draft 4 typings say
   const superTypes = ((schema.extends as SchemaSchema[] | undefined) ?? []).map(
     _ => parse(_, options, undefined, processed) as TNamedInterface,
@@ -1218,7 +1421,7 @@ function newInterface(
     // `unreachableDefinitions` option) ride along as params only to get declared, never
     // as members, so they are kept beside the signature and do not count as members.
     params:
-      params.every(_ => _.isUnreachableDefinition) && superTypes.length === 0 && schema.additionalProperties === false
+      params.every(_ => _.isUnreachableDefinition || _.isPatternProperty) && superTypes.length === 0 && isClosed
         ? [...params, CLOSED_EMPTY_OBJECT_PARAM]
         : params,
     patternProperties,
@@ -1280,15 +1483,19 @@ function parseSchema(
     keyName: key,
   }))
 
-  // rendered through the index signature (below), not as params of their own
-  const patternProperties: TInterfaceParam[] = Object.entries(schema.patternProperties ?? {}).map(([key, value]) => ({
-    ast: parse(value, options, key, processed),
-    isIndexSignature: false,
-    isPatternProperty: true,
-    isReadOnly: isReadOnly(value),
-    isRequired: isRequired(schema, key, value),
-    isUnreachableDefinition: false,
-    keyName: key,
+  // rendered through index signatures (below), not as params of their own
+  const patternProperties: PatternParam[] = Object.entries(schema.patternProperties ?? {}).map(([pattern, value]) => ({
+    ...keysOfPattern(pattern),
+    param: {
+      ast: parse(value, options, pattern, processed),
+      isIndexSignature: false,
+      isPatternProperty: true,
+      isReadOnly: isReadOnly(value),
+      isReference: isReference(value, schema.patternProperties!, pattern),
+      isRequired: isRequired(schema, pattern, value),
+      isUnreachableDefinition: false,
+      keyName: pattern,
+    },
   }))
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
@@ -1302,37 +1509,13 @@ function parseSchema(
         keyName: key,
       }))
 
-  // TypeScript cannot constrain keys by regex, so patternProperties are folded into the one
-  // string index signature, typed as the union of their value types:
-  let declaredOnly: TInterfaceParam[] = [] // listed only so that their named types get declared
-  let indexSignatureMembers: TInterfaceParam[]
-  switch (schema.additionalProperties) {
-    case true: // already admits every value; the patterns are listed only to get their named types declared
-      declaredOnly = patternProperties
-      indexSignatureMembers = []
-      break
-    case undefined: // validate against the patterns alone, as if it were `false`
-    case false:
-      indexSignatureMembers = patternProperties
-      break
-    default:
-      indexSignatureMembers = patternProperties.concat({
-        ast: parse(schema.additionalProperties, options, INDEX_SIGNATURE_KEY, processed),
-        isIndexSignature: false,
-        isPatternProperty: true,
-        isReadOnly: isReadOnly(schema.additionalProperties),
-        isRequired: false,
-        isUnreachableDefinition: false,
-        keyName: '[k: string]',
-      })
-  }
-
   // A key that is `required` but has no `properties` entry is a member all the same (`required`
   // doesn't depend on `properties`, in any draft), typed by whatever does apply to a value at that
   // key: a declaration among the schemas that go with this one (see `findDeclaration`), else this
   // schema's `patternProperties`/`additionalProperties` (see `valueType`).
+  const undeclared = undeclaredRequired(schema)
   asts.push(
-    ...requireKeys(undeclaredRequired(schema), key => {
+    ...requireKeys(undeclared, key => {
       const declaration = findDeclaration(schema, key, scope)
       if (declaration === undefined) {
         return valueType(schema, key, options, processed)
@@ -1343,50 +1526,239 @@ function parseSchema(
     }),
   )
 
-  if (!indexSignatureMembers.length && schema.additionalProperties === false) {
+  // With `propertyNames: {enum: […]}` there are no other keys, and each one can be a member
+  const names = allowedNames(schema)
+  if (names) {
+    const others = names.filter(_ => !hasProperty(schema, _) && !undeclared.includes(_))
+    asts.push(
+      ...requireKeys(others, key =>
+        schema.additionalProperties !== false || matchingPatterns(schema, key).length
+          ? valueType(schema, key, options, processed)
+          : undefined,
+      ).map(_ => ({..._, isListed: true, isRequired: false})),
+    )
     return {params: asts.concat(unreachableDefinitions)}
   }
 
-  const members = indexSignatureMembers.map(_ => _.ast)
-  let indexSignature: AST
-  if (!members.length) {
-    indexSignature = options.unknownAny ? T_UNKNOWN_ADDITIONAL_PROPERTIES : T_ANY_ADDITIONAL_PROPERTIES
-  } else if (members.length === 1) {
-    indexSignature = members[0]
-  } else {
-    indexSignature = {
-      isOfPatterns: true,
-      keyName: '[k: string]',
-      type: 'UNION',
-      params: members,
-    }
-  }
+  const rest = typeOfOtherKeys(schema, patternProperties, options, processed)
+  const isClosed =
+    schema.additionalProperties === false || !(schema.additionalProperties ?? options.additionalProperties)
+  const listed = new Set(asts.map(_ => _.keyName))
+  const {named, signatures, declaredOnly, inKeyTypes} = parsePatterns(patternProperties, rest, isClosed, listed)
+  // A pattern for certain keys only, such as `^(in|ex)clude$`, gives properties: TypeScript has no index signature for them
+  asts.push(...named)
 
-  // pass "true" for isRequired because in TS, properties
-  // defined via index signatures are already optional
-  const indexSignatureParam: TInterfaceParam = {
-    ast: indexSignature,
-    isIndexSignature: true,
-    isPatternProperty: false,
-    // nothing writable may come in through a readonly index signature
-    isReadOnly: indexSignatureMembers.length > 0 && indexSignatureMembers.every(_ => _.isReadOnly),
-    isRequired: true,
-    isUnreachableDefinition: false,
-    keyName: '[k: string]',
-  }
-
-  // The members of a union are also listed as non-rendered params, so that their named types are
-  // still declared when the optimizer collapses it (e.g. `X | unknown` to `unknown`). They go
-  // after the index signature: the optimizer rewrites only the first param that holds a given AST.
-  if (indexSignatureMembers.length > 1) {
-    declaredOnly = indexSignatureMembers
-  }
   // Declaration order as on master: types from patternProperties before unreachable definitions,
   // a signature that comes from additionalProperties alone after them.
   return patternProperties.length
     ? {
-        params: asts.concat(indexSignatureParam, declaredOnly, unreachableDefinitions),
-        patternProperties: patternProperties.map(({ast, keyName}) => ({ast, pattern: keyName})),
+        params: asts.concat(signatures, declaredOnly, unreachableDefinitions),
+        patternProperties: patternProperties.map(({param: {ast, keyName}}, i) => ({
+          ast,
+          pattern: keyName,
+          isInKeyType: inKeyTypes.has(patternProperties[i]),
+        })),
       }
-    : {params: asts.concat(unreachableDefinitions, indexSignatureParam)}
+    : {params: asts.concat(unreachableDefinitions, signatures)}
+}
+
+/** One of the `patternProperties`, and its keys as TypeScript can tell them */
+interface PatternParam extends PatternKeys {
+  param: TInterfaceParam
+}
+
+/**
+ * What a key that no `properties` or `patternProperties` are for can hold: nothing (`undefined`), or a type.
+ *
+ * A schema without `additionalProperties` allows anything there. But if TypeScript can't tell which keys match a pattern,
+ * to say so would give `[k: string]: unknown`, without a word of the pattern's type. So the pattern's type is then the one
+ * for all keys.
+ */
+function typeOfOtherKeys(
+  {additionalProperties}: SchemaSchema,
+  patterns: PatternParam[],
+  options: Options,
+  processed: Processed,
+): TInterfaceParam | undefined {
+  const isOpen =
+    additionalProperties ??
+    (!patterns.length ||
+      (options.additionalProperties && patterns.every(_ => _.isExact || _.param.ast.type === 'NEVER')))
+  if (isOpen === false) {
+    return undefined
+  }
+  const isSchema = isOpen !== true
+  return {
+    ast: isSchema
+      ? parse(isOpen, options, INDEX_SIGNATURE_KEY, processed)
+      : options.unknownAny
+        ? T_UNKNOWN_ADDITIONAL_PROPERTIES
+        : T_ANY_ADDITIONAL_PROPERTIES,
+    isIndexSignature: false,
+    isPatternProperty: true,
+    isReadOnly: isSchema && isReadOnly(isOpen),
+    isRequired: false,
+    isUnreachableDefinition: false,
+    keyName: INDEX_SIGNATURE_KEY,
+  }
+}
+
+/**
+ * The index signatures for `patternProperties` and for the keys that they leave (`rest`):
+ *
+ *     {patternProperties: {'^x-': {type: 'string'}}, additionalProperties: {type: 'number'}}
+ *     {[k: `x-${string}`]: string; [k: string]: string | number}
+ *
+ * TypeScript wants the second to allow what the first does (see `generateIndexSignatureType`), and checks a value
+ * against every index signature that is for its key, as JSON Schema does with patterns.
+ *
+ * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.2
+ */
+function parsePatterns(
+  patterns: PatternParam[],
+  rest: TInterfaceParam | undefined,
+  /** There are no other keys than those of `properties` and `patternProperties` */
+  isClosed: boolean,
+  /** The keys that are in the type already */
+  listed: ReadonlySet<string>,
+): {
+  /** The properties whose names patterns list */
+  named: TInterfaceParam[]
+  signatures: TInterfaceParam[]
+  /** Listed only so that their named types get declared */
+  declaredOnly: TInterfaceParam[]
+  /** The patterns that need no comment to say which keys they are for */
+  inKeyTypes: Set<PatternParam>
+} {
+  const named = new Map<string, TInterfaceParam>()
+  const inKeyTypes = new Set<PatternParam>()
+  const declaredOnly = new Set<TInterfaceParam>()
+  const allowsAnything = ({ast}: TInterfaceParam) => ast.type === 'ANY' || ast.type === 'UNKNOWN'
+  const isForAllKeys = !isClosed || patterns.some(_ => _.keys.some(isAnyKey))
+  const ofAnyKey: TInterfaceParam[] = []
+  const ofSomeKeys: PatternParam[] = []
+  for (const pattern of patterns) {
+    const {isExact, keys, param} = pattern
+    if (!isForAllKeys && param.ast.type === 'NEVER' && !patterns.some(_ => _ !== pattern && shareKeys(pattern, _))) {
+      continue // (no other key is allowed either)
+    }
+    const names = keys.map(onlyKey).filter(_ => _ !== undefined)
+    const types = keys.filter(_ => _.includes(ANYTHING))
+    // Where all keys have an index signature, one for some of them is only of use if it says more, and is only right
+    // if it isn't for more of them than the pattern
+    if (isForAllKeys && (!isExact || (types.length > 0 && allowsAnything(param)))) {
+      ofAnyKey.push(param)
+      continue
+    }
+    if (isExact) {
+      inKeyTypes.add(pattern)
+    }
+    if (types.some(isAnyKey)) {
+      ofAnyKey.push(param)
+      continue
+    }
+    for (const keyName of names) {
+      if (listed.has(keyName)) {
+        declaredOnly.add(param)
+        continue
+      }
+      const other = named.get(keyName)
+      named.set(keyName, {
+        ...param,
+        // (both apply)
+        ...(other && {
+          ast: {params: [other.ast, param.ast], type: 'INTERSECTION'},
+          isReadOnly: other.isReadOnly && param.isReadOnly,
+          isReference: false,
+        }),
+        isListed: true,
+        isPatternProperty: false,
+        isRequired: false,
+        keyName,
+        siblingPatterns: patterns.filter(_ => _ !== pattern).map(_ => _.param.keyName),
+      })
+    }
+    if (types.length) {
+      ofSomeKeys.push({...pattern, keys: types})
+    }
+  }
+
+  const signatures = signaturesOf(ofSomeKeys)
+  const ofAll = [...ofAnyKey]
+  if (rest && patterns.some(_ => _.isExact && _.keys.some(isAnyKey))) {
+    declaredOnly.add(rest) // (a pattern is for the other keys too)
+  } else if (rest && allowsAnything(rest)) {
+    ofAll.splice(0).forEach(_ => declaredOnly.add(_))
+    ofAll.push(rest)
+  } else if (rest) {
+    ofAll.push(rest)
+  }
+  if (ofAll.length) {
+    signatures.push({keys: undefined, members: ofAll})
+  }
+  for (const {members} of signatures) {
+    if (members.length > 1) {
+      members.forEach(_ => declaredOnly.add(_))
+    }
+  }
+  return {
+    declaredOnly: [...declaredOnly],
+    inKeyTypes,
+    named: [...named.values()],
+    signatures: signatures.map(({keys, members}) => indexSignatureOf(members, keys)),
+  }
+}
+
+/** The key types of `patterns`, each once (TypeScript allows no more), with the types of the patterns that it is for */
+function signaturesOf(patterns: PatternParam[]): {keys: KeyTemplate[] | undefined; members: TInterfaceParam[]}[] {
+  const signatures: {keys: KeyTemplate[]; members: TInterfaceParam[]}[] = []
+  const done: KeyTemplate[] = []
+  for (const key of patterns.flatMap(_ => _.keys)) {
+    if (done.some(_ => isSameKey(_, key))) {
+      continue
+    }
+    done.push(key)
+    const [own, others] = partition(patterns, _ => _.keys.some(_ => isSameKey(_, key)))
+    // One that is for more keys than its pattern also has to allow what other patterns say about those
+    const isExact = own.every(_ => _.isExact)
+    const members = [...own, ...others.filter(_ => !isExact && _.keys.some(_ => mayOverlap(_, key)))].map(_ => _.param)
+    const same = signatures.find(_ => _.members.length === members.length && members.every(m => _.members.includes(m)))
+    if (same) {
+      same.keys.push(key)
+    } else {
+      signatures.push({keys: [key], members})
+    }
+  }
+  return signatures
+}
+
+function isSameKey(a: KeyTemplate, b: KeyTemplate): boolean {
+  return a.length === b.length && a.every((part, i) => part === b[i])
+}
+
+function shareKeys({keys: a}: PatternKeys, {keys: b}: PatternKeys): boolean {
+  return a.some(key => b.some(_ => mayOverlap(key, _)))
+}
+
+function partition<T>(all: readonly T[], isFirst: (one: T) => boolean): [T[], T[]] {
+  return [all.filter(isFirst), all.filter(_ => !isFirst(_))]
+}
+
+/** The index signature that is for the keys of all of `members` */
+function indexSignatureOf(members: TInterfaceParam[], keyTypes?: KeyTemplate[]): TInterfaceParam {
+  return {
+    ast:
+      members.length === 1
+        ? members[0].ast
+        : {isOfPatterns: true, keyName: INDEX_SIGNATURE_KEY, type: 'UNION', params: members.map(_ => _.ast)},
+    isIndexSignature: true,
+    isPatternProperty: false,
+    // nothing writable may come in through a readonly index signature
+    isReadOnly: members.every(_ => _.isReadOnly),
+    // (it already says that a key may be missing)
+    isRequired: true,
+    isUnreachableDefinition: false,
+    keyName: INDEX_SIGNATURE_KEY,
+    keyTypes,
+  }
 }

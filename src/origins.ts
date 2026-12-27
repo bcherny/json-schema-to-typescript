@@ -10,57 +10,72 @@ interface Holder {
   key: string
   isDefinition: boolean
   groups: string[]
+  /** The closest one around it */
+  outer?: Holder
+}
+
+/** The keys of the properties and definitions around `holder`, outermost first */
+function keysAround({outer}: Holder): string[] {
+  const keys: string[] = []
+  for (let at = outer; at; at = at.outer) {
+    keys.unshift(at.key)
+  }
+  return keys
 }
 
 /**
- * Calls `visit` once with each schema in `document`. `within` has the keys of the properties and definitions
- * around it, outermost first; `holder` is there if it is one of those itself. Definitions are what is in
- * `definitions` and `$defs`, and in keywords that aren't JSON Schema's, such as `components: {schemas: …}`
+ * Calls `visit` once with each schema in `document`, and what holds it if it is a property or definition itself.
+ * Definitions are what is in `definitions` and `$defs`, and in keywords that aren't JSON Schema's, such as `components: {schemas: …}`
  * (`groups` is `['components', 'schemas']` then).
  */
-export function eachSchema(
-  document: unknown,
-  visit: (schema: JSONSchema, within: string[], holder?: Holder) => void,
-): void {
+function eachSchema(document: unknown, visit: (schema: JSONSchema, holder?: Holder) => void): void {
   const seen = new Set<unknown>()
   const schemas = new Map<object, boolean>()
-  const go = (schema: unknown, within: string[], holder?: Holder): void => {
+  const go = (schema: unknown, outer?: Holder, holder?: Holder): void => {
     if (!isPlainObject(schema) || seen.has(schema)) {
       return
     }
     seen.add(schema)
-    visit(schema as JSONSchema, within, holder)
-    const inside = holder ? [...within, holder.key] : within
-    for (const [keyword, value] of Object.entries(schema as JSONSchema)) {
+    visit(schema as JSONSchema, holder)
+    const inside = holder ?? outer
+    for (const keyword of Object.keys(schema as JSONSchema)) {
+      const value = (schema as JSONSchema)[keyword]
+      if (typeof value !== 'object') {
+        continue
+      }
       if (!Object.prototype.hasOwnProperty.call(KEYWORDS, keyword)) {
-        goUnknown({map: schema as Holder['map'], key: keyword, isDefinition: true, groups: []}, inside, 2)
+        goUnknown({map: schema as Holder['map'], key: keyword, isDefinition: true, groups: [], outer: inside}, 2)
       } else if (MAPS.has(keyword)) {
         const isDefinition = keyword === 'definitions' || keyword === '$defs'
         const groups = isDefinition ? [keyword] : []
         if (isPlainObject(value)) {
           const map = value as Holder['map']
-          Object.keys(map).forEach(key => go(map[key], inside, {map, key, isDefinition, groups}))
+          Object.keys(map).forEach(key => go(map[key], inside, {map, key, isDefinition, groups, outer: inside}))
         }
       } else if (SCHEMA_KEYWORDS.has(keyword)) {
-        ;([] as unknown[]).concat(value).forEach(_ => go(_, inside))
+        if (Array.isArray(value)) {
+          value.forEach(_ => go(_, inside))
+        } else {
+          go(value, inside)
+        }
       }
     }
   }
   /** What `holder` has there is a schema, or has some in it, `depth` levels down at most */
-  const goUnknown = (holder: Holder, within: string[], depth: number): void => {
+  const goUnknown = (holder: Holder, depth: number): void => {
     const value = holder.map[holder.key]
     if (!isPlainObject(value)) {
       return
     }
     if (looksLikeSchema(value as object, schemas)) {
-      go(value, within, holder)
+      go(value, holder.outer, holder)
     } else if (depth > 0) {
       const map = value as Holder['map']
       const groups = [...holder.groups, holder.key]
-      Object.keys(map).forEach(key => goUnknown({map, key, isDefinition: true, groups}, within, depth - 1))
+      Object.keys(map).forEach(key => goUnknown({map, key, isDefinition: true, groups, outer: holder.outer}, depth - 1))
     }
   }
-  go(document, [])
+  go(document)
 }
 
 const MAPS: ReadonlySet<string> = new Set(['definitions', '$defs', 'properties', 'patternProperties'])
@@ -94,16 +109,16 @@ export class Origins {
 
   /** Marks the definitions in `document`, and itself if it is another `file` than the one being compiled */
   mark(document: unknown, file?: string): void {
-    eachSchema(document, (schema, within, holder) => {
+    eachSchema(document, (schema, holder) => {
       if (holder?.isDefinition) {
-        const origin = {file, key: holder.key, within, groups: holder.groups}
+        const origin = {file, key: holder.key, within: keysAround(holder), groups: holder.groups}
         setOrigin(schema, origin)
         this.definitions.push([holder, origin])
       } else if (holder) {
         const value = {properties: holder.map, key: holder.key}
         Object.defineProperty(schema, WrittenIn, {configurable: true, enumerable: false, value})
       } else if (schema === document && file !== undefined) {
-        setOrigin(schema, {file, within})
+        setOrigin(schema, {file, within: []})
       }
     })
   }

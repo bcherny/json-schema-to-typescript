@@ -1,4 +1,5 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
+import type {KeyTemplate} from './keyPatterns'
 import {align, Doc, fluid, group, hardline, ifBreak, indent, join, line, softline, Style} from './layout'
 import {isPlainObject} from './objects'
 
@@ -159,9 +160,24 @@ export interface MemberText {
   type: TypeText
 }
 
-/** `[k: string]` */
-export function indexSignature(): Doc {
-  return ['[', group([indent([softline, 'k: string']), softline]), ']']
+/** `[k: string]`, or ``[k: `x-${string}`]`` for the keys of `types` only */
+export function indexSignature(types: readonly KeyTemplate[] = []): Doc {
+  const keys = types.map(_ => keyword(templateLiteral(_)))
+  const type = keys.length > 1 ? inline(union(keys)) : (keys[0]?.doc ?? 'string')
+  return ['[', group([indent([softline, 'k: ', type]), softline]), ']']
+}
+
+/** `x-${string}` in backticks */
+function templateLiteral(key: KeyTemplate): string {
+  const parts = key.map(_ => (typeof _ === 'string' ? escapeTemplate(_) : '${string}'))
+  return `\`${parts.join('')}\``
+}
+
+function escapeTemplate(text: string): string {
+  return JSON.stringify(text)
+    .slice(1, -1)
+    .replace(/\\"/g, '"')
+    .replace(/`|\$(?=\{|$)/g, '\\$&')
 }
 
 /** `{a: A; b: B}`, on one line only if `mayFitOnLine` and it does */
@@ -183,7 +199,8 @@ export function object(
     mayTerminate(type.doc) ? (i < members.length - 1 ? separator : last) : '',
   ])
   const edge = bracketSpacing ? line : softline
-  return {doc: group(['{', indent([edge, join(line, docs)]), edge, '}'], !mayFitOnLine), kind: 'object'}
+  const mustBreak = !mayFitOnLine || members.some(({type}) => endsInLineComment(type.doc))
+  return {doc: group(['{', indent([edge, join(line, docs)]), edge, '}'], mustBreak), kind: 'object'}
 }
 
 /**

@@ -17,6 +17,8 @@ import {
  */
 type Rule = (schema: JSONSchema, document: JSONSchema) => void
 const rules = new Map<string, Rule>()
+/** The ones that only have something to do where there is a `$ref`, which most schemas haven't. They run first */
+const refRules = new Map<string, Rule>()
 
 /**
  * OpenAPI 3.0 `nullable: true` becomes `anyOf: [<schema>, {type: 'null'}]`, which the
@@ -71,7 +73,7 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
  * normalizer's `nullable` rule, which also reaches schemas in other files, once
  * dereferencing has pulled them in.
  */
-rules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => {
+refRules.set('Transform `nullable` next to a `$ref` to anyOf with null', schema => {
   if (isLinked(schema.$ref)) {
     normalizeNullable(schema)
   }
@@ -85,6 +87,13 @@ function isRequiredFlag(schema: JSONSchema, key: string): boolean {
 function asksForOwnType(schema: JSONSchema, key: string): boolean {
   return TYPE_RELEVANT_KEYWORDS.has(key) && !isRequiredFlag(schema, key)
 }
+
+/** What the `$ref` leads to evaluates items too, so there is no telling here which are left: the array stays open */
+refRules.set('Drop `unevaluatedItems` next to a `$ref`', schema => {
+  if (isLinked(schema.$ref)) {
+    delete schema.unevaluatedItems
+  }
+})
 
 /**
  * `inlineReferences` replaces a `$ref` that has sibling keywords with a shallow copy of its target,
@@ -114,7 +123,7 @@ function asksForOwnType(schema: JSONSchema, key: string): boolean {
  * This and the two rules after it have to run before dereferencing, while a `$ref` can still be
  * told from its siblings.
  */
-rules.set('Compose a `$ref` with the siblings that extend its target', schema => {
+refRules.set('Compose a `$ref` with the siblings that extend its target', schema => {
   if (!isLinked(schema.$ref) || 'tsType' in schema || 'tsEnumNames' in schema) {
     return
   }
@@ -177,7 +186,7 @@ rules.set('Compose a `$ref` with the siblings that extend its target', schema =>
  * for whoever wants the alias. The document root is left alone: its keywords describe the
  * type the document stands for (see `resolveRootRef`).
  */
-rules.set('Keep `$ref` siblings that have no say in the type on the referencing schema', (schema, document) => {
+refRules.set('Keep `$ref` siblings that have no say in the type on the referencing schema', (schema, document) => {
   if (!isLinked(schema.$ref) || schema === document) {
     return
   }
@@ -208,7 +217,7 @@ rules.set('Keep `$ref` siblings that have no say in the type on the referencing 
  * while the `$ref` is still visible, so the reference resolves to the target itself and the
  * object stays open, as it was before the keyword was supported.
  */
-rules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
+refRules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
   if (isLinked(schema.$ref)) {
     delete schema.unevaluatedProperties
   }
@@ -259,7 +268,12 @@ export function prenormalizeDocument<T>(document: T): T {
     // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --
     // or a property that happens to be named like one, hence both walks. The rules are
     // idempotent, and see the subschemas they create.
-    const apply = (schema: JSONSchema) => rules.forEach(rule => rule(schema, document as JSONSchema))
+    const apply = (schema: JSONSchema) => {
+      if (isLinked(schema.$ref)) {
+        refRules.forEach(rule => rule(schema, document as JSONSchema))
+      }
+      rules.forEach(rule => rule(schema, document as JSONSchema))
+    }
     for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
       // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
       // values in a file of their own. In an actual schema it's an error, which later phases raise.)

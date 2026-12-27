@@ -792,4 +792,32 @@ suite('an $id, an anchor or a file, where it takes more than looking it up', () 
     await compile({$ref: '#any', definitions} as JSONSchema, 'Root')
     expect(performance.now() - start).toBeLessThan(3000) // (0.2 s, or 5 s and more if it is looked through for every one)
   })
+
+  test('what a path leads to before all files are read is not what it leads to in the end', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'late-'))
+    const holding = (type: string) => [{properties: {p: {type}}}]
+    writeFileSync(join(folder, 'a.json'), JSON.stringify({examples: holding('string')}))
+    const p = {$ref: 'emb.json#/examples/0/properties/p'}
+    const schema = {
+      properties: {e: {$id: 'emb.json', examples: [{$ref: 'a.json#/examples/0'}]}, x: p, y: {...p}},
+      examples: holding('number'),
+    }
+    const output = await compile(schema as JSONSchema, 'Root', {cwd: folder, bannerComment: ''})
+    expect(output).toContain('y?: string')
+    rmSync(folder, {recursive: true})
+  })
+
+  test('a path through a $ref leads to a schema with its $id that is only found later', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'later-'))
+    writeFileSync(join(folder, 'b.json'), JSON.stringify({properties: {p: {type: 'number'}}}))
+    const p = {$ref: '#/definitions/d/properties/p'}
+    const schema = {
+      definitions: {d: {$ref: 'b.json'}},
+      examples: [{$id: 'b.json', properties: {p: {type: 'string'}}}],
+      properties: {x: p, z: {$ref: '#/examples/0'}, y: {...p}},
+    }
+    const output = await compile(schema as JSONSchema, 'Root', {cwd: folder, bannerComment: ''})
+    expect(output).toContain('y?: string')
+    rmSync(folder, {recursive: true})
+  })
 })

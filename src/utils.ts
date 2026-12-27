@@ -58,6 +58,26 @@ function traverseArray(
  */
 type TraverseCallback = (schema: LinkedJSONSchema, key: string | null, parent: LinkedJSONSchema | null) => void
 
+/** `schema` and what it is made of: the schemas in its `allOf`, `anyOf`, `oneOf` and `extends`, at any depth */
+export function withParts(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  const parts = new Set([schema])
+  for (const {allOf, anyOf, extends: bases, oneOf} of parts) {
+    ;[allOf, anyOf, bases, oneOf].flat().forEach(_ => isPlainObject(_) && parts.add(_ as LinkedJSONSchema))
+  }
+  return [...parts]
+}
+
+/**
+ * Whether `key` has a `default` in `schema`, or in what it is made of. `removeOptionalIfDefaultExists` then makes it
+ * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
+ */
+export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
+  return withParts(schema).some(({properties}) => {
+    const property = properties && hasOwn(properties, key) ? properties[key] : undefined
+    return property !== undefined && isPlainObject(property) && 'default' in property
+  })
+}
+
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
 const KEYWORD_ORDER = new Map<string, number>([
   ...[...NOT_SCANNED_FOR_DEFINITIONS].map(keyword => [keyword, -1] as const),
@@ -93,22 +113,22 @@ export function traverse(
 
   // One look at the node's own keys (rather than a probe for every subschema keyword there is,
   // most of which any one node lacks) finds the subschema keywords it has, visited first in
-  // keyword-table order, and the keys that definitions may technically sit under, visited after
-  const subschemaKeywords: number[] = []
-  const otherKeys: string[] = []
-  for (const key of Object.keys(schema)) {
+  // keyword-table order, and whether there are keys that definitions may technically sit under,
+  // visited after. The keywords are a bit each, as a list for each node adds up in a large schema.
+  const keys = Object.keys(schema)
+  let subschemaKeywords = 0
+  let hasOtherKeys = false
+  for (const key of keys) {
     const order = KEYWORD_ORDER.get(key)
     if (order === undefined) {
-      otherKeys.push(key)
+      hasOtherKeys = true
     } else if (order >= 0) {
-      subschemaKeywords.push(order)
+      subschemaKeywords |= 1 << order
     }
   }
 
-  if (subschemaKeywords.length > 1) {
-    subschemaKeywords.sort((a, b) => a - b)
-  }
-  for (const i of subschemaKeywords) {
+  for (; subschemaKeywords; subschemaKeywords &= subschemaKeywords - 1) {
+    const i = 31 - Math.clz32(subschemaKeywords & -subschemaKeywords) // (the lowest bit)
     const [keyword, holds] = SUBSCHEMA_KEYWORDS[i]
     const child = schema[keyword]
     if (!child) {
@@ -148,9 +168,9 @@ export function traverse(
     traverseArray(intersection.allOf, schema, callback, processed, scan)
   }
 
-  for (const key of otherKeys) {
+  for (const key of hasOtherKeys ? keys : []) {
     const child = schema[key]
-    if (!child || typeof child !== 'object') {
+    if (!child || typeof child !== 'object' || KEYWORD_ORDER.has(key)) {
       continue
     }
     if (key === 'extends' && !Array.isArray(child)) {
@@ -164,53 +184,30 @@ export function traverse(
 }
 
 /**
- * Walks every object/array reachable from `schema`, invoking `visit` on each plain
- * object node found outside instance data (`enum`, `default`...). `replace` swaps the node out in
- * its parent container, in place (a no-op for the root node, which has no parent).
- * Where `traverse` knows which keywords hold schemas and visits each node once, this
- * walk is keyword-agnostic (container objects such as a `properties` map are visited
- * too) and per occurrence:
- *
- * the same node object can be reachable from more than one parent/key (eg. two
- * schemas sharing a `$ref` node via a YAML alias, or one that dereferencing already
- * folded into a cycle), so `visit` runs for every occurrence. Only the recursion
- * into a node's children is guarded against repeating -- via `seen` -- to keep
- * cycles from looping forever.
+ * Calls `visit` once with each plain object reachable from `schema`, outside instance data (`enum`, `default`...).
+ * Where `traverse` knows which keywords hold schemas, this walk is keyword-agnostic: container objects such as a
+ * `properties` map are visited too.
  */
 export function eachSchemaNode(
   schema: unknown,
-  visit: (node: JSONSchema, replace: (nextNode: JSONSchema) => void) => void,
+  visit: (node: JSONSchema) => void,
   seen = new Set<unknown>(),
-  parent?: any,
-  key?: string,
   isMap = false,
 ): void {
-  if (!schema || typeof schema !== 'object' || isOpaque(schema)) {
-    return
-  }
-
-  if (!Array.isArray(schema)) {
-    visit(schema as JSONSchema, nextNode => {
-      if (parent) {
-        parent[key!] = nextNode
-      }
-    })
-  }
-
-  if (seen.has(schema)) {
+  if (!schema || typeof schema !== 'object' || isOpaque(schema) || seen.has(schema)) {
     return
   }
   seen.add(schema)
+  if (!Array.isArray(schema)) {
+    visit(schema as JSONSchema)
+  }
 
   for (const childKey of Object.keys(schema)) {
+    const child = (schema as any)[childKey]
     // instance data, never a nested schema, so an `$id`/`$ref` (or anything else) found
     // underneath is not schema vocabulary (but in a map, `const` is the name of a schema)
-    if (!isMap && JSON_DATA_KEYWORDS.has(childKey)) {
-      continue
-    }
-    const child = (schema as any)[childKey]
-    if (child && typeof child === 'object') {
-      eachSchemaNode(child, visit, seen, schema, childKey, !isMap && isSchemaMap(childKey, child, schema))
+    if (child && typeof child === 'object' && (isMap || !JSON_DATA_KEYWORDS.has(childKey))) {
+      eachSchemaNode(child, visit, seen, !isMap && isSchemaMap(childKey, child, schema))
     }
   }
 }
@@ -292,6 +289,28 @@ function upperCase(string: string): string {
  * Accented Latin ones become basic ones (`Café` => `Cafe`).
  */
 export function toSafeString(string: string): string {
+  let name = safeStrings.get(string)
+  if (name === undefined) {
+    if (typeof string !== 'string' || string.length > MAX_LENGTH) {
+      return makeSafe(string)
+    }
+    // (a new string, as one that is a part of another keeps all of that in memory: a whole YAML file)
+    string = string.split('').join('')
+    name = makeSafe(string)
+    if (safeStrings.size >= MAX_SAFE_STRINGS) {
+      safeStrings.clear()
+    }
+    safeStrings.set(string, name)
+  }
+  return name
+}
+
+/** What `toSafeString` returned: a schema has the same few names in it many times over */
+const safeStrings = new Map<string, string>()
+const MAX_SAFE_STRINGS = 10_000
+const MAX_LENGTH = 200
+
+function makeSafe(string: string): string {
   const name =
     // one form for `é`, whether it was typed as one character or two; then without its accent
     deburr(String(string ?? '').normalize('NFC'))
@@ -323,6 +342,48 @@ export function hasTag(comment: string): boolean {
 }
 
 /** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
+/**
+ * The only keys that an object can have, if its `propertyNames` lists them. Not if there are too many to print, since
+ * lists in each other's `additionalProperties` multiply, nor next to draft 3's `extends`, which may declare some
+ */
+export function allowedNames(schema: LinkedJSONSchema): string[] | undefined {
+  const names = hasOwn(schema, 'propertyNames') && !schema.extends ? stringsIn(schema.propertyNames) : undefined
+  return names && countNames(schema) <= MAX_NAMES ? names : undefined
+}
+
+const MAX_NAMES = 10_000
+
+function countNames(schema: unknown, seen = new Set<unknown>()): number {
+  if (!isPlainObject(schema) || seen.has(schema)) {
+    return 1
+  }
+  seen.add(schema)
+  const {propertyNames, additionalProperties} = schema as LinkedJSONSchema
+  return (stringsIn(propertyNames)?.length || 1) * countNames(additionalProperties, seen)
+}
+
+/** All strings that are valid, if a schema lists them */
+function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined {
+  if (schema === false) {
+    return []
+  }
+  if (!isPlainObject(schema) || seen.includes(schema)) {
+    return undefined
+  }
+  const {const: value, enum: values, type, allOf, anyOf} = schema as LinkedJSONSchema
+  if (value !== undefined || Array.isArray(values)) {
+    return [...new Set<unknown>(value === undefined ? values : [value])].filter(_ => typeof _ === 'string')
+  }
+  if (type === 'null') {
+    return []
+  }
+  const listsIn = (members: unknown) =>
+    Array.isArray(members) ? members.map(_ => stringsIn(_, [...seen, schema])) : [undefined]
+  // (`nullable` next to an `enum`, and a `description` next to a `$ref`, make these)
+  const lists = listsIn(anyOf)
+  return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
+}
+
 export function testPattern(pattern: string, key: string): boolean {
   for (const flags of ['u', '']) {
     try {

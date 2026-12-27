@@ -1,5 +1,5 @@
-import {isDeepStrictEqual} from 'util'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {isDeepEqual} from './objects'
 import type {DereferencedPaths} from './resolver'
 import {encodeSegment} from './pointer'
 import {JSONSchema} from './types/JSONSchema'
@@ -141,7 +141,7 @@ function compare(pairs: Pair[]): (a: unknown, b: unknown) => boolean {
         }
         continue
       }
-    } else if (isDeepStrictEqual(a, b)) {
+    } else if (isDeepEqual(a, b)) {
       continue // not JSON: a date in a YAML file, say
     }
     different.push(comparison)

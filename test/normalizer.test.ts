@@ -24,7 +24,10 @@ suite('normalizer', () => {
     .map(_ => [_, require(_)] as [string, JSONTestCase])
     .forEach(([filename, json]: [string, JSONTestCase]) => {
       test(json.name, () => {
-        const normalized = normalize(json.in, new WeakMap(), stripExtension(filename), json.options ?? DEFAULT_OPTIONS)
+        const normalized = normalize(json.in, new WeakMap(), stripExtension(filename), {
+          ...DEFAULT_OPTIONS,
+          ...json.options,
+        })
         expect(json.out).toEqual(normalized)
       })
     })

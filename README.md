@@ -7,9 +7,11 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
+This describes 18.0.0-rc.1, a release candidate. `npm install` gives you 17.0.2, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md). To try the candidate, see the [changelog](CHANGELOG.md).
+
 ## Example
 
-Try it in the [live demo](https://borischerny.com/json-schema-to-typescript-browser/).
+Try it in the [playground](https://borischerny.com/json-schema-to-typescript/), which runs in your browser.
 
 Input:
 
@@ -162,7 +164,7 @@ const [address, person] = await compileFiles([
 
 Each function takes [options](#options) as its last argument and resolves to TypeScript source: a string, or for `compileFiles` one string per file, in order. None of them writes files. `compileFiles` only uses `outputPath` to work out import paths: `.ts` and `.d.ts` are imported as `.js`, `.mts` as `.mjs`, and `.cts` as `.cjs`.
 
-For complete programs, see the [Node.js example](example) and the [live demo's source](https://github.com/bcherny/json-schema-to-typescript-browser), which runs the library in the browser.
+For complete programs, see the [Node.js example](example) and the [playground's worker](playground/src/worker.ts), which runs the library in the browser.
 
 ## Options
 
@@ -200,8 +202,11 @@ All options are optional.
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#custom-schema-properties)) |
 | `required` | a property without `?` |
-| `additionalProperties`, `patternProperties` | an index signature; key patterns are not checked |
+| `additionalProperties` | an index signature: `[k: string]: T` |
+| `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
 | `items: {…}` | `T[]` |
+| `not: {required: ["a", "b"]}` | a union: `{a?: never} \| {b?: never}` |
+| `not: {}` | `never` |
 | `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
@@ -268,8 +273,8 @@ These keywords are ignored, because a TypeScript type can't check them:
 - Numbers: `minimum`, `maximum`, `multipleOf`, `divisibleBy`
 - Strings: `pattern`, `minLength`, `maxLength`, and `format` (but see the `formatTypes` [option](#options))
 - Arrays: `uniqueItems`
-- Objects: `maxProperties`, `dependencies`, and `minProperties` (unless it makes every property required)
-- `not` and `disallow`
+- Objects: `maxProperties`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
+- `disallow`, and `not`, unless it forbids properties (`not: {required: ["a"]}`), a type that `type` lists, or a value of the `enum`
 - The "exactly one" part of `oneOf`, which is treated like `anyOf`
 
 ## `$ref`s to other files
@@ -311,7 +316,7 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | boolean schemas (`true` / `false`) | supported | as a property, `items`, `additionalProperties`, inside `allOf` / `anyOf`, as a `$ref` target, and as the whole document (`export type File = unknown` / `never`, named after the file) | [#725](https://github.com/bcherny/json-schema-to-typescript/issues/725), [#496](https://github.com/bcherny/json-schema-to-typescript/issues/496) |
 | `$id` | supported | for naming, and as the address that `$ref`s are relative to and can lead to. `$id: "#name"` works as `$anchor: "name"`. A relative `$ref` that no `$id` matches is a file next to the one it is in, or, if there is no such file and the `$id` is an HTTP URL, a download from there. A schema that has that URL as its `$id`, in the same document or a file that is compiled with it, is used instead | |
 | `examples` | ignored | not copied into the JSDoc comment | [#237](https://github.com/bcherny/json-schema-to-typescript/issues/237) |
-| `propertyNames` | ignored | `enum` / `const` names would be expressible | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
+| `propertyNames` | partial | the names in an `enum` or `const` become optional properties, and there are no others. `pattern` and the rest are ignored | [#337](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `contains`, numeric `exclusiveMinimum` / `exclusiveMaximum` | not expressible | | |
 | **draft 7** | | | |
 | `if` / `then` / `else` | ignored | properties and `required` inside the branches contribute nothing | [#426](https://github.com/bcherny/json-schema-to-typescript/issues/426) |
@@ -323,8 +328,10 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `$ref` with sibling keywords | supported | annotations such as `description` stay on the property. Keywords that extend the target (`properties`, `patternProperties`, `required`, `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`) are intersected with it: `Foo & {…}`. Keywords that adjust it (`type`, `enum`, `const`, `additionalProperties`, `minItems`, `maxItems`, `format`, `tsType`) are merged into a copy, which may be declared as a second type, named after its property | [#613](https://github.com/bcherny/json-schema-to-typescript/issues/613) |
 | `$recursiveRef` / `$recursiveAnchor` | partial | as `$dynamicRef` | |
 | `unevaluatedProperties` | partial | like `additionalProperties` for the schema's own `properties`. An `allOf` / `anyOf` / `oneOf` member that is itself an open object stays open, and so does an object whose keys may also come from `dependentSchemas`, `if` / `then` / `else` or a `$ref` with siblings | |
-| `unevaluatedItems`, `dependentSchemas` | ignored | a tuple with `unevaluatedItems: false` stays open; use `items: false` | |
-| `dependentRequired`, `minContains` / `maxContains`, `contentSchema` | not expressible | like draft 4 `dependencies` | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
+| `unevaluatedItems` | partial | like `additionalItems` for a tuple. One stays open if `contains`, `if`, or an `allOf` / `anyOf` / `oneOf` / `$ref` beside it can say more about its items | |
+| `dependentSchemas` | ignored | | |
+| `dependentRequired` | supported | as a union: `{card?: never} \| {address: string}` if a `card` needs an `address`. More than five in one schema are ignored, as are those that need an undeclared property next to a `type` with more than `object`. Draft 4's `dependencies` work the same way if they are lists | [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169) |
+| `minContains` / `maxContains`, `contentSchema` | not expressible | | |
 | `deprecated` | supported | `@deprecated` in the JSDoc comment | |
 | `$vocabulary` | ignored | | |
 | **2020-12** | | | |

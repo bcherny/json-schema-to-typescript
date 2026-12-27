@@ -1,4 +1,4 @@
-import {promises} from 'fs'
+import {promises, readFileSync, statSync} from 'fs'
 import {sep} from 'path'
 import {fileURLToPath} from 'url'
 import type {DownloadOptions} from './download'
@@ -86,7 +86,10 @@ const RESOLVERS: Record<string, Resolver> = {
       if (!promises?.readFile || !fileURLToPath) {
         throw new NoSuchFile('there are no files in a browser')
       }
-      return promises.readFile(fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`))
+      const path = fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)
+      // (much faster for hundreds of small files. But a pipe, or one of `/proc`, which has no size, may never end)
+      const stats = statSync(path, {throwIfNoEntry: false})
+      return stats?.isFile() && stats.size > 0 ? readFileSync(path) : promises.readFile(path)
     },
   },
   http: {

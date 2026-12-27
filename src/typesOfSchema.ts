@@ -1,4 +1,4 @@
-import {STRUCTURAL_KEYWORDS} from './keywords'
+import {DESCRIPTIVE_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
 import {
   ExternalOrigin,
   Intersection,
@@ -19,17 +19,21 @@ import {isPlainObject} from './utils'
  * types). The spec leaves it up to implementations to decide what to do with this
  * loosely-defined behavior.
  */
-export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
+export function typesOfSchema(schema: JSONSchema): ReadonlySet<SchemaType> {
   // tsType is an escape hatch that supercedes all other directives
   if (schema.tsType) {
-    return new Set(['CUSTOM_TYPE'])
+    return only('CUSTOM_TYPE')
+  }
+
+  if (allowsAnything(schema.not)) {
+    return only('NEVER')
   }
 
   // Collect matched types
-  const matchedTypes = new Set<SchemaType>()
+  const matchedTypes: SchemaType[] = []
   for (const [schemaType, f] of matcherEntries) {
     if (f(schema)) {
-      matchedTypes.add(schemaType)
+      matchedTypes.push(schemaType)
     }
   }
 
@@ -37,11 +41,29 @@ export function typesOfSchema(schema: JSONSchema): Set<SchemaType> {
   // `required` list), and otherwise -- only bounds on values (`pattern`, `maximum`), annotations,
   // applicators this tool doesn't implement (`not`, `if`), or keys it doesn't know -- says nothing
   // about which type a value is, like the empty schema
-  if (!matchedTypes.size) {
-    matchedTypes.add(isShapeless(schema) ? 'ANY' : 'UNNAMED_SCHEMA')
+  if (!matchedTypes.length) {
+    return only(isShapeless(schema) ? 'ANY' : 'UNNAMED_SCHEMA')
   }
 
-  return matchedTypes
+  return matchedTypes.length === 1 ? only(matchedTypes[0]) : new Set(matchedTypes)
+}
+
+/** The set of just `type`: the same one each time, since nearly every schema needs one */
+function only(type: SchemaType): ReadonlySet<SchemaType> {
+  let types = singleTypes.get(type)
+  if (!types) {
+    types = new Set([type])
+    singleTypes.set(type, types)
+  }
+  return types
+}
+const singleTypes = new Map<SchemaType, ReadonlySet<SchemaType>>()
+
+/** `true`, or a schema that has no keyword (at most, a `description` or the like) */
+export function allowsAnything(schema: unknown): boolean {
+  return (
+    schema === true || (isPlainObject(schema) && Object.keys(schema as object).every(_ => DESCRIPTIVE_KEYWORDS.has(_)))
+  )
 }
 
 /**
@@ -53,11 +75,18 @@ export function hasOwnType(schema: JSONSchema): boolean {
 }
 
 /**
- * No keyword of the schema gives it a shape (see `STRUCTURAL_KEYWORDS`). A `$ref` the resolver
+ * No keyword of the schema gives it a shape (see `STRUCTURAL_KEYWORDS`): `additionalProperties: true`
+ * doesn't either, as it allows what is allowed anyway. A `$ref` the resolver
  * could not resolve is still there and still stands for a type: the parser reports it.
  */
 export function isShapeless(schema: JSONSchema): boolean {
-  return !('$ref' in schema) && Object.keys(schema).every(key => !STRUCTURAL_KEYWORDS.has(key))
+  return (
+    !('$ref' in schema) &&
+    !allowsAnything(schema.not) &&
+    Object.keys(schema).every(
+      key => !STRUCTURAL_KEYWORDS.has(key) || (key === 'additionalProperties' && schema[key] === true),
+    )
+  )
 }
 
 /**
@@ -92,9 +121,10 @@ function hasObjectShape(schema: JSONSchema): boolean {
  * Mutates `schema`.
  */
 export function applySchemaTyping(schema: LinkedJSONSchema): void {
-  const types = typesOfSchema(schema)
+  const all = typesOfSchema(schema)
+  const types = all.size === 1 ? all : new Set([...all].filter(_ => _ !== 'ALL_OF'))
   Object.defineProperty(schema, Types, {enumerable: false, value: types, writable: false})
-  if (types.size === 1) {
+  if (all.size === 1) {
     return
   }
 
@@ -102,7 +132,7 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
     // The intersection stands for the schema as a whole, so it is what other files import
     [Source]: schema[Source],
     [ExternalOrigin]: schema[ExternalOrigin],
-    [Types]: new Set(['ALL_OF']),
+    [Types]: only('ALL_OF'),
     $id: schema.$id,
     description: schema.description,
     name: schema.name,
@@ -111,7 +141,6 @@ export function applySchemaTyping(schema: LinkedJSONSchema): void {
     required: [],
     additionalProperties: false,
   }
-  types.delete('ALL_OF')
   delete schema.allOf
   delete schema.$id
   delete schema.description

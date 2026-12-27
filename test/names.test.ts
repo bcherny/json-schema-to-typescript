@@ -477,7 +477,7 @@ describe('names', () => {
   })
 
   test('the comment about a pattern names a definition whose key is a number', async () => {
-    const patternProperties = {'^x-': object('v', {title: 'Extension'})}
+    const patternProperties = {'^x-[a-z]+$': object('v', {title: 'Extension'})}
     const schema = {
       properties: {ok: {$ref: '#/definitions/200'}},
       definitions: {200: {type: 'object', patternProperties}},
@@ -1000,5 +1000,38 @@ describe('names', () => {
         }
       }
     })
+  })
+
+  test('one more property swaps no names of what an object extends and its other properties', async () => {
+    const schema = {
+      type: 'object',
+      extends: [object('a', {title: 'Foo'})],
+      additionalProperties: object('b', {title: 'Foo'}),
+    }
+    const before = await typesOf(schema)
+    const after = await typesOf({...schema, properties: {z: {type: 'string'}}})
+    expect(before.Foo.join()).toContain('a?: string')
+    expect([after.Foo, after.Foo1]).toEqual([before.Foo, before.Foo1])
+  })
+
+  test('types with different deprecation messages are different, whatever those end in', async () => {
+    const keys = Array.from({length: 11}, (_, i) => i)
+    const definitions = Object.fromEntries(keys.map(_ => [`v${_}`, object(`field${_}`, {title: 'Foo'})]))
+    Object.assign(definitions.v0, {deprecated: 'since 1.11'})
+    Object.assign(definitions.v10, {deprecated: 'since 1.1'})
+    const properties = Object.fromEntries(
+      keys.map(_ => [`p${_}`, {type: 'array', items: {$ref: `#/definitions/v${_}`}}]),
+    )
+    const types = await typesOf({properties, definitions})
+    expect(types.V10.join()).toContain('field10?: string')
+    expect(types.Config).toContain('  p10?: V10[];')
+  })
+
+  test('a deprecation message is told apart from the members of a type', async () => {
+    const foo = (p: object) => ({title: 'Foo', type: 'object', properties: {p}})
+    const [text, number] = [{type: 'string'}, {type: 'number'}]
+    const x = foo({deprecated: 'since 2', anyOf: [text, number]})
+    const y = foo({deprecated: 'since 2,1', anyOf: [number]})
+    expect(await namesOf({properties: {x, y}})).toEqual(['Config', 'XFoo', 'YFoo'])
   })
 })

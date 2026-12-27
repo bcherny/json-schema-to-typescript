@@ -92,6 +92,15 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         }
       }
 
+      // [A | never] -> [A]
+      if (optimizedAST.type === 'UNION') {
+        const isEmpty = (_: AST) => _.type === 'NEVER' && !hasStandaloneName(_)
+        if (optimizedAST.params.some(isEmpty) && !optimizedAST.params.every(isEmpty)) {
+          log('cyan', 'optimizer', '[A | never] -> [A]', optimizedAST)
+          optimizedAST.params = optimizedAST.params.filter(_ => !isEmpty(_))
+        }
+      }
+
       // [A, B, C, Any] -> Any
       if (optimizedAST.params.some(_ => _.type === 'ANY')) {
         log('cyan', 'optimizer', '[A, B, C, Any] -> Any', optimizedAST)
