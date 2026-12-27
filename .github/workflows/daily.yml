@@ -7,6 +7,7 @@ name: Daily
 on:
   schedule:
   - cron: '17 6 * * *'
+  - cron: '47 6 * * 1' # Mondays, for schemastore
   workflow_dispatch:
 
 permissions:
@@ -36,5 +37,24 @@ jobs:
       run: bun run fuzz:cli --seed ${{ github.run_id }} --runs 30000 --processes 200
 
   newest-dependencies:
-    if: github.repository == 'bcherny/json-schema-to-typescript'
+    if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'
     uses: ./.github/workflows/newest-dependencies.yml
+
+  # New public schemas are a good source of bugs. This isn't in ci.yml, so that a change
+  # there never fails a pull request. To handle a failure, see test/schemastore/README.md.
+  schemastore:
+    if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '17 6 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - run: bun install --frozen-lockfile
+    - run: bun run build:server
+    - run: bun run schemastore --latest
