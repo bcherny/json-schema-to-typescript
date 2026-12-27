@@ -357,6 +357,35 @@ Draft 4 is the baseline: the sections above cover its keywords. This table cover
 | `prefixItems` | supported | a tuple: `[] \| [A] \| [A, B, ...unknown[]]`; `items: false` closes it, `items: {…}` types the rest | [#543](https://github.com/bcherny/json-schema-to-typescript/issues/543) |
 | `$dynamicRef` / `$dynamicAnchor` | partial | leads to the anchor in the schema that you compile, if it has one, or else to the only one there is. `unknown` if several would do | |
 
+## Alternatives
+
+Pick by what you start from:
+
+- **JSON Schema files:** this library.
+- **A JSON Schema written in your TypeScript code:** [json-schema-to-ts](https://github.com/ThomasAribart/json-schema-to-ts). It has no files to generate.
+- **An OpenAPI document:** [openapi-typescript](https://github.com/openapi-ts/openapi-typescript). It types the endpoints too.
+- **Sample JSON, or types for several languages:** [quicktype](https://github.com/glideapps/quicktype). It can also write code that checks JSON at runtime.
+
+| | json-schema-to-typescript | quicktype | json-schema-to-ts | openapi-typescript |
+|-|-|-|-|-|
+| Output | TypeScript types | types and parsing code, in 30+ languages | none: TypeScript computes the type | TypeScript types |
+| `$ref` to other files and URLs | yes | yes | you pass each schema in | yes |
+| Recursive schemas | yes | [some](bench/compare/results.md#recursive-schemas) | no | [some](bench/compare/results.md#recursive-schemas) |
+| Comments from `description` | yes | yes | no | yes |
+| Runs in the browser | yes, with [stand-ins for Node's modules](playground) | yes | nothing to run | yes, with stand-ins for Node's modules |
+| Real schemas typed without errors ([some have gaps](bench/compare/results.md#gaps)) | 14 of 14 | 14 of 14 | 6 of 9 in draft 7 | 12 of 14 |
+| Valid values accepted, draft 7 | 95% | 93% | 98% | |
+| Invalid values rejected, draft 7 | 67% | 43% | 44% | |
+| Valid values accepted, 2020-12 | 96% | 93% | | 89% |
+| Invalid values rejected, 2020-12 | 57% | 37% | | 43% |
+| Valid files accepted, 950 public schemas | 99.8% | 95.2% | | |
+| Invalid files rejected, 950 public schemas | 67% | 57% | | |
+| Time to make types for 8 real schemas | 0.2 s | 0.6 s | 1.9 s, each time you type-check | 0.6 s |
+| Memory to make and type-check them | 152 MB | 186 MB | 268 MB | 187 MB |
+| Install size | 3.4 MB | 12.8 MB | 0.5 MB | 15.8 MB |
+
+The values are from the official [JSON Schema test suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite), and the files are from [SchemaStore](https://www.schemastore.org). No library can reject everything invalid, because [TypeScript can't express](#not-expressible-in-typescript) rules such as `minimum`. An empty cell is a draft that the library isn't made for, or public schemas that are too slow for it to type. See [all results](bench/compare/results.md), and [how they were measured](bench/compare/README.md).
+
 ## FAQ
 
 ### JSON-Schema-to-TypeScript is slow, or runs out of memory, on my giant file. What can I do?

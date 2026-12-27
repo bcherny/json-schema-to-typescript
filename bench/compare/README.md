@@ -10,7 +10,7 @@ node bench/compare/compare.mjs --report results    # also save every result, val
 
 The first run installs the other libraries in `node_modules/.cache/compare`, so they don't become dependencies. Their versions are at the top of [compare.mjs](compare.mjs), and how each is called is in [libraries.cjs](libraries.cjs).
 
-If a number looks unfair to a library, please [open an issue](https://github.com/bcherny/json-schema-to-typescript/issues).
+The latest numbers are in [results.md](results.md). If a number looks unfair to a library, please [open an issue](https://github.com/bcherny/json-schema-to-typescript/issues).
 
 ## What is compared
 
@@ -48,10 +48,10 @@ The public schemas on [SchemaStore](https://www.schemastore.org), each with the 
 
 The 14 published schemas that this repo tests with, such as Docker Compose, GitLab CI, tsconfig.json and a Kubernetes Deployment: [test/corpus](../../test/corpus/README.md) and [bench/fixtures](../fixtures/README.md). We chose them and fix what they break here, so expect this library to do well on them.
 
-- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. For json-schema-to-ts, only the 9 draft 7 schemas count.
+- **Schemas typed** have a type without TypeScript errors that isn't just `any` or `unknown`. Parts of it can be. For json-schema-to-ts, only the 9 draft 7 schemas count.
 - **Generate** is the time to make the types, including loading the library. **Type-check** is how long TypeScript then takes to read them. For json-schema-to-ts that is all the work, and it happens every time you compile or open the file.
-- **Times** are the median of 3 runs, for the schemas that every library can type.
-- **Memory** is the most that the process used for all 14 schemas, Node.js included. For json-schema-to-ts it is TypeScript's own use, including on schemas that it gives up on.
+- **Memory** is the most that one process used to do both, with Node.js and TypeScript included. openapi-typescript brings its own TypeScript 5.9, so its times and memory are with that one.
+- **Times and memory** are the median of 3 runs, for the schemas that every library can type.
 
 ## Install size
 
