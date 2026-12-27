@@ -2,8 +2,8 @@ import {DESCRIPTIVE_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from
 import {findParts, hasName, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
-import {saidTypes, typeOfValue} from './saidTypes'
-import {LinkedJSONSchema} from './types/JSONSchema'
+import {impliedTypes, namedTypes, saidTypes, typeOfValue} from './saidTypes'
+import {isCompound, LinkedJSONSchema} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
 import {hasOwn, isPlainObject, TYPE_NAMES} from './utils'
 
@@ -45,6 +45,8 @@ interface Demands {
 interface Union {
   key: string
   isReadOnly: boolean
+  /** What to say of the property where it has to be there, if not one of its values */
+  description?: Schema
   cases: Case[]
 }
 
@@ -96,7 +98,7 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
   }
   return () => {
     for (const schema of unions.keys()) {
-      if (!saidTypes(schema)?.types.every(_ => _ === 'object')) {
+      if (!saidTypes(schema)?.types.every(_ => _ === 'object') || mayAllowOthers(schema)) {
         unions.delete(schema)
       }
     }
@@ -106,6 +108,20 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
       schema.allOf = [...(schema.allOf ?? []), ...members]
     }
   }
+}
+
+/**
+ * Whether the type of `schema` is for more than what `saidTypes` found: because of `type: 'any'`, or of a `default` like
+ * `false` next to `properties`, for which the normalizer adds a type. All in an `allOf` have to allow that
+ */
+function mayAllowOthers(schema: Schema, seen: readonly Schema[] = []): boolean {
+  if (namedTypes(schema)) {
+    return false
+  }
+  if (schema.type === undefined && impliedTypes(schema).length) {
+    return !isCompound(schema) && ['boolean', 'number', 'string'].includes(typeof schema.default)
+  }
+  return listOf(schema.allOf).every(_ => seen.includes(_) || mayAllowOthers(_, [...seen, schema]))
 }
 
 /**
@@ -294,7 +310,7 @@ function findUnions(
       if (all.length === 1 && all[0].states.length === states.length) {
         all[0].states = [PRESENT, ABSENT] // (then it doesn't matter what the property is)
       }
-      unions.push({key, isReadOnly: own.every(isReadOnly), cases: all})
+      unions.push({key, isReadOnly: own.every(isReadOnly), description: describe(key) || undefined, cases: all})
     }
   }
   return unions
@@ -543,7 +559,10 @@ function valuesOf(schema: unknown, options: Options, seen: readonly unknown[] = 
 }
 
 /** The schema of an object in that case, as `{properties: {by: {enum: ['email']}}, required: ['by', 'to']}` */
-function toMember({key, isReadOnly: isKept}: Union, {states, required, excluded, properties}: Case): Schema {
+function toMember(
+  {key, isReadOnly: isKept, description}: Union,
+  {states, required, excluded, properties}: Case,
+): Schema {
   const values = states.filter(_ => typeof _ !== 'symbol')
   const isRequired = !states.includes(ABSENT)
   return {
@@ -552,6 +571,7 @@ function toMember({key, isReadOnly: isKept}: Union, {states, required, excluded,
       // (a property of an intersection is only `readonly` if it is in every member)
       ...(values.length ? [[key, {enum: values, ...(isKept && {readOnly: true})}]] : []),
       ...(!isRequired && states.length === 1 ? [[key, false]] : []),
+      ...(isRequired && !values.length && description ? [[key, description]] : []),
       ...properties,
       ...excluded.map(_ => [_, false]),
     ] as [string, unknown][]),

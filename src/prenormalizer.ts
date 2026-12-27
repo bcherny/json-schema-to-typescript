@@ -13,9 +13,10 @@ import {
 /**
  * Rewrites that have to happen on the document as it was written, before `inlineReferences` --
  * each rule below says why it cannot wait for the normalizer. Rules work on the plain JSON,
- * before dereferencing, and change the schema in place.
+ * before dereferencing, and change the schema in place. A rule calls `remove` with a schema that it takes out, as a `$ref`
+ * can still lead there, so that the rules run on it too.
  */
-type Rule = (schema: JSONSchema, document: JSONSchema) => void
+type Rule = (schema: JSONSchema, document: JSONSchema, remove: (part: unknown) => void) => void
 const rules = new Map<string, Rule>()
 /** The ones that only have something to do where there is a `$ref`, which most schemas haven't. They run first */
 const refRules = new Map<string, Rule>()
@@ -228,11 +229,12 @@ refRules.set('Drop `unevaluatedProperties` next to a `$ref`', schema => {
  * they can evaluate properties, the copy still can't be closed (see `emitsWhatItEvaluates` in normalizer.ts), which an
  * empty `dependentSchemas` says too.
  */
-refRules.set('Ignore an `if` next to a `$ref` that is copied', schema => {
+refRules.set('Ignore an `if` next to a `$ref` that is copied', (schema, _, remove) => {
   if (isLinked(schema.$ref) && ['if', 'then', 'else'].some(_ => _ in schema)) {
-    delete schema.if
-    delete schema.then
-    delete schema.else
+    for (const keyword of ['if', 'then', 'else']) {
+      remove(schema[keyword])
+      delete schema[keyword]
+    }
     schema.dependentSchemas ??= {}
   }
 })
@@ -282,18 +284,26 @@ export function prenormalizeDocument<T>(document: T): T {
     // `eachSchemaNode` reaches those, and skips only what sits under an instance-data keyword --
     // or a property that happens to be named like one, hence both walks. The rules are
     // idempotent, and see the subschemas they create.
+    const removed = new Set<unknown>()
+    const remove = (part: unknown) => removed.add(part)
     const apply = (schema: JSONSchema) => {
       if (isLinked(schema.$ref)) {
-        refRules.forEach(rule => rule(schema, document as JSONSchema))
+        refRules.forEach(rule => rule(schema, document as JSONSchema, remove))
       }
-      rules.forEach(rule => rule(schema, document as JSONSchema))
+      rules.forEach(rule => rule(schema, document as JSONSchema, remove))
     }
-    for (const schema of Array.isArray(document) ? document.filter(isPlainObject) : [document]) {
+    const applyToAll = (schema: unknown) =>
       // (`null` counts as seen: one can be in data that only looks like a schema, such as an `enum`'s
       // values in a file of their own. In an actual schema it's an error, which later phases raise.)
       traverse(schema as LinkedJSONSchema, apply, new Set([null as unknown as LinkedJSONSchema]), null, null, true)
-    }
+    ;(Array.isArray(document) ? document.filter(isPlainObject) : [document]).forEach(applyToAll)
     eachSchemaNode(document, apply)
+    for (const part of removed) {
+      if (isPlainObject(part)) {
+        applyToAll(part)
+        eachSchemaNode(part, apply)
+      }
+    }
   }
   return document
 }

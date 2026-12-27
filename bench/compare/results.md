@@ -1,6 +1,6 @@
 # Results of the comparison
 
-From 2026-12-27: json-schema-to-typescript [e786859](https://github.com/bcherny/json-schema-to-typescript/commit/e786859) (just after 18.0.0-rc.1), quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
+From 2026-12-27: json-schema-to-typescript 18.0.0-rc.3 (times and memory: [e786859](https://github.com/bcherny/json-schema-to-typescript/commit/e786859), just after 18.0.0-rc.1), quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
 
 ## Test suite
 
@@ -47,7 +47,7 @@ From 2026-12-27: json-schema-to-typescript [e786859](https://github.com/bcherny/
 
 | | schemas without a type | valid files accepted | invalid files rejected |
 |-|-|-|-|
-| json-schema-to-typescript | 0 | 2279 (99.8%) | 1153 (67.2%) |
+| json-schema-to-typescript | 0 | 2279 (99.8%) | 1214 (70.7%) |
 | quicktype | 28 | 2175 (95.2%) | 983 (57.3%) |
 | openapi-typescript | 27 | 809 (35.4%) | 1111 (64.7%) |
 | openapi-typescript, `additionalProperties` | 27 | 1053 (46.1%) | 951 (55.4%) |
