@@ -24,11 +24,16 @@ For a complete program, see the [example](../example).
 
 ## In a browser
 
-The library uses Node.js modules (`fs`, `path`, `url` and `util`), so bundle it with a tool that replaces them, such as [Bun](https://bun.sh/docs/bundler) with `target: 'browser'`. It also reads `process`, which you set before you import it:
+`compile` works in browsers as it is. Bundlers such as esbuild, Vite and webpack need no plugins or settings for it:
 
 ```js
-// process.js: import this file first
-globalThis.process = {env: {}, cwd: () => '/'}
+import {compile} from 'json-schema-to-typescript'
+
+const ts = await compile({type: 'object', properties: {pet: {$ref: 'pet.json'}}}, 'Owner', {
+  cwd: 'https://example.com/schemas', // where to find pet.json
+})
 ```
 
-The [playground](../playground) works this way.
+- `compileFromFile` and `compileFiles` read files, so they only work in Node.js.
+- `$ref`s to URLs are downloaded with `fetch`, so the other site has to [allow it](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Only the `headers` and `timeout` [options](options.md#refs-to-other-files) for downloads have an effect.
+- A large schema can keep the page busy for a moment. To avoid that, compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](../playground) does.

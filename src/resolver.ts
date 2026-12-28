@@ -17,7 +17,7 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {basename, resolve as pathResolve} from 'path'
+import {cwd as workingDirectory, path} from './node'
 import {cloneDeepPlain, hasOwn, isPlainObject, log, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
@@ -125,10 +125,10 @@ export async function dereference(
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const {links, documents, pointerOf} = await linkReferences(
     schema,
-    toLocation(set?.file ?? (isUrl(cwd) ? cwd : pathResolve(cwd) + '/')),
+    toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/')),
     read,
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
-    externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
+    externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
     {
       idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
@@ -228,7 +228,7 @@ function tagDocuments(
   const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], documents[0].location) : undefined
   // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
   // `order.json`; the same `$id` alone may be a copied one)
-  const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
+  const nameOf = (location: string) => path.basename(location).split(':').pop()!.split('.')[0].toLowerCase()
   const hasOwnId = ({root, location}: Document) =>
     (!compiledFiles.areKnown || /^https?:/i.test(location)) &&
     ownLocation !== undefined &&

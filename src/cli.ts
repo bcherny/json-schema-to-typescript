@@ -20,8 +20,8 @@ import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from
 import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
+import {pathTransform} from './outputPath'
 import {
-  pathTransform,
   allInOrder,
   error,
   isStackOverflow,
