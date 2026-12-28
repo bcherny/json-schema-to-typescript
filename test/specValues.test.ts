@@ -959,6 +959,12 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     ],
   ],
   [
+    "a then with a closed base, which doesn't allow what the then adds",
+    ifA({allOf: [{properties: {kind: {}, x: text}, ...CLOSED}], properties: {y: text, z: text}, required: ['y']}),
+    [{kind: 'b', y: 1, z: 1}],
+    [{kind: 'a', y: 1}, {kind: 'a'}, {kind: 'a', y: '1', z: '1'}],
+  ],
+  [
     'a closed then with patternProperties, which says less',
     ifA({properties: {kind: {}}, patternProperties: {'^x': text}, ...CLOSED}, {y: {}}),
     [

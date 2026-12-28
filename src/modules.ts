@@ -39,7 +39,7 @@ export function generateModules(modules: Module[]): string[] {
   }
 
   // Pass 1: which of its own schemas does each module declare, and under what names? (By
-  // `exportKey`, and by pointer; null where one schema node yields two named types: import neither.)
+  // `exportKey`; null where one schema node yields two named types: import neither.)
   const exports = new Map<Module, Map<string, string | null>>()
   for (const module of modules) {
     const own = new Map<string, string | null>()
@@ -49,9 +49,8 @@ export function generateModules(modules: Module[]): string[] {
       declared(ast) {
         for (const source of ast.mergedSources ?? (ast.source ? [ast.source] : [])) {
           if (source.file === keys.get(module)) {
-            for (const key of [exportKey(source, ast), source.pointer]) {
-              own.set(key, own.has(key) ? null : ast.standaloneName)
-            }
+            const key = exportKey(source, ast)
+            own.set(key, own.has(key) ? null : ast.standaloneName)
           }
         }
       },
@@ -65,10 +64,7 @@ export function generateModules(modules: Module[]): string[] {
     const linker: ModuleLinker = {
       imports(ast) {
         const owner = ownerOf(ast, module)
-        const own = owner && exports.get(owner)!
-        const only = own?.get(ast.source!.pointer)
-        // (the only type of a schema can be of another kind there: what an `if` gives depends on where it is used)
-        const theirs = own?.get(exportKey(ast.source!, ast)) ?? (only === ast.standaloneName ? only : undefined)
+        const theirs = owner && exports.get(owner)!.get(exportKey(ast.source!, ast))
         if (!owner || !theirs) {
           return false // eg. an inline schema that only this module names: declare our copy
         }

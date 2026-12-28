@@ -134,13 +134,7 @@ export function originsOf({externalOrigin, mergedOrigins}: AST): (JSONSchemaOrig
 /** Whether `ast` is from other files alone, and one declares it under the name that it got here */
 export function isDeclaredInOrigin(ast: ASTWithStandaloneName): boolean {
   const origins = originsOf(ast)
-  return origins.every(_ => _ !== undefined) && origins.some(_ => isDeclared(ast, _!.names))
-}
-
-function isDeclared(ast: ASTWithStandaloneName, names: ReadonlySet<string>): boolean {
-  // (where a schema is one type, it can still be of another kind here: what an `if` gives depends on where it is used)
-  const [only, ...others] = names
-  return names.has(nameEntry(ast)) || (!others.length && only?.split('|')[0] === ast.standaloneName)
+  return origins.every(_ => _ !== undefined) && origins.some(_ => _!.names.has(nameEntry(ast)))
 }
 
 /** If a file's root is just a `$ref` to one of its own definitions: the `pointer`s of that one and of those it leads to */

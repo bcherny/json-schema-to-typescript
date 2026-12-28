@@ -79,11 +79,6 @@ const SETS: {[name: string]: {[inputFile: string]: string}} = {
     'extends/Shape.json': 'out/shapes/Shape.d.ts',
     'extends/Square.json': 'out/Square.d.ts',
   },
-  // a type that is a union in its own file, but not in the other one, where an allOf goes with it
-  conditions: {
-    'Imports/conditions/bee.json': 'out/bee.d.ts',
-    'Imports/conditions/hive.json': 'out/hive.d.ts',
-  },
   // a YAML member
   yamlmix: {
     'Imports/yamlmix/paint.json': 'out/paint.d.ts',

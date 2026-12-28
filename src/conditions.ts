@@ -185,17 +185,20 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
       const isForAll = [...all].some(typesOtherKeys)
       const withBranches = new Set(all)
       withBranches.forEach(_ => [...membersOf(_), ...listOf([_.then, _.else])].forEach(_ => withBranches.add(_)))
-      const declarations = new Map<string, unknown[]>()
+      const first = new Map<string, Schema>()
       for (const {properties} of withBranches) {
         for (const [key, one] of Object.entries(isPlainObject(properties) ? properties! : {})) {
-          if (!saysNothing(one)) {
-            declarations.set(key, [...(declarations.get(key) ?? []), one])
+          if (isPlainObject(one) && !saysNothing(one)) {
+            const other = first.get(key)
+            if (other) {
+              together.add(other).add(one)
+            } else {
+              first.set(key, one)
+              if (isForAll) {
+                together.add(one)
+              }
+            }
           }
-        }
-      }
-      for (const some of declarations.values()) {
-        if (isForAll || some.length > 1) {
-          listOf(some).forEach(_ => together.add(_))
         }
       }
     }
@@ -349,7 +352,7 @@ function findUnions(
       const implied = new Set<string>()
       const isAllowed = (name: string) => name === key || allowed.every(_ => _.has(name))
       if (allowed.length) {
-        for (const name of namesIn(everywhere)) {
+        for (const name of new Set([...namesIn(everywhere), ...demands.properties.keys()])) {
           // (one that is required and not allowed is a slip: see `valueType` in the parser)
           if (!isAllowed(name) && !required.has(name) && !demands.required.has(name) && !demands.excluded.has(name)) {
             demands.excluded.add(name)
@@ -365,7 +368,6 @@ function findUnions(
         isNews(name) &&
         !others.length &&
         !demands.excluded.has(name) &&
-        isAllowed(name) &&
         !typed.has(name) &&
         !isDefaulted(name) &&
         !(options.removeOptionalIfDefaultExists && 'default' in one) &&
