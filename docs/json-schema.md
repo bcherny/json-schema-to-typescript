@@ -74,6 +74,8 @@ export const enum Level {
 }
 ```
 
+Write such types to a `.ts` file (`-o level.ts`), not a `.d.ts` file. An enum is also a value, and a `.d.ts` file has none, so bundlers such as esbuild can't build code that uses `Level.High`.
+
 Give one distinct name per value. A name that looks like a number gets a leading underscore (`_1`). If the `enum` holds anything besides strings and numbers, it becomes a union and the names are not used.
 
 ## Newer drafts
