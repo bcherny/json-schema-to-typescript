@@ -13,12 +13,12 @@
         {
           "type": "object",
           "properties": {
-            "z": {
+            "name": {
               "type": "string"
             }
           },
           "required": [
-            "z"
+            "name"
           ]
         }
       ]

@@ -1,0 +1,26 @@
+{
+  "title": "Bee",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "enum": [
+        "queen",
+        "worker"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "kind": {
+        "const": "queen"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "eggs": {
+        "type": "number"
+      }
+    }
+  }
+}

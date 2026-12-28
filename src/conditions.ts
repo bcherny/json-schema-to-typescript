@@ -106,11 +106,7 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
       }
     }
   }
-  const choices = [...conditional].filter(_ => isAlone(_) && isJustChoice(_, options))
   return () => {
-    for (const schema of choices) {
-      schema.anyOf = [schema.then, schema.else] as Schema[]
-    }
     for (const schema of unions.keys()) {
       if (!saidTypes(schema)?.types.every(_ => _ === 'object') || mayAllowOthers(schema)) {
         unions.delete(schema)
@@ -129,40 +125,6 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
       }
     }
   }
-}
-
-/**
- * Whether `schema` says nothing but that its `then` or its `else` holds. Whatever the `if` is, it's a union of the two:
- *
- *     {if: {required: ['$ref']}, then: {$ref: '#/definitions/Reference'}, else: {$ref: '#/definitions/Settings'}}
- *     Reference | Settings
- */
-function isJustChoice(schema: Schema, options: Options): boolean {
-  const branches: unknown[] = [schema.then, schema.else]
-  if (
-    !Object.keys(schema).every(_ => _ === 'type' || _ === 'required' || !STRUCTURAL_KEYWORDS.has(_)) ||
-    schema.propertyNames !== undefined ||
-    formatTypeOf(schema, options) !== undefined ||
-    // (`true` allows anything, and so does the union)
-    !branches.every(_ => _ === false || (isPlainObject(_) && !isShapeless(_ as Schema))) ||
-    // (`properties` in a `then` are read as "this is an object", but a string is valid too)
-    (schema.type !== 'object' &&
-      (schema.required !== undefined || listOf(branches).some(_ => saidTypes(_)?.isImplied !== false)))
-  ) {
-    return false
-  }
-  const all = new Set(listOf(branches))
-  all.forEach(one => [...membersOf(one), ...listOf([one.then, one.else])].forEach(_ => all.add(_)))
-  return (
-    !all.has(schema) && // (a type can't be a union of itself and others)
-    // (the parser adds what is `required` to each member, but not to the members of those, nor to an empty object)
-    (schema.required === undefined || (all.size === listOf(branches).length && [...all].every(hasOwnKeys))) &&
-    // (a property with a `default` would have to be there)
-    !(
-      options.removeOptionalIfDefaultExists &&
-      [...namesIn(all)].some(key => declarationsOf(key, all).some(_ => isPlainObject(_) && 'default' in _))
-    )
-  )
 }
 
 /**
@@ -223,10 +185,17 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
       const isForAll = [...all].some(typesOtherKeys)
       const withBranches = new Set(all)
       withBranches.forEach(_ => [...membersOf(_), ...listOf([_.then, _.else])].forEach(_ => withBranches.add(_)))
-      for (const key of namesIn(all)) {
-        const declarations = declarationsOf(key, withBranches).filter(_ => !saysNothing(_))
-        if (isForAll || declarations.length > 1) {
-          listOf(declarations).forEach(_ => together.add(_))
+      const declarations = new Map<string, unknown[]>()
+      for (const {properties} of withBranches) {
+        for (const [key, one] of Object.entries(isPlainObject(properties) ? properties! : {})) {
+          if (!saysNothing(one)) {
+            declarations.set(key, [...(declarations.get(key) ?? []), one])
+          }
+        }
+      }
+      for (const some of declarations.values()) {
+        if (isForAll || some.length > 1) {
+          listOf(some).forEach(_ => together.add(_))
         }
       }
     }
@@ -508,11 +477,7 @@ function memo<T>(find: (key: string) => T): (key: string) => T {
 }
 
 function saysNothing(schema: unknown): boolean {
-  if (!isPlainObject(schema)) {
-    return schema === true
-  }
-  const {if: test, then, else: other} = schema as Schema // (see `isJustChoice`)
-  return isShapeless(schema as Schema) && [test, then, other].includes(undefined)
+  return schema === true || (isPlainObject(schema) && isShapeless(schema as Schema))
 }
 
 function isReadOnly(schema: unknown): boolean {
@@ -686,7 +651,8 @@ function isValid(
   if (typeof schema === 'boolean') {
     return schema
   }
-  if (!isPlainObject(schema) || seen.includes(schema) || (state === null && 'nullable' in (schema as Schema))) {
+  const isMaybeNull = state === null || (key === undefined && state === OTHER)
+  if (!isPlainObject(schema) || seen.includes(schema) || (isMaybeNull && 'nullable' in (schema as Schema))) {
     return undefined
   }
   const check = (_: unknown) => isValid(_, state, patterns, key, [...seen, schema])
@@ -861,6 +827,13 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
   for (const schema of schemas) {
     if (!isTooMany(schema, MAX_COMBINATIONS)) {
       continue
+    }
+    // (the largest first, as the others are of use without it)
+    for (let own = unions.get(schema) ?? []; own.length > 1 && isTooMany(schema, MAX_COMBINATIONS);) {
+      const most = Math.max(...own.map(_ => _.cases.length))
+      own = own.filter(_ => _ !== own.find(_ => _.cases.length === most))
+      unions.set(schema, own)
+      count = counter(unions)
     }
     const together = [...everythingIn(schema)].filter(_ => unions.has(_))
     // (a type with a name is there for others too)

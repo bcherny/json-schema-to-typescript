@@ -10,17 +10,9 @@ export const input = {
   type: 'object',
   properties: {
     steps: {type: 'array', items: {$ref: '#/definitions/step'}},
-    source: {
-      type: 'object',
-      if: {required: ['$ref']},
-      then: {$ref: '#/definitions/reference'},
-      else: {$ref: '#/definitions/source'},
-    },
   },
   additionalProperties: false,
   definitions: {
-    reference: {type: 'object', properties: {$ref: {type: 'string'}}, required: ['$ref'], additionalProperties: false},
-    source: {type: 'object', properties: {url: {type: 'string'}}, required: ['url'], additionalProperties: false},
     step: {
       type: 'object',
       properties: {type: {description: 'The name of a plugin, or one of ours', type: 'string'}},

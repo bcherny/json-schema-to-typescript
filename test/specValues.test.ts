@@ -981,56 +981,21 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {readonlyKeyword: true},
   ],
   [
-    'an if that only chooses between two schemas',
+    'an if that tests a string for some values, where null meets it as well',
     {
       type: 'object',
-      if: {required: ['$ref']},
-      then: {type: 'object', properties: {$ref: text}, required: ['$ref'], ...CLOSED},
-      else: {type: 'object', properties: {path: text}, required: ['path'], ...CLOSED},
+      properties: {kind: {type: ['string', 'null']}},
+      required: ['kind'],
+      if: {properties: {kind: {type: 'string', enum: ['a'], nullable: true}}},
+      then: {required: ['x']},
+      else: {required: ['y']},
     },
-    [{$ref: '1'}, {path: '1'}],
-    [{}, {$ref: 1}, {path: 1}, {other: 1}],
-  ],
-  [
-    'a choice next to a required property, if one of the two lists none and the option closes it',
-    {
-      ...{type: 'object', required: ['kind'], if: {properties: {kind: {const: 'a'}}}},
-      ...{then: {type: 'object', properties: {kind: {}, x: {}}, required: ['x']}, else: {type: 'object'}},
-    },
-    [{kind: 'b'}],
-    [{}],
-    CLOSED,
-  ],
-  [
-    'a choice next to propertyNames',
-    {
-      ...{type: 'object', propertyNames: {enum: ['a', 'b']}, if: {required: ['a']}},
-      then: {type: 'object', properties: {a: text}, required: ['a']},
-      else: {type: 'object', properties: {b: text}},
-    },
-    [{a: '1'}, {b: '1'}],
-    [{z: 1}, {a: '1', z: 1}],
-  ],
-  [
-    'a choice in which a branch only says something of objects',
-    {if: {required: ['x']}, then: CLOSED, else: {type: 'string'}},
-    [1, [1], 'a'],
-    [],
-  ],
-  [
-    "a choice between two schemas that can't hold for a string, but say nothing of its type",
-    {if: {type: 'object'}, then: {properties: {x: text}, required: ['x']}, else: {type: 'string'}},
-    [{x: '1'}, 'a'],
-    [],
-  ],
-  [
-    'a choice that leads to itself',
-    {
-      ...{type: 'object', properties: {one: {$ref: '#/definitions/one'}}, required: ['one']},
-      definitions: {one: {if: {required: ['x']}, then: {$ref: '#/definitions/one'}, else: {type: 'object'}}},
-    },
-    [{one: {}}],
-    [{}],
+    [
+      {kind: 'a', x: 1},
+      {kind: 'b', y: 1},
+      {kind: null, x: 1},
+    ],
+    [{kind: 1, x: 1}],
   ],
   [
     'a then that says more of a property than the schema does',
@@ -1104,29 +1069,6 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'k0', p_k0: '1', p_k1: '1'}],
   ],
   [
-    'a choice next to a required property, if one of the two is a union',
-    {
-      ...{type: 'object', required: ['id'], if: {required: ['$ref']}},
-      then: {type: 'object', properties: {$ref: text}},
-      else: {anyOf: ['cat', 'dog'].map(_ => ({type: 'object', properties: {[_]: text}, required: [_]}))},
-    },
-    [
-      {id: 1, $ref: '1'},
-      {id: 1, cat: '1'},
-    ],
-    [{cat: '1'}],
-  ],
-  [
-    'a choice whose properties have a default, with removeOptionalIfDefaultExists',
-    {
-      ...{type: 'object', if: {required: ['x']}, then: {type: 'object', required: ['kind']}},
-      else: {type: 'object', properties: {kind: text, z: {default: {a: '1'}}}},
-    },
-    [{}, {x: 1, kind: 1}],
-    [1],
-    {removeOptionalIfDefaultExists: true},
-  ],
-  [
     "a then that says more of a property, but with a type that TypeScript can't put together with the other",
     ifA({properties: {x: {type: 'string', format: 'date'}, y: {enum: ['1', 2]}}}, {x: text, y: {type: 'array'}}),
     [
@@ -1171,24 +1113,15 @@ suite('if, then and else', () => {
     }
   })
 
-  test('a string with a type from formatTypes keeps it, whatever an if says', async () => {
-    const date = {type: 'string', format: 'date'}
-    const choice = {if: {pattern: '^2'}, then: text, else: {type: 'string', enum: ['none']}}
-    const options = {formatTypes: {date: 'Date'}}
-    expect(await compileWith({type: 'object', properties: {x: {...date, ...choice}}}, options)).toContain('x?: Date;')
-    const both = [choice, date].map(x => ({type: 'object', properties: {x}}))
-    expect(await compileWith({allOf: both}, options)).toContain('x?: unknown;')
-  })
-
-  test('choices in an allOf stay as they were, as each would double the combinations', async () => {
-    const choices = seven.map(_ => ({type: 'object', if: {required: [_]}, then: numbered(_), else: numbered('b')}))
-    expect(await compileWith({type: 'object', allOf: choices})).not.toContain('b: number')
-    const kinds = seven.map(_ => ({
-      ...{type: 'object', if: {properties: {kind: {const: _}}}},
-      ...{then: {required: [`x-${_}`]}, else: {properties: {[`x-${_}`]: false}}},
+  test('an if about many values leaves the small unions beside it', async () => {
+    const many = Array.from({length: 60}, (_, i) => ({
+      if: {properties: {name: {const: `n${i}`}}},
+      then: numbered(`y${i}`),
     }))
-    const schema = {type: 'object', properties: {kind: {enum: seven}}, required: ['kind'], allOf: kinds}
-    expect(await compileWith(schema)).toContain('kind: "o0";')
+    const chain = many.reduceRight<object>((rest, one) => ({...one, else: rest}), numbered('z'))
+    const types = await compileWith(ifA({required: ['x']}, {name: text}, {allOf: [chain]}))
+    expect(types).toContain('kind: "a";')
+    expect(types).toContain('x: unknown;')
   })
 
   test('a property that only a closed then lists is no any with unknownAny: false', async () => {

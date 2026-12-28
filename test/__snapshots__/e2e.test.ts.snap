@@ -288083,13 +288083,6 @@ export type Step = (
 
 export interface Pipeline {
   steps?: Step[];
-  source?: Reference | Source;
-}
-export interface Reference {
-  $ref: string;
-}
-export interface Source {
-  url: string;
 }
 "
 `;

@@ -14,7 +14,7 @@
     "timeout": 0,
     "valid instances rejected": 5,
     "valid instances": 2649,
-    "invalid instances accepted": 488,
+    "invalid instances accepted": 497,
     "invalid instances": 1890
   },
   "groups": {
@@ -934,7 +934,7 @@
     "schemastore/sourcery_yaml_schema": [0,2,0,1],
     "schemastore/specif-1.0": [0,1,0,0],
     "schemastore/specif-1.1": [0,2,0,0],
-    "schemastore/specmatic": [0,16,6,58],
+    "schemastore/specmatic": [0,16,15,58],
     "schemastore/sponge-mixins": [0,2,0,0],
     "schemastore/sprite": [0,1,0,0],
     "schemastore/sqlc-2.0": [0,9,0,2],

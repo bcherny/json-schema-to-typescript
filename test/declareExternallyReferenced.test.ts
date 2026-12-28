@@ -541,7 +541,9 @@ test('knows which of two definitions called the same another file declares, with
 
 test('leaves out a type that is a union in the file it is from, and not where it is used', async () => {
   const part = (name: string) => ({type: 'object', properties: {[name]: {type: 'string'}}, required: [name]})
-  const files = {'b.json': {title: 'B', type: 'object', if: {required: ['x']}, then: part('x'), else: part('y')}}
+  const kind = {enum: ['a', 'b']}
+  const condition = {if: {properties: {kind: {const: 'a'}}}, then: {properties: {x: {type: 'string'}}}}
+  const files = {'b.json': {title: 'B', type: 'object', properties: {kind}, ...condition}}
   const b = {$ref: 'b.json'}
   expect(await declaredWith(files, {properties: {b, both: {allOf: [b, part('z')]}}})).toEqual([])
 })
