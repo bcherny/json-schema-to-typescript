@@ -49,6 +49,7 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
   }
   ```
 
+- **Items without a name** get one if an array with `maxItems` or `minItems` would repeat them so often that it makes the output shorter: `PersonFriendsItem` for the property `friends` of `Person`. To choose the name, give the items a `title`.
 - **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Choose the type yourself

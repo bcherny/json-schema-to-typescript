@@ -1,4 +1,5 @@
 import {isDeclaredInOrigin} from './externalTypes'
+import {declareRepeatedItems, namesIn} from './items'
 import {Doc, flatten, hardline, print, Style} from './layout'
 import {memoize} from './memoize'
 import {isPlainObject} from './objects'
@@ -56,7 +57,24 @@ export function generate(
   unreachableDefinitions: AST[] = [],
   linker?: ModuleLinker,
 ): string[] {
-  return generateDeclarations(findDeclarations(ast, unreachableDefinitions, linker), options)
+  const taken = new Set(namesIn(options.bannerComment || ''))
+  const declarations = findDeclarations(
+    ast,
+    unreachableDefinitions,
+    linker && {
+      ...linker,
+      imports(ast) {
+        const isImported = linker.imports(ast)
+        if (isImported) {
+          taken.add(ast.standaloneName)
+        }
+        return isImported
+      },
+    },
+  )
+  const unique = declareRepeatedItems(declarations, taken, options)
+  forgetGeneratedTypes() // (they lack the new names)
+  return generateDeclarations(unique, options)
 }
 
 export function generateDeclarations({enums, interfaces, types}: Declarations, options: Options): string[] {
@@ -839,6 +857,7 @@ function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
   return (
     superType.type === 'INTERFACE' &&
     hasStandaloneName(superType) &&
+    !superType.isRepeatedItem &&
     !isClosedEmptyObject(superType) &&
     superType.superTypes.every(_ => isExtendable(_, seen)) &&
     !contradictsBases(superType)

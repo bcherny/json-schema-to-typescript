@@ -176,6 +176,14 @@ If you use these options:
   ```
 
   The errors that `compileFromFile()` and `compileFiles()` throw say the same in their `message`. For a schema that breaks a rule, such as `minItems` above `maxItems`, they no longer print it to the console as well ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **Types for arrays with a `maxItems` can be far smaller.** `maxItems: 20` gives a union of 21 tuples, which had the array's items 210 times. If a name for them makes the output shorter, they are now declared once. One schema's types went from 435 KB to 36 KB. The name comes from the type and property that they are in, unless you give the items a `title` ([#PR](https://github.com/bcherny/json-schema-to-typescript/pull/PR)):
+
+  ```ts
+  // "maxItems": 3 for the property "friends" of "Person"
+  friends?: [] | [{name: string; …}] | [{name: string; …}, {name: string; …}] | …  // before
+  friends?: [] | [PersonFriendsItem] | [PersonFriendsItem, PersonFriendsItem] | …  // after
+  ```
+
 - **`json2ts` takes half the time to start.** A small schema takes 60 ms instead of 110 ms. It only loads Prettier if there is a Prettier config, and [keeps its compiled code](https://nodejs.org/api/module.html#module-compile-cache) in your cache folder. To turn that off, set `NODE_DISABLE_COMPILE_CACHE=1` ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
 - **`json2ts --version`** prints the version, and `json2ts` alone in a terminal prints the help instead of waiting for input ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
 - **A warning for input that is no schema,** such as sample data, whose type would just be `unknown` ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
