@@ -88,7 +88,7 @@ test('formatting changes only the layout', () => {
 })
 
 describe('the worker', () => {
-  // As the page gets it, with a bundler's stand-ins for Node's modules
+  // As the page gets it
   let script: string
   beforeAll(async () => {
     const entrypoints = [join(import.meta.dir, 'src/worker.ts')]

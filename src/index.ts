@@ -1,14 +1,13 @@
-import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
-import {dirname, resolve} from 'path'
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
 import {assignNames} from './names'
 import {normalize} from './normalizer'
+import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
@@ -148,7 +147,7 @@ export const DEFAULT_OPTIONS: Options = {
  * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
  * and run json-schema-to-typescript to regenerate this file.
  */`,
-  cwd: process.cwd(),
+  cwd: cwd(),
   declarationStyle: 'interface',
   declareExternallyReferenced: true,
   enableConstEnums: true,
@@ -179,7 +178,12 @@ export const DEFAULT_OPTIONS: Options = {
 
 export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
   const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compileDocument(schema, stripExtension(filename), {cwd: dirname(resolve(filename)), ...options}, filename)
+  return compileDocument(
+    schema,
+    stripExtension(filename),
+    {cwd: path.dirname(path.resolve(filename)), ...options},
+    filename,
+  )
 }
 
 /**
@@ -205,8 +209,8 @@ export async function compileFiles(
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
-    file: resolve(cwd, _.filename),
-    outputPath: resolve(cwd, _.outputPath),
+    file: path.resolve(cwd, _.filename),
+    outputPath: path.resolve(cwd, _.outputPath),
   }))
   assertDistinct(members, 'file', 'are the same schema file')
   assertDistinct(members, 'outputPath', 'would both be written to the same file')
@@ -224,7 +228,7 @@ export async function compileFiles(
       } = await compileToAST(
         schema,
         stripExtension(name),
-        {...options, cwd: dirname(file), unreachableDefinitions: true},
+        {...options, cwd: path.dirname(file), unreachableDefinitions: true},
         {paths: [...contents.keys()], areKnown: true},
         set,
       ).catch(e => throwNamed(e, name))
@@ -249,7 +253,10 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
 
 function readSchemaFile(filename: string): string {
   try {
-    return readFileSync(filename, 'utf8')
+    if (!fs) {
+      throw new Error('there are no files in a browser')
+    }
+    return fs.readFileSync(filename, 'utf8')
   } catch (error) {
     throw new UserReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
@@ -269,7 +276,7 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
     return [] // (JavaScript callers can leave the name out)
   }
   const names = stripSchemaExtension(name) !== name ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
-  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+  return names.flatMap(_ => [path.resolve(_), path.resolve(cwd, _)])
 }
 
 /** @param file the path that `schema` was read from, if that is known */
@@ -290,7 +297,7 @@ async function compileDocument(
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
-      : {paths: [resolve(file)], areKnown: true}
+      : {paths: [path.resolve(file)], areKnown: true}
   return compileToAST(
     clone(),
     file === undefined ? stripSchemaExtension(name ?? '') : name,
@@ -401,7 +408,7 @@ async function parseDocument(
     set,
     _options.declareExternallyReferenced ? undefined : compiledFiles,
   )
-  if (process.env.VERBOSE) {
+  if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
     } else {

@@ -8,12 +8,12 @@ import {
   isSchemaLike,
   justName,
   parseFileAsJSONSchema,
-  pathTransform,
   stripExtension,
   stripSchemaExtension,
   toSafeString,
 } from '../src/utils'
 import {compile} from '../src'
+import {pathTransform} from '../src/outputPath'
 import {hasOnly} from './e2eCases'
 import {JSONSchema} from '../src/types/JSONSchema'
 
