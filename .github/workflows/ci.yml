@@ -101,6 +101,9 @@ jobs:
     - name: Fuzz the command line
       if: ${{ !cancelled() }}
       run: bun run fuzz:cli
+    - name: Check random values against the types
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:values
     - name: Upload the fuzz report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7

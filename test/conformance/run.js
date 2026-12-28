@@ -760,12 +760,13 @@ function typeChecker(ts) {
   }
 }
 
-// for bench/compare and test/schemastore
+// for bench/compare, test/schemastore and test/fuzz/values.js
 module.exports = {
   checkRejections,
   compare,
   fetchRepository,
   fetchSuite,
+  literal,
   loadSuite,
   metaschemaFile,
   printTotals,
@@ -774,4 +775,5 @@ module.exports = {
   stringify,
   summaries,
   totals,
+  typeChecker,
 }
