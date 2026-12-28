@@ -5,6 +5,7 @@ import {
   hasComment,
   hasStandaloneName,
   isLiteralUnion,
+  isOpenEnum,
   matchesAnything,
   omitStandaloneName,
   T_ANY,
@@ -89,6 +90,14 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         if (constrained.length > 0 && constrained.length < optimizedAST.params.length) {
           log('cyan', 'optimizer', '[A & B & Unknown] -> [A & B]', optimizedAST)
           optimizedAST.params = constrained
+        }
+
+        // [("a" | string) & string] -> ["a" | string], for editors to suggest "a": see `generateMember`
+        const isString = (_: AST) => _.type === 'STRING' && !hasStandaloneName(_)
+        // (a deprecated one says so where a union has it as a member: see `memberComment`)
+        if (!optimizedAST.deprecated && optimizedAST.params.some(isString) && optimizedAST.params.some(isOpenEnum)) {
+          log('cyan', 'optimizer', '[("a" | string) & string] -> ["a" | string]', optimizedAST)
+          optimizedAST.params = optimizedAST.params.filter(_ => !isString(_))
         }
       }
 

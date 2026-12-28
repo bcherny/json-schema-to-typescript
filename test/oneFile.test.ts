@@ -36,6 +36,20 @@ const compile = (files: Record<string, unknown>, options: Partial<Options> = {})
 const object = (properties: object, rest: object = {}) => ({type: 'object', properties, ...rest})
 
 suite('one output for several files', () => {
+  test('a list of values that allows any other string is referred to by its name', async () => {
+    const shell = {type: 'string', anyOf: [{enum: ['a', 'b']}, {minLength: 5}]}
+    const text = await compile({
+      'common.json': {definitions: {Shell: shell}},
+      'one.json': object({
+        shell: {$ref: 'common.json#/definitions/Shell'},
+        either: {anyOf: [{$ref: 'common.json#/definitions/Shell'}, {type: 'number'}]},
+      }),
+    })
+    expect(text).toContain('export type Shell = "a" | "b" | (string & {});')
+    expect(text).toContain('shell?: Shell;')
+    expect(text).toContain('either?: Shell | number;')
+  })
+
   test('the items that a type would repeat get a name once all other types have theirs', async () => {
     const lines = {
       type: 'array',
