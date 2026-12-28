@@ -1,4 +1,5 @@
 import type {Options} from './'
+import {OnlyListens, Resolver} from './files'
 import {KEYWORDS, SchemaHolds, SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {findJSONError, Range, SourceText} from './locate'
 import {fs, path as paths} from './node'
@@ -140,7 +141,10 @@ function findMistakes(e: Error, path: string | null, text: string, options: Part
   setSchema(main, parseFileAsJSONSchema(path, text))
 
   // Any option here can say that a `$ref` is something else than a path, or that files are not to be read
-  const isDefault = !$refOptions.resolve && !$refOptions.parse && !$refOptions.dereference?.externalReferenceResolution
+  const resolvers = Object.values($refOptions.resolve ?? {}).filter(
+    _ => !(typeof _ === 'object' && (_ as Resolver)[OnlyListens]),
+  )
+  const isDefault = !resolvers.length && !$refOptions.parse && !$refOptions.dereference?.externalReferenceResolution
   const finder = new Finder(main, isDefault && !/^[a-z][a-z\d+.-]+:/i.test(cwd ?? ''))
   finder.visit(main.schema, [], main)
   const used = new Set(finder.found)

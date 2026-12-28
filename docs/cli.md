@@ -45,18 +45,28 @@ If [Prettier](https://prettier.io) is installed in your project, the output foll
 
 ## Keep types up to date
 
-Generate the types before each build, so that you don't have to commit them. While you work, [nodemon](https://github.com/remy/nodemon) can generate them again when a schema changes (`npm install --save-dev nodemon`, then `npm run types:watch`).
+Generate the types before each build, so that you don't have to commit them. While you work, `--watch` keeps running, and updates them whenever you save a schema.
 
 ```json
 // package.json
 {
   "scripts": {
     "types": "json2ts -i schemas -o types",
-    "types:watch": "nodemon --watch schemas --ext json,yaml,yml --exec \"npm run types\"",
+    "types:watch": "npm run types -- --watch",
     "build": "npm run types && tsc"
   }
 }
 ```
+
+```
+$ npm run types:watch
+14:02:11 Compiled 100 schemas (366 ms). Watching for changes.
+14:02:35 Updated types/person.d.ts (34 ms)
+```
+
+- It also sees new and deleted schemas, and changes to files that a schema refers to with `$ref`. If you delete a schema, it deletes the types that it made for it.
+- If a schema has a mistake, it prints the error, keeps the types that were there, and goes on.
+- Restart it after you change your Prettier config. It doesn't check URLs for changes.
 
 ## Share types between files
 
