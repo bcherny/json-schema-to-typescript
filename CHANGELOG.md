@@ -4,15 +4,15 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## 18.0.0-rc.4
+## 18.0.0-rc.5
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
 
 ```sh
-npm install json-schema-to-typescript@18.0.0-rc.4
+npm install json-schema-to-typescript@18.0.0-rc.5
 ```
 
-If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.4, what is new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007) and [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
@@ -186,11 +186,27 @@ If you use these options:
   ```
 
   The errors that `compileFromFile()` and `compileFiles()` throw say the same in their `message`. For a schema that breaks a rule, such as `minItems` above `maxItems`, they no longer print it to the console as well ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **Types for arrays with a `maxItems` can be far smaller.** `maxItems: 20` gives a union of 21 tuples, which had the array's items 210 times. If a name for them makes the output shorter, they are now declared once. One schema's types went from 435 KB to 36 KB. The name comes from the type and property that they are in, unless you give the items a `title` ([#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006)):
+
+  ```ts
+  // "maxItems": 3 for the property "friends" of "Person"
+  friends?: [] | [{name: string; …}] | [{name: string; …}, {name: string; …}] | …  // before
+  friends?: [] | [PersonFriendsItem] | [PersonFriendsItem, PersonFriendsItem] | …  // after
+  ```
+
 - **`json2ts` takes half the time to start.** A small schema takes 60 ms instead of 110 ms. It only loads Prettier if there is a Prettier config, and [keeps its compiled code](https://nodejs.org/api/module.html#module-compile-cache) in your cache folder. To turn that off, set `NODE_DISABLE_COMPILE_CACHE=1` ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
 - **`json2ts --version`** prints the version, and `json2ts` alone in a terminal prints the help instead of waiting for input ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
-- **A warning for input that is no schema,** such as sample data, whose type would just be `unknown` ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **A warning for input that is no schema,** such as sample data, whose type would just be `unknown`. For an OpenAPI document, it links to [how to type the schemas in it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#openapi-documents) ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007)).
+- **A warning for an enum in a `.d.ts` file.** `tsEnumNames` makes one, and bundlers and `isolatedModules` can't read its values there. [Write it to a `.ts` file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#choose-the-type-yourself) instead. The output hasn't changed ([#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005)).
 - **`--watch` updates your types whenever you save a schema.** Run `json2ts -i schemas -o types --watch` while you work. It only compiles what changed, which takes a few hundredths of a second, so you no longer need a tool such as nodemon ([how it works](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#keep-types-up-to-date), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991)).
 - **`--check` fails if your types are out of date,** for a project that commits them and wants CI to notice. It lists the files, and writes nothing ([#994](https://github.com/bcherny/json-schema-to-typescript/pull/994)).
+- **`compile()` takes a schema from a variable or an imported `.json` file.** In TypeScript, both were an error, `Type 'string' is not assignable to type 'JSONSchema4TypeName'`, so you needed a cast such as `as JSONSchema4`. A misspelled `type` is now reported when you run it, not in your editor. Inside a `not`, or a definition that nothing uses, it isn't reported ([#162](https://github.com/bcherny/json-schema-to-typescript/issues/162), [#253](https://github.com/bcherny/json-schema-to-typescript/issues/253), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008)):
+
+  ```ts
+  import person from './person.json'
+  const types = await compile(person, 'Person')
+  ```
+
 - **`compile` works in browsers without any setup.** Bundlers such as esbuild, Vite and webpack stopped at the Node.js modules that it imported, and it needed a `process`. If you added a polyfill or a plugin for that, you can remove it ([how to use it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#in-a-browser), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989)).
 - **A slow regular expression no longer hangs the compiler.** Some, such as `^(a+)+$` in `patternProperties` or in the `pattern` of an `if`, could take JavaScript forever to test against a key. If one still takes too long, the type is wider: `unknown`, for example ([#988](https://github.com/bcherny/json-schema-to-typescript/pull/988)).
 - **Large schemas compile up to twice as fast, with about a quarter less memory** ([#953](https://github.com/bcherny/json-schema-to-typescript/pull/953), [#954](https://github.com/bcherny/json-schema-to-typescript/pull/954)).

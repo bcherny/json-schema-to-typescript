@@ -512,7 +512,7 @@ function isItemsComment({comment, deprecated, naming}: AST): boolean {
 }
 
 /** Whether it is a property (or index signature) that is printed, with the comment of its type */
-function isPrinted(param: TInterfaceParam | undefined): boolean {
+export function isPrinted(param: TInterfaceParam | undefined): boolean {
   return param !== undefined && !param.isPatternProperty && !param.isUnreachableDefinition
 }
 
@@ -540,7 +540,12 @@ function lettersOf(text: string): string {
 }
 
 /** Whether a type is a keyword (or a constant), or an array or union of nothing but those: what is written out as easily as a name for it */
-function isPlain(ast: AST, isLabelable: (ast: AST) => boolean, isMember = false, seen = new Set<AST>()): boolean {
+export function isPlain(
+  ast: AST,
+  isLabelable: (ast: AST) => boolean,
+  isMember = false,
+  seen = new Set<AST>(),
+): boolean {
   if (seen.has(ast)) {
     return false
   }
@@ -997,7 +1002,7 @@ function definitionId(ast: AST): string {
     : `1${[origin?.key, ...(origin?.within ?? []), origin?.file, ...(origin?.groups ?? [])].join('\0')}`
 }
 
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
@@ -1047,7 +1052,7 @@ function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
 }
 
 /** `text` as it is within a name, where digits can come first: `404`, `2Fa` */
-function partOfName(text: string): string {
+export function partOfName(text: string): string {
   return toSafeString(`x${/^\s*\d/.test(text) ? '' : ' '}${text}`).slice(1)
 }
 

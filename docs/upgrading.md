@@ -46,6 +46,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `does not exist on type 'never'` | 18 | Your code tests for a type that the schema doesn't allow, such as a number where it says `boolean`. Remove the test, or fix the schema. |
 | `not assignable to type '{ [k: string]: never; }'` | 17 | With the option `additionalProperties: false`, a plain `{"type": "object"}` allows no keys. Add `"additionalProperties": true` to that schema. |
 | `Type 'string \| undefined' is not assignable`, after `if ('path' in source)` | 18 | Each type of a union now lists what only the others have, as `path?: never`. Write `if (source.path !== undefined)`. |
+| No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" is gone. Look for the type's name instead, or choose the name with [`customName`](options.md). |
 | `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. The output is always laid out. |
 | `not assignable to type 'never'` | 17, 18 | The schema doesn't allow the property, or not together with the others. Remove it from your value, or fix the schema. |
 

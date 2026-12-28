@@ -17,6 +17,8 @@ export interface Module {
   ast: AST
   unreachableDefinitions: AST[]
   options: Options
+  /** The names of all definitions, used or not */
+  reservedNames: string[]
 }
 
 /**
@@ -46,7 +48,7 @@ export function generateModules(modules: Module[]): string[] {
         return true
       },
     }
-    const body = generate(module.ast, module.options, module.unreachableDefinitions, linker)
+    const body = generate(module.ast, module.options, module.unreachableDefinitions, linker, module.reservedNames)
     const header = [module.options.bannerComment, renderImports(module, imports)].filter(Boolean).join('\n')
     return toFile([header, ...body], module.options.style)
   })

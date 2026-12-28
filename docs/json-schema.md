@@ -38,17 +38,19 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
     "properties": {
       "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
       "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
-    }
+    },
+    "additionalProperties": false
   }
   ```
 
   ```ts
   export interface Config {
-    home?: HomeAddress
-    server?: ServerAddress
+    home?: HomeAddress;
+    server?: ServerAddress;
   }
   ```
 
+- **Items without a name** get one if an array with `maxItems` or `minItems` would repeat them so often that it makes the output shorter: `PersonFriendsItem` for the property `friends` of `Person`. To choose the name, give the items a `title`.
 - **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Choose the type yourself
@@ -73,6 +75,8 @@ export const enum Level {
   High = 2
 }
 ```
+
+Write such types to a `.ts` file (`-o level.ts`), not a `.d.ts` file. An enum is also a value, and a `.d.ts` file has none, so bundlers such as esbuild can't build code that uses `Level.High`.
 
 Give one distinct name per value. A name that looks like a number gets a leading underscore (`_1`). If the `enum` holds anything besides strings and numbers, it becomes a union and the names are not used.
 

@@ -143,3 +143,43 @@ describe('`$defs` keeps a name that both define', () => {
 function compileBoth(properties: object, definitions: object, $defs: object): Promise<string> {
   return compile({type: 'object', properties, definitions, $defs} as any, 'Root')
 }
+
+test('declares the schemas of an OpenAPI document that are listed as `definitions`, as docs/api.md suggests', async () => {
+  const components = {
+    schemas: {
+      Pet: {
+        type: 'object',
+        required: ['properties'],
+        // names that are also keywords
+        properties: {
+          items: {type: 'array', items: {$ref: '#/components/schemas/Tag'}},
+          properties: {type: 'string', nullable: true},
+          parent: {$ref: '#/components/schemas/Pet'},
+        },
+      },
+      Tag: {type: 'string', enum: ['a', 'b']},
+      Link: {$ref: '#/paths/~1pets/get/responses/200/content/application~1json/schema'},
+      'Error.v1': {allOf: [{$ref: '#/components/schemas/Tag'}]},
+    },
+  }
+  const schema = {type: 'array', items: {$ref: '#/components/schemas/Pet'}}
+  const paths = {'/pets': {get: {responses: {200: {content: {'application/json': {schema}}}}}}}
+  const document = {openapi: '3.0.3', info: {title: 'Pets', version: '1'}, paths, components}
+  const definitions = Object.fromEntries(
+    Object.keys(components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
+  )
+  const options = {unreachableDefinitions: true, additionalProperties: false, bannerComment: ''}
+  expect(await compile({...document, definitions} as any, 'Api', options)).toMatchInlineSnapshot(`
+    "export type Api = unknown;
+    export type Tag = "a" | "b";
+    export type Schema = Pet[];
+    export type ErrorV1 = Tag;
+
+    export interface Pet {
+      items?: Tag[];
+      properties: string | null;
+      parent?: Pet;
+    }
+    "
+  `)
+})
