@@ -285407,7 +285407,7 @@ export interface UntypedBase {
 export type Held = HeldBase & {
   a?: string;
 };
-export type Closed = ClosedBase & {};
+export type Closed = ClosedBase;
 export interface ClosedBase {
   [k: string]: never;
 }
@@ -285623,6 +285623,9 @@ export type Node =
       children?: Node[];
     };
 export type Anything = unknown;
+export type Nullable = {
+  c?: unknown;
+} | null;
 
 export interface Extending {
   untitled?: Base & {
@@ -285649,6 +285652,8 @@ export interface Extending {
         a?: string;
       })
     | number;
+  memberless?: Base;
+  memberlessOfNullable?: Nullable & {};
 }
 export interface Base {
   b?: string;
