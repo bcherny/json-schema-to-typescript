@@ -12,6 +12,9 @@ cat foo.json | npx json2ts > foo.d.ts
 # a directory, or a glob (quote it, so that your shell doesn't expand it)
 npx json2ts -i schemas/ -o types/
 npx json2ts -i 'schemas/**/*.json' -o types/
+
+# many schemas, one output
+npx json2ts -i schemas/ -o types.d.ts
 ```
 
 To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
@@ -68,12 +71,12 @@ $ npm run types:watch
 - If a schema has a mistake, it prints the error, keeps the types that were there, and goes on.
 - Restart it after you change your Prettier config. It doesn't check URLs for changes.
 
-## Share types between files
+## Many schemas, one output
 
-By default, a type that several schemas use is declared again in each output. With `--imports`, which is experimental, the outputs import it from one another:
+If the output is a `.ts` file, all of the types go into it. A type that several schemas use is there once:
 
 ```sh
-npx json2ts -i schemas/ -o types/ --imports
+npx json2ts -i schemas/ -o types.d.ts
 ```
 
 ```json
@@ -91,6 +94,28 @@ npx json2ts -i schemas/ -o types/ --imports
   "properties": {"home": {"$ref": "address.json"}},
   "additionalProperties": false
 }
+```
+
+```ts
+// types.d.ts
+export interface Address {
+  city?: string;
+}
+export interface Person {
+  home?: Address;
+}
+```
+
+- Different types that ask for the same name [get names of their own](json-schema.md#type-names), such as `PersonKind` and `CompanyKind`.
+- Without `-o`, the same is printed.
+- It can't be combined with `--cwd`.
+
+## Share types between files
+
+With an output for each schema, a type that several of them use is declared again in each. With `--imports`, which is experimental, the outputs import it from one another. For the schemas above:
+
+```sh
+npx json2ts -i schemas/ -o types/ --imports
 ```
 
 ```ts

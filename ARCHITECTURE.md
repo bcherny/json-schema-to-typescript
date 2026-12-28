@@ -34,6 +34,8 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 
 ## Compiling several files together
 
+`compileToOneFile()` (several schemas and one output in the CLI) compiles a schema that has a definition for each file, with a `$ref` to it.
+
 `compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).
 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.

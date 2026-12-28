@@ -1,0 +1,206 @@
+import {expect, test, describe} from 'bun:test'
+import {spawnSync} from 'child_process'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'fs'
+import {tmpdir} from 'os'
+import {dirname, join, resolve} from 'path'
+import {compileToOneFile, Options} from '../src'
+import {hasOnly} from './e2eCases'
+
+const suite = hasOnly() ? describe.skip : describe
+
+const CLI = resolve('dist/src/cli.js')
+
+async function withFiles<T>(files: Record<string, unknown>, run: (dir: string) => T | Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
+  try {
+    for (const name in files) {
+      mkdirSync(dirname(join(dir, name)), {recursive: true})
+      const content = files[name]
+      writeFileSync(join(dir, name), typeof content === 'string' ? content : JSON.stringify(content))
+    }
+    return await run(dir)
+  } finally {
+    rmSync(dir, {recursive: true})
+  }
+}
+
+/** The types for all of `files`, in one text */
+const compile = (files: Record<string, unknown>, options: Partial<Options> = {}) =>
+  withFiles(files, dir =>
+    compileToOneFile(
+      Object.keys(files).map(_ => join(dir, _)),
+      {additionalProperties: false, bannerComment: '', ...options},
+    ),
+  )
+
+const object = (properties: object, rest: object = {}) => ({type: 'object', properties, ...rest})
+
+suite('one output for several files', () => {
+  test('declares a type once that several files use, also by its `$id`', async () => {
+    const types = await compile({
+      'address.json': object({city: {type: 'string'}}, {$id: 'https://example.com/address', title: 'Address'}),
+      'company.json': object({office: {$ref: 'https://example.com/address'}}),
+      'person.json': object({home: {$ref: 'address.json'}, boss: {$ref: '#'}}),
+    })
+    expect(types).toBe(`export interface Address {
+  city?: string;
+}
+export interface Company {
+  office?: Address;
+}
+export interface Person {
+  home?: Address;
+  boss?: Person;
+}
+`)
+  })
+
+  test('tells different types with the same name apart, whatever the order of the files', async () => {
+    const files = {
+      'a/person.json': object({kind: {$ref: '#/definitions/Kind'}}, {definitions: {Kind: {enum: ['x']}}}),
+      'a/pet.json': object({kind: {$ref: '#/definitions/Kind'}}, {definitions: {Kind: {enum: ['y']}}}),
+      'b/person.json': object({name: {type: 'string'}}),
+    }
+    const types = await compile(files)
+    expect([...types.matchAll(/^export \w+ (\w+)/gm)].map(_ => _[1]).sort()).toEqual([
+      'APerson',
+      'BPerson',
+      'PersonKind',
+      'Pet',
+      'PetKind',
+    ])
+    const reversed = await compile(Object.fromEntries(Object.entries(files).reverse()))
+    const lines = (text: string) => text.split('\n').sort().join('\n')
+    expect(lines(reversed)).toBe(lines(types))
+  })
+
+  test('shares definitions that are the same, enums too', async () => {
+    const Color = {enum: [1, 2], tsEnumNames: ['Red', 'Green']}
+    const file = object({color: {$ref: '#/$defs/Color'}}, {$defs: {Color}})
+    expect(await compile({'a.json': file, 'b.json': file})).toBe(`export interface A {
+  color?: Color;
+}
+export interface B {
+  color?: Color;
+}
+
+export const enum Color {
+  Red = 1,
+  Green = 2
+}
+`)
+  })
+
+  test('has a type for every file, whatever is in it', async () => {
+    const types = await compile({
+      'any.json': 'true',
+      'none.json': 'false',
+      'list.yaml': 'title: List of names\ntype: array\nitems: {type: string}',
+      'a #1%.json': {const: 1},
+      'same.json': {type: 'string'},
+      'same.yaml': 'type: number',
+    })
+    expect(types).toBe(`export type Any = unknown;
+export type None = never;
+export type ListOfNames = string[];
+export type A1 = 1;
+export type Same = string;
+export type SameYaml = number;
+`)
+  })
+
+  test('declares unused definitions only if asked to', async () => {
+    const files = {
+      'a.json': object({}, {definitions: {Unused: {enum: ['a']}}}),
+      'b.json': {type: 'string', definitions: {UnusedToo: {enum: ['b']}}},
+    }
+    expect(await compile(files)).not.toContain('Unused')
+    const types = await compile(files, {unreachableDefinitions: true})
+    expect(types).toContain('export type Unused = "a"')
+    expect(types).toContain('export type UnusedToo = "b"')
+  })
+
+  test('`declareExternallyReferenced: false` leaves out only what is in none of the files', async () => {
+    const types = await withFiles(
+      {
+        'a.json': object({b: {$ref: 'b.json'}, other: {$ref: 'other.json'}}),
+        'b.json': object({}, {title: 'Bee'}),
+        'other.json': object({}, {title: 'Other'}),
+      },
+      dir => compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')], {declareExternallyReferenced: false}),
+    )
+    expect(types).toContain('interface Bee')
+    expect(types).toContain('other?: Other')
+    expect(types).not.toContain('interface Other')
+  })
+
+  test('says what is wrong with each file, and where', async () => {
+    const files = {
+      'a.json': '{"type": "strng"}',
+      'b.json': '{"title": ',
+      'c.json': '{"$ref": "#/definitions/Nope"}',
+      // (it leads to what is right in a file with something wrong)
+      'd.json': '{"$ref": "e.json#/definitions/Fine"}',
+      'e.json': '{"properties": {"x": {"$ref": "f.json"}}, "definitions": {"Fine": {}}}',
+    }
+    const error: Error = await compile(files).then(
+      () => new Error('It compiled'),
+      _ => _,
+    )
+    const places = [...error.message.matchAll(/^ {2}\S*?([^/\\\s]+:\d+:\d+)$/gm)].map(_ => _[1])
+    expect(places).toEqual(['a.json:1:10', 'b.json:1:11', 'c.json:1:10', 'e.json:1:31'])
+    expect(error.message).not.toContain('all')
+  })
+})
+
+suite('one output on the command line', () => {
+  const FILES = {
+    'schemas/a.json': object({b: {$ref: 'v2/b.json'}}),
+    'schemas/v2/b.json': object({}, {title: 'Bee'}),
+  }
+  const run = (cwd: string, ...args: string[]) => {
+    const {status, stdout, stderr} = spawnSync(process.execPath, [CLI, ...args], {cwd, encoding: 'utf-8'})
+    return {status, stdout, stderr}
+  }
+
+  test('takes a folder or a glob, and prints the same without an output', () =>
+    withFiles(FILES, dir => {
+      expect(run(dir, '-i', 'schemas', '-o', 'new/types.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+      const types = readFileSync(join(dir, 'new/types.d.ts'), 'utf-8')
+      expect(types.match(/interface Bee/g)).toHaveLength(1)
+      expect(types.match(/DO NOT MODIFY/g)).toHaveLength(1)
+      expect(run(dir, '-i', 'schemas').stdout).toBe(types)
+      expect(run(dir, '-i', 'schemas/**/*.json', '-o', 'types.ts').status).toBe(0)
+      expect(readFileSync(join(dir, 'types.ts'), 'utf-8')).toBe(types)
+    }))
+
+  test('can be next to the schemas, and be made again', () =>
+    withFiles(FILES, dir => {
+      for (let i = 0; i < 2; i++) {
+        expect(run(dir, 'schemas', 'schemas/index.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+      }
+    }))
+
+  test('still writes a file for each schema into a folder that is called like a file', () =>
+    withFiles({...FILES, 'types.d.ts/x.txt': ''}, dir => {
+      expect(run(dir, 'schemas', 'types.d.ts').status).toBe(0)
+      expect(existsSync(join(dir, 'types.d.ts/v2/b.d.ts'))).toBe(true)
+    }))
+
+  test('compiles a schema once that two links lead to', () =>
+    withFiles(FILES, dir => {
+      symlinkSync(join(dir, 'schemas/v2'), join(dir, 'schemas/latest'), 'junction')
+      expect(run(dir, 'schemas').stdout).not.toContain('LatestB')
+      expect(run(dir, 'schemas').stdout.match(/^export/gm)).toHaveLength(2)
+    }))
+
+  test('writes nothing if a schema has a mistake, and says no to flags for another kind of output', () =>
+    withFiles({...FILES, 'schemas/c.json': '{"type": "strng"}'}, dir => {
+      const {status, stderr} = run(dir, 'schemas', 'types.d.ts')
+      expect(status).toBe(1)
+      expect(stderr.replace(/\\/g, '/')).toContain('schemas/c.json:1:10\n')
+      expect(existsSync(join(dir, 'types.d.ts'))).toBe(false)
+      expect(run(dir, 'schemas', 'types.d.ts', '--imports').stderr).toContain('--imports needs an output directory')
+      expect(run(dir, 'schemas', 'types.d.ts', '--cwd', '.').stderr).toContain("--cwd can't be used")
+    }))
+})

@@ -35,6 +35,8 @@ export interface SchemaSet {
   externalKey?: string
   /** What `dereference` found as `documentsById`, for that */
   documentsById?: ReadonlyMap<string, string[]>
+  /** Whether the types of all files go into one output, so that they don't import from each other */
+  isOneFile?: boolean
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */

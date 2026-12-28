@@ -5,13 +5,20 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
-import {assignNames} from './names'
+import {assignNames, typeName} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
-import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
+import {
+  definitionNames,
+  nameAnonymousRecursiveTypes,
+  parseFiles,
+  parseRoot,
+  parseUnreachableDefinitions,
+  Processed,
+} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {
   cloneDeepPlain,
@@ -31,7 +38,9 @@ import {MalformedKeywordError, validate} from './validator'
 import {validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
-import {AST} from './types/AST'
+import {AST, TUnion} from './types/AST'
+import {toLocation} from './references'
+import {withoutCommonFolder} from './origins'
 import {generateModules, Module} from './modules'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 
@@ -253,6 +262,56 @@ export async function compileFiles(
   return generateModules(modules)
 }
 
+/**
+ * Compiles schema files into the text of one: each type is there once, whichever files refer to it, and different
+ * types that ask for the same name get names of their own, as within one schema.
+ *
+ * It compiles a schema that has a definition for each file, with a `$ref` to it.
+ *
+ * @param filenames relative to the working directory, if not absolute
+ * @internal
+ */
+export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
+  validateOptions(options)
+  const files = filenames.map(_ => path.resolve(_))
+  const contents = new Map(files.map((file, i) => [file, readSchemaFile(filenames[i])]))
+  const allOptions = {...options, cwd: path.dirname(files[0])}
+  const keys = definitionKeysFor(files)
+  const schema = {$defs: Object.fromEntries(files.map((file, i) => [keys[i], {$ref: toLocation(file)}]))}
+  try {
+    const parsed = await parseDocument(
+      schema as JSONSchema4,
+      '',
+      allOptions,
+      {paths: files, areKnown: true},
+      // (it is no file, so its path is one that no file can have)
+      {file: path.resolve(files[0], 'all'), files: contents, isOneFile: true},
+    )
+    const compiled = await nameTypes(parsed, {file: '', files: contents, isOneFile: true})
+    return toText(compiled)
+  } catch (e) {
+    // The error may be about any of them. Each by itself tells what is wrong with it, and where
+    await allOrMistakes(
+      files.map((file, i) =>
+        compileText(contents.get(file)!, file, {...options, cwd: path.dirname(file)}).catch(e =>
+          throwInFile(e, filenames[i]),
+        ),
+      ),
+    )
+    throw e
+  }
+}
+
+/** What a schema without a title is named after: its file's name, with folders if another one is called the same */
+function definitionKeysFor(files: string[]): string[] {
+  const names = files.map(_ => stripExtension(path.basename(_)))
+  const paths = withoutCommonFolder(files.map(_ => stripExtension(_).split(path.sep).join('/')))
+  const isTaken = (name: string, i: number) => names.some((_, j) => j !== i && typeName(_) === typeName(name))
+  const keys = names.map((name, i) => (isTaken(name, i) ? paths[i] : name))
+  // (`a.json` and `a.yaml`)
+  return keys.map((key, i) => (keys.indexOf(key) === i ? key : `${key}${path.extname(files[i])}`))
+}
+
 /** @param what is wrong with two of them having the same `key` */
 function assertDistinct<K extends string>(members: ({name: string} & Record<K, string>)[], key: K, what: string) {
   const seen = new Map<string, string>()
@@ -324,11 +383,13 @@ async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, time}) => {
-    const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
-    log('magenta', 'generator', time(), '✅ Result:', generated)
-    return generated
-  })
+  ).then(toText)
+}
+
+function toText({ast, unreachableDefinitions, options, time}: Compiled): string {
+  const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
+  log('magenta', 'generator', time(), '✅ Result:', generated)
+  return generated
 }
 
 /** An option that is `undefined` counts as not given, one of `style`'s included */
@@ -450,11 +511,17 @@ async function parseDocument(
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
-    parsed = parseRoot(normalized, name, _options, processed)
-    // Definitions that aren't referenced anywhere in the schema still need to be
-    // declared. An object root declares them while its interface is parsed; for
-    // any other kind of root they are parsed here and handed to the generator.
-    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+    if (set?.isOneFile) {
+      const {files, definitions} = parseFiles(normalized, _options, processed)
+      parsed = {type: 'UNION', params: files} // (only to name them together)
+      parsedDefinitions = definitions
+    } else {
+      parsed = parseRoot(normalized, name, _options, processed)
+      // Definitions that aren't referenced anywhere in the schema still need to be
+      // declared. An object root declares them while its interface is parsed; for
+      // any other kind of root they are parsed here and handed to the generator.
+      parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+    }
   } catch (e) {
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
@@ -480,13 +547,15 @@ async function nameTypes(
     parsed,
     parsedDefinitions,
     reservedNames,
-    set !== undefined && set.externalKey === undefined,
+    set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
+  const roots = set?.isOneFile ? (parsed as TUnion).params : [parsed]
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const optimized = optimize(parsed, options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  const [optimized, ...optimizedUnreachableDefinitions] = [...new Set([...roots, ...unreachableDefinitions])].map(ast =>
+    optimize(ast, options, optimizerMemo),
+  )
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)

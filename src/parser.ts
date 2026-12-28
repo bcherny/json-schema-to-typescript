@@ -248,6 +248,30 @@ export function parseUnreachableDefinitions(
 }
 
 /**
+ * Parses each of the files that the definitions of `rootSchema` are, to declare them all in one output, and the
+ * definitions in them that `unreachableDefinitions` asks for
+ */
+export function parseFiles(
+  rootSchema: NormalizedJSONSchema,
+  options: Options,
+  processed: Processed,
+): {files: AST[]; definitions: AST[]} {
+  const schemas = Object.entries(rootSchema.$defs ?? {})
+  const files = schemas.map(([key, schema]): AST => {
+    const ast = parse(schema, options, undefined, processed)
+    // (`true`, or a file with only a `$ref` to something that has no name)
+    return hasStandaloneName(ast)
+      ? ast
+      : {
+          ...ast,
+          standaloneName: rootNameFromFile(key),
+          naming: {...ast.naming, source: 'definition', definitionKey: key},
+        }
+  })
+  return {files, definitions: schemas.flatMap(([, _]) => parseUnreachableDefinitions(_, options, processed))}
+}
+
+/**
  * The names that the definitions of `rootSchema` ask for, and their keys as names, used or not. With each, the
  * `enum`s among those definitions, in the words of `describeEnum`
  */
