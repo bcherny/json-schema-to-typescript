@@ -1,4 +1,5 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
+import {type KeyTemplate, keysOfPattern, matchesKey} from './keyPatterns'
 import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
@@ -70,8 +71,9 @@ export function readExclusions(
   const isDefaulted = options.removeOptionalIfDefaultExists ? findDefaults(holdersOf) : () => false
   const idOf = numberer()
   const keyOf = ({keyword, members}: (typeof lists)[number]) => [keyword, ...members.map(idOf)].join()
+  // (copies of a definition have the very same list, and get one type)
   const timesUsed = new Map<string, number>()
-  lists.forEach(_ => timesUsed.set(keyOf(_), (timesUsed.get(keyOf(_)) ?? 0) + 1))
+  new Map(lists.map(_ => [_.members, keyOf(_)])).forEach(key => timesUsed.set(key, (timesUsed.get(key) ?? 0) + 1))
   const results = new Map<string, string[][] | undefined>()
   const found = lists.flatMap(list => {
     // (a list of the same members, in a schema that says nothing else, has the same result)
@@ -169,6 +171,7 @@ function findExcluded(
     if (!own[i].length || !canExclude[i] || own[i].some(_ => hasNoKeys(_, options))) {
       return []
     }
+    const typed = own[i].flatMap(typedKeys)
     members.forEach((other, j) => {
       if (i === j) {
         return
@@ -193,6 +196,7 @@ function findExcluded(
           !facts[i].schemas.some(_ => saysNever(_, key)) &&
           !around.some(_ => isClosedTo(_, key)) &&
           !isDefaulted(schema, key) &&
+          !typed.some(_ => matchesKey(_, key)) &&
           (own[i].some(_ => isClosedTo(_, key))
             ? !partsOf[i].some(_ => propertyOf(_, key)) && !(isTold ??= isToldApart(facts[i], facts[j]))
             : canMakeValid(key))
@@ -221,10 +225,19 @@ function hasNoTsType(schema: Schema): boolean {
 }
 
 /** Whether other properties don't have a type of their own. (With a `never`, that would also be `undefined`) */
-function hasNoTypedRest({additionalProperties, patternProperties, unevaluatedProperties}: Schema): boolean {
-  return [additionalProperties, unevaluatedProperties, ...Object.values(patternProperties ?? {})].every(
-    _ => !isPlainObject(_) || isShapeless(_ as Schema),
+function hasNoTypedRest({additionalProperties, unevaluatedProperties}: Schema): boolean {
+  return !hasType(additionalProperties) && !hasType(unevaluatedProperties)
+}
+
+/** The keys that get a type from `patternProperties`, for which the same goes */
+function typedKeys({patternProperties}: Schema): KeyTemplate[] {
+  return Object.entries(patternProperties ?? {}).flatMap(([pattern, _]) =>
+    hasType(_) ? keysOfPattern(pattern).keys : [],
   )
+}
+
+function hasType(schema: unknown): boolean {
+  return isPlainObject(schema) && !isShapeless(schema as Schema)
 }
 
 /** Gives each value a number of its own */
@@ -349,15 +362,8 @@ function saysNever(schema: Schema, key: string): boolean {
 }
 
 /** Whether an object can only have the properties that `schema` itself lists. (Not if only the option says so) */
-function isClosed(schema: Schema): boolean {
-  const {additionalProperties, patternProperties, unevaluatedProperties} = schema
-  // (`unevaluatedProperties` also allows what the members and other keywords here list)
-  const isAlone = Object.keys(schema).every(_ => LISTS_NO_OTHERS.has(_) || isDescriptive(_))
-  return (
-    patternProperties === undefined &&
-    (additionalProperties === false ||
-      (additionalProperties === undefined && unevaluatedProperties === false && isAlone))
-  )
+function isClosed({additionalProperties, patternProperties}: Schema): boolean {
+  return additionalProperties === false && patternProperties === undefined
 }
 
 /** Whether the type is `{[k: string]: never}` */
@@ -489,6 +495,5 @@ function isDescriptive(keyword: string): boolean {
 }
 
 /** Keywords about what others in the same schema don't mention, and those others */
-const LISTS_NO_OTHERS = new Set(['type', 'properties', 'required', 'minProperties', 'unevaluatedProperties'])
 const ABOUT_THE_REST = new Set(['additionalProperties', 'items', 'additionalItems', 'contains'])
 const SAYS_WHICH_REST = ['properties', 'patternProperties', 'items', 'prefixItems', 'minContains']

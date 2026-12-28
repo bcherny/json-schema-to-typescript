@@ -125,18 +125,36 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{card: 'b'}, {id: 'a'}],
   ],
   [
-    'oneOf of objects closed by unevaluatedProperties, with defaults',
+    'oneOf of closed objects with defaults',
     {
       oneOf: ['foo', 'bar'].map(_ => ({
         type: 'object',
         properties: {[_]: text},
         required: [_],
-        unevaluatedProperties: false,
+        additionalProperties: false,
         default: {[_]: ''},
       })),
     },
     [{foo: 'a'}, {bar: 'b'}],
     [{foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf with a member that allows more properties by a $ref beside its unevaluatedProperties',
+    {
+      definitions: {Base: {type: 'object', additionalProperties: true}},
+      oneOf: [
+        {
+          $ref: '#/definitions/Base',
+          type: 'object',
+          properties: {foo: text},
+          required: ['foo'],
+          unevaluatedProperties: false,
+        },
+        closed({bar: text}, ['bar']),
+      ],
+    },
+    [{foo: 'a'}, {foo: 'a', bar: 'b'}, {bar: 'b'}],
+    [],
   ],
   [
     'closed objects in an anyOf that is a member of a oneOf',
@@ -1277,6 +1295,7 @@ suite('if, then and else', () => {
     const pattern = {type: 'object', properties: {a: text}, required: ['a'], patternProperties: {'^b': text}}
     expect(await compileWith({oneOf: [any, other]})).not.toContain('b?: never')
     expect(await compileWith({oneOf: [pattern, other]})).not.toContain('undefined')
+    expect(await compileWith({oneOf: [{...pattern, patternProperties: {'^x-': text}}, other]})).toContain('b?: never')
     expect(await compileWith({oneOf: [typed, other]})).not.toContain('undefined')
   })
 
@@ -1287,10 +1306,15 @@ suite('if, then and else', () => {
     const inPlaces = (count: number) => ({
       type: 'object',
       definitions,
-      properties: Object.fromEntries(keys.slice(0, count).map(_ => [_, {oneOf}])),
+      properties: Object.fromEntries(keys.slice(0, count).map(_ => [_, {oneOf: [...oneOf]}])),
     })
     expect(await compileWith(inPlaces(1))).toContain('never')
     expect(await compileWith(inPlaces(20))).not.toContain('never')
+    // (these all get the one type that is called `Any`)
+    const Any = {title: 'Any', oneOf}
+    const copies = keys.map(_ => [_, {$ref: '#/definitions/Any', type: 'object'}])
+    const schema = {type: 'object', definitions: {...definitions, Any}, properties: Object.fromEntries(copies)}
+    expect(await compileWith(schema)).toContain('never')
   })
 
   test('unions of dependentRequired count for the limit', async () => {
