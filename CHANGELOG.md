@@ -112,7 +112,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 
   `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
 
-- **`if`, `then` and `else` are part of the type,** if the `if` tests a property for some of the values that the schema lists. They were ignored. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985)):
+- **`if`, `then` and `else` are part of the type,** if the `if` tests a property for some values. They were ignored. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985)):
 
   ```ts
   // {"title": "Delivery", "properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
@@ -120,6 +120,8 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {by: 'email' | 'post'; to?: string}                                              // before
   ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
   ```
+
+  If the schema doesn't list the values, as for `"by": {"type": "string"}`, there is a member for all others: `{by: 'email'; to: string} | {by: string}`. A `then` or `else` with `"additionalProperties": false` makes a closed object, so a wrong key no longer fits.
 
   See [what is supported](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md).
 

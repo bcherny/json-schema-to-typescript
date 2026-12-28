@@ -896,6 +896,140 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
       {kind: 'a', card: {}, x: 1},
     ],
   ],
+  [
+    `an if that tests a string for some values: ${CORE}#section-10.2.2`,
+    {
+      type: 'object',
+      properties: {kind: text, x: text},
+      required: ['kind'],
+      additionalProperties: false,
+      if: {properties: {kind: {const: 'a'}}},
+      then: {properties: {x: false}},
+      else: {required: ['x']},
+    },
+    // (TypeScript has no "any string but `a`", so the type also accepts `{kind: 'a', x: '1'}`)
+    [{kind: 'a'}, {kind: 'b', x: '1'}],
+    [{kind: 'b'}, {kind: 1, x: '1'}, {kind: 'a', x: 1}],
+  ],
+  [
+    'an if that tests a string for some values, but says nothing of the others',
+    {
+      type: 'object',
+      properties: {kind: text},
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {required: ['x']},
+    },
+    // (the type accepts `{kind: 'a'}` too, as above)
+    [{}, {kind: 'a', x: 1}, {kind: 'b'}, {kind: 'b', x: 1}],
+    [{kind: 1}],
+  ],
+  [
+    `a then and an else that are closed: ${CORE}#section-10.3.2.3`,
+    {
+      type: 'object',
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {kind: {}, x: text}, ...CLOSED},
+      else: {properties: {kind: {}, y: text}, ...CLOSED},
+      properties: {kind: {enum: ['a', 'b']}},
+    },
+    [{}, {kind: 'a', x: '1'}, {kind: 'b', y: '1'}, {y: '1'}],
+    [{kind: 'a', y: '1'}, {kind: 'b', x: '1'}, {kind: 'a', other: 1}, {kind: 'b', other: 1}, {x: '1'}],
+  ],
+  [
+    'a then that is closed, while other objects can have more properties',
+    ifA({properties: {kind: {}, x: text}, required: ['x'], ...CLOSED}),
+    [
+      {kind: 'a', x: '1'},
+      {kind: 'b', x: 1, other: 1},
+    ],
+    [{kind: 'a'}, {kind: 'a', x: '1', other: 1}, {kind: 'c'}],
+  ],
+  [
+    "a closed then in a schema with an anyOf, whose members have properties that it doesn't allow",
+    ifA({properties: {kind: {}, x: text}, ...CLOSED}, {}, {anyOf: [{properties: {y: text}}, {properties: {z: text}}]}),
+    [
+      {kind: 'a', x: '1'},
+      {kind: 'b', y: '1'},
+    ],
+    [
+      {kind: 'a', y: '1'},
+      {kind: 'b', y: 1, z: 1},
+    ],
+  ],
+  [
+    'a closed then with patternProperties, which says less',
+    ifA({properties: {kind: {}}, patternProperties: {'^x': text}, ...CLOSED}, {y: {}}),
+    [
+      {kind: 'a', x1: '1'},
+      {kind: 'b', y: 1},
+    ],
+    [{kind: 'c'}],
+  ],
+  [
+    'a then that rules out nothing but a property, for an if about a type',
+    {
+      type: 'object',
+      properties: {a: {type: 'string', readOnly: true}, b: {type: 'integer'}},
+      if: {properties: {a: {enum: ['x', 'y']}}, required: ['a']},
+      then: {dependencies: {b: false}},
+      else: {properties: {b: true}, ...CLOSED, patternProperties: {'^a': true}},
+    },
+    [{}, {b: 1}, {a: 'x'}, {a: 'z', b: 1}],
+    [{a: 1}],
+    {readonlyKeyword: true},
+  ],
+  [
+    'an if that only chooses between two schemas',
+    {
+      type: 'object',
+      if: {required: ['$ref']},
+      then: {type: 'object', properties: {$ref: text}, required: ['$ref'], ...CLOSED},
+      else: {type: 'object', properties: {path: text}, required: ['path'], ...CLOSED},
+    },
+    [{$ref: '1'}, {path: '1'}],
+    [{}, {$ref: 1}, {path: 1}, {other: 1}],
+  ],
+  [
+    "a choice between two schemas that can't hold for a string, but say nothing of its type",
+    {if: {type: 'object'}, then: {properties: {x: text}, required: ['x']}, else: {type: 'string'}},
+    [{x: '1'}, 'a'],
+    [],
+  ],
+  [
+    'a choice that leads to itself',
+    {
+      ...{type: 'object', properties: {one: {$ref: '#/definitions/one'}}, required: ['one']},
+      definitions: {one: {if: {required: ['x']}, then: {$ref: '#/definitions/one'}, else: {type: 'object'}}},
+    },
+    [{one: {}}],
+    [{}],
+  ],
+  [
+    'a then that says more of a property than the schema does',
+    ifA(
+      {properties: {x: {enum: ['1', '2']}, y: {type: 'object', properties: {deep: {const: 1}}, required: ['deep']}}},
+      {x: text, y: {type: 'object', properties: {deep: {type: 'number'}, other: {type: 'number'}}, ...CLOSED}},
+    ),
+    [
+      {kind: 'a', x: '1', y: {deep: 1, other: 2}},
+      {kind: 'b', x: '3', y: {deep: 2}},
+    ],
+    [
+      {kind: 'a', x: '3'},
+      {kind: 'a', y: {deep: 2}},
+      {kind: 'a', y: {}},
+      {kind: 'b', y: {deep: 1, more: 1}},
+    ],
+  ],
+  [
+    "a then that says more of a property, but with a type that TypeScript can't put together with the other",
+    ifA({properties: {x: {type: 'string', format: 'date'}, y: {enum: ['1', 2]}}}, {x: text, y: {type: 'array'}}),
+    [
+      {kind: 'a', x: '2020-01-01'},
+      {kind: 'b', y: []},
+    ],
+    [{kind: 'b', x: 1}],
+  ],
 ]
 
 suite('values of the keywords in the specification', () => {
