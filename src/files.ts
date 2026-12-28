@@ -47,12 +47,17 @@ export interface FileInfo {
 /** The files that it is for: those with one of some extensions, those whose `url` matches, or what a function says */
 type Matcher<File> = boolean | string | string[] | RegExp | ((file: File) => boolean)
 
+/** Marks a resolver that reads nothing, and only wants to know what is read */
+export const OnlyListens = Symbol('OnlyListens')
+
 /** A way to read files. Of those that can read one, the lowest `order` goes first, and the next if it fails */
 export interface Resolver {
   order?: number
   canRead: Matcher<FileInfo>
   /** Returns the text of the file, its bytes, or what is in it as an object */
   read: string | object | ((file: FileInfo) => unknown)
+  /** @internal */
+  [OnlyListens]?: true
 }
 
 /** A way to parse files, chosen like a `Resolver` (among all of them if none says that it can) */

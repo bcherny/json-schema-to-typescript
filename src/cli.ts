@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import './compileCache'
 import minimist from 'minimist'
 import {
   accessSync,
@@ -14,15 +15,15 @@ import {
   statSync,
   writeFileSync,
 } from 'fs'
-import {createRequire} from 'module'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
-import {compile, compileFiles, compileFromFile, DEFAULT_OPTIONS, Options, ValidationError} from './index'
+import {compileFiles, compileText, DEFAULT_OPTIONS, Options, readSchemaFile, ValidationError} from './index'
+import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
+import {styleFor} from './prettierConfig'
 import {
-  allInOrder,
   error,
   isStackOverflow,
   isUserError,
@@ -42,7 +43,7 @@ const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 class UsageError extends UserError {}
 
 // Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
-const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output', 'watch'])
+const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output', 'version', 'watch'])
 const DOTTED_FLAGS = new Set(['$refOptions', 'formatTypes', 'style'])
 const unknownFlags = new Set<string>()
 
@@ -61,6 +62,7 @@ main(
       help: ['h'],
       input: ['i'],
       output: ['o'],
+      version: ['v'],
     },
     boolean: [
       'additionalProperties',
@@ -102,6 +104,13 @@ function isUnknownFlag(arg: string): boolean {
   return !(key ? DOTTED_FLAGS : FLAGS).has(name)
 }
 
+/** ` Did you mean --no-additionalProperties?` */
+function suggestFlag(arg: string): string {
+  const [, no, name, rest] = /^--?(no-)?([^.]*)(.*)$/.exec(arg)!
+  const hint = didYouMean(name, FLAGS)
+  return hint.replace(/"(.*)"/, (_, flag) => `--${no ?? ''}${flag}${rest}`)
+}
+
 // minimist reads any token that starts with `-` as the next flag, so `--maxItems -1` (the spelling
 // --help suggests) parsed as `maxItems: true` followed by a short flag `-1` that took the *next*
 // argument as its value: the input path went missing and the limit was silently 1. A negative
@@ -131,6 +140,10 @@ async function main(argv: minimist.ParsedArgs) {
     printHelp()
     process.exit(0)
   }
+  if (argv.version) {
+    console.log(require('../../package.json').version)
+    process.exit(0)
+  }
 
   parseBooleans(argv.style)
   parseBooleans(argv.$refOptions)
@@ -142,7 +155,7 @@ async function main(argv: minimist.ParsedArgs) {
     // Checked first: an unknown flag takes the argument after it as its value, which may be the input path
     if (unknownFlags.size) {
       throw new UsageError(
-        `Unknown option: ${[...unknownFlags].join(', ')}. Run json2ts --help for the list of options.`,
+        `Unknown option: ${[...unknownFlags].join(', ')}.${unknownFlags.size === 1 ? suggestFlag([...unknownFlags][0]) : ''} Run json2ts --help for the list of options.`,
       )
     }
     for (const flag of ['input', 'output'] as const) {
@@ -207,6 +220,11 @@ async function main(argv: minimist.ParsedArgs) {
         )
       }
     }
+    // Nobody types a schema by hand: they want to know how to use this
+    if (!argIn && process.stdin.isTTY) {
+      printHelp()
+      process.exit(1)
+    }
     // Process input as either glob, directory, or single file
     const run = () =>
       ISGLOB
@@ -229,14 +247,15 @@ async function main(argv: minimist.ParsedArgs) {
 function printError(e: unknown): void {
   // The user's mistake, not the program's: print what to fix, without the stack.
   // - UsageError: how the CLI was called
-  // - ValidationError: compile() already printed one line per rule the schema breaks
+  // - ValidationError: a rule that the schema breaks
   // - RefError: a $ref that leads nowhere, or to a file that can't be read
   // - a file that can't be read or written: Node's message has the reason and the path
   if (isStackOverflow(e)) {
     error(`A schema is most likely nested too deeply: ${e.message}`)
-  } else if (isUserError(e) || isSystemError(e)) {
-    error(e.message)
-  } else if (!(e instanceof ValidationError)) {
+  } else if (isUserError(e) || isSystemError(e) || e instanceof ValidationError) {
+    // (an empty line after each that shows its place, except at the end of the output)
+    mistakesOf(e).forEach((_, i, all) => error(_ + (_.includes('\n') && (watcher || i < all.length - 1) ? '\n' : '')))
+  } else {
     error(e)
   }
 }
@@ -420,11 +439,12 @@ async function processFiles(
     results = files.map(([, out], i) => [compiled?.[i], out] as const)
   } else {
     // we can do this concurrently for perf
-    results = await allInOrder(
+    results = await allOrMistakes(
       files.map(
         async ([file, out]) =>
           [
-            await compileOne(file, out, argv, e => throwNamed(e, file)), // (of one schema, the user knows which it is)
+            // (of one schema, the user knows which it is)
+            await compileOne(file, out, argv, e => throwInFile(e, file)),
             out,
           ] as const,
       ),
@@ -577,11 +597,8 @@ function isSchemaFile(file: string): boolean {
   let schema: unknown
   try {
     schema = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
-  } catch (e) {
-    if (watcher) {
-      return true // compiling it gives the same error, and the others are still compiled
-    }
-    throw e
+  } catch {
+    return true // (meant to be one. Compiling it says what is wrong, along with the mistakes in the others)
   }
   if (!Array.isArray(schema)) {
     return true
@@ -626,38 +643,16 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   // the input (stdin: <cwd>/stdin.d.ts).
   const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
   const options = {...argv, style: await styleFor(configPath, argv)}
-  if (argIn) {
-    // $refs are relative to the directory of the file, unless the user explicitly passed --cwd (see #324)
-    return compileFromFile(argIn, options).catch(e => (isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e)))
+  const text = argIn ? readSchemaFile(argIn) : await readStream(process.stdin)
+  const result = await compileText(text, argIn || null, options).catch(e =>
+    argIn && isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e),
+  )
+  // For somebody who passes sample data, or an OpenAPI document: all they get is `unknown`
+  if (!options.unreachableDefinitions && hasNoKeywords(parseFileAsJSONSchema(argIn || null, text))) {
+    const input = argIn ? `"${argIn}"` : 'the input'
+    console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
-  // There is no file to derive a name from, so the placeholder is used that other schemas without one get
-  return compile(parseFileAsJSONSchema(null, await readStream(process.stdin)), 'NoName', options)
-}
-
-/**
- * The Prettier config that applies to the file being written (so `overrides` keyed to *.ts /
- * *.d.ts apply and ones keyed to *.json do not), under any explicit --style flags. The output is
- * read by the Prettier that is installed there, since a config can be in many formats, or a package. No Prettier, no
- * config.
- */
-async function styleFor(outputPath: string, argv: Partial<Options>): Promise<Options['style']> {
-  const path = resolve(process.cwd(), outputPath)
-  return {...(await loadPrettier(path)?.resolveConfig(path)), ...argv.style}
-}
-
-type Prettier = {resolveConfig(path: string): Promise<Options['style'] | null>}
-
-/** The Prettier that a file at `path`, or else in the working directory, can import, if any */
-function loadPrettier(path: string): Prettier | undefined {
-  for (const from of [path, join(process.cwd(), 'schema.json')]) {
-    const projectRequire = createRequire(from)
-    try {
-      projectRequire.resolve('prettier')
-    } catch {
-      continue
-    }
-    return projectRequire('prettier')
-  }
+  return result
 }
 
 /**
@@ -722,6 +717,8 @@ When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
 with --output DIR, one .d.ts file per schema is written under DIR, in the same
 folders as the schemas (below the part of the glob before its first wildcard);
 without --output, every result is written to standard output, one after another.
+
+--version, -v prints the version.
 
 You can use any of the following options by adding them at the end.
 Boolean values can be set to false using the 'no-' prefix.
