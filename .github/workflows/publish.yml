@@ -139,7 +139,7 @@ jobs:
         # at install, npm-shrinkwrap.json replaces dependencies. package.yml has the same list,
         # so that CI catches a new file; it can't replace this check, because the build runs there.
         find "$UNPACKED" ! -type d -printf '%y %P\n' > "$RUNNER_TEMP/files"
-        if grep -vE '^f package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/.+)$' "$RUNNER_TEMP/files"; then
+        if grep -vE '^f package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|dist/src/.+\.(js|d\.ts))$' "$RUNNER_TEMP/files"; then
           echo "::error::The tarball has the unexpected files above. Nothing was published."
           exit 1
         fi

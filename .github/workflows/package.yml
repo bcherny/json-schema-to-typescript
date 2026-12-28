@@ -44,7 +44,7 @@ jobs:
       run: |
         npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
         mv "$RUNNER_TEMP"/json-schema-to-typescript-*.tgz package.tgz
-        if tar -tzf package.tgz | grep -vE '^package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|(dist/)?src/.+)$'; then
+        if tar -tzf package.tgz | grep -vE '^package/(package\.json|README\.md|LICENCE\.md|CHANGELOG\.md|dist/src/.+\.(js|d\.ts))$'; then
           echo "::error::The package has the unexpected files above. If they should ship, add them here and in publish.yml. If not, see \`files\` in package.json."
           exit 1
         fi
