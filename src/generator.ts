@@ -8,6 +8,7 @@ import {
   AST,
   ASTWithStandaloneName,
   hasComment,
+  hasOpenUnion,
   hasStandaloneName,
   listsStrings,
   matchesAnything,
@@ -318,15 +319,17 @@ function flattenVerbatim(asts: AST[], types: TypeText[]): TypeText[] {
 /**
  * What a set operation renders for `ast` as one of its members: an anonymous one-member set
  * operation (a lone `oneOf` branch, say) renders as its member, so it is that member — whose
- * comment then goes where the enclosing operation puts member comments, not inside its text. A
- * one-value `enum` or a `const` is a union of one literal, and a unit of its own (see memberComment).
+ * comment then goes where the enclosing operation puts member comments, not inside its text. Two are
+ * units of their own (see memberComment): a one-value `enum` or a `const`, which is a union of one
+ * literal, and one that is itself deprecated.
  */
 function setOperationMember(ast: AST): AST {
   while (
     (ast.type === 'UNION' || ast.type === 'INTERSECTION') &&
     ast.params.length === 1 &&
     !hasStandaloneName(ast) &&
-    !isLiteralUnion(ast)
+    !isLiteralUnion(ast) &&
+    !(ast.type === 'INTERSECTION' && ast.deprecated)
   ) {
     ast = ast.params[0]
   }
@@ -790,6 +793,8 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of an index signature for some keys, like ``[k: `x-${string}`]: number``: everything else in the interface
  *   that is for such keys then has to be a `number` too (TS2411, TS2413)
  * - because of a property that a base has as well, and requires or gives another type (TS2430)
+ * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
+ *   `"a" | (string & {})`
  */
 const contradictsBases = memoize((ast: TInterface): boolean => {
   const membersOf = (_: TInterface) => _.params.filter(isPrinted)
@@ -807,6 +812,10 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
   if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
+  const isOwn = (key: string) => own.some(_ => !_.isIndexSignature && _.keyName === key)
+  if (inherited.some(a => hasOpenUnion(a.ast) && !isOwn(a.keyName) && inherited.some(b => isOtherType(a, b)))) {
+    return true
+  }
   return sources.some((members, i) =>
     members
       .filter(isForSomeKeys)
@@ -815,6 +824,10 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
       ),
   )
 })
+
+function isOtherType(a: TInterfaceParam, b: TInterfaceParam): boolean {
+  return a.keyName === b.keyName && a.ast !== b.ast
+}
 
 /**
  * (A property in `properties` that has another type is left alone: it narrows the inherited one as a rule, which an

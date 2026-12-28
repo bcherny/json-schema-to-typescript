@@ -90,6 +90,20 @@ export function listsStrings(ast: AST, seen = new Set<AST>()): boolean {
   return alternativesOf(ast).some(_ => (_.type === 'LITERAL' && typeof _.params === 'string') || listsStrings(_, seen))
 }
 
+/** Whether a union that is printed with `(string & {})` is a part of `ast`, outside of other interfaces */
+export function hasOpenUnion(ast: AST): boolean {
+  const parts = new Set([ast])
+  for (const part of parts) {
+    if (listsStrings(part) && alternativesOf(part).some(_ => _.type === 'STRING')) {
+      return true
+    }
+    if (part.type !== 'INTERFACE' || !hasStandaloneName(part)) {
+      membersOf(part).forEach(_ => parts.add(_))
+    }
+  }
+  return false
+}
+
 /** Whether `ast` is a union of string literals and `string`, which accepts every string and no other value */
 export function isOpenEnum(ast: AST): boolean {
   const members = new Set([ast])

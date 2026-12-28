@@ -39,14 +39,15 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
     "properties": {
       "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
       "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
-    }
+    },
+    "additionalProperties": false
   }
   ```
 
   ```ts
   export interface Config {
-    home?: HomeAddress
-    server?: ServerAddress
+    home?: HomeAddress;
+    server?: ServerAddress;
   }
   ```
 

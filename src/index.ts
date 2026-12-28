@@ -31,7 +31,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
-import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 import {generateOneFile} from './oneFile'
@@ -314,7 +314,7 @@ export function readSchemaFile(filename: string): string {
 }
 
 export function compile(
-  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
+  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
@@ -337,7 +337,7 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
 
 /** @param file the path that `schema` was read from, if that is known */
 async function compileDocument(
-  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | boolean,
+  schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options>,
   file?: string,

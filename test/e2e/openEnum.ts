@@ -24,6 +24,12 @@ export const input = {
     bothNamed: {anyOf: [{$ref: '#/definitions/Shell'}, {$ref: '#/definitions/Text'}]},
     namedUnion: {$ref: '#/definitions/OpenShell'},
     namedUnionBesideType: {type: 'string', allOf: [{$ref: '#/definitions/OpenShell'}]},
+    deprecatedBranch: {
+      anyOf: [
+        {type: 'string', deprecated: true, description: 'Old', anyOf: [listed(), {minLength: 5}]},
+        {type: 'null'},
+      ],
+    },
     // these stay as they are
     onlyListed: {type: 'string', anyOf: [listed(), {const: 'zsh'}]},
     numbers: {anyOf: [{enum: [1, 2]}, {type: 'string'}]},
