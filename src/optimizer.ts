@@ -71,6 +71,18 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         !hasStandaloneName(_) &&
         !(hasComment(_) && isLiteralUnion(_)) &&
         _ !== optimizedAST
+      // (what `("a" | string) & string` has become, below, is as good as a union)
+      if (optimizedAST.type === 'UNION') {
+        optimizedAST.params = optimizedAST.params.map(_ =>
+          _.type === 'INTERSECTION' &&
+          _.params.length === 1 &&
+          !hasStandaloneName(_) &&
+          !hasComment(_) &&
+          isOpenEnum(_.params[0])
+            ? _.params[0]
+            : _,
+        )
+      }
       if (optimizedAST.params.some(nested)) {
         log('cyan', 'optimizer', '[A | (B | C)] -> [A | B | C]', optimizedAST)
         drop(optimizedAST, ...optimizedAST.params.filter(nested).flatMap(_ => _.dropped ?? []))
@@ -98,9 +110,6 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         if (!optimizedAST.deprecated && optimizedAST.params.some(isString) && optimizedAST.params.some(isOpenEnum)) {
           log('cyan', 'optimizer', '[("a" | string) & string] -> ["a" | string]', optimizedAST)
           optimizedAST.params = optimizedAST.params.filter(_ => !isString(_))
-          if (optimizedAST.params.length === 1 && !hasStandaloneName(optimizedAST) && !hasComment(optimizedAST)) {
-            return optimizedAST.params[0] // (so that a union around it can take its members)
-          }
         }
       }
 

@@ -286,8 +286,8 @@ function generateSetOperation(ast: TIntersection | TUnion, options: Options): Ty
     // spurious, differently-spelled extra member.
     return ast.type === 'UNION' ? syntax.keyword('never') : generateInterface(vacuousInterface(options), options)
   }
-  const isOpen = ast.type === 'UNION' && listsStrings(ast)
-  const members = ast.params.map(_ => generateMember(_, options, isOpen))
+  const isOfOpenUnion = isOpen(ast)
+  const members = ast.params.map(_ => generateMember(_, options, isOfOpenUnion))
   if (members.length === 1) {
     return members[0]
   }
@@ -297,15 +297,20 @@ function generateSetOperation(ast: TIntersection | TUnion, options: Options): Ty
 /**
  * `ast` as a member of a union or intersection: the member it stands for, with its comment.
  *
- * In a union that `isOpen` (see `listsStrings`), `string` is `(string & {})`. That is the same type, but TypeScript
- * reduces `"a" | string` to `string`, and then editors don't suggest `"a"`.
+ * In a union that `isOpen`, `string` is `(string & {})`. That is the same type, but TypeScript reduces `"a" | string` to
+ * `string`, and then editors don't suggest `"a"`.
  */
-function generateMember(ast: AST, options: Options, isOpen = false): TypeText {
+function generateMember(ast: AST, options: Options, isOfOpenUnion = false): TypeText {
   const member = setOperationMember(ast)
   const text = typeText(member, options)
   const type =
-    isOpen && member.type === 'STRING' ? syntax.intersection([text, syntax.object([], styleOf(options))]) : text
+    isOfOpenUnion && member.type === 'STRING' ? syntax.intersection([text, syntax.object([], styleOf(options))]) : text
   return {...type, comment: type.comment ?? memberComment(member)}
+}
+
+/** Whether `ast` is a union of some strings and any `string` */
+function isOpen(ast: AST): boolean {
+  return ast.type === 'UNION' && ast.params.some(_ => setOperationMember(_).type === 'STRING') && listsStrings(ast)
 }
 
 /** `types` (of `asts`), with the members of each `tsType` that is a union (`Date | null`) in its place */
@@ -552,8 +557,7 @@ function generateIndexSignatureType(
     return undefined
   }
 
-  // (not if only a property next to it lists strings: they are no suggestions for the other keys)
-  const isOpen = listsStrings(indexSignature.ast)
+  const isOfOpenUnion = isOpen(indexSignature.ast)
   const seen = new Set<string>()
   const members: TypeText[] = []
   for (const memberAST of memberASTs) {
@@ -577,7 +581,7 @@ function generateIndexSignatureType(
     // a described object's comment has never been printed here; one a member renders below (an
     // anonymous set operation of one, an array of one) goes where the union puts member comments
     members.push(
-      memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options, isOpen),
+      memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options, isOfOpenUnion),
     )
   }
 
@@ -781,8 +785,8 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
   return (
     hasStandaloneName(ast) &&
     options.declarationStyle !== 'type' &&
-    ast.superTypes.every(_ => isExtendable(_, options)) &&
-    !contradictsBases(ast, options)
+    ast.superTypes.every(_ => isExtendable(_)) &&
+    !contradictsBases(ast)
   )
 }
 
@@ -795,7 +799,7 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
  *   `"a" | (string & {})`
  */
-const contradictsBases = memoize((ast: TInterface, options: Options): boolean => {
+const contradictsBases = memoize((ast: TInterface): boolean => {
   const membersOf = (_: TInterface) => _.params.filter(isPrinted)
   const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
@@ -811,7 +815,7 @@ const contradictsBases = memoize((ast: TInterface, options: Options): boolean =>
   if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
-  if (disagreeOnEnum(ast, options)) {
+  if (disagreeOnEnum(ast)) {
     return true
   }
   return sources.some((members, i) =>
@@ -823,33 +827,23 @@ const contradictsBases = memoize((ast: TInterface, options: Options): boolean =>
   )
 })
 
-const comparing = new Set<TInterface>()
-
 /**
- * Whether two bases of `ast` have different types for a property that `ast` doesn't have itself, and one lists strings.
- * If it accepts any other string too, TypeScript finds it different from `string`, though they accept the same.
+ * Whether two bases of `ast` each have their own type for a property that `ast` doesn't have itself, and one of these is
+ * printed with `(string & {})`: TypeScript finds that different from `string`, though they accept the same.
  */
-function disagreeOnEnum(ast: TInterface, options: Options): boolean {
-  if (ast.superTypes.length < 2 || comparing.has(ast)) {
+function disagreeOnEnum(ast: TInterface): boolean {
+  if (ast.superTypes.length < 2) {
     return false
   }
-  comparing.add(ast) // (the text of a property's type can depend on whether `ast` is an interface)
-  const isOwn = new Set(ast.params.filter(_ => !_.isIndexSignature).map(_ => _.keyName))
+  const own = new Set(ast.params.filter(isProperty).map(_ => _.keyName))
   const found = new Map<string, AST>()
-  const disagree = ast.superTypes.some(base =>
+  return ast.superTypes.some(base =>
     [...propertiesOf(base)].some(([key, type]) => {
       const other = found.get(key) ?? type
       found.set(key, other)
-      return (
-        other !== type &&
-        !isOwn.has(key) &&
-        generateType(other, options) !== generateType(type, options) &&
-        (mentionsString(other) || mentionsString(type))
-      )
+      return other !== type && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
     }),
   )
-  comparing.delete(ast)
-  return disagree
 }
 
 /** The types of the properties of `ast`. Its own replace those of its bases */
@@ -860,15 +854,19 @@ function propertiesOf(ast: TInterface, seen = new Set<AST>()): Map<string, AST> 
   seen.add(ast)
   return new Map([
     ...ast.superTypes.flatMap(_ => [...propertiesOf(_, seen)]),
-    ...ast.params.filter(_ => isPrinted(_) && !_.isIndexSignature).map(_ => [_.keyName, _.ast] as const),
+    ...ast.params.filter(isProperty).map(_ => [_.keyName, _.ast] as const),
   ])
 }
 
-/** Whether a string literal is a part of `ast` */
-function mentionsString(ast: AST): boolean {
+function isProperty(param: TInterfaceParam): boolean {
+  return isPrinted(param) && !param.isIndexSignature
+}
+
+/** Whether a union that `isOpen` is a part of `ast` */
+function hasOpenUnion(ast: AST): boolean {
   const parts = new Set([ast])
   for (const part of parts) {
-    if (part.type === 'LITERAL' && typeof part.params === 'string') {
+    if (isOpen(part)) {
       return true
     }
     membersOf(part).forEach(_ => parts.add(_))
@@ -924,7 +922,7 @@ function generateStandaloneInterface(ast: TNamedInterface, options: Options): Do
  * guards `extends` cycles). The parser casts `extends` schemas to TNamedInterface unchecked,
  * hence the checks.
  */
-function isExtendable(superType: AST, options: Options, seen = new Set<AST>()): boolean {
+function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
   if (seen.has(superType)) {
     return true
   }
@@ -934,8 +932,8 @@ function isExtendable(superType: AST, options: Options, seen = new Set<AST>()): 
     hasStandaloneName(superType) &&
     !superType.isRepeatedItem &&
     !isClosedEmptyObject(superType) &&
-    superType.superTypes.every(_ => isExtendable(_, options, seen)) &&
-    !contradictsBases(superType, options)
+    superType.superTypes.every(_ => isExtendable(_, seen)) &&
+    !contradictsBases(superType)
   )
 }
 

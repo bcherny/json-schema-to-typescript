@@ -288422,6 +288422,7 @@ export interface OpenEnumExtends {
   AllOf?: WithAllOf;
   Nested?: WithNested;
   Map?: WithMap;
+  Pattern?: WithPattern;
   Same?: WithSame;
   Closed?: WithClosed;
   Own?: WithOwn;
@@ -288478,14 +288479,13 @@ export interface NestedText {
   shell: Text;
   [k: string]: unknown;
 }
-export type WithMap = Map1 &
-  TextMap & {
-    [k: string]: unknown;
-  };
+export interface WithMap extends Map1, TextMap {
+  [k: string]: unknown;
+}
 export interface Map1 {
   shell: {
     name: string;
-    [k: string]: "bash" | (string & {});
+    [k: string]: "bash" | string;
   };
   [k: string]: unknown;
 }
@@ -288496,9 +288496,14 @@ export interface TextMap {
   };
   [k: string]: unknown;
 }
-export interface WithSame extends Open, Same {
-  [k: string]: unknown;
-}
+export type WithPattern = Open &
+  Text & {
+    [k: string]: unknown;
+  };
+export type WithSame = Open &
+  Same & {
+    [k: string]: unknown;
+  };
 export interface Same {
   shell: "bash" | (string & {});
   [k: string]: unknown;

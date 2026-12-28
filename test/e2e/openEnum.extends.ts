@@ -31,14 +31,19 @@ export const input = {
     WithList: inherit('List', 'TextList'),
     WithAllOf: inherit('InAllOf', 'Text'),
     WithNested: inherit('Nested', 'NestedText'),
-    WithMap: inherit('Map', 'TextMap'),
-    // these can be interfaces
+    WithPattern: {...inherit('Open', 'Text'), patternProperties: {shell: {}}},
+    // (it could be an interface)
     WithSame: inherit('Open', 'Same'),
+    // these are interfaces
+    WithMap: inherit('Map', 'TextMap'),
     WithClosed: inherit('Closed'),
     WithOwn: {...inherit('Open', 'Text'), ...base({enum: ['bash']})},
   },
   properties: Object.fromEntries(
-    ['Text', 'Other', 'List', 'AllOf', 'Nested', 'Map', 'Same', 'Closed', 'Own'].map(_ => [_, ref(`With${_}`)]),
+    ['Text', 'Other', 'List', 'AllOf', 'Nested', 'Map', 'Pattern', 'Same', 'Closed', 'Own'].map(_ => [
+      _,
+      ref(`With${_}`),
+    ]),
   ),
   additionalProperties: false,
 }
