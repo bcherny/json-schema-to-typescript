@@ -369,7 +369,7 @@ function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined 
   if (!isPlainObject(schema) || seen.includes(schema)) {
     return undefined
   }
-  const {const: value, enum: values, type, allOf, anyOf} = schema as LinkedJSONSchema
+  const {const: value, enum: values, type, allOf, anyOf, oneOf} = schema as LinkedJSONSchema
   if (value !== undefined || Array.isArray(values)) {
     return [...new Set<unknown>(value === undefined ? values : [value])].filter(_ => typeof _ === 'string')
   }
@@ -379,8 +379,12 @@ function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined 
   const listsIn = (members: unknown) =>
     Array.isArray(members) ? members.map(_ => stringsIn(_, [...seen, schema])) : [undefined]
   // (`nullable` next to an `enum`, and a `description` next to a `$ref`, make these)
-  const lists = listsIn(anyOf)
-  return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
+  for (const lists of [listsIn(anyOf), listsIn(oneOf)]) {
+    if (lists.every(_ => _ !== undefined)) {
+      return [...new Set(lists.flat())]
+    }
+  }
+  return listsIn(allOf).find(_ => _ !== undefined)
 }
 
 /**

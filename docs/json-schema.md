@@ -83,7 +83,7 @@ Versions of JSON Schema are called drafts. The table above covers draft 4 and th
 | Keyword | Since | What it does |
 |-|-|-|
 | `true` or `false` as a schema | draft 6 | `unknown` or `never` |
-| `propertyNames` | draft 6 | The names in an `enum` or `const` become optional properties, and no others are allowed. Other rules for names are [ignored](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
+| `propertyNames` | draft 6 | The names in an `enum` or `const`, or in an `anyOf` or `oneOf` of those, become optional properties, and no others are allowed. Other rules for names are [ignored](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
 | `$id`, `$anchor` | draft 6, 2019-09 | `$ref`s can lead to them. A relative `$ref` that no `$id` matches leads to a file next to the one it is in. If there is none, and the `$id` around it is an HTTP URL, it is downloaded from there |
 | `readOnly` | draft 7 | A `readonly` property, with the [`readonlyKeyword` option](options.md) |
 | `$defs` | 2019-09 | Same as `definitions` |
