@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   # New random cases every day (test/fuzz/README.md): the log has the smallest one that fails, and how to run it again
-  fuzz-cli:
+  fuzz:
     if: github.repository == 'bcherny/json-schema-to-typescript'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -35,6 +35,9 @@ jobs:
       run: bun run build:server
     - name: Fuzz the command line
       run: bun run fuzz:cli --seed ${{ github.run_id }} --runs 30000 --processes 200
+    - name: Check random values against the types
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:values --start ${{ github.run_id }} --seeds 10000 --allow-inferred
 
   newest-dependencies:
     if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'

@@ -1,0 +1,10 @@
+{
+  "about": "What `bun run fuzz:values` still finds on master, by seed: see \"Values\" in README.md.",
+  "findings": [
+    {
+      "kind": "inferred",
+      "seeds": [306, 994],
+      "reason": "TypeScript infers `string` for \"x\" if one part of an intersection allows any value there and another only \"x\". The type itself is right."
+    }
+  ]
+}
