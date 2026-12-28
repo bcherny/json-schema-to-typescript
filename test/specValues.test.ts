@@ -992,6 +992,32 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{}, {$ref: 1}, {path: 1}, {other: 1}],
   ],
   [
+    'a choice next to a required property, if one of the two lists none and the option closes it',
+    {
+      ...{type: 'object', required: ['kind'], if: {properties: {kind: {const: 'a'}}}},
+      ...{then: {type: 'object', properties: {kind: {}, x: {}}, required: ['x']}, else: {type: 'object'}},
+    },
+    [{kind: 'b'}],
+    [{}],
+    CLOSED,
+  ],
+  [
+    'a choice next to propertyNames',
+    {
+      ...{type: 'object', propertyNames: {enum: ['a', 'b']}, if: {required: ['a']}},
+      then: {type: 'object', properties: {a: text}, required: ['a']},
+      else: {type: 'object', properties: {b: text}},
+    },
+    [{a: '1'}, {b: '1'}],
+    [{z: 1}, {a: '1', z: 1}],
+  ],
+  [
+    'a choice in which a branch only says something of objects',
+    {if: {required: ['x']}, then: CLOSED, else: {type: 'string'}},
+    [1, [1], 'a'],
+    [],
+  ],
+  [
     "a choice between two schemas that can't hold for a string, but say nothing of its type",
     {if: {type: 'object'}, then: {properties: {x: text}, required: ['x']}, else: {type: 'string'}},
     [{x: '1'}, 'a'],
@@ -1154,13 +1180,20 @@ suite('if, then and else', () => {
     expect(await compileWith({allOf: both}, options)).toContain('x?: unknown;')
   })
 
-  test('a choice has the same type wherever it is used', async () => {
-    const Bee = {title: 'Bee', type: 'object', if: {required: ['a']}, then: numbered('a'), else: numbered('b')}
-    const uses = {p: {$ref: '#/definitions/Bee'}, q: {allOf: [{$ref: '#/definitions/Bee'}, numbered('z')]}}
-    for (const properties of [uses, {p: uses.p}]) {
-      const types = await compileWith({type: 'object', properties, definitions: {Bee}})
-      expect(types).toContain('export type Bee =\n')
-    }
+  test('choices in an allOf stay as they were, as each would double the combinations', async () => {
+    const choices = seven.map(_ => ({type: 'object', if: {required: [_]}, then: numbered(_), else: numbered('b')}))
+    expect(await compileWith({type: 'object', allOf: choices})).not.toContain('b: number')
+    const kinds = seven.map(_ => ({
+      ...{type: 'object', if: {properties: {kind: {const: _}}}},
+      ...{then: {required: [`x-${_}`]}, else: {properties: {[`x-${_}`]: false}}},
+    }))
+    const schema = {type: 'object', properties: {kind: {enum: seven}}, required: ['kind'], allOf: kinds}
+    expect(await compileWith(schema)).toContain('kind: "o0";')
+  })
+
+  test('a property that only a closed then lists is no any with unknownAny: false', async () => {
+    const schema = ifA({properties: {kind: {}, x: {}}, ...CLOSED})
+    expect(await compileWith(schema, {unknownAny: false})).toContain('x?: {} | null;')
   })
 
   test('a then that narrows a property in the same way for some values makes one member', async () => {

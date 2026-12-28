@@ -2745,3 +2745,30 @@ export interface NetworkWatcherAgentLinux {
 }
 "
 `;
+
+exports[`compileFiles choice: test/resources/Imports/choice/bee.json 1`] = `
+"export type Bee =
+  | {
+      x: string;
+      [k: string]: unknown;
+    }
+  | {
+      y: string;
+      [k: string]: unknown;
+    };
+"
+`;
+
+exports[`compileFiles choice: test/resources/Imports/choice/hive.json 1`] = `
+"import type {Bee} from "./bee.js";
+
+export interface Hive {
+  queen?: Bee;
+  both?: Bee & {
+    z: string;
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+"
+`;

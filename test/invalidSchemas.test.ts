@@ -280,7 +280,7 @@ suite('invalid schemas', () => {
     const error = await compileInvalid(property({type: 'array', minItems: -1})).catch(_ => _)
     log.mockRestore()
     expect(error).toBeInstanceOf(ValidationError)
-    expect(error.message).toBe('Error at key "a" in file "Test": When minItems exists, minItems >= 0')
+    expect(error.message).toBe('Error at key "a" in file "Test": minItems must not be negative')
   })
 
   test('a property named like a keyword is a schema', async () => {

@@ -1,0 +1,27 @@
+{
+  "title": "Hive",
+  "type": "object",
+  "properties": {
+    "queen": {
+      "$ref": "bee.json"
+    },
+    "both": {
+      "allOf": [
+        {
+          "$ref": "bee.json"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "z": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "z"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -21,6 +21,7 @@ VERBOSE=true node dist/src/cli.js schema.json
 ## Good to know
 
 - **Keywords:** [src/keywords.ts](src/keywords.ts) lists the JSON Schema keywords that the phases need to tell apart, and what each one holds. Start there to add a keyword.
+- **Errors:** a phase stops at the first mistake in a schema. For a file, [src/mistakes.ts](src/mistakes.ts) then looks for all of them in the schema as it was written, and [src/locate.ts](src/locate.ts) finds their lines. It costs nothing when there is no mistake.
 - **Shared schemas:** after dereferencing, one object can sit in several places in the schema. The dereferencer marks these as `Shared`. Copy a shared object before you change it for one place only.
 
 ## How `$ref`s are replaced
@@ -36,6 +37,10 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 `compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).
 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
+
+## Watching for changes
+
+With `--watch`, [src/watch.ts](src/watch.ts) runs the whole command again after each change, so that new, moved and deleted schemas need no special cases. What makes it fast is that it keeps the types of each schema, with a hash of every file that was read for it, and only compiles those with a file that changed.
 
 ## How the output is laid out
 

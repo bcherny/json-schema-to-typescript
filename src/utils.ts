@@ -1,5 +1,6 @@
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
+import {patternsFor} from './patterns'
 import {decodePercent, decodeSegment} from './pointer'
 import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
@@ -340,7 +341,6 @@ export function hasTag(comment: string): boolean {
   return /(^|\s)@\w/.test(comment)
 }
 
-/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
 /**
  * The only keys that an object can have, if its `propertyNames` lists them. Not if there are too many to print, since
  * lists in each other's `additionalProperties` multiply, nor next to draft 3's `extends`, which may declare some
@@ -383,10 +383,14 @@ function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined 
   return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
 }
 
-export function testPattern(pattern: string, key: string): boolean {
-  for (const flags of ['u', '']) {
+/**
+ * Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing.
+ * It's `undefined` if that would take too long to find out
+ */
+export function testPattern(pattern: string, key: string, options: Options): boolean | undefined {
+  for (const flags of ['u', ''] as const) {
     try {
-      return new RegExp(pattern, flags).test(key)
+      return patternsFor(options).test(pattern, key, flags)
     } catch {}
   }
   return false
@@ -580,6 +584,19 @@ const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag,
  */
 export class UserError extends Error {}
 
+/** A schema that breaks one of the validator's rules */
+export class ValidationError extends Error {}
+
+/** A file that is not even JSON or YAML */
+export class SyntaxMistake extends UserError {
+  constructor(
+    message: string,
+    readonly language: 'JSON' | 'YAML',
+  ) {
+    super(message)
+  }
+}
+
 /** The same, where a `ReferenceError` was thrown before there was `UserError`: callers may look for one */
 export class UserReferenceError extends ReferenceError {}
 
@@ -669,7 +686,7 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
       return loadYaml(contents, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
     } catch (e) {
       // js-yaml's message carries the reason, the position and a caret under the offending line
-      throw new UserError(`Error parsing YAML in file "${filename}": ${messageOf(e)}`)
+      throw new SyntaxMistake(`Error parsing YAML in file "${filename}": ${messageOf(e)}`, 'YAML')
     }
   }
   try {
@@ -678,8 +695,9 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
     // JSON.parse's message quotes the text around the error (a line break in it would break the
     // line) and, where it can, says the line and column
     const reason = messageOf(e).replace(/[\r\n]/g, c => (c === '\n' ? '\\n' : '\\r'))
-    throw new UserError(
+    throw new SyntaxMistake(
       `Error parsing JSON ${filename == null ? 'from standard input' : `in file "${filename}"`}: ${reason}`,
+      'JSON',
     )
   }
 }

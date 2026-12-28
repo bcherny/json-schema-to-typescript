@@ -22,26 +22,33 @@ rules.set('tsEnumNames must not contain duplicates', schema => {
   }
 })
 
-rules.set('When both maxItems and minItems are present, maxItems >= minItems', schema => {
+rules.set('maxItems must not be less than minItems', schema => {
   const {maxItems, minItems} = schema
   if (typeof maxItems === 'number' && typeof minItems === 'number') {
     return maxItems >= minItems
   }
 })
 
-rules.set('When maxItems exists, maxItems >= 0', schema => {
+rules.set('maxItems must not be negative', schema => {
   const {maxItems} = schema
   if (typeof maxItems === 'number') {
     return maxItems >= 0
   }
 })
 
-rules.set('When minItems exists, minItems >= 0', schema => {
+rules.set('minItems must not be negative', schema => {
   const {minItems} = schema
   if (typeof minItems === 'number') {
     return minItems >= 0
   }
 })
+
+/** What a schema breaks, and a keyword of its own that is at fault. The first one that the rule names */
+export function brokenRules(schema: JSONSchema): {rule: string; keyword: string}[] {
+  return [...rules]
+    .filter(([, rule]) => rule(schema) === false)
+    .map(([rule]) => ({rule, keyword: /maxItems|minItems|tsEnumNames/.exec(rule)![0]}))
+}
 
 export function validate(schema: LinkedJSONSchema, filename: string): string[] {
   // All rules share one walk over the schema; errors are still listed rule by rule
@@ -111,7 +118,10 @@ const EXPECTED: ReadonlyArray<{
 /** Says where the mistake is as far as that is known where it is found: callers add the rest */
 export class MalformedKeywordError extends UserError {
   constructor(
-    private readonly problem: string,
+    readonly problem: string,
+    /** What is malformed, and which item of it if only one is */
+    readonly keyword: string,
+    readonly index?: number,
     private readonly key?: string,
     private readonly file?: string,
   ) {
@@ -120,7 +130,7 @@ export class MalformedKeywordError extends UserError {
   }
   /** The same error, with what it doesn't say yet */
   within({key, file}: {key?: string; file?: string}): MalformedKeywordError {
-    return new MalformedKeywordError(this.problem, this.key ?? key, this.file ?? file)
+    return new MalformedKeywordError(this.problem, this.keyword, this.index, this.key ?? key, this.file ?? file)
   }
 }
 
@@ -169,11 +179,13 @@ export function checkKeywords(
     }
     const value: unknown = schema[keyword]
     let found: string
+    let index: number | undefined
     if (isValidItem && Array.isArray(value)) {
       const wrong = value.findIndex(_ => !isValidItem(_))
       if (wrong === -1) {
         continue
       }
+      index = wrong
       found = `a list with ${describeValue(value[wrong])} in it`
     } else {
       if (isValid(value)) {
@@ -182,6 +194,6 @@ export function checkKeywords(
       throwIfUnresolved(value)
       found = describeValue(value)
     }
-    throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, name)
+    throw new MalformedKeywordError(`${keyword} must be ${expected}, but it is ${found}`, keyword, index, name)
   }
 }
