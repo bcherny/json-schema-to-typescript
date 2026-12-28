@@ -103,7 +103,7 @@ There are four kinds of findings:
 
 Fix the bug if you can. If not, or if it's an `inferred` one, add its seed to [known-values.json](known-values.json) with the reason. When a listed seed is fine again, the run says so.
 
-[A daily run](../../.github/workflows/daily.yml) tries 10,000 new schemas. With `--any-seed`, it ignores what is like an entry in known-values.json, whatever the seed: the same kind, and an error that begins with the entry's `message`, if it has one.
+[A daily run](../../.github/workflows/daily.yml) tries 10,000 new schemas. With `--any-seed`, it ignores what is like an entry in known-values.json, whatever the seed: the same kind, and an error that matches the entry's `message`, if it has one.
 
 It says nothing about types that are too loose: [conformance](../conformance/README.md) counts those. The schemas are made in [valueCases.js](valueCases.js), which leaves out what we reject on purpose. If you change it, every seed gives another schema, so update known-values.json.
 

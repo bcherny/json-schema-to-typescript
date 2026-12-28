@@ -1,5 +1,5 @@
 {
-  "about": "What `bun run fuzz:values` still finds on master, by seed. An entry with a `message` is only for errors that begin with it. See \"Values\" in README.md.",
+  "about": "What `bun run fuzz:values` still finds on master, by seed. An entry with a `message`, a regular expression, is only for errors that match it. See \"Values\" in README.md.",
   "findings": [
     {
       "kind": "inferred",
@@ -8,9 +8,9 @@
     },
     {
       "kind": "invalid output",
-      "message": "TS2456: Type alias",
+      "message": "^TS2411: Property '.*' of type 'any' is not assignable to '.*' index type 'never'",
       "seeds": [],
-      "reason": "A type that refers back to itself in a list of at least so many tuples, such as `[[] | [Main], ...([] | [Main])[]]`, is circular to TypeScript."
+      "reason": "With `unknownAny: false`, a property that can be anything stands next to a pattern whose own schema allows nothing, such as `\"x\" & null`."
     }
   ]
 }

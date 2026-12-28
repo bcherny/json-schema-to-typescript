@@ -162,7 +162,9 @@ async function tryCases(cases) {
     if (lines.has(file)) {
       const still = new Set(diagnostics.map(_ => _.line))
       for (const problem of problems[parseInt(file)])
-        if (problem.kind === 'rejected' && !still.has(problem.line)) problem.kind = 'inferred'
+        // (after an `as`, TypeScript no longer looks for properties that shouldn't be there)
+        if (problem.kind === 'rejected' && !still.has(problem.line) && !problem.message.includes('known properties'))
+          problem.kind = 'inferred'
     }
   return problems
 }
@@ -175,20 +177,13 @@ function isChanged(name, node) {
   return Object.values(node).some(child => isChanged(name, child))
 }
 
-/**
- * A value whose strings, numbers, booleans and lists have the narrowest type, whatever is expected there. Objects
- * stay as they are, and so do lists of them: TypeScript finds no properties that shouldn't be there after an `as`.
- */
+/** A value whose strings, numbers, booleans and lists have the narrowest type, whatever is expected there */
 function asConst(value) {
-  if (Array.isArray(value) && !hasObject(value)) return `${literal(value)} as ${literal(value)}`
-  if (Array.isArray(value)) return `[${value.map(asConst).join(', ')}]`
+  if (Array.isArray(value)) return `${literal(value)} as ${literal(value)}`
   if (value === null) return 'null'
   if (typeof value !== 'object') return `${literal(value)} as const`
   return `{${Object.entries(value).map(([key, one]) => `${literal(key)}: ${asConst(one)}`).join(', ')}}`
 }
-
-const hasObject = value =>
-  Array.isArray(value) ? value.some(hasObject) : value !== null && typeof value === 'object'
 
 // ------------------------------------------------------------------------- shrinking
 
@@ -312,7 +307,7 @@ async function main() {
   const known = JSON.parse(readFileSync(KNOWN, 'utf8')).findings
   const isKnown = ({seed, problem: {kind, message}}) =>
     known.some(
-      _ => _.kind === kind && message.startsWith(_.message ?? '') && (args['any-seed'] || _.seeds.includes(seed)),
+      _ => _.kind === kind && new RegExp(_.message ?? '').test(message) && (args['any-seed'] || _.seeds.includes(seed)),
     )
   const fresh = findings.filter(_ => !isKnown(_))
   console.log(`${findings.length} findings, ${fresh.length} of them new`)
