@@ -1,7 +1,7 @@
 import {Declarations, generateType} from './generator'
 import type {Options} from './index'
-import {groupBy, isPlain, isPrinted, partOfName} from './names'
-import {AST, hasStandaloneName, matchesAnything, membersOf, TArray, TTuple} from './types/AST'
+import {compareText, groupBy, isPlain, isPrinted, partOfName} from './names'
+import {AST, hasStandaloneName, matchesAnything, membersOf, TArray, TInterface, TTuple} from './types/AST'
 
 /*
  * `maxItems: 20` is a union of 21 tuples, which has the items of the array 210 times. This declares them once, as
@@ -19,8 +19,14 @@ interface Written {
   ast: AST
   /** `PersonFriendsItem` */
   name: string
+  /** The keys that lead there: what differs if `foo-bar` and `fooBar` give the same name */
+  path: string
   /** Whether it is an item of a list, rather than what a property is, say */
   isItem: boolean
+  /** Whether it is in an object that repeats the types of its properties: see `repeatsProperties` */
+  isFixed: boolean
+  /** Whether it is only a `$ref` that leads there */
+  isReference?: boolean
 }
 
 /**
@@ -39,10 +45,23 @@ export function declareRepeatedItems(
   const names = new Map<AST, string>()
   // Level by level, so that a type that is in several places is named after the closest to a declaration, and of two as
   // close after the first by name: the order of properties and definitions makes no difference
-  let level = declared.map((ast): Written => ({ast, name: ast.standaloneName, isItem: false}))
-  while (level.length) {
+  let level = declared.map((ast): Written => ({
+    ast,
+    name: ast.standaloneName,
+    path: ast.standaloneName,
+    isItem: false,
+    isFixed: false,
+  }))
+  // (last, so that one more `$ref` to a type doesn't rename it)
+  let references: Written[] = []
+  while (level.length || references.length) {
+    if (!level.length) {
+      level = references
+      references = []
+    }
     const next: Written[] = []
-    for (const {ast, name, isItem} of level.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    for (const place of level.sort((a, b) => compareText(a.name, b.name) || compareText(a.path, b.path))) {
+      const {ast, name, isItem, isFixed} = place
       if (names.has(ast)) {
         continue
       }
@@ -50,15 +69,15 @@ export function declareRepeatedItems(
       if (ast.type === 'CUSTOM_TYPE') {
         namesIn(ast.params).forEach(_ => taken.add(_))
       }
-      const item = ast.type === 'TUPLE' ? repeatedItem(ast, name, options) : undefined
+      const item = ast.type === 'TUPLE' && !isFixed ? repeatedItem(ast, name, options) : undefined
       if (item) {
         repeated.add(item)
       }
-      for (const member of writtenIn(ast, name, isItem)) {
+      for (const member of writtenIn(place)) {
         if (hasStandaloneName(member.ast)) {
           taken.add(member.ast.standaloneName)
         } else {
-          next.push(member)
+          ;(member.isReference ? references : next).push(member)
         }
       }
     }
@@ -88,30 +107,46 @@ export function namesIn(text: string): string[] {
   return text.match(/[\p{ID_Continue}$]+/gu) ?? []
 }
 
-/** What the type that is called `name` is made of, without what is in its declaration only to be declared as well */
-function writtenIn(ast: AST, name: string, isItem: boolean): Written[] {
+/** What the type at a place is made of, without what is in its declaration only to be declared as well */
+function writtenIn({isReference: _, ...place}: Written): Written[] {
+  const {ast, name, path} = place
   switch (ast.type) {
     case 'INTERFACE': {
-      const params = ast.params.filter(isPrinted)
-      // (the index signature may then be `unknown` or `any` too: see `generateIndexSignatureType`)
-      const isWidened = ast.superTypes.length > 0 || params.some(_ => !_.isIndexSignature && isAnything(_.ast))
+      const isFixed = place.isFixed || repeatsProperties(ast)
       return [
-        ...params
-          .filter(_ => !(_.isIndexSignature && isWidened))
-          .map(_ => ({ast: _.ast, name: _.isIndexSignature ? name : name + partOfName(_.keyName), isItem: false})),
-        ...ast.superTypes.map(_ => ({ast: _, name, isItem})),
+        ...ast.params.filter(isPrinted).map(({ast, isIndexSignature, isReference, keyName}) => ({
+          ast,
+          name: isIndexSignature ? name : name + partOfName(keyName),
+          path: `${path}\0${keyName}`,
+          isItem: false,
+          isFixed,
+          isReference,
+        })),
+        ...ast.superTypes.map(ast => ({...place, ast, isFixed})),
       ]
     }
     case 'INTERSECTION':
     case 'UNION':
-      return ast.params.map(_ => ({ast: _, name, isItem}))
+      return ast.params.map(ast => ({...place, ast}))
     case 'ARRAY':
     case 'TUPLE':
       // (always, so that `maxItems` makes no difference to the names of what is within the items)
-      return itemsOf(ast).map(_ => ({ast: _, name: `${name}Item`, isItem: true}))
+      return itemsOf(ast).map(ast => ({...place, ast, name: `${name}Item`, isItem: true}))
     default:
       return []
   }
+}
+
+/**
+ * Whether the index signature of an object is a union of all types in it, inherited ones too, or `unknown` if that
+ * includes everything (see `generateIndexSignatureType`). It leaves out those with the same text, which names would change.
+ */
+function repeatsProperties({params, superTypes}: TInterface): boolean {
+  const printed = params.filter(isPrinted)
+  return (
+    (printed.length > 1 || superTypes.length > 0) &&
+    printed.some(_ => _.isIndexSignature && !isAnything(_.ast) && _.ast.type !== 'NEVER')
+  )
 }
 
 function isAnything(ast: AST): boolean {
@@ -130,6 +165,10 @@ function repeatedItem(list: TTuple, name: string, options: Options): AST | undef
   const members = new Set(itemsOf(list))
   const copies = copiesOfItems(list)
   if (members.size !== 1 || copies <= MAX_COPIES) {
+    return undefined
+  }
+  // (a type for each position: how long those are decides whether the generator writes a union or optional items)
+  if (list.maxItems === undefined && list.params.length > list.minItems) {
     return undefined
   }
   let [item] = members

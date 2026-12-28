@@ -1327,6 +1327,17 @@ describe('names of items that would be written many times', () => {
     expect(await namesOf({properties: {friends}})).toEqual(['Config', 'ConfigFriendsItemLinksItem'])
   })
 
+  test('one more `$ref` to the items makes no difference, nor does the order of the lists that want one name', async () => {
+    const directions = {enum: ['north', 'east', 'south', 'west']}
+    const seasons = {enum: ['spring', 'summer', 'autumn', 'winter']}
+    const best = {$ref: '#/properties/friends/items'}
+    expect(await namesOf({properties: {best, friends: list(directions)}})).toEqual(['Config', 'ConfigFriendsItem'])
+    const [a, b] = [{'foo-bar': list(directions)}, {fooBar: list(seasons)}]
+    const types = await typesOf({properties: {...a, ...b}})
+    expect(types.ConfigFooBarItem1).toEqual(['export type ConfigFooBarItem1 = "north" | "east" | "south" | "west";'])
+    expect((await typesOf({properties: {...b, ...a}})).ConfigFooBarItem1).toEqual(types.ConfigFooBarItem1)
+  })
+
   test('a property that the items refer to keeps its comment', async () => {
     const best = {description: 'The best', deprecated: true, enum: ['north', 'east', 'south', 'west']}
     const output = await compile(
@@ -1371,6 +1382,7 @@ describe('names of items that would be written many times', () => {
     ['anything', list({anyOf: [item('a'), {}]}, {maxItems: 20})],
     ['a type with a name', list({title: 'Friend', ...item('a')}, {maxItems: 20})],
     ['a type that extends another one', list({...item('a'), extends: {title: 'Friend', ...item('b')}})],
+    ['positions that share a type', {type: 'array', items: Array(5).fill(item('a')), additionalItems: false}],
     ['a list with a type for each position', {type: 'array', items: [item('a'), item('b'), item('c')]}],
   ])('none for %s', async (_, friends) => {
     const names = await namesOf({properties: {friends}})
@@ -1384,6 +1396,17 @@ describe('names of items that would be written many times', () => {
     expect(await namesOf({properties: {b: {}}, additionalProperties: list(item('a'))})).toEqual(['Config'])
     const b = {type: 'array', items: [string], maxItems: 1, additionalItems: list(item('a'))}
     expect(await namesOf({properties: {b}})).toEqual(['Config'])
+  })
+
+  test('none in an object whose index signature repeats its properties', async () => {
+    const properties = {a: list(item('a')), b: list(item('a'))}
+    expect(await namesOf({properties, additionalProperties: {type: 'string'}})).toEqual(['Config'])
+    const extended = {
+      extends: {title: 'Base', properties: {}},
+      properties,
+      additionalProperties: {tsType: 'ConfigAItem'},
+    }
+    expect(await namesOf(extended)).toEqual(['Base', 'Config'])
   })
 
   test('a long `enum`', async () => {
