@@ -26,7 +26,7 @@ import {
   readSchemaFile,
   ValidationError,
 } from './index'
-import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf, throwInFile} from './mistakes'
+import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf, openAPIVersion, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
@@ -756,10 +756,19 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   return result
 }
 
+const OPENAPI_HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#openapi-documents'
+
 /** For somebody who passes sample data, or an OpenAPI document: all they get is `unknown` */
 function warnIfNoSchema(argIn: string | undefined, text: string, options: Partial<Options>): void {
-  if (!options.unreachableDefinitions && hasNoKeywords(parseFileAsJSONSchema(argIn || null, text))) {
-    const input = argIn ? `"${argIn}"` : 'the input'
+  const schema = parseFileAsJSONSchema(argIn || null, text)
+  const input = argIn ? `"${argIn}"` : 'the input'
+  const version = openAPIVersion(schema)
+  // OpenAPI 2 keeps its schemas in `definitions`, so with this option they are declared
+  if (version === 3 || (version === 2 && !options.unreachableDefinitions)) {
+    console.error(
+      `warning: ${input} is an OpenAPI document, not a schema, so its type is "unknown". For the schemas in it, see ${OPENAPI_HELP}`,
+    )
+  } else if (!options.unreachableDefinitions && hasNoKeywords(schema)) {
     console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
 }

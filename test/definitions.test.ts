@@ -143,3 +143,38 @@ describe('`$defs` keeps a name that both define', () => {
 function compileBoth(properties: object, definitions: object, $defs: object): Promise<string> {
   return compile({type: 'object', properties, definitions, $defs} as any, 'Root')
 }
+
+test('declares the schemas of an OpenAPI document that are listed as `definitions`, as docs/api.md suggests', async () => {
+  const components = {
+    schemas: {
+      Pet: {
+        type: 'object',
+        required: ['properties'],
+        // names that are also keywords
+        properties: {
+          items: {type: 'array', items: {$ref: '#/components/schemas/Tag'}},
+          properties: {type: 'string', nullable: true},
+          parent: {$ref: '#/components/schemas/Pet'},
+        },
+      },
+      Tag: {type: 'string', enum: ['a', 'b']},
+      'Error.v1': {allOf: [{$ref: '#/components/schemas/Tag'}]},
+    },
+  }
+  const definitions = Object.fromEntries(
+    Object.keys(components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
+  )
+  const options = {unreachableDefinitions: true, additionalProperties: false, bannerComment: ''}
+  expect(await compile({components, definitions} as any, 'Api', options)).toMatchInlineSnapshot(`
+    "export type Api = unknown;
+    export type Tag = "a" | "b";
+    export type ErrorV1 = Tag;
+
+    export interface Pet {
+      items?: Tag[];
+      properties: string | null;
+      parent?: Pet;
+    }
+    "
+  `)
+})

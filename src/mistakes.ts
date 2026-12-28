@@ -547,3 +547,16 @@ export function hasNoKeywords(schema: unknown): boolean {
     !Object.keys(schema as object).some(_ => _.startsWith('$') || hasOwn(KEYWORDS, _))
   )
 }
+
+/** The major version of an OpenAPI document (version 2 is also called Swagger), or `undefined` for anything else */
+export function openAPIVersion(input: unknown): 2 | 3 | undefined {
+  if (!isPlainObject(input)) {
+    return undefined
+  }
+  const {info, openapi, swagger} = input as Record<string, unknown>
+  if (!isPlainObject(info)) {
+    return undefined
+  }
+  // YAML reads an unquoted `swagger: 2.0` as a number
+  return typeof openapi === 'string' ? 3 : typeof swagger === 'string' || typeof swagger === 'number' ? 2 : undefined
+}
