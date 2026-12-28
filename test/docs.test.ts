@@ -70,7 +70,11 @@ suite('the TypeScript in the docs is what the JSON above it gives', () => {
       if (language !== 'ts') {
         return
       }
-      const above = (language: string) => all.slice(0, i).filter(_ => _.language === language).pop()!.code
+      const above = (language: string) =>
+        all
+          .slice(0, i)
+          .filter(_ => _.language === language)
+          .pop()!.code
       test(place, async () => {
         const schemas = filesIn(above('json'))
         if (schemas.size) {
