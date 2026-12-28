@@ -76,6 +76,34 @@ export function isLiteralUnion(ast: AST): boolean {
   return ast.type === 'LITERAL' || (ast.type === 'UNION' && ast.params.every(_ => _.type === 'LITERAL'))
 }
 
+/** What a union stands for, or an intersection of one: `membersOf` without what it doesn't print */
+function alternativesOf(ast: AST): AST[] {
+  return ast.type === 'UNION' || (ast.type === 'INTERSECTION' && ast.params.length === 1) ? ast.params : []
+}
+
+/** Whether `ast` is a union with a string literal in it, or in a union that is a member of it */
+export function listsStrings(ast: AST, seen = new Set<AST>()): boolean {
+  if (seen.has(ast)) {
+    return false
+  }
+  seen.add(ast)
+  return alternativesOf(ast).some(_ => (_.type === 'LITERAL' && typeof _.params === 'string') || listsStrings(_, seen))
+}
+
+/** Whether `ast` is a union of string literals and `string`, which accepts every string and no other value */
+export function isOpenEnum(ast: AST): boolean {
+  const members = new Set([ast])
+  for (const member of members) {
+    const alternatives = alternativesOf(member)
+    if (alternatives.length) {
+      alternatives.forEach(_ => members.add(_))
+    } else if (member.type !== 'STRING' && !(member.type === 'LITERAL' && typeof member.params === 'string')) {
+      return false
+    }
+  }
+  return listsStrings(ast) && [...members].some(_ => _.type === 'STRING')
+}
+
 export function hasStandaloneName(ast: AST): ast is ASTWithStandaloneName {
   return 'standaloneName' in ast && ast.standaloneName != null && ast.standaloneName !== ''
 }

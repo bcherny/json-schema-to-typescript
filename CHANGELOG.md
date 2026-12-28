@@ -12,7 +12,7 @@ A release candidate: 18.0.0 for you to try before it is final. Please [report](h
 npm install json-schema-to-typescript@18.0.0-rc.5
 ```
 
-If you tried 18.0.0-rc.4, what is new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006) and [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.4, what is new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007) and [#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
@@ -139,6 +139,14 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
   ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
+  ```
+
+- **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Partial<Record<Shell, number>>` for the old meaning ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+
+  ```ts
+  // "Shell": {"anyOf": [{"enum": ["bash", "pwsh"]}, {"type": "string"}]}
+  type Shell = 'bash' | 'pwsh' | string        // before
+  type Shell = 'bash' | 'pwsh' | (string & {}) // after
   ```
 
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).

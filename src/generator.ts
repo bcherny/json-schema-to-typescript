@@ -9,6 +9,7 @@ import {
   ASTWithStandaloneName,
   hasComment,
   hasStandaloneName,
+  listsStrings,
   matchesAnything,
   membersOf,
   omitStandaloneName,
@@ -285,17 +286,25 @@ function generateSetOperation(ast: TIntersection | TUnion, options: Options): Ty
     // spurious, differently-spelled extra member.
     return ast.type === 'UNION' ? syntax.keyword('never') : generateInterface(vacuousInterface(options), options)
   }
-  const members = ast.params.map(_ => generateMember(_, options))
+  const isOpen = ast.type === 'UNION' && listsStrings(ast)
+  const members = ast.params.map(_ => generateMember(_, options, isOpen))
   if (members.length === 1) {
     return members[0]
   }
   return ast.type === 'UNION' ? syntax.union(flattenVerbatim(ast.params, members)) : syntax.intersection(members)
 }
 
-/** `ast` as a member of a union or intersection: the member it stands for, with its comment */
-function generateMember(ast: AST, options: Options): TypeText {
+/**
+ * `ast` as a member of a union or intersection: the member it stands for, with its comment.
+ *
+ * In a union that `isOpen` (see `listsStrings`), `string` is `(string & {})`. That is the same type, but TypeScript
+ * reduces `"a" | string` to `string`, and then editors don't suggest `"a"`.
+ */
+function generateMember(ast: AST, options: Options, isOpen = false): TypeText {
   const member = setOperationMember(ast)
-  const type = typeText(member, options)
+  const text = typeText(member, options)
+  const type =
+    isOpen && member.type === 'STRING' ? syntax.intersection([text, syntax.object([], styleOf(options))]) : text
   return {...type, comment: type.comment ?? memberComment(member)}
 }
 
@@ -541,6 +550,8 @@ function generateIndexSignatureType(
     return undefined
   }
 
+  // (not if only a property next to it lists strings: they are no suggestions for the other keys)
+  const isOpen = listsStrings(indexSignature.ast)
   const seen = new Set<string>()
   const members: TypeText[] = []
   for (const memberAST of memberASTs) {
@@ -563,7 +574,9 @@ function generateIndexSignatureType(
     seen.add(underlying)
     // a described object's comment has never been printed here; one a member renders below (an
     // anonymous set operation of one, an array of one) goes where the union puts member comments
-    members.push(memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options))
+    members.push(
+      memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options, isOpen),
+    )
   }
 
   if (needsUndefined && !seen.has('undefined')) {

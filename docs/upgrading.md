@@ -42,6 +42,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
 | `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, add `"additionalItems": false`. |
 | `Property 'x' is missing` | 17, 18 | The schema requires `x`, in `required` without a place in `properties`, or in `dependentRequired` or `if`. Add it to your value. |
+| `missing the following properties from type 'Record<Shell, …>'` | 18 | `Shell` lists some values and also allows any other string, and is no longer just `string`. Write `Partial<Record<Shell, …>>`. |
 | `Type 'null' is not assignable` | 16 | The schema says `nullable: true`. Handle `null`. |
 | `does not exist on type 'never'` | 18 | Your code tests for a type that the schema doesn't allow, such as a number where it says `boolean`. Remove the test, or fix the schema. |
 | `not assignable to type '{ [k: string]: never; }'` | 17 | With the option `additionalProperties: false`, a plain `{"type": "object"}` allows no keys. Add `"additionalProperties": true` to that schema. |
