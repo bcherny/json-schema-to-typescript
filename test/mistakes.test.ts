@@ -125,6 +125,9 @@ suite('mistakes', () => {
     const {message} = await mistakesIn({'a.yaml': `{type: object, a: [}${' '.repeat(5000)}`})
     expect(message).toContain('Error parsing YAML')
     expect(message.length).toBeLessThan(500)
+    // (but where the file ends too early, if that is what is wrong)
+    const unfinished = await mistakesIn({'a.yaml': 'type: object\nproperties:\n  a: "abc'})
+    expect(unfinished.message).toContain('unexpected end of the stream within a double quoted scalar (3:10)')
   })
 
   // Whatever compiles by itself is no mistake, so all there is to report is the one that is added

@@ -1169,6 +1169,7 @@ function mentionPatterns(
     }
     const by = hasStandaloneName(holder.ast) ? ` by \`${holder.ast.standaloneName}\`'s JSON-Schema definition\n` : ' '
     const comment = `This interface was referenced${by}via the \`patternProperty\` "${pattern.replace(/\*\//g, '*\\/')}".`
+    member.ownComment ??= {comment: member.comment}
     member.comment = member.comment ? `${member.comment}\n\n${comment}` : comment
   }
   // Those with a name have the comment on their declaration; the others' go on the index signature that unites them

@@ -327,6 +327,164 @@ export type Strings = StringsItem[];
 `)
   })
 
+  const kinds = {
+    'a.json': object({k: {$ref: '#/definitions/Kind'}}, {definitions: {Kind: {enum: ['a']}}}),
+    'b.json': object({k: {$ref: '#/definitions/Kind'}}, {definitions: {Kind: {enum: ['b']}}}),
+  }
+  test.each([
+    ['[Kind, ...Kind[]]', '[AKind, ...AKind[]]'],
+    ['`x-${Kind}`', '`x-${AKind}`'],
+    ['`Kind`', '`Kind`'],
+    ['{readonly Kind: Kind}', '{readonly Kind: AKind}'],
+    ['{Kind(): Kind}', '{Kind(): AKind}'],
+    ['{a: 1\n Kind?: Kind\n Kind: Kind}', '{a: 1\n Kind?: AKind\n Kind: AKind}'],
+    ['Kind extends 1 ? Kind : Kind', 'AKind extends 1 ? AKind : AKind'],
+    ['Kind extends 1\n  ? 2 | Kind\n  : Kind', 'AKind extends 1\n  ? 2 | AKind\n  : AKind'],
+    ['(Kind: Kind) => Kind', '(Kind: AKind) => AKind'],
+    ["Set<Kind> | Kind['length'] | x.Kind", "Set<AKind> | AKind['length'] | x.Kind"],
+  ])('renames types in the `tsType` %p', async (tsType, renamed) => {
+    const a = {...kinds['a.json'], properties: {k: {$ref: '#/definitions/Kind'}, custom: {tsType}}}
+    const types = await compile({...kinds, 'a.json': a})
+    const withoutSpace = (text: string) => text.replace(/\s+/g, '')
+    expect(withoutSpace(types)).toContain(withoutSpace(`custom?: ${renamed};`))
+  })
+
+  test('a `tsType` may mention a type that only one in another file refers to', async () => {
+    const types = await compile({
+      'a.json': object({f: {$ref: 'b.json#/definitions/Foo'}, t: {tsType: 'Bar[]'}}),
+      'b.json': object(
+        {},
+        {definitions: {Foo: object({bar: {$ref: '#/definitions/Bar'}}), Bar: object({b: {const: 1}})}},
+      ),
+      'c.json': object({bar: {$ref: '#/definitions/Bar'}}, {definitions: {Bar: object({c: {const: 1}})}}),
+    })
+    expect(types).toContain('t?: BBar[];')
+    expect(types).toContain('interface BBar {')
+  })
+
+  test('a definition that only another file uses may mention itself in a `tsType`', async () => {
+    const node = (id: number) => object({id: {const: id}, children: {tsType: 'Node[]'}})
+    const types = await compile({
+      'a.json': object({}, {definitions: {Node: node(1)}}),
+      'b.json': object(
+        {a: {$ref: 'a.json#/definitions/Node'}, b: {$ref: '#/definitions/Node'}},
+        {definitions: {Node: node(2)}},
+      ),
+    })
+    expect(types).toContain('children?: ANode[];')
+    expect(types).toContain('children?: BNode[];')
+  })
+
+  test('a type of the same name does not stand for a built-in one', async () => {
+    const types = await compile({
+      'a.json': object({m: {tsType: 'Date | Person'}}),
+      'b.json': object({d: {$ref: '#/definitions/Date'}}, {definitions: {Date: object({day: {const: 1}})}}),
+      'person.json': object({}),
+    })
+    expect(types).toContain('m?: Date | Person;')
+    expect(types).toContain('interface BDate {')
+    expect(types).toContain('interface Person {')
+  })
+
+  test('renames what an object without a name inherits', async () => {
+    const definitions = (city: number) => ({definitions: {Address: object({city: {const: city}})}})
+    const address = {$ref: '#/definitions/Address'}
+    const types = await compile({
+      'base.json': object({addr: address}, definitions(1)),
+      'other.json': object({addr: address}, definitions(2)),
+      'order.json': object({
+        to: {type: 'object', extends: {$ref: 'base.json'}, additionalProperties: {type: 'string'}},
+      }),
+    })
+    expect(types).toContain('[k: string]: string | BaseAddress | undefined;')
+    expect(types).not.toMatch(/\bAddress\b/)
+  })
+
+  test('declares a type once that a base and what extends it have a copy of', async () => {
+    const files = {
+      'common/ext.json': object({z: {type: 'number'}}),
+      'base.json': object({e: {$ref: 'common/ext.json'}}),
+      'cat.json': {
+        ...object({e2: {$ref: 'common/ext.json'}, own: {$ref: '#/definitions/Ext'}}),
+        extends: {$ref: 'base.json'},
+        definitions: {Ext: object({own: {const: 1}})},
+      },
+    }
+    const types = await withFiles(files, dir => compileToOneFile([join(dir, 'base.json'), join(dir, 'cat.json')]))
+    const names = [...types.matchAll(/^export \w+ (\w+)/gm)].map(_ => _[1])
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  test('a base that is closed on its own is open where it is extended', async () => {
+    const files = {
+      'base.json': object({}),
+      'cat.json': object({name: {type: 'string'}}, {extends: {$ref: 'base.json'}}),
+    }
+    expect(await compile(files, {additionalProperties: false})).toBe(`export interface Base {
+  [k: string]: never;
+}
+export interface Cat extends CatBase {
+  name?: string;
+}
+export interface CatBase {
+  [k: string]: unknown;
+}
+`)
+  })
+
+  test('keeps the unused definitions of a file that is a `$ref`', async () => {
+    const files = {
+      'a.json': {$ref: 'shared.json', definitions: {Unused: {enum: ['u']}}},
+      'shared.json': object({x: {type: 'string'}}, {title: 'Shared'}),
+    }
+    expect(await compile(files, {unreachableDefinitions: true})).toContain('export type Unused = "u"')
+    expect(await compile(files)).not.toContain('Unused')
+  })
+
+  test('names types after folders that start with a digit', async () => {
+    const order = (version: number) => object({v: {const: version}})
+    const files = {'1.0/order.json': order(1), '2.0/order.json': order(2)}
+    const names = (types: string) => [...types.matchAll(/interface (\w+) \{\n  v\?: (\d)/g)].map(_ => [_[2], _[1]])
+    const before = names(await compile(files))
+    const after = names(await compile({...files, '0.9/order.json': order(0)}))
+    expect(before).toHaveLength(2)
+    expect(after).toEqual(expect.arrayContaining(before))
+  })
+
+  test('has one enum for the copies of a definition', async () => {
+    const Color = {enum: [1, 2], tsEnumNames: ['Red', 'Green'], title: 'Color'}
+    const files = {
+      'a.json': object(
+        {c: {$ref: '#/definitions/Color'}, d: {$ref: 'ext/b.json#/definitions/Color'}},
+        {definitions: {Color}},
+      ),
+      'c.json': object({}),
+      'ext/b.json': {definitions: {Color}},
+    }
+    const types = await withFiles(files, dir => compileToOneFile([join(dir, 'a.json'), join(dir, 'c.json')]))
+    expect(types.match(/enum /g)).toHaveLength(1)
+  })
+
+  test('a second name for an enum is one for its values too', async () => {
+    const files = {'a.json': {$ref: 'b.json'}, 'b.json': {enum: [1, 2], tsEnumNames: ['Red', 'Green']}}
+    expect(await compile(files)).toBe('export const enum B {\n  Red = 1,\n  Green = 2\n}\n\nexport import A = B;\n')
+  })
+
+  test('merges a type that is one of the `patternProperties` in several files', async () => {
+    const files = {
+      'a.json': {type: 'object', patternProperties: {'^[a-z]{3}$': {$ref: 'ext/item.json'}}},
+      'b.json': {type: 'object', patternProperties: {'^[a-z]{3}$': {$ref: 'ext/item.json'}}},
+      'ext/item.json': object({x: {type: 'string'}}),
+    }
+    const types = await withFiles(files, dir => compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')]))
+    expect(types.match(/interface \w*Item /g)).toEqual(['interface Item '])
+  })
+
+  test('compiles a very long enum', async () => {
+    const long = {enum: Array.from({length: 130_000}, (_, i) => `v${i}`)}
+    expect(await compile({'a.json': long, 'b.json': object({a: {$ref: 'a.json'}})})).toContain('"v129999"')
+  })
+
   test('says so if two files outside have different types with one name', async () => {
     const foo = (type: string) => object({x: {type}})
     const files = {
@@ -338,7 +496,11 @@ export type Strings = StringsItem[];
     const compiled = withFiles(files, dir =>
       compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')], {declareExternallyReferenced: false}),
     )
-    expect(compiled).rejects.toThrow('both have a type "Foo"')
+    expect(compiled).rejects.toThrow('have different types with the name "Foo"')
+    const same = withFiles({...files, 'e2/foo.json': foo('string')}, dir =>
+      compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')], {declareExternallyReferenced: false}),
+    )
+    expect(await same).toContain('k?: Foo;')
   })
 
   test('`declareExternallyReferenced: false` keeps what is the type of a whole file', async () => {

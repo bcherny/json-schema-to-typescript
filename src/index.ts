@@ -514,7 +514,7 @@ async function nameTypes(
     parsed,
     parsedDefinitions,
     reservedNames,
-    set !== undefined && set.externalKey === undefined,
+    set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 

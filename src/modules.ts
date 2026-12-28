@@ -99,8 +99,12 @@ export function declarationFinder(modules: Module[]): (ast: AST, module: Module)
 /** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
 type PathModule = Pick<typeof nodePath, 'relative' | 'dirname' | 'sep'>
 
+/**
+ * An interface that is closed may be open where another one extends it, so what other keys may be is part of this.
+ */
 function exportKey(source: SchemaSource, ast: AST): string {
-  return `${source.pointer}|${ast.type}`
+  const others = ast.type === 'INTERFACE' ? ast.params.find(_ => _.isIndexSignature)?.ast.type : ''
+  return `${source.pointer}|${ast.type}|${others}`
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {

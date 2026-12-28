@@ -1,8 +1,10 @@
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
-import {toFile} from './layout'
 import {declarationFinder, Declared, Module} from './modules'
 import {groupBy, rootNameFromFile, typeName} from './names'
+import {Options} from './index'
+import {print, Style, toFile} from './layout'
 import {path} from './node'
+import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
 import {stripExtension, UserError} from './utils'
 
@@ -18,7 +20,7 @@ import {stripExtension, UserError} from './utils'
  * @param withUnused whether to declare the definitions that nothing refers to as well
  */
 export function generateOneFile(modules: Module[], withUnused: boolean): string {
-  const {declarations, all, links, mentions, sameName, provided} = collect(modules, withUnused)
+  const {declarations, all, links, mentions, fileAliases, sameName, provided} = collect(modules, withUnused)
   const {bannerComment, style} = modules[0].options
 
   forgetGeneratedTypes()
@@ -32,23 +34,30 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   for (const [ast, target] of links) {
     ast.standaloneName = target.standaloneName
   }
-  for (const [ast, named] of mentions) {
-    ast.params = renameIn(ast.params, new Map([...named].map(([name, _]) => [name, _.standaloneName])))
+  for (const [ast, {types}] of mentions) {
+    ast.params = replaceNames(ast.params, name => types.get(name)?.standaloneName ?? name)
   }
-  const aliases = others.filter(_ => names.has(_)).map(_ => aliasOf(_.ast, names.get(_)!))
+  const renamed = others.filter(_ => names.has(_))
+  const aliases = renamed.filter(_ => _.ast.type !== 'ENUM').map(_ => aliasOf(_.ast, names.get(_)!))
   forgetGeneratedTypes() // (they have the names from before)
 
+  const isEnumAlias = (ast: AST) => fileAliases.get(ast)?.type === 'ENUM'
   const isKept = (ast: AST) => kept.get(ast as ASTWithStandaloneName)?.ast === ast
   const {enums, interfaces, types} = declarations
   const text = generateDeclarations(
     {
       enums: enums.map(_ => _.filter(isKept)).filter(_ => _.length),
       interfaces: interfaces.filter(isKept),
-      types: [...types.filter(isKept), ...aliases],
+      types: [...types.filter(_ => isKept(_) && !isEnumAlias(_)), ...aliases],
     },
     modules[0].options,
   )
-  return toFile([bannerComment, ...text], style)
+  // (last, as those are values: an `enum` has to be there first)
+  const enumAliases = [
+    ...declarations.types.filter(_ => isKept(_) && isEnumAlias(_)).map(_ => [_, fileAliases.get(_)!] as const),
+    ...renamed.filter(_ => _.ast.type === 'ENUM').map(_ => [{standaloneName: names.get(_)!}, _.ast] as const),
+  ].map(([alias, of]) => print(enumAlias(alias.standaloneName, of.standaloneName, style as Style), style as Style))
+  return toFile([bannerComment, ...text, ...(enumAliases.length ? [enumAliases.join('\n')] : [])], style)
 }
 
 interface Declaration extends Declared {
@@ -61,8 +70,8 @@ function aliasOf(ast: ASTWithStandaloneName, standaloneName: string): ASTWithSta
   return {type: 'UNION', params: [ast], standaloneName}
 }
 
-/** The types of its module that a `tsType` mentions, by the names that they have there */
-type Mentions = Map<TCustomType, Map<string, ASTWithStandaloneName>>
+/** For each `tsType`, the types of its module that it mentions, by the names that they have there */
+type Mentions = Map<TCustomType, {module: Module; types: Map<string, ASTWithStandaloneName>}>
 
 interface Collected {
   declarations: Declarations
@@ -70,6 +79,8 @@ interface Collected {
   /** What stands for a type in one module, and its declaration in another one */
   links: Map<AST, ASTWithStandaloneName>
   mentions: Mentions
+  /** What is declared for a file that is only a `$ref` to a type with another name, and that type */
+  fileAliases: Map<AST, ASTWithStandaloneName>
   /** The files that are only a `$ref` to a type with the same name, and that type */
   sameName: Declaration[]
   /** The names of types that the user provides (`declareExternallyReferenced: false`) */
@@ -78,6 +89,7 @@ interface Collected {
 
 /** Finds what to declare: the types of all files, and those that they lead to, each in the module that has it */
 function collect(modules: Module[], withUnused: boolean): Collected {
+  const {options} = modules[0]
   const findNext = declarationFinder(modules)
   /** (a file that others refer to may itself be a `$ref` to another one) */
   const findOwner: ReturnType<typeof declarationFinder> = (ast, module) => {
@@ -91,7 +103,7 @@ function collect(modules: Module[], withUnused: boolean): Collected {
   }
   const mentions: Mentions = new Map(modules.flatMap(_ => [...prepare(_, findOwner, withUnused)]))
   const links: Collected['links'] = new Map()
-  const aliases = new Set<AST>()
+  const fileAliases: Collected['fileAliases'] = new Map()
   const sameName: Declaration[] = []
   const roots = new Map(modules.map(_ => [_, new Set(withUnused ? _.unreachableDefinitions : [])]))
   for (const module of modules) {
@@ -101,17 +113,21 @@ function collect(modules: Module[], withUnused: boolean): Collected {
       roots.set(module, new Set([ast, ...roots.get(module)!]))
       continue
     }
+    if (withUnused && ast.type === 'INTERFACE') {
+      ast.params.filter(_ => _.isUnreachableDefinition).forEach(_ => roots.get(module)!.add(_.ast))
+    }
     // A file that is only a `$ref` to a type in another one. (A title is the name of both)
     roots.get(owner.module)!.add(owner.ast)
     if (ast.standaloneName === owner.ast.standaloneName) {
       sameName.push({ast: owner.ast, module, isRoot: true})
     } else {
       const alias = aliasOf(owner.ast, ast.standaloneName!)
-      aliases.add(alias)
+      fileAliases.set(alias, owner.ast)
       roots.get(module)!.add(alias)
     }
   }
 
+  const withMentions = new Set([...mentions.values()].map(_ => _.module))
   const found = new Map<Module, Declarations>()
   const linkedFrom = new Map(modules.map(_ => [_, new Set<AST>()]))
   let changed = new Set(modules)
@@ -136,7 +152,26 @@ function collect(modules: Module[], withUnused: boolean): Collected {
           return owner !== undefined
         },
       }
-      found.set(module, findDeclarations(first, others, linker))
+      const {enums, interfaces, types} = findDeclarations(first, others, linker)
+      found.set(module, {enums, interfaces, types})
+      if (!withMentions.has(module)) {
+        continue
+      }
+      // What a `tsType` mentions may be of use to a type in another file alone
+      const mentioned = [...types, ...interfaces].flatMap(_ =>
+        [_, ...membersWithin(_).unnamed].flatMap(_ => [...(mentions.get(_ as TCustomType)?.types.values() ?? [])]),
+      )
+      for (const ast of mentioned) {
+        const owner = findOwner(ast, module)
+        if (owner) {
+          links.set(ast, owner.ast)
+        }
+        const target = owner ?? {ast, module}
+        if (!roots.get(target.module)!.has(target.ast)) {
+          roots.get(target.module)!.add(target.ast)
+          next.add(target.module)
+        }
+      }
     }
     changed = next
   }
@@ -146,41 +181,73 @@ function collect(modules: Module[], withUnused: boolean): Collected {
   const provided = new Set<string>()
   for (const module of modules) {
     const {enums, interfaces, types} = found.get(module) ?? {enums: [], interfaces: [], types: []}
-    declarations.enums.push(...enums)
-    declarations.interfaces.push(...interfaces)
-    declarations.types.push(...types)
+    enums.forEach(_ => declarations.enums.push(_))
+    interfaces.forEach(_ => declarations.interfaces.push(_))
+    types.forEach(_ => declarations.types.push(_))
     const own = [...types, ...interfaces, ...enums.flat()]
-    own.forEach(ast => all.push({ast, module, isRoot: ast === module.ast || aliases.has(ast)}))
-  }
-  // What an interface inherits is printed in it, if it has to widen its index signature
-  for (const {ast} of all) {
-    if (ast.type === 'INTERFACE') {
-      ast.superTypes.forEach(_ => links.has(_) && linkCopy(_, links.get(_)!, links))
-    }
+    own.forEach(ast => all.push({ast, module, isRoot: ast === module.ast || fileAliases.has(ast)}))
   }
   const declared = new Set<AST>(all.map(_ => _.ast))
-  const origins = new Map<string, string>()
+  // What an interface inherits is printed in it, if it has to widen its index signature
   for (const {ast} of all) {
-    for (const member of namedMembersOf(ast)) {
+    for (const type of [ast, ...membersWithin(ast).unnamed]) {
+      if (type.type === 'INTERFACE') {
+        type.superTypes.forEach(_ => links.has(_) && linkCopy(_, links.get(_)!, links, declared))
+      }
+    }
+  }
+  const providedTypes = new Map<string, ASTWithStandaloneName>()
+  for (const {ast} of all) {
+    for (const member of membersWithin(ast).named) {
       const name = member.standaloneName
       if (declared.has(member) || links.has(member)) {
         continue
       }
       provided.add(name)
-      const file = member.externalOrigin?.file
-      if (file !== undefined && (origins.get(name) ?? file) !== file) {
+      const other = providedTypes.get(name) ?? member
+      providedTypes.set(name, other)
+      if (textOf(other, options) !== textOf(member, options)) {
+        const files = [other, member].map(_ => JSON.stringify(_.externalOrigin?.file)).join(' and ')
         throw new UserError(
-          `${JSON.stringify(origins.get(name))} and ${JSON.stringify(file)} both have a type "${name}", and in one output there can only be one. Compile to a directory, or without declareExternallyReferenced: false.`,
+          `${files} have different types with the name "${name}", and in one output there can only be one. Compile to a directory, or without declareExternallyReferenced: false.`,
         )
       }
-      origins.set(name, file ?? '')
     }
   }
-  return {declarations, all, links, mentions, sameName, provided}
+  // A `tsType` or `formatTypes` that means the built-in type, whose file has no type of that name
+  for (const {ast} of all) {
+    for (const type of [ast, ...membersWithin(ast).unnamed]) {
+      if (type.type === 'CUSTOM_TYPE') {
+        const own = mentions.get(type)?.types
+        replaceNames(type.params, name => {
+          if (BUILT_IN_TYPES.has(name) && !own?.has(name)) {
+            provided.add(name)
+          }
+          return name
+        })
+      }
+    }
+  }
+  return {declarations, all, links, mentions, fileAliases, sameName, provided}
 }
 
+/** Types of TypeScript's own that a `tsType` may well be made of */
+const BUILT_IN_TYPES = new Set(
+  (
+    'Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error Exclude Extract ' +
+    'File Function Iterable Iterator Lowercase Map NonNullable Number Object Omit Partial Pick Promise Readonly ' +
+    'ReadonlyArray ReadonlyMap ReadonlySet Record RegExp Required Set String Symbol URL Uint8Array Uncapitalize Uppercase'
+  ).split(' '),
+)
+
 /** Links the types within `copy`, which is the same as `original` in another module, to those within that */
-function linkCopy(copy: AST, original: AST, links: Collected['links'], seen = new Set<AST>()): void {
+function linkCopy(
+  copy: AST,
+  original: AST,
+  links: Collected['links'],
+  declared: ReadonlySet<AST>,
+  seen = new Set<AST>(),
+): void {
   if (seen.has(copy)) {
     return
   }
@@ -188,13 +255,14 @@ function linkCopy(copy: AST, original: AST, links: Collected['links'], seen = ne
   const originals = membersOf(original)
   membersOf(copy).forEach((member, i) => {
     const target = originals[i]
-    if (target?.type !== member.type) {
+    // (one that is declared here as well has a name of its own, if it isn't merged with the other)
+    if (target?.type !== member.type || declared.has(member)) {
       return
     }
     if (hasStandaloneName(member) && hasStandaloneName(target) && !links.has(member)) {
-      links.set(member, (links.get(target) as ASTWithStandaloneName | undefined) ?? target)
+      links.set(member, links.get(target) ?? target)
     }
-    linkCopy(member, target, links, seen)
+    linkCopy(member, target, links, declared, seen)
   })
 }
 
@@ -206,69 +274,122 @@ function linkCopy(copy: AST, original: AST, links: Collected['links'], seen = ne
  */
 function prepare(module: Module, findOwner: ReturnType<typeof declarationFinder>, withUnused: boolean): Mentions {
   const byName = new Map<string, ASTWithStandaloneName>()
-  const custom: TCustomType[] = []
+  const unusedByName = new Map<string, ASTWithStandaloneName>()
+  const custom: {ast: TCustomType; isUsed: boolean}[] = []
   const seen = new Set<AST>()
-  const stack = [module.ast, ...module.unreachableDefinitions]
-  while (stack.length) {
-    const ast = stack.pop()!
+  const stack: AST[] = [module.ast]
+  const unused = [...module.unreachableDefinitions]
+  while (stack.length || unused.length) {
+    // (last, so that it is known by then what is used)
+    const isUsed = stack.length > 0
+    const ast = isUsed ? stack.pop()! : unused.pop()!
     if (seen.has(ast)) {
       continue
     }
     seen.add(ast)
     if (ast.type === 'INTERFACE' && !withUnused) {
-      stack.push(...ast.params.filter(_ => _.isUnreachableDefinition).map(_ => _.ast))
+      ast.params.forEach(_ => _.isUnreachableDefinition && unused.push(_.ast))
       ast.params = ast.params.filter(_ => !_.isUnreachableDefinition)
     }
-    stack.push(...membersOf(ast))
+    membersOf(ast).forEach(_ => (isUsed ? stack : unused).push(_))
     if (!hasStandaloneName(ast)) {
       const owner = findOwner(ast, module)?.ast
       if (owner && generateType(ast, module.options) === generateType(omitStandaloneName(owner), module.options)) {
         ast.standaloneName = owner.standaloneName
       }
-    } else if (!byName.has(ast.standaloneName)) {
-      byName.set(ast.standaloneName, ast)
+    } else {
+      const known = isUsed || withUnused ? byName : unusedByName
+      if (!known.has(ast.standaloneName)) {
+        known.set(ast.standaloneName, ast)
+      }
     }
     if (ast.type === 'CUSTOM_TYPE') {
-      custom.push(ast)
+      custom.push({ast, isUsed})
     }
   }
   const mentions: Mentions = new Map()
-  for (const ast of custom) {
-    const names = [...new Set(ast.params.match(/[\p{L}\p{N}_$]+/gu))].filter(_ => byName.has(_))
-    if (names.length) {
-      mentions.set(ast, new Map(names.map(_ => [_, byName.get(_)!])))
+  for (const {ast, isUsed} of custom) {
+    const types: [string, ASTWithStandaloneName][] = []
+    replaceNames(ast.params, name => {
+      // (the text of an unused definition matters if another file refers to that)
+      const type = byName.get(name) ?? (isUsed ? undefined : unusedByName.get(name))
+      if (type) {
+        types.push([name, type])
+      }
+      return name
+    })
+    if (types.length) {
+      mentions.set(ast, {module, types: new Map(types)})
     }
   }
   return mentions
 }
 
-/** Puts other names for types in a piece of TypeScript, but not in its strings, keys and `module.Name`s */
-function renameIn(text: string, names: ReadonlyMap<string, string>): string {
-  const token =
-    /(["'`])(?:\\[^]|(?!\1)[^\\])*\1|(?<=[{;,]\s*)[\p{L}\p{N}_$]+(?=\??\s*:)|\.\s*[\p{L}\p{N}_$]+|([\p{L}\p{N}_$]+)/gu
-  return text.replace(token, (all, _, name?: string) => (name && names.get(name)) ?? all)
+/** (made when it is needed, as browsers that lack a part of this syntax can use the rest of the library) */
+function namesInTypeScript(): RegExp {
+  const name = String.raw`[\p{L}\p{N}_$]+`
+  // (in `A extends B ? C : D`, `C` is no key)
+  const beforeKey = String.raw`(?<=[{;,(]\s*|\.\.\.|\b(?:readonly|get|set)\s+|(?:[^\s?|&:=<>]|(?<!=)>)[^\S\n]*\n\s*)`
+  return new RegExp(
+    [
+      String.raw`"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'`,
+      '`((?:\\\\[^]|[^`\\\\])*)`',
+      String.raw`${beforeKey}${name}(?=\??\s*:)`,
+      String.raw`${name}(?=\??\s*(?:<[^()]*>\s*)?\()`, // (a method)
+      String.raw`(?<!\.)\.\s*${name}`, // (the `Name` of `module.Name`)
+      `(${name})`,
+    ].join('|'),
+    'gu',
+  )
 }
 
-/** The types with a name that the declaration of `ast` mentions */
-function namedMembersOf(ast: AST, mentions?: Mentions): ASTWithStandaloneName[] {
-  const found = new Set<ASTWithStandaloneName>()
-  const seen = new Set<AST>()
-  const stack = [...membersOf(ast)].reverse()
-  const addMentions = (_: AST) => mentions?.get(_ as TCustomType)?.forEach(_ => found.add(_))
-  addMentions(ast)
-  while (stack.length) {
-    const member = stack.pop()!
-    if (!hasStandaloneName(member)) {
-      addMentions(member)
+/** Puts what `replaced` gives in place of each name of a type in a piece of TypeScript */
+function replaceNames(text: string, replaced: (name: string) => string): string {
+  return text.replace(namesInTypeScript(), (all: string, template: string | undefined, name: string | undefined) => {
+    if (template !== undefined) {
+      return all.replace(/\$\{([^}]*)\}/g, (_, type: string) => `\${${replaceNames(type, replaced)}}`)
     }
-    if (hasStandaloneName(member)) {
-      found.add(member)
-    } else if (!seen.has(member)) {
-      seen.add(member)
-      stack.push(...[...membersOf(member)].reverse())
+    return name === undefined ? all : replaced(name)
+  })
+}
+
+/** The types without a name that are written in the declaration of `ast`, and those with one that it mentions */
+function membersWithin(ast: AST, mentions?: Mentions): {named: ASTWithStandaloneName[]; unnamed: AST[]} {
+  const named = new Set<ASTWithStandaloneName>()
+  const unnamed = new Set<AST>()
+  const addMentions = (_: AST) => mentions?.get(_ as TCustomType)?.types.forEach(_ => named.add(_))
+  const stack: AST[] = []
+  const addMembers = (_: AST) => {
+    addMentions(_)
+    const members = membersOf(_)
+    for (let i = members.length - 1; i >= 0; i--) {
+      stack.push(members[i])
     }
   }
-  return [...found]
+  addMembers(ast)
+  while (stack.length) {
+    const member = stack.pop()!
+    if (hasStandaloneName(member)) {
+      named.add(member)
+    } else if (!unnamed.has(member)) {
+      unnamed.add(member)
+      addMembers(member)
+    }
+  }
+  return {named: [...named], unnamed: [...unnamed]}
+}
+
+/** The declaration of `ast`, by which types are compared */
+function textOf(ast: ASTWithStandaloneName, options: Options): string {
+  const type = ast.ownComment ? {...ast, comment: ast.ownComment.comment} : ast
+  const only = {enums: [], interfaces: [], types: []}
+  const declaration: Declarations =
+    type.type === 'ENUM'
+      ? {...only, enums: [[type]]}
+      : type.type === 'INTERFACE'
+        ? {...only, interfaces: [type]}
+        : {...only, types: [type]}
+  return generateDeclarations(declaration, options).join('\n')
 }
 
 /** For each declaration, the one that stands for all that are the same: in name, text, and what they refer to */
@@ -279,19 +400,9 @@ function mergeSame(
   {options}: Module,
 ): Map<ASTWithStandaloneName, Declaration> {
   const numberOf = new Map<AST, number>(all.map(({ast}, i) => [ast, i]))
-  const members = all.map(({ast}) => namedMembersOf(ast, mentions).map(_ => numberOf.get(links.get(_) ?? _) ?? -1))
-  const textOf = (ast: ASTWithStandaloneName) => {
-    const only = {enums: [], interfaces: [], types: []}
-    const declaration: Declarations =
-      ast.type === 'ENUM'
-        ? {...only, enums: [[ast]]}
-        : ast.type === 'INTERFACE'
-          ? {...only, interfaces: [ast]}
-          : {...only, types: [ast]}
-    return generateDeclarations(declaration, options).join('\n')
-  }
+  const members = all.map(({ast}) => membersWithin(ast, mentions).named.map(_ => numberOf.get(links.get(_) ?? _) ?? -1))
   // Those with the same text are taken for the same, until they turn out to refer to different types
-  let {classes, count} = classify(all.map(_ => textOf(_.ast)))
+  let {classes, count} = classify(all.map(_ => textOf(_.ast, options)))
   for (let before = 0; count > before;) {
     before = count
     const known = classes
@@ -394,7 +505,7 @@ function labelFiles(files: string[]): string[] {
   return labels
 }
 
-/** (`404` can't be the start of a name) */
+/** (`404` can't be the start of a name, which would be left without it) */
 function nameOfPath(path: string): string {
-  return typeName(path) || typeName(`_${path}`)
+  return typeName(/^[^\p{L}]*\p{N}/u.test(path) ? `_${path}` : path) || typeName(`_${path}`)
 }
