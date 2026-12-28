@@ -30,6 +30,11 @@ export interface AbstractAST {
   /** The name that its schema asks for, until `assignNames` settles which one it gets */
   standaloneName?: string
   naming?: Naming
+  /**
+   * It only has a name so as not to be written many times (see `declareRepeatedItems`). It is declared as an alias of what
+   * would be written otherwise, never as an `interface`, which TypeScript is stricter about.
+   */
+  isRepeatedItem?: boolean
   type: AST_TYPE
   /** A text says what to use instead */
   deprecated?: boolean | string

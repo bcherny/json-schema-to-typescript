@@ -1264,3 +1264,159 @@ describe('names', () => {
     expect(await namesOf({properties: {x, y}})).toEqual(['Config', 'XFoo', 'YFoo'])
   })
 })
+
+describe('names of items that would be written many times', () => {
+  const list = (items: object, more: object = {maxItems: 5}) => ({type: 'array', items, ...more})
+  const string = {type: 'string'}
+  const item = (property: string, more: object = {}) => ({
+    type: 'object',
+    properties: {[property]: string, aPropertyWithALongName: string, anotherOneOfThose: string, ...more},
+  })
+
+  test('after the type and property that they are in, from the outside in', async () => {
+    const types = await typesOf({properties: {friends: list(item('name', {links: list(item('url'))}))}})
+    expect(Object.keys(types).sort()).toEqual(['Config', 'ConfigFriendsItem', 'ConfigFriendsItemLinksItem'])
+    expect(types.ConfigFriendsItemLinksItem).toContain('  url?: string;')
+  })
+
+  test('the same whatever else is in the schema', async () => {
+    const definitions = {Unused: {type: 'object', properties: {friends: list(item('a'))}}}
+    const properties = {friends: list(item('name')), team: {title: 'Team', properties: {friends: list(item('b'))}}}
+    expect(await namesOf({properties, definitions}, {unreachableDefinitions: true})).toEqual([
+      'Config',
+      'ConfigFriendsItem',
+      'Team',
+      'TeamFriendsItem',
+      'Unused',
+      'UnusedFriendsItem',
+    ])
+  })
+
+  test('a name that another type has is left to that', async () => {
+    const properties = {friends: list(item('name')), other: {title: 'ConfigFriendsItem', ...item('a')}}
+    expect((await typesOf({properties})).ConfigFriendsItem).toContain('  a?: string;')
+    expect(await namesOf({properties})).toEqual(['Config', 'ConfigFriendsItem', 'ConfigFriendsItem1'])
+  })
+
+  test.each(['ConfigFriendsItem', 'सेटिंगFriendsItem'])(
+    'a name that a `tsType` or the banner mentions: %s',
+    async name => {
+      const schema = {title: name.replace('FriendsItem', ''), properties: {friends: list(item('name'))}}
+      const names = [schema.title, `${name}1`]
+      const other = {tsType: `Partial<${name}>`}
+      expect(await namesOf({...schema, properties: {...schema.properties, other}})).toEqual(names)
+      const bannerComment = `import type {${name}} from './mine'`
+      expect(await namesOf(schema, {bannerComment})).toEqual(names)
+    },
+  )
+
+  test('a name that a definition has is left to that, used or not', async () => {
+    const definitions = {ConfigFriendsItem: item('a')}
+    expect(await namesOf({properties: {friends: list(item('name'))}, definitions})).toEqual([
+      'Config',
+      'ConfigFriendsItem1',
+    ])
+  })
+
+  test('the same in any order, and whether or not the items around it have a name', async () => {
+    const definitions = {A: list({enum: ['north', 'east', 'south', 'west']}), B: list({$ref: '#/definitions/A/items'})}
+    const [a, b] = [{$ref: '#/definitions/A'}, {$ref: '#/definitions/B'}]
+    expect(await namesOf({properties: {a, b}, definitions})).toEqual(['A', 'AItem', 'B', 'Config'])
+    expect(await namesOf({properties: {b, a}, definitions})).toEqual(['A', 'AItem', 'B', 'Config'])
+    const friends = list(item('name', {links: list(item('url'))}), {maxItems: 1})
+    expect(await namesOf({properties: {friends}})).toEqual(['Config', 'ConfigFriendsItemLinksItem'])
+  })
+
+  test('one more `$ref` to the items makes no difference, nor does the order of the lists that want one name', async () => {
+    const directions = {enum: ['north', 'east', 'south', 'west']}
+    const seasons = {enum: ['spring', 'summer', 'autumn', 'winter']}
+    const best = {$ref: '#/properties/friends/items'}
+    expect(await namesOf({properties: {best, friends: list(directions)}})).toEqual(['Config', 'ConfigFriendsItem'])
+    const [a, b] = [{'foo-bar': list(directions)}, {fooBar: list(seasons)}]
+    const types = await typesOf({properties: {...a, ...b}})
+    expect(types.ConfigFooBarItem1).toEqual(['export type ConfigFooBarItem1 = "north" | "east" | "south" | "west";'])
+    expect((await typesOf({properties: {...b, ...a}})).ConfigFooBarItem1).toEqual(types.ConfigFooBarItem1)
+  })
+
+  test('a property that the items refer to keeps its comment', async () => {
+    const best = {description: 'The best', deprecated: true, enum: ['north', 'east', 'south', 'west']}
+    const output = await compile(
+      {properties: {best, friends: list({$ref: '#/properties/best'})}} as JSONSchema,
+      'Config',
+    )
+    expect(output).toMatch(/\* The best\n[ *]*@deprecated\n[ *]*\/\n  best\?: ConfigBestItem;/)
+  })
+
+  // (JavaScript callers, and `--no-bannerComment`)
+  test('without a banner', async () => {
+    const schema = {properties: {friends: list(item('name'))}}
+    expect(await namesOf(schema, {bannerComment: false as unknown as string})).toEqual(['Config', 'ConfigFriendsItem'])
+  })
+
+  test('none of several items that want one name gets it', async () => {
+    const properties = {
+      'foo-bar': list(item('a')),
+      fooBar: list(item('b')),
+      either: {anyOf: [list(item('c')), list(item('d'))]},
+    }
+    expect(await namesOf({properties})).toEqual([
+      'Config',
+      'ConfigEitherItem1',
+      'ConfigEitherItem2',
+      'ConfigFooBarItem1',
+      'ConfigFooBarItem2',
+    ])
+  })
+
+  test('the items of an array in the array', async () => {
+    const types = await typesOf({properties: {rows: list(list(item('a'), {}))}})
+    expect(types.ConfigRowsItemItem).toContain('  a?: string;')
+  })
+
+  test.each([
+    ['two copies', list(item('a'), {minItems: 1})],
+    ['one copy', list(item('a'), {maxItems: 1})],
+    ['a keyword', list(string, {maxItems: 20})],
+    ['a type with null', list({type: ['string', 'null']}, {maxItems: 20})],
+    ['what is shorter than the name', list({enum: ['a', 'b']}, {maxItems: 20})],
+    ['anything', list({anyOf: [item('a'), {}]}, {maxItems: 20})],
+    ['a type with a name', list({title: 'Friend', ...item('a')}, {maxItems: 20})],
+    ['a type that extends another one', list({...item('a'), extends: {title: 'Friend', ...item('b')}})],
+    ['positions that share a type', {type: 'array', items: Array(5).fill(item('a')), additionalItems: false}],
+    ['a list with a type for each position', {type: 'array', items: [item('a'), item('b'), item('c')]}],
+  ])('none for %s', async (_, friends) => {
+    const names = await namesOf({properties: {friends}})
+    expect(names.filter(_ => _.includes('Item'))).toEqual([])
+  })
+
+  test('none for a list that is not printed', async () => {
+    const patternProperties = {'^[a-z]{3}$': list(item('a'))}
+    expect(await namesOf({properties: {b: {}}, patternProperties, additionalProperties: true})).toEqual(['Config'])
+    // `[k: string]: unknown`, as that is also for `b`
+    expect(await namesOf({properties: {b: {}}, additionalProperties: list(item('a'))})).toEqual(['Config'])
+    const b = {type: 'array', items: [string], maxItems: 1, additionalItems: list(item('a'))}
+    expect(await namesOf({properties: {b}})).toEqual(['Config'])
+  })
+
+  test('none in an object whose index signature repeats its properties', async () => {
+    const properties = {a: list(item('a')), b: list(item('a'))}
+    expect(await namesOf({properties, additionalProperties: {type: 'string'}})).toEqual(['Config'])
+    const extended = {
+      extends: {title: 'Base', properties: {}},
+      properties,
+      additionalProperties: {tsType: 'ConfigAItem'},
+    }
+    expect(await namesOf(extended)).toEqual(['Base', 'Config'])
+  })
+
+  test('a long `enum`', async () => {
+    const friends = list({enum: ['north', 'east', 'south', 'west']})
+    expect(await namesOf({properties: {friends}})).toEqual(['Config', 'ConfigFriendsItem'])
+  })
+
+  // It has to be the last step, or the optimizer takes these for different types
+  test('lists that are the same are still one member of a union', async () => {
+    const either = {anyOf: [list(item('a')), list(item('a'))]}
+    expect(await namesOf({properties: {either}})).toEqual(['Config', 'ConfigEitherItem'])
+  })
+})
