@@ -619,6 +619,18 @@ describe('names', () => {
       ])
     })
 
+    test('different types with one URL are named after their places, so that no name moves to another', async () => {
+      const event = (property: string) => ({$id: 'https://example.com/v1/event', ...object(property)})
+      const properties = {a: event('x'), b: event('x'), c: event('x'), d: event('y')}
+      const before = await typesOf({properties})
+      expect(Object.keys(before).sort()).toEqual(['AEvent', 'BEvent', 'CEvent', 'Config', 'DEvent'])
+      const after = await typesOf({properties: {...properties, a: event('z')}})
+      expect(Object.keys(after).sort()).toEqual(['AEvent', 'BEvent', 'CEvent', 'Config', 'DEvent'])
+      for (const name of ['BEvent', 'CEvent', 'DEvent']) {
+        expect(after[name]).toEqual(before[name])
+      }
+    })
+
     test('what refers to the root has its name, also with more beside the $ref', async () => {
       const properties = {a: {$ref: '#'}, b: {$ref: '#', description: 'B'}, c: {$ref: url, description: 'C'}}
       expect(await namesOf({$id: url, properties})).toEqual(['Config'])

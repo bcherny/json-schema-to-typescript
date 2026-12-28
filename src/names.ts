@@ -594,8 +594,10 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
     if (all.some(_ => _ === root || isDefinition(_))) {
       return [all]
     }
-    // (the whole URL in an `$id` is no name of a place)
-    const byUrl = all.filter(_ => _.naming?.fullName)
+    // (the whole URL in an `$id` is no name of a place, unless different types have it)
+    const isShared = (url: string) =>
+      namesakes.get(all[0].standaloneName)!.some(_ => _.naming?.fullName === url && sameAs(_) !== sameAs(all[0]))
+    const byUrl = all.filter(_ => _.naming?.fullName && !isShared(_.naming.fullName))
     if (byUrl.length) {
       const rest = all.filter(_ => !byUrl.includes(_))
       return [...groupBy(byUrl, _ => _.naming!.fullName).values(), ...byPlace(rest)]
