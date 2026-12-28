@@ -1,5 +1,6 @@
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
+import {patternsFor} from './patterns'
 import {decodePercent, decodeSegment} from './pointer'
 import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
@@ -340,7 +341,6 @@ export function hasTag(comment: string): boolean {
   return /(^|\s)@\w/.test(comment)
 }
 
-/** Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing */
 /**
  * The only keys that an object can have, if its `propertyNames` lists them. Not if there are too many to print, since
  * lists in each other's `additionalProperties` multiply, nor next to draft 3's `extends`, which may declare some
@@ -383,10 +383,14 @@ function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined 
   return lists.every(_ => _ !== undefined) ? [...new Set(lists.flat())] : listsIn(allOf).find(_ => _ !== undefined)
 }
 
-export function testPattern(pattern: string, key: string): boolean {
-  for (const flags of ['u', '']) {
+/**
+ * Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing.
+ * It's `undefined` if that would take too long to find out
+ */
+export function testPattern(pattern: string, key: string, options: Options): boolean | undefined {
+  for (const flags of ['u', ''] as const) {
     try {
-      return new RegExp(pattern, flags).test(key)
+      return patternsFor(options).test(pattern, key, flags)
     } catch {}
   }
   return false
