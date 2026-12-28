@@ -1169,6 +1169,12 @@ suite('CLI', () => {
 
       expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
       expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
+      const amongSchemas = ['schemas', 'schemas/types.ts', '--bannerComment=// mine']
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      expect(json2ts(...amongSchemas, '--check')).toEqual(isFine)
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      writeFileSync(join(directory, 'schemas/types.ts'), '// mine')
+      expect(json2ts(...amongSchemas, '--check').stderr).toContain('types.ts" would be replaced')
       expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')
       expect(json2ts('schemas', 'types', '--check', '--watch').stderr).toContain(
         "--check can't be combined with --watch",
