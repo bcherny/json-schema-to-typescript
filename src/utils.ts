@@ -1,6 +1,6 @@
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
-import {matchesPattern} from './patterns'
+import {patternsFor} from './patterns'
 import {decodePercent, decodeSegment} from './pointer'
 import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
@@ -387,10 +387,10 @@ function stringsIn(schema: unknown, seen: unknown[] = []): string[] | undefined 
  * Whether `key` matches `pattern`, an (unanchored, ECMA-262) JSON-Schema regex; one JS can't compile matches nothing.
  * It's `undefined` if that would take too long to find out
  */
-export function testPattern(pattern: string, key: string): boolean | undefined {
+export function testPattern(pattern: string, key: string, options: Options): boolean | undefined {
   for (const flags of ['u', ''] as const) {
     try {
-      return matchesPattern(pattern, key, flags)
+      return patternsFor(options).test(pattern, key, flags)
     } catch {}
   }
   return false

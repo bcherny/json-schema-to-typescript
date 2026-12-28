@@ -992,9 +992,10 @@ function requiredKeyType(
 function matchingPatterns(
   schema: NormalizedJSONSchema,
   key: string,
+  options: Options,
 ): {schema: NormalizedJSONSchema; isSure: boolean}[] {
   return Object.entries(schema.patternProperties ?? {}).flatMap(([pattern, schema]) => {
-    const isMatch = testPattern(pattern, key)
+    const isMatch = testPattern(pattern, key, options)
     return isMatch === false ? [] : [{schema, isSure: isMatch === true}]
   })
 }
@@ -1007,8 +1008,13 @@ function matchingPatterns(
  * member, which would make the whole object type unusable, is a worse way to render one than
  * `unknown`.
  */
-function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
-  const matching = matchingPatterns(schema, key)
+function valueType(
+  schema: NormalizedJSONSchema,
+  key: string,
+  options: Options,
+  processed: Processed,
+  matching = matchingPatterns(schema, key, options),
+): KeyType {
   const sure = matching.filter(_ => _.isSure)
   if (sure.length) {
     const params = sure.map(({schema: patternSchema}) => {
@@ -1541,11 +1547,12 @@ function parseSchema(
   if (names) {
     const others = names.filter(_ => !hasProperty(schema, _) && !undeclared.includes(_))
     asts.push(
-      ...requireKeys(others, key =>
-        schema.additionalProperties !== false || matchingPatterns(schema, key).length
-          ? valueType(schema, key, options, processed)
-          : undefined,
-      ).map(_ => ({..._, isListed: true, isRequired: false})),
+      ...requireKeys(others, key => {
+        const matching = matchingPatterns(schema, key, options)
+        return schema.additionalProperties !== false || matching.length
+          ? valueType(schema, key, options, processed, matching)
+          : undefined
+      }).map(_ => ({..._, isListed: true, isRequired: false})),
     )
     return {params: asts.concat(unreachableDefinitions)}
   }

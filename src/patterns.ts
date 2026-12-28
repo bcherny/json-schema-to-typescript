@@ -1,3 +1,5 @@
+import type {Options} from './'
+
 /**
  * Tests strings against the regular expressions of a schema. `RegExp` tries one way to match after another, and for a
  * pattern such as `^(a+)+$` there are so many that it never ends. This follows all ways at once: each part of a
@@ -12,47 +14,129 @@ type Part = (from: Places, direction: 1 | -1) => Places
 
 const NOWHERE: Places = new Set()
 
-/** Enough for real patterns and texts, and done within milliseconds */
+/** For one text. Enough for real patterns and texts, and done within milliseconds */
 const MAX_STEPS = 200_000
+
+/** For everything that a compile tests. Enough for thousands of keys and patterns, and done within seconds */
+const MAX_STEPS_IN_ALL = 200_000_000
+
+/** `RegExp` is faster for the patterns that surely take fewer steps than this. Its steps are shorter, too */
+const MAX_STEPS_OF_REGEXP = 100_000
+const REGEXP_STEPS_PER_STEP = 10
 
 /** It has a part that this can't follow, such as a backreference, or takes too many steps */
 class Undecided extends Error {}
 
 /**
- * Whether some part of `text` matches `pattern`, or `undefined` if that can't be told in a reasonable time. It is
- * decided by counting steps, not by a clock, so that a schema always gives the same types.
- *
- * Throws if `RegExp` doesn't accept the pattern.
+ * The patterns that one compile tests, each read only once. When they have taken too many steps together, the rest is
+ * undecided. It counts steps instead of watching a clock, so that a schema always gives the same types.
  */
-export function matchesPattern(pattern: string, text: string, flags: 'u' | ''): boolean | undefined {
-  new RegExp(pattern, flags) // (what follows takes for granted that it is well-formed)
-  try {
-    return new PatternMatcher(pattern, text, flags).matches()
-  } catch (error) {
-    // (a `RangeError`: groups in groups that are too deep for the stack)
-    if (error instanceof Undecided || error instanceof RangeError) {
-      return undefined
+export class Patterns {
+  private stepsLeft = MAX_STEPS_IN_ALL
+  private readonly known = new Map<string, Pattern>()
+
+  /**
+   * Whether some part of `text` matches `pattern`, or `undefined` if that can't be told in a reasonable time. Throws if
+   * `RegExp` doesn't accept the pattern
+   */
+  test(pattern: string, text: string, flags: 'u' | ''): boolean | undefined {
+    const id = `${flags}/${pattern}`
+    let known = this.known.get(id)
+    if (!known) {
+      known = new Pattern(pattern, flags)
+      this.known.set(id, known)
     }
-    throw error
+    const {isMatch, steps} = known.test(text, this.stepsLeft)
+    this.stepsLeft -= steps
+    return isMatch
   }
 }
 
-class PatternMatcher {
-  private at = 0
-  private steps = 0
-  private readonly characters: readonly string[]
+const patternsOf = new WeakMap<object, Patterns>()
+
+/** The same ones for the whole compile that has these options */
+export function patternsFor(options: Options): Patterns {
+  // (each compile has its own copy of `$refOptions`, and keeps it when it changes another option)
+  const key = options.$refOptions ?? options
+  let patterns = patternsOf.get(key)
+  if (!patterns) {
+    patterns = new Patterns()
+    patternsOf.set(key, patterns)
+  }
+  return patterns
+}
+
+class Pattern {
+  private readonly regExp: RegExp
+  /** How often `RegExp` has more than one way to go on, or `Infinity` if that depends on the text */
+  private readonly choices: number
+  private matcher: PatternMatcher | undefined
+  private isUnreadable = false
 
   constructor(
     private readonly pattern: string,
-    text: string,
     private readonly flags: 'u' | '',
   ) {
-    this.characters = this.flags ? [...text] : text.split('')
+    this.regExp = new RegExp(pattern, flags)
+    // (it may count too many: an escaped `\+`, or the `?` of `+?`)
+    this.choices = /\)[*+?{]/.test(pattern) ? Infinity : (pattern.replace(/\(\?/g, '(').match(/[*+?{|]/g)?.length ?? 0)
   }
 
-  matches(): boolean {
-    const part = this.readAlternatives()
-    return part(new Set(Array(this.characters.length + 1).keys()), 1).size > 0
+  test(text: string, maxSteps: number): {isMatch: boolean | undefined; steps: number} {
+    if (maxSteps <= 0) {
+      return {isMatch: undefined, steps: 0}
+    }
+    // It can start at each character, and each `*` or the like can end at each
+    const stepsOfRegExp = (text.length + 2) ** (this.choices + 1) * (this.pattern.length + 1)
+    if (stepsOfRegExp <= MAX_STEPS_OF_REGEXP) {
+      return {isMatch: this.regExp.test(text), steps: Math.ceil(stepsOfRegExp / REGEXP_STEPS_PER_STEP)}
+    }
+    if (this.isUnreadable) {
+      return {isMatch: undefined, steps: 1}
+    }
+    try {
+      this.matcher ??= new PatternMatcher(this.pattern, this.flags)
+    } catch (error) {
+      this.isUnreadable = isUndecided(error)
+      return {isMatch: undefined, steps: 1}
+    }
+    return this.matcher.test(text, Math.min(maxSteps, MAX_STEPS))
+  }
+}
+
+/** (A `RangeError`: groups in groups that are too deep for the stack) */
+function isUndecided(error: unknown): true {
+  if (error instanceof Undecided || error instanceof RangeError) {
+    return true
+  }
+  throw error
+}
+
+export class PatternMatcher {
+  private at = 0
+  private readonly whole: Part
+  private characters: readonly string[] = []
+  private stepsLeft = 0
+
+  /** The pattern has to be one that `RegExp` accepts */
+  constructor(
+    private readonly pattern: string,
+    private readonly flags: 'u' | '',
+  ) {
+    this.whole = this.readAlternatives()
+  }
+
+  test(text: string, maxSteps: number): {isMatch: boolean | undefined; steps: number} {
+    this.characters = this.flags ? [...text] : text.split('')
+    this.stepsLeft = maxSteps
+    let isMatch: boolean | undefined
+    try {
+      this.count(this.characters.length)
+      isMatch = this.whole(new Set(Array(this.characters.length + 1).keys()), 1).size > 0
+    } catch (error) {
+      isUndecided(error)
+    }
+    return {isMatch, steps: maxSteps - this.stepsLeft}
   }
 
   /** What is left up to the next `)` or the end */
@@ -225,8 +309,8 @@ class PatternMatcher {
   }
 
   private count(steps: number): void {
-    this.steps += steps
-    if (this.steps > MAX_STEPS) {
+    this.stepsLeft -= steps
+    if (this.stepsLeft < 0) {
       throw new Undecided()
     }
   }
