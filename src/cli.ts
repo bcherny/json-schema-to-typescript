@@ -128,6 +128,9 @@ function isUnknownFlag(arg: string): boolean {
 /** ` Did you mean --no-additionalProperties?` */
 function suggestFlag(arg: string): string {
   const [, no, name, rest] = /^--?(no-)?([^.]*)(.*)$/.exec(arg)!
+  if (name === 'format') {
+    return ' Version 18 removed it, because the output is always laid out.'
+  }
   const hint = didYouMean(name, FLAGS)
   return hint.replace(/"(.*)"/, (_, flag) => `--${no ?? ''}${flag}${rest}`)
 }

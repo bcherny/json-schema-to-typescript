@@ -547,6 +547,17 @@ suite('CLI', () => {
     },
   )
 
+  cliFailTest(
+    'the format flag, which version 18 removed, gets an error that says so',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --no-format',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toBe(
+        'error: Unknown option: --no-format. Version 18 removed it, because the output is always laid out. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
   // Every option in --help, in each spelling that the CLI takes
   cliTest(
     'no known flag is taken for an unknown one',
