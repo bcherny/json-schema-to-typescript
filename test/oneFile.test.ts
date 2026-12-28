@@ -3,7 +3,7 @@ import {spawnSync} from 'child_process'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
-import {compileToOneFile, Options} from '../src'
+import {compileFromFile, compileToOneFile, Options} from '../src'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -64,8 +64,8 @@ export interface Person {
     const types = await compile(files)
     expect([...types.matchAll(/^export \w+ (\w+)/gm)].map(_ => _[1]).sort()).toEqual([
       'APerson',
+      'APersonKind',
       'BPerson',
-      'PersonKind',
       'Pet',
       'PetKind',
     ])
@@ -108,7 +108,7 @@ export type SameJson = string;
 export type SameYaml = number;
 `)
     const inFolder = {'x/a.json': {const: 1}, 'x/a.yaml': 'const: 2', 'x/b/a.json': {const: 3}}
-    expect(await compile(inFolder)).toBe('export type XAJson = 1;\nexport type XAYaml = 2;\nexport type BA = 3;\n')
+    expect(await compile(inFolder)).toBe('export type AJson = 1;\nexport type AYaml = 2;\nexport type BA = 3;\n')
     // (the made-up names can be there too)
     const files = {'a.json': {const: 1}, 'a.yaml': 'const: 2', 'a.yaml.json': {const: 3}}
     expect((await compile(files)).match(/= [123];/g)).toHaveLength(3)
@@ -125,7 +125,9 @@ export type SameYaml = number;
     }
     const types = await compile(files)
     expect(types).toContain('export type A = B;')
-    expect(types).toContain('export type C = 1 | 2;')
+    expect(types).toContain('export type C = Dee;')
+    expect(types).toContain('x?: Dee;')
+    expect(types.match(/Dee = 1 \| 2;/g)).toHaveLength(1)
     // (as when it is compiled alone, a title is the name)
     expect(types).not.toContain('Titled')
   })
@@ -148,12 +150,66 @@ export type SameYaml = number;
 
   test('compiles thousands of files in no time', async () => {
     const files = Object.fromEntries(
-      [...Array(11_000)].map((_, i) => [i % 2 ? `f${i}.json` : `v${i}/index.json`, '{"type": "string"}']),
+      [...Array(11_000)].map((_, i) => [i % 2 ? `f${i}.json` : `v${i}/index.json`, `{"const": ${i}}`]),
     )
     const start = Date.now()
     expect((await compile(files)).match(/^export/gm)).toHaveLength(11_000)
+    expect(compile({...files, 'wrong.json': {type: 'strng'}})).rejects.toThrow('"strng" is not a type')
     expect(Date.now() - start).toBeLessThan(30_000)
   }, 60_000)
+
+  test('gives each file the types that it has alone, whatever is next to it', async () => {
+    const levels = {type: 'string', nullable: true, enum: ['low', 'high'], tsEnumNames: ['Low', 'High']}
+    const files = {
+      'status.json': {type: 'string', nullable: true, enum: ['active'], tsEnumNames: ['Active']},
+      'level.json': object({level: {$ref: '#/definitions/Level'}}, {definitions: {Level: levels}}),
+      // (the key of the definition is the name of another file)
+      'zed.json': object({k: {$ref: '#/definitions/status'}}, {definitions: {status: {enum: ['x', 'y']}}}),
+      'colors.json': object({colors: {type: 'array', items: {type: 'string', enum: ['r'], tsEnumNames: ['R']}}}),
+      'base.json': {type: 'object'},
+      'cat.json': {type: 'object', extends: {$ref: 'base.json'}, properties: {name: {type: 'string'}}},
+    }
+    const types = await compile(files)
+    for (const [name, alone] of await withFiles(files, dir =>
+      Promise.all(
+        Object.keys(files).map(
+          async _ =>
+            [_, await compileFromFile(join(dir, _), {additionalProperties: false, bannerComment: ''})] as const,
+        ),
+      ),
+    )) {
+      // (a base is open where it is one)
+      const expected =
+        name === 'zed.json'
+          ? alone.replace(/\bStatus\b/g, 'ZedStatus')
+          : name === 'cat.json'
+            ? alone.replace(/\bBase\b/g, 'CatBase')
+            : alone
+      expected
+        .split(/^(?=export)/m)
+        .filter(_ => _.trim())
+        .forEach(_ => expect(types).toContain(_.trim()))
+    }
+  })
+
+  test('declares a file once whose name can not be that of a type, or that is there twice', async () => {
+    const files = {
+      '404.json': {enum: ['a']},
+      '500.json': object({me: {$ref: '#'}}),
+      'user.json': object({a: {type: 'string'}}),
+      'user.yaml': 'type: object\nproperties: {b: {type: string}}',
+      'x.json': object({a: {$ref: '404.json'}, b: {$ref: '500.json'}, u: {$ref: 'user.json'}}),
+    }
+    const types = await compile(files)
+    expect([...types.matchAll(/^export \w+ (\w+)/gm)].map(_ => _[1])).toEqual([
+      '_404',
+      '_500',
+      'UserJson',
+      'UserYaml',
+      'X',
+    ])
+    expect(types).toContain('  a?: _404;\n  b?: _500;\n  u?: UserJson;\n')
+  })
 
   test('declares unused definitions only if asked to', async () => {
     const files = {
@@ -178,6 +234,21 @@ export type SameYaml = number;
     expect(types).toContain('interface Bee')
     expect(types).toContain('other?: Other')
     expect(types).not.toContain('interface Other')
+  })
+
+  test('`declareExternallyReferenced: false` keeps what is the type of a whole file', async () => {
+    const types = await withFiles(
+      {'a.json': object({}), 'b.json': {$ref: 'ext.json'}, 'ext.json': object({}, {title: 'Ext'})},
+      dir => compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')], {declareExternallyReferenced: false}),
+    )
+    expect(types).toContain('interface Ext')
+  })
+
+  test('ignores a malformed definition that nothing uses', async () => {
+    const definitions = {Bad: {type: 'strng'}, Good: {enum: [1]}}
+    const files = {'a.json': object({a: {$ref: '#/definitions/Good'}}, {definitions}), 'b.json': {const: 2}}
+    expect(await compile(files)).toContain('Good')
+    expect(compile(files, {unreachableDefinitions: true})).rejects.toThrow('"strng" is not a type')
   })
 
   test('says what is wrong with each file, and where', async () => {
@@ -250,6 +321,8 @@ suite('one output on the command line', () => {
       symlinkSync(join(dir, 'schemas/v2'), join(dir, 'schemas/latest'), 'junction')
       expect(run(dir, 'schemas').stdout).not.toContain('LatestB')
       expect(run(dir, 'schemas').stdout.match(/^export/gm)).toHaveLength(2)
+      writeFileSync(join(dir, 'schemas/c.json'), '{"properties": {"x": {"$ref": "latest/b.json"}}}')
+      expect(run(dir, 'schemas', '--no-declareExternallyReferenced').stdout).toContain('interface Bee')
     }))
 
   test('writes nothing if a schema has a mistake, and says no to flags for another kind of output', () =>

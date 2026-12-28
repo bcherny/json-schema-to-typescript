@@ -5,20 +5,13 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
-import {assignNames, typeName} from './names'
+import {assignNames} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
-import {
-  definitionNames,
-  nameAnonymousRecursiveTypes,
-  parseFiles,
-  parseRoot,
-  parseUnreachableDefinitions,
-  Processed,
-} from './parser'
+import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
 import {
   cloneDeepPlain,
@@ -38,9 +31,9 @@ import {MalformedKeywordError, validate} from './validator'
 import {validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
-import {AST, TUnion} from './types/AST'
-import {toLocation} from './references'
+import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
+import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 
 // These are all interfaces, so re-export them as types -- transpilers that
@@ -236,108 +229,54 @@ export async function compileFiles(
   assertDistinct(members, 'file', 'are the same schema file')
   assertDistinct(members, 'outputPath', 'would both be written to the same file')
 
-  const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
-  const modules = await allOrMistakes(
-    members.map(async ({name, file, outputPath}): Promise<Module> => {
-      // A file's definitions are what the others import from it, so they are always declared
-      const all = {...options, unreachableDefinitions: true}
-      const {ast, unreachableDefinitions, options: full} = await compileInSet(name, file, contents, all)
-      return {file, outputPath, ast, unreachableDefinitions, options: full}
-    }),
-  )
-  return generateModules(modules)
-}
-
-/** @param contents of all files of the set, by their absolute path */
-async function compileInSet(
-  name: string,
-  file: string,
-  contents: ReadonlyMap<string, string>,
-  options: Partial<Options>,
-): Promise<Compiled> {
-  const text = contents.get(file)!
-  const allOptions = {...options, cwd: path.dirname(file)}
-  try {
-    return await compileToAST(
-      parseFileAsJSONSchema(file, text),
-      stripExtension(name),
-      allOptions,
-      {paths: [...contents.keys()], areKnown: true},
-      {file, files: contents},
-    )
-  } catch (e) {
-    throwInFile(explain(e, file, text, allOptions), name)
-  }
+  // A file's definitions are what the others import from it, so they are always declared
+  return generateModules(await compileSet(members, {...options, unreachableDefinitions: true}))
 }
 
 /**
  * Compiles schema files into the text of one: each type is there once, whichever files refer to it, and different
- * types that ask for the same name get names of their own, as within one schema.
- *
- * It compiles a schema that has a definition for each file, with a `$ref` to it.
+ * types with the same name get names of their own (see `generateOneFile`).
  *
  * @param filenames relative to the working directory, if not absolute
  * @internal
  */
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
-  const files = filenames.map(_ => path.resolve(_))
-  const contents = new Map(files.map((file, i) => [file, readSchemaFile(filenames[i])]))
-  const allOptions = {...options, cwd: path.dirname(files[0])}
-  const keys = definitionKeysFor(files)
-  const schema = {$defs: Object.fromEntries(files.map((file, i) => [keys[i], {$ref: toLocation(file)}]))}
-  try {
-    const parsed = await parseDocument(
-      schema as JSONSchema4,
-      '',
-      allOptions,
-      {paths: files, areKnown: true},
-      // (it is no file, so its path is one that no file can have)
-      {file: path.resolve(files[0], 'all'), files: contents, isOneFile: true},
-    )
-    const compiled = await nameTypes(parsed, {file: '', files: contents, isOneFile: true})
-    return toText(compiled)
-  } catch (e) {
-    // The error may be about any of them. Each by itself tells what is wrong with it, and where
-    await allOrMistakes(files.map((file, i) => compileInSet(filenames[i], file, contents, options)))
-    throw e
-  }
+  const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
+  // Another file may refer to a definition that its own file doesn't use, so all are looked at. Those that nothing
+  // refers to may be malformed
+  const modules = await compileSet(members, {...options, unreachableDefinitions: true}).catch(e => {
+    if (options.unreachableDefinitions) {
+      throw e
+    }
+    return compileSet(members, options)
+  })
+  return generateOneFile(modules, options.unreachableDefinitions === true)
 }
 
-/**
- * What a schema without a title is named after: its file's name. Files that are called the same have as many of their
- * folders before it as it takes to tell them apart, so that a file elsewhere makes no difference.
- */
-function definitionKeysFor(files: string[]): string[] {
-  const parts = files.map(_ => stripExtension(_).split(path.sep))
-  const groups = new Map<string, number[]>()
-  parts.forEach((_, i) => {
-    const name = typeName(_[_.length - 1])
-    groups.set(name, [...(groups.get(name) ?? []), i])
-  })
-  const keys: string[] = []
-  for (const group of groups.values()) {
-    const last = (count: number) => group.map(_ => parts[_].slice(-count).join('/'))
-    const paths = last(Infinity).map(typeName)
-    const isTwice = new Set(paths.filter((_, i) => paths.indexOf(_) !== i))
-    let count = 1
-    while (new Set(last(count).map(typeName)).size < new Set(paths).size) {
-      count++
-    }
-    const names = last(count)
-    group.forEach((file, i) => {
-      keys[file] = isTwice.has(paths[i]) ? `${names[i]}${path.extname(files[file])}` : names[i] // (`a.json` and `a.yaml`)
-    })
-  }
-  const taken = new Set<string>()
-  return keys.map(key => {
-    let free = key
-    for (let i = 1; taken.has(free); i++) {
-      free = `${key}${i}`
-    }
-    taken.add(free)
-    return free
-  })
+/** Every phase up to the generator, for files that are compiled together */
+function compileSet(
+  members: {name: string; file: string; outputPath: string}[],
+  options: Partial<Options>,
+): Promise<Module[]> {
+  const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
+  const compiledFiles = {paths: [...contents.keys()], areKnown: true}
+  return allOrMistakes(
+    members.map(async ({name, file, outputPath}): Promise<Module> => {
+      const text = contents.get(file)!
+      const set: SchemaSet = {file, files: contents}
+      const allOptions = {...options, cwd: path.dirname(file)}
+      const {
+        ast,
+        unreachableDefinitions,
+        options: full,
+      } = await (async () =>
+        compileToAST(parseFileAsJSONSchema(file, text), stripExtension(name), allOptions, compiledFiles, set))().catch(
+        e => throwInFile(explain(e, file, text, allOptions), name),
+      )
+      return {file, outputPath, ast, unreachableDefinitions, options: full}
+    }),
+  )
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -411,13 +350,11 @@ async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(toText)
-}
-
-function toText({ast, unreachableDefinitions, options, time}: Compiled): string {
-  const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
-  log('magenta', 'generator', time(), '✅ Result:', generated)
-  return generated
+  ).then(({ast, unreachableDefinitions, options, time}) => {
+    const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
+    log('magenta', 'generator', time(), '✅ Result:', generated)
+    return generated
+  })
 }
 
 /** An option that is `undefined` counts as not given, one of `style`'s included */
@@ -539,17 +476,11 @@ async function parseDocument(
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
-    if (set?.isOneFile) {
-      const {files, definitions} = parseFiles(normalized, _options, processed)
-      parsed = {type: 'UNION', params: files} // (only to name them together)
-      parsedDefinitions = definitions
-    } else {
-      parsed = parseRoot(normalized, name, _options, processed)
-      // Definitions that aren't referenced anywhere in the schema still need to be
-      // declared. An object root declares them while its interface is parsed; for
-      // any other kind of root they are parsed here and handed to the generator.
-      parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
-    }
+    parsed = parseRoot(normalized, name, _options, processed)
+    // Definitions that aren't referenced anywhere in the schema still need to be
+    // declared. An object root declares them while its interface is parsed; for
+    // any other kind of root they are parsed here and handed to the generator.
+    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   } catch (e) {
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
@@ -575,15 +506,13 @@ async function nameTypes(
     parsed,
     parsedDefinitions,
     reservedNames,
-    set !== undefined && set.externalKey === undefined && !set.isOneFile,
+    set !== undefined && set.externalKey === undefined,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
-  const roots = set?.isOneFile ? (parsed as TUnion).params : [parsed]
   const optimizerMemo = new Map<AST, AST | undefined>()
-  const [optimized, ...optimizedUnreachableDefinitions] = [...new Set([...roots, ...unreachableDefinitions])].map(ast =>
-    optimize(ast, options, optimizerMemo),
-  )
+  const optimized = optimize(parsed, options, optimizerMemo)
+  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)

@@ -426,7 +426,10 @@ async function processFiles(
     throw new UsageError(`There are no schemas in "${argv.input || argv._?.[0]}"`)
   }
   assertAllowed?.(files)
-  files = withoutLinkedDuplicates(files, base)
+  // (in one output they are the same type anyway, and then a `$ref` to either is to one of the files)
+  if (!isOneFile(argOut) || argv.declareExternallyReferenced !== false) {
+    files = withoutLinkedDuplicates(files, base)
+  }
   if (files.length > 1 && isOneFile(argOut) && argv.cwd !== undefined) {
     throw new UsageError(
       "--cwd can't be used for several schemas with one output: each file's $refs are resolved against that file's own location.",

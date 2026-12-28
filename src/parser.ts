@@ -248,36 +248,6 @@ export function parseUnreachableDefinitions(
 }
 
 /**
- * Parses each of the files that the definitions of `rootSchema` are, to declare them all in one output, and the
- * definitions in them that `unreachableDefinitions` asks for
- */
-export function parseFiles(
-  rootSchema: NormalizedJSONSchema,
-  options: Options,
-  processed: Processed,
-): {files: AST[]; definitions: AST[]} {
-  const schemas = Object.entries(rootSchema.$defs ?? {})
-  const files = schemas.map(([key, schema]): AST => {
-    const ast = parse(schema, options, undefined, processed)
-    const own = {
-      standaloneName: typeName(key) || 'NoName',
-      naming: {...ast.naming, source: 'definition' as const, definitionKey: key},
-    }
-    if (!hasStandaloneName(ast)) {
-      return {...ast, ...own} // (such as `true`)
-    }
-    // A file that is only a `$ref` to another one, or to a part of it, which has a name after that. (A title is the
-    // name of both)
-    const isTitled =
-      ast.naming?.source === 'title' || ast.naming?.source === 'customName' || ast.naming?.source === '$id'
-    return isTitled || [own.standaloneName, rootNameFromFile(key)].includes(ast.standaloneName)
-      ? ast
-      : {type: 'UNION', params: [ast], ...own}
-  })
-  return {files, definitions: schemas.flatMap(([, _]) => parseUnreachableDefinitions(_, options, processed))}
-}
-
-/**
  * The names that the definitions of `rootSchema` ask for, and their keys as names, used or not. With each, the
  * `enum`s among those definitions, in the words of `describeEnum`
  */

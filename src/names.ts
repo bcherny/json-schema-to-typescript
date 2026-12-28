@@ -436,7 +436,7 @@ function isDefinition(ast: AST): boolean {
   return ast.naming?.definitionKey !== undefined || ast.naming?.origin !== undefined
 }
 
-function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
+export function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
   const groups = new Map<K, T[]>()
   for (const item of items) {
     const key = keyOf(item)
