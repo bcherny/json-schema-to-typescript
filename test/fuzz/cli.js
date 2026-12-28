@@ -622,6 +622,11 @@ async function check(scenario, run = runHere) {
       ...told,
       again,
     )
+    if (result.code === 0 && output !== undefined) {
+      const checked = await run([...args, '--check'], cwd, stdin)
+      must(checked.code === 0, 'What was just written is up to date', ...told, checked)
+      must(isDeepStrictEqual(snapshot(project), after), 'A check writes nothing', ...told, checked)
+    }
     const {code, stdout, stderr} = await run(other.args, other.cwd, stdin)
     must(
       code === result.code && stdout === result.stdout && isDeepStrictEqual(snapshot(other.project), after),

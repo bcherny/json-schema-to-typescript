@@ -71,6 +71,18 @@ $ npm run types:watch
 - If a schema has a mistake, it prints the error, keeps the types that were there, and goes on.
 - Restart it after you change your Prettier config. It doesn't check URLs for changes.
 
+If you commit the types, let CI check them. With `--check`, `json2ts` writes nothing, and fails if a file is missing or out of date:
+
+```
+$ npx json2ts -i schemas -o types --check
+error: These types are out of date:
+
+  types/address.d.ts (missing)
+  types/person.d.ts
+
+To update them, run the same without --check.
+```
+
 ## Many schemas, one output
 
 If the output is a `.ts` file, all of the types go into it. A type that several schemas use is there once:
