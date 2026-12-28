@@ -94,7 +94,8 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
 
         // [("a" | string) & string] -> ["a" | string], for editors to suggest "a": see `generateMember`
         const isString = (_: AST) => _.type === 'STRING' && !hasStandaloneName(_)
-        if (optimizedAST.params.some(isString) && optimizedAST.params.some(isOpenEnum)) {
+        // (a deprecated one says so where a union has it as a member: see `memberComment`)
+        if (!optimizedAST.deprecated && optimizedAST.params.some(isString) && optimizedAST.params.some(isOpenEnum)) {
           log('cyan', 'optimizer', '[("a" | string) & string] -> ["a" | string]', optimizedAST)
           optimizedAST.params = optimizedAST.params.filter(_ => !isString(_))
           if (optimizedAST.params.length === 1 && !hasStandaloneName(optimizedAST) && !hasComment(optimizedAST)) {

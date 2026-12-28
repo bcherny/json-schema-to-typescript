@@ -288371,7 +288371,32 @@ export interface OpenEnum {
      * Old
      * @deprecated
      */
-    ("bash" | "pwsh" | (string & {})) | null;
+    (("bash" | "pwsh" | (string & {})) & string) | null;
+  describedValues?:
+    | null
+    /**
+     * The a
+     */
+    | (
+        | "a"
+        /**
+         * The b
+         */
+        | "b"
+        | (string & {})
+      );
+  mapOfDescribed?: {
+    [k: string]:
+      /**
+       * The a
+       */
+      | "a"
+      /**
+       * The b
+       */
+      | "b"
+      | (string & {});
+  };
   onlyListed?: ("bash" | "pwsh" | "zsh") & string;
   numbers?: 1 | 2 | string;
   labels?: {
@@ -288391,10 +288416,15 @@ exports[`openEnum.extends.ts 1`] = `
  */
 
 export interface OpenEnumExtends {
-  a?: WithText;
-  b?: WithOther;
-  c?: WithList;
-  d?: WithOwn;
+  Text?: WithText;
+  Other?: WithOther;
+  List?: WithList;
+  AllOf?: WithAllOf;
+  Nested?: WithNested;
+  Map?: WithMap;
+  Same?: WithSame;
+  Closed?: WithClosed;
+  Own?: WithOwn;
 }
 export type WithText = Open &
   Text & {
@@ -288426,6 +288456,58 @@ export interface List {
 }
 export interface TextList {
   shell: string[];
+  [k: string]: unknown;
+}
+export type WithAllOf = InAllOf &
+  Text & {
+    [k: string]: unknown;
+  };
+export interface InAllOf {
+  shell: "bash" | (string & {});
+  [k: string]: unknown;
+}
+export type WithNested = Nested &
+  NestedText & {
+    [k: string]: unknown;
+  };
+export interface Nested {
+  shell: Open;
+  [k: string]: unknown;
+}
+export interface NestedText {
+  shell: Text;
+  [k: string]: unknown;
+}
+export type WithMap = Map1 &
+  TextMap & {
+    [k: string]: unknown;
+  };
+export interface Map1 {
+  shell: {
+    name: string;
+    [k: string]: "bash" | (string & {});
+  };
+  [k: string]: unknown;
+}
+export interface TextMap {
+  shell: {
+    name: string;
+    [k: string]: string;
+  };
+  [k: string]: unknown;
+}
+export interface WithSame extends Open, Same {
+  [k: string]: unknown;
+}
+export interface Same {
+  shell: "bash" | (string & {});
+  [k: string]: unknown;
+}
+export interface WithClosed extends Closed {
+  [k: string]: unknown;
+}
+export interface Closed extends Open {
+  shell: "bash";
   [k: string]: unknown;
 }
 export interface WithOwn extends Open, Text {

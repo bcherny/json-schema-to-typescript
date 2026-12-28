@@ -3,6 +3,7 @@
  * `string`, and editors then suggest nothing. See test/suggestions.test.ts.
  */
 const listed = () => ({enum: ['bash', 'pwsh']})
+const described = () => [{const: 'a', description: 'The a'}, {const: 'b', description: 'The b'}, {minLength: 5}]
 
 export const input = {
   type: 'object',
@@ -30,6 +31,8 @@ export const input = {
         {type: 'null'},
       ],
     },
+    describedValues: {anyOf: [{type: 'null'}, {type: 'string', description: 'Any', anyOf: described()}]},
+    mapOfDescribed: {type: 'object', additionalProperties: {type: 'string', anyOf: described()}},
     // these stay as they are
     onlyListed: {type: 'string', anyOf: [listed(), {const: 'zsh'}]},
     numbers: {anyOf: [{enum: [1, 2]}, {type: 'string'}]},

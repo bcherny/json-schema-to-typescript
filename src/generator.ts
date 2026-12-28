@@ -8,7 +8,6 @@ import {
   AST,
   ASTWithStandaloneName,
   hasComment,
-  hasOpenUnion,
   hasStandaloneName,
   listsStrings,
   matchesAnything,
@@ -319,17 +318,15 @@ function flattenVerbatim(asts: AST[], types: TypeText[]): TypeText[] {
 /**
  * What a set operation renders for `ast` as one of its members: an anonymous one-member set
  * operation (a lone `oneOf` branch, say) renders as its member, so it is that member — whose
- * comment then goes where the enclosing operation puts member comments, not inside its text. Two are
- * units of their own (see memberComment): a one-value `enum` or a `const`, which is a union of one
- * literal, and one that is itself deprecated.
+ * comment then goes where the enclosing operation puts member comments, not inside its text. A
+ * one-value `enum` or a `const` is a union of one literal, and a unit of its own (see memberComment).
  */
 function setOperationMember(ast: AST): AST {
   while (
     (ast.type === 'UNION' || ast.type === 'INTERSECTION') &&
     ast.params.length === 1 &&
     !hasStandaloneName(ast) &&
-    !isLiteralUnion(ast) &&
-    !(ast.type === 'INTERSECTION' && ast.deprecated)
+    !isLiteralUnion(ast)
   ) {
     ast = ast.params[0]
   }
@@ -488,7 +485,9 @@ function generateIndexSignatureType(
   function addMember(ast: AST): void {
     // flatten anonymous unions so their members participate in deduplication
     if (ast.type === 'UNION' && !hasStandaloneName(ast)) {
-      ast.params.forEach(addMember)
+      // (a value with a description of its own keeps it)
+      const isUnit = (_: AST) => ast === indexSignature.ast && hasComment(_) && isLiteralUnion(_)
+      ast.params.forEach(_ => (isUnit(_) ? memberASTs.push(_) : addMember(_)))
       return
     }
     // also flatten anonymous tsType unions, when provably safe to split
@@ -782,8 +781,8 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
   return (
     hasStandaloneName(ast) &&
     options.declarationStyle !== 'type' &&
-    ast.superTypes.every(_ => isExtendable(_)) &&
-    !contradictsBases(ast)
+    ast.superTypes.every(_ => isExtendable(_, options)) &&
+    !contradictsBases(ast, options)
   )
 }
 
@@ -796,7 +795,7 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
  *   `"a" | (string & {})`
  */
-const contradictsBases = memoize((ast: TInterface): boolean => {
+const contradictsBases = memoize((ast: TInterface, options: Options): boolean => {
   const membersOf = (_: TInterface) => _.params.filter(isPrinted)
   const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
@@ -812,8 +811,7 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
   if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
-  const isOwn = (key: string) => own.some(_ => !_.isIndexSignature && _.keyName === key)
-  if (inherited.some(a => hasOpenUnion(a.ast) && !isOwn(a.keyName) && inherited.some(b => isOtherType(a, b)))) {
+  if (disagreeOnEnum(ast, options)) {
     return true
   }
   return sources.some((members, i) =>
@@ -825,8 +823,57 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
   )
 })
 
-function isOtherType(a: TInterfaceParam, b: TInterfaceParam): boolean {
-  return a.keyName === b.keyName && a.ast !== b.ast
+const comparing = new Set<TInterface>()
+
+/**
+ * Whether two bases of `ast` have different types for a property that `ast` doesn't have itself, and one lists strings.
+ * If it accepts any other string too, TypeScript finds it different from `string`, though they accept the same.
+ */
+function disagreeOnEnum(ast: TInterface, options: Options): boolean {
+  if (ast.superTypes.length < 2 || comparing.has(ast)) {
+    return false
+  }
+  comparing.add(ast) // (the text of a property's type can depend on whether `ast` is an interface)
+  const isOwn = new Set(ast.params.filter(_ => !_.isIndexSignature).map(_ => _.keyName))
+  const found = new Map<string, AST>()
+  const disagree = ast.superTypes.some(base =>
+    [...propertiesOf(base)].some(([key, type]) => {
+      const other = found.get(key) ?? type
+      found.set(key, other)
+      return (
+        other !== type &&
+        !isOwn.has(key) &&
+        generateType(other, options) !== generateType(type, options) &&
+        (mentionsString(other) || mentionsString(type))
+      )
+    }),
+  )
+  comparing.delete(ast)
+  return disagree
+}
+
+/** The types of the properties of `ast`. Its own replace those of its bases */
+function propertiesOf(ast: TInterface, seen = new Set<AST>()): Map<string, AST> {
+  if (ast.type !== 'INTERFACE' || seen.has(ast)) {
+    return new Map()
+  }
+  seen.add(ast)
+  return new Map([
+    ...ast.superTypes.flatMap(_ => [...propertiesOf(_, seen)]),
+    ...ast.params.filter(_ => isPrinted(_) && !_.isIndexSignature).map(_ => [_.keyName, _.ast] as const),
+  ])
+}
+
+/** Whether a string literal is a part of `ast` */
+function mentionsString(ast: AST): boolean {
+  const parts = new Set([ast])
+  for (const part of parts) {
+    if (part.type === 'LITERAL' && typeof part.params === 'string') {
+      return true
+    }
+    membersOf(part).forEach(_ => parts.add(_))
+  }
+  return false
 }
 
 /**
@@ -877,7 +924,7 @@ function generateStandaloneInterface(ast: TNamedInterface, options: Options): Do
  * guards `extends` cycles). The parser casts `extends` schemas to TNamedInterface unchecked,
  * hence the checks.
  */
-function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
+function isExtendable(superType: AST, options: Options, seen = new Set<AST>()): boolean {
   if (seen.has(superType)) {
     return true
   }
@@ -887,8 +934,8 @@ function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
     hasStandaloneName(superType) &&
     !superType.isRepeatedItem &&
     !isClosedEmptyObject(superType) &&
-    superType.superTypes.every(_ => isExtendable(_, seen)) &&
-    !contradictsBases(superType)
+    superType.superTypes.every(_ => isExtendable(_, options, seen)) &&
+    !contradictsBases(superType, options)
   )
 }
 

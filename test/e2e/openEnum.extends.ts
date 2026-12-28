@@ -1,6 +1,14 @@
 // TypeScript doesn't take `"bash" | (string & {})` and `string` for the same type, so an interface can't extend both
 const open = (...values: string[]) => ({anyOf: [{enum: values}, {type: 'string'}]})
 const base = (shell: unknown) => ({type: 'object', properties: {shell}, required: ['shell']})
+const ref = (name: string) => ({$ref: `#/definitions/${name}`})
+const inherit = (...names: string[]) => ({type: 'object', extends: names.map(ref)})
+const map = (values: unknown) => ({
+  type: 'object',
+  properties: {name: {type: 'string'}},
+  required: ['name'],
+  additionalProperties: values,
+})
 
 export const input = {
   type: 'object',
@@ -10,22 +18,27 @@ export const input = {
     Text: base({type: 'string'}),
     List: base({type: 'array', items: open('bash')}),
     TextList: base({type: 'array', items: {type: 'string'}}),
-    WithText: {type: 'object', extends: [{$ref: '#/definitions/Open'}, {$ref: '#/definitions/Text'}]},
-    WithOther: {type: 'object', extends: [{$ref: '#/definitions/Open'}, {$ref: '#/definitions/Other'}]},
-    WithList: {type: 'object', extends: [{$ref: '#/definitions/List'}, {$ref: '#/definitions/TextList'}]},
-    // an interface can say itself what the property is
-    WithOwn: {
-      type: 'object',
-      extends: [{$ref: '#/definitions/Open'}, {$ref: '#/definitions/Text'}],
-      properties: {shell: {enum: ['bash']}},
-      required: ['shell'],
-    },
+    InAllOf: base({anyOf: [{enum: ['bash']}, {allOf: [{type: 'string'}]}]}),
+    Nested: base(ref('Open')),
+    NestedText: base(ref('Text')),
+    Map: base(map({enum: ['bash']})),
+    TextMap: base(map({type: 'string'})),
+    Same: base(open('bash')),
+    Closed: {...base({enum: ['bash']}), extends: ref('Open')},
+
+    WithText: inherit('Open', 'Text'),
+    WithOther: inherit('Open', 'Other'),
+    WithList: inherit('List', 'TextList'),
+    WithAllOf: inherit('InAllOf', 'Text'),
+    WithNested: inherit('Nested', 'NestedText'),
+    WithMap: inherit('Map', 'TextMap'),
+    // these can be interfaces
+    WithSame: inherit('Open', 'Same'),
+    WithClosed: inherit('Closed'),
+    WithOwn: {...inherit('Open', 'Text'), ...base({enum: ['bash']})},
   },
-  properties: {
-    a: {$ref: '#/definitions/WithText'},
-    b: {$ref: '#/definitions/WithOther'},
-    c: {$ref: '#/definitions/WithList'},
-    d: {$ref: '#/definitions/WithOwn'},
-  },
+  properties: Object.fromEntries(
+    ['Text', 'Other', 'List', 'AllOf', 'Nested', 'Map', 'Same', 'Closed', 'Own'].map(_ => [_, ref(`With${_}`)]),
+  ),
   additionalProperties: false,
 }
