@@ -87,6 +87,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported
+- [Upgrading](docs/upgrading.md) from version 15, 16 or 17
 - [Changelog](CHANGELOG.md)
 
 ## Alternatives

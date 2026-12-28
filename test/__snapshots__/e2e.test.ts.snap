@@ -288069,6 +288069,8 @@ export type Step = (
       config?: {
         [k: string]: unknown;
       };
+      command?: never;
+      seconds?: never;
       /**
        * The name of a plugin, or one of ours
        */

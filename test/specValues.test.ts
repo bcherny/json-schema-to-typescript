@@ -1357,6 +1357,38 @@ suite('if, then and else', () => {
     expect(types).toContain('x: {} | null;')
   })
 
+  test('a closed member for other values says what only the tested ones have', async () => {
+    const command = {properties: {type: {}, command: text}, required: ['command'], ...CLOSED}
+    const types = await compileWith({
+      type: 'object',
+      properties: {type: text},
+      required: ['type'],
+      if: {properties: {type: {const: 'run'}}},
+      then: command,
+      else: {properties: {type: {}, config: text}, ...CLOSED},
+    })
+    // (else `if (step.type === 'run') step.command` is an error, as `type: string` fits 'run' too)
+    expect(types).toContain('command?: never;')
+  })
+
+  test('all named types keep their union in a long oneOf', async () => {
+    const names = Array.from({length: 30}, (_, i) => `D${i}`)
+    const definition = {
+      type: 'object',
+      properties: {kind: text},
+      required: ['kind'],
+      if: {properties: {kind: {const: 'a'}}},
+    }
+    const types = await compileWith({
+      ...ifA({required: ['z']}),
+      definitions: Object.fromEntries(
+        names.map(_ => [_, {...definition, then: {required: [`x${_}`]}, else: {required: [`y${_}`]}}]),
+      ),
+      oneOf: names.map(_ => ({$ref: `#/definitions/${_}`})),
+    })
+    expect(types.match(/^export type D/gm)).toHaveLength(30)
+  })
+
   test('a then that adds nothing leaves the interface as it is', async () => {
     const schema = ifA({minProperties: 2, not: {required: ['foo']}}, {foo: false})
     expect(await compileWith(schema)).toContain('export interface T {')

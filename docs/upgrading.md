@@ -1,0 +1,45 @@
+# Upgrading to version 18
+
+From version 15, 16 or 17, in one step. Your generated types will change, because each version follows the JSON Schema specification more closely.
+
+1. Update to Node.js 22.19 and TypeScript 4.4, or later.
+2. Install version 18, a preview for now:
+
+   ```sh
+   npm install json-schema-to-typescript@next
+   ```
+
+3. Delete the generated files, and generate them again. If that fails, see [Errors when you generate types](#errors-when-you-generate-types).
+4. Compile your code. If that fails, see [Errors in your code](#errors-in-your-code).
+
+If you can't update Node.js yet, stay on version 16: `npm install json-schema-to-typescript@16`.
+
+## Errors when you generate types
+
+| What you see | What to do |
+|-|-|
+| `Unknown option: --no-format` | Remove it, and `format` in code. The output is always laid out. |
+| `Unknown option`, for another flag | It never had an effect. Look for the right name in the [list of options](options.md). |
+| `"strng" is not a type`, or another mistake in a schema | Fix the schema at the line shown. Older versions let these mistakes through. |
+| `localhost:8080 is in a private network` | If you trust your schemas, [allow it](options.md#refs-to-localhost) with `$refOptions: {resolve: {http: {safeUrlResolver: false}}}`. |
+| `There is no option $refOptions.…` | Remove it. See [the options that are left](options.md#refs-to-other-files). |
+| `Cannot find module 'prettier'` or `'lodash'`, from your own code | Install it. It used to come with this package. |
+
+## Errors in your code
+
+| What you see | Since | Why, and what to do |
+|-|-|-|
+| No type `Address1` | 17, 18 | A `$ref` with a description no longer copies the type: use `Address`. Different types that want the same name are now called after their place, such as `HomeAddress`. |
+| No type `FamilyName` | 18 | The title of a plain type, such as `string`, is now a comment. Use `string`, or move the schema to `definitions` to keep the name. |
+| `Cannot find module './types/address'` | 18 | With a glob, the output keeps your folders: look in `types/v2/address`. |
+| `An interface can only extend an object type` | 17, 18 | The type is now a union. Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
+| `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
+| `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
+| `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, add `"additionalItems": false`. |
+| `Property 'x' is missing` | 17, 18 | The schema requires `x`, in `required` without a place in `properties`, or in `dependentRequired` or `if`. Add it to your value. |
+| `Type 'null' is not assignable` | 16 | The schema says `nullable: true`. Handle `null`. |
+| `not assignable to type 'never'` | 17, 18 | The schema doesn't allow the property, or not together with the others. Remove it from your value, or fix the schema. |
+
+If a value is valid for your schema and the new type rejects it, please [report it](https://github.com/bcherny/json-schema-to-typescript/issues) with the schema.
+
+For every change, see the [changelog](../CHANGELOG.md).

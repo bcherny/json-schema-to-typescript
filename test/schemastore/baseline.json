@@ -14,7 +14,7 @@
     "timeout": 0,
     "valid instances rejected": 5,
     "valid instances": 2649,
-    "invalid instances accepted": 497,
+    "invalid instances accepted": 501,
     "invalid instances": 1890
   },
   "groups": {
@@ -253,7 +253,7 @@
     "schemastore/chezmoi": [0,5,5,16],
     "schemastore/chisel-slices": [0,3,0,0],
     "schemastore/chrome-extension-locales-messages": [0,1,1,1],
-    "schemastore/chrome-manifest": [0,11,6,9],
+    "schemastore/chrome-manifest": [0,11,8,9],
     "schemastore/chutzpah": [0,2,0,0],
     "schemastore/cibuildwheel": [0,2,1,2],
     "schemastore/cinnamon-spice-metadata": [0,0,0,0],
@@ -1054,7 +1054,7 @@
     "schemastore/workflows": [0,0,0,0],
     "schemastore/xs-app": [0,1,1,2],
     "schemastore/yamlfmt": [0,4,0,6],
-    "schemastore/yamllint": [0,9,0,3],
+    "schemastore/yamllint": [0,9,2,3],
     "schemastore/yap": [0,2,0,1],
     "schemastore/youtrack-app": [0,4,9,11],
     "schemastore/zarf": [0,3,1,1],

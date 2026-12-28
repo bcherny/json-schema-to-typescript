@@ -15,7 +15,7 @@ For each schema, the script makes the type and has TypeScript check it. Then it 
 |-|-|
 | types that don't compile | 0 |
 | valid files that the type accepts | 2,644 of 2,649 (99.8%) |
-| invalid files that the type rejects | 1,393 of 1,890 (74%) |
+| invalid files that the type rejects | 1,389 of 1,890 (73%) |
 
 No type can reject every invalid file: many are only wrong in ways that TypeScript can't express, such as a number that is too large or a string that doesn't match a `pattern`.
 
