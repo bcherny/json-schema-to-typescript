@@ -8,6 +8,12 @@
     },
     {
       "kind": "invalid output",
+      "message": "^TS2456: Type alias '.*' circularly references itself",
+      "seeds": [],
+      "reason": "TypeScript can't work out a type that is in a list or tuple in the `...` of a tuple of its own, as in `type A = string | [string, ...[A][]]`. It accepts many that look alike, and telling them apart goes wrong easily: see the pull request, #1000."
+    },
+    {
+      "kind": "invalid output",
       "message": "^TS2411: Property '.*' of type 'any' is not assignable to '.*' index type 'never'",
       "seeds": [],
       "reason": "With `unknownAny: false`, a property that can be anything stands next to a pattern whose own schema allows nothing, such as `\"x\" & null`."

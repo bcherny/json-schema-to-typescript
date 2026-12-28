@@ -1,4 +1,3 @@
-import {isCircularTuple} from './circularTuples'
 import {isDeclaredInOrigin} from './externalTypes'
 import {Doc, flatten, hardline, print, Style} from './layout'
 import {memoize} from './memoize'
@@ -189,13 +188,6 @@ function generateTypeText(ast: AST, options: Options): TypeText {
         } else if (minItems > astParams.length && spreadParam === undefined) {
           // `additionalItems: false` with a `minItems` beyond the tuple's own items, which no
           // array satisfies: emitted as an open tuple, as it always has been, rather than `never`
-          spreadParam = options.unknownAny ? T_UNKNOWN : T_ANY
-        }
-        if (spreadParam && isCircularTuple({...ast, spreadParam})) {
-          // The items after the first ones can be anything. If all are the same, only their number is lost
-          if (astParams.every(_ => _ === spreadParam)) {
-            return syntax.arrayOf(typeText(spreadParam, options), isReadonlyTuple)
-          }
           spreadParam = options.unknownAny ? T_UNKNOWN : T_ANY
         }
 
