@@ -11,7 +11,7 @@ From version 15, 16 or 17, in one step. Your generated types will change, becaus
 
 3. Delete the generated files, and generate them again. If that fails, see [Errors when you generate types](#errors-when-you-generate-types).
 4. Compile your code. If that fails, see [Errors in your code](#errors-in-your-code).
-5. If you had both `Address` and `Address1`, check where you use `Address`. It can now be the other type, and your code may still compile.
+5. Check where you use `Address` if you also had `Address1`, or a type named after a URL that ends in `address.json`. It can now be the other type, and your code may still compile.
 
 If you publish the generated types, removed and renamed ones break your users' code too, so release a new major version.
 

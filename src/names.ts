@@ -20,6 +20,7 @@ import {decodePercent, splitRef} from './pointer'
  *     isn't enough. If none has a better claim than the rest, none of them gets the plain name: code that
  *     imports it had better stop compiling than find another type there. Definitions that nothing refers to
  *     come last, so that declaring them (`unreachableDefinitions`) changes no other name.
+ *     (One that is named after the end of the URL in its `$id` is named after all of that before its place.)
  *     A title is meant as a name, so it comes before the key of a property, which only an `enum` is named after.
  *  3. A number is for types that no name of a place tells apart, such as two members of one `anyOf`.
  *
@@ -38,6 +39,8 @@ export interface Naming {
   definitionKey?: string
   /** Where it is, if it is for others to refer to in another file */
   origin?: SchemaOrigin
+  /** If `standaloneName` is only the end of the URL in its `$id`: a name with all of that */
+  fullName?: string
   /** Whether it is a definition, or that with something beside the `$ref` to it */
   isDefinitionCopy?: boolean
   /** Whether it is written as a property, whatever else refers to it */
@@ -72,7 +75,6 @@ export function rootNameFromFile(fileName: string): string {
 }
 
 const SCHEMA_FILE = /\.(json|ya?ml)#?$/i
-const DOT_SCHEMA = /\.schema$/i
 
 /** Whether an `$id` says where the schema is, as most do, rather than what it is called */
 export function isAddress($id: unknown): $id is string {
@@ -80,14 +82,18 @@ export function isAddress($id: unknown): $id is string {
 }
 
 /** What a file or URL may end in that says too little to be a name. (And `Date` is what `formatTypes` may have in the output) */
-const VAGUE = /^(date|schema|v?[\d._-]*)$/i
+function isVague(name: string): boolean {
+  return /^(date|schema|v?[\d._-]*)$/i.test(name.replace(/\.schema$/i, ''))
+}
 
 /**
- * The name for a schema with this `$id`. For an address, that is its last part: `https://example.com/v1/order.schema.json`
- * is an `Order`. If that is vague, all of it is the name.
+ * The name for a schema with this `$id`. For an address, that is its last part: `https://example.com/v1/order.json` is an
+ * `Order`. If that is vague, all of it is the name.
  */
-function nameFromId($id: unknown): string {
-  return (isAddress($id) && nameFromEnd($id)) || typeName($id)
+function nameFromId($id: unknown): Pick<Wish, 'name' | 'fullName'> {
+  const fullName = typeName($id)
+  const name = isAddress($id) ? nameFromEnd($id) : ''
+  return name && name !== fullName ? {name, fullName} : {name: fullName}
 }
 
 /** Empty if there is no name in it, or a vague one */
@@ -95,8 +101,8 @@ function nameFromEnd(address: string): string {
   const [url, fragment] = splitRef(address)
   const location = url.split('?')[0].replace(/^[^:/]+:\/\/[^/]*/, '')
   const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
-  const name = stripSchemaExtension(decodePercent(last)).replace(DOT_SCHEMA, '')
-  return VAGUE.test(name) ? '' : typeName(name)
+  const name = stripSchemaExtension(decodePercent(last))
+  return isVague(name) ? '' : typeName(name)
 }
 
 /**
@@ -112,12 +118,21 @@ export function nameAfterFile(schema: unknown, file: string, isChosen = false): 
   }
   const {$id, id} = schema as LinkedJSONSchema
   const address = $id ?? id
-  if (
-    isAddress(address) &&
-    (isChosen || !VAGUE.test(path.basename(file).replace(DOT_SCHEMA, '')) || !nameFromEnd(address))
-  ) {
+  if (!isAddress(address)) {
+    return
+  }
+  // (`compile(schema, schema.$id)` chooses no other name than the `$id`)
+  const isIdBetter =
+    (isChosen ? file === stripSchemaExtension(address) : isVague(path.basename(file))) &&
+    (/[^./]\//.test(address) || nameFromEnd(address) !== '')
+  if (!isIdBetter) {
     Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
   }
+}
+
+interface Wish extends Pick<Naming, 'fullName'> {
+  name: string
+  source: NameSource
 }
 
 /** The name that a schema asks for, if any, and where it is from */
@@ -125,22 +140,27 @@ export function nameOf(
   schema: LinkedJSONSchema,
   definitionKey: string | undefined,
   options: Options,
-): {name: string; source: NameSource} | undefined {
+): Wish | undefined {
   const {title, $id} = schema
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)
-  let name = custom === $id ? nameFromId($id) : typeName(custom)
+  const byId = nameFromId($id)
+  // It may well return one of the others, which then is no more than that
+  // (but a title that it returns is to be a name, also for a `string`)
+  if (custom === $id && byId.name) {
+    return {...byId, source: sourceOfId}
+  }
+  let name = typeName(custom)
   if (name) {
-    // It may well return one of the others, which then is no more than that
-    // (but a title that it returns is to be a name, also for a `string`)
-    return {name, source: custom === $id ? sourceOfId : custom === definitionKey ? 'definition' : 'customName'}
+    return {name, source: custom === definitionKey ? 'definition' : 'customName'}
   }
   if ((name = typeName(title))) {
     return {name, source: 'title'}
   }
-  if ((name = ($id && schema[NameForId]) || nameFromId($id))) {
-    return {name, source: sourceOfId}
+  if (byId.name) {
+    const nameForId = schema[NameForId]
+    return {...(nameForId ? {name: nameForId} : byId), source: sourceOfId}
   }
   if ((name = typeName(definitionKey))) {
     return {name, source: 'definition'}
@@ -574,6 +594,12 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
     if (all.some(_ => _ === root || isDefinition(_))) {
       return [all]
     }
+    // (the whole URL in an `$id` is no name of a place)
+    const byUrl = all.filter(_ => _.naming?.fullName)
+    if (byUrl.length) {
+      const rest = all.filter(_ => !byUrl.includes(_))
+      return [...groupBy(byUrl, _ => _.naming!.fullName).values(), ...byPlace(rest)]
+    }
     const written = [
       ...groupBy(
         all.filter(_ => !placeOf(_).isByReference),
@@ -989,7 +1015,7 @@ function compareIndexes(a: Place, b: Place): number {
 /** The names that a type could have by its place: `Address`, `ServerAddress`, `ConfigServerAddress`... */
 function namesByPlace(ast: ASTWithStandaloneName, place: Place): string[] {
   let name = ast.standaloneName
-  const names = [name, ...ownNames(ast)]
+  const names = [name, ...ownNames(ast), ast.naming?.fullName ?? name]
   // For when that is no different from another: `HomeAddress` is the `Address` of `home` and of `homeAddress`
   const others: string[] = []
   for (let at = place; at.parent; at = at.parent) {
