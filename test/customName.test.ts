@@ -100,3 +100,16 @@ test('a member that `customName` names keeps its own type', async () => {
   expect(types).toContain('export interface Path {\n  path: string;\n}')
   expect(types).toContain('y?: Path;')
 })
+
+test('`customName` is only asked about schemas that are in the document', async () => {
+  const of = (key: string) => ({
+    type: 'object',
+    properties: {[key]: text},
+    required: [key],
+    additionalProperties: false,
+  })
+  const types = await typesOf({oneOf: [of('path'), of('git')]} as JSONSchema4, _ =>
+    _.properties ? `Has${Object.keys(_.properties)}` : undefined,
+  )
+  expect(types.match(/export interface \w+/g)).toEqual(['export interface Haspath', 'export interface Hasgit'])
+})

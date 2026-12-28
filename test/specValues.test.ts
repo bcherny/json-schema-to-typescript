@@ -111,6 +111,84 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
+    'oneOf in a member of another list, where the whole can be null',
+    {
+      type: ['object', 'null'],
+      oneOf: [
+        {anyOf: [closed({foo: text}, ['foo']), {properties: {bar: text}, additionalProperties: false}]},
+        {type: 'object', required: ['baz']},
+      ],
+    },
+    [null, {foo: 'a'}, {bar: 'b'}, {baz: 1}],
+    [{foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf with a member that allows anything in a union of its own',
+    {
+      oneOf: [
+        {type: 'object', required: ['foo'], anyOf: [{minProperties: 1}, {maxProperties: 3}]},
+        {type: 'object', required: ['bar']},
+      ],
+    },
+    [{foo: 1}, {foo: 1, other: 2}, {bar: 1}],
+    [],
+  ],
+  [
+    'oneOf of members that an option closes',
+    {
+      oneOf: [
+        {type: 'object', properties: {foo: text}, required: ['foo']},
+        {type: 'object', properties: {foo: text, bar: text}, required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}, {foo: 'a', bar: 'b'}],
+    [{}, {bar: 'b', other: 1}],
+    CLOSED,
+  ],
+  [
+    'oneOf of required properties, with an option that closes other objects',
+    {oneOf: [{required: ['foo']}, {required: ['bar']}]},
+    [{foo: 1}, {bar: 1}, {foo: 1, other: 1}],
+    [{}, {foo: 1, bar: 1}],
+    CLOSED,
+  ],
+  [
+    'oneOf with properties that every object has',
+    {
+      oneOf: [closed({constructor: text}, ['constructor']), closed({foo: text}, ['foo']), closed({bar: text}, ['bar'])],
+    },
+    [{constructor: 'a'}, {foo: 'a'}, {bar: 'a'}],
+    [{foo: 'a', bar: 'a'}],
+  ],
+  [
+    'oneOf where a property allows more in one member, by unevaluatedProperties',
+    {
+      type: 'object',
+      oneOf: [
+        {
+          properties: {
+            foo: text,
+            bar: {type: 'object', allOf: [{properties: {x: text}}], unevaluatedProperties: false},
+          },
+          required: ['foo'],
+        },
+        {properties: {bar: {type: 'object', unevaluatedProperties: false}}, required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: {}}, {foo: 'a', bar: {x: 'b'}}],
+    [{}],
+  ],
+  [
+    'oneOf with a member that allows no properties',
+    {
+      type: 'object',
+      properties: {foo: text},
+      oneOf: [{type: 'object', properties: {}, unevaluatedProperties: false}, {required: ['bar']}],
+    },
+    [{}, {bar: 1}],
+    [{foo: 'a'}],
+  ],
+  [
     'oneOf with members that can be null',
     {
       definitions: {Path: {...closed({path: text}, ['path']), nullable: true}},

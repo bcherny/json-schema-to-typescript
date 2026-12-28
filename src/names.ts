@@ -1,6 +1,6 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
-import {LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {Added, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
 import {hasTag, justName, toSafeString} from './utils'
 import {path} from './node'
 
@@ -79,7 +79,7 @@ export function nameOf(
   const {title, $id} = schema
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
-  const custom = options.customName?.(schema, definitionKey)
+  const custom = schema[Added] ? undefined : options.customName?.(schema, definitionKey)
   let name = typeName(custom)
   if (name) {
     // It may well return one of the others, which then is no more than that
