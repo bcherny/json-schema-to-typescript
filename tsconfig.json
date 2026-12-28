@@ -16,7 +16,6 @@
     "rootDir": ".",
     "preserveConstEnums": true,
     "skipLibCheck": true,
-    "sourceMap": true,
     "strict": true,
     // (compileText() is for the command line)
     "stripInternal": true,
