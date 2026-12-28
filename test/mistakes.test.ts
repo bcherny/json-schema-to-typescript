@@ -195,6 +195,53 @@ suite('mistakes', () => {
     expect(Date.now() - start).toBeLessThan(4000)
   })
 
+  test('says the rest too if it stops at something that has no place of its own', async () => {
+    const rest = '"b": {"type": "strng"}'
+    for (const [first, places] of [
+      ['"a": {"$ref": "#nope"}', ['a.json:4:15', 'a.json:5:15']],
+      ['"a": {"$ref": "http://127.0.0.1:1/x.json"}', ['a.json:5:15']],
+      ['"a": {"$defs": {"X": {"minItems": -1}}}', ['a.json:4:35', 'a.json:5:15']],
+      [
+        '"a": {"$ref": "#/properties/c/properties/nope"},"c": {"$ref": "#/properties/b"}',
+        ['a.json:4:15', 'a.json:5:15'],
+      ],
+    ] as const) {
+      const {places: found} = await mistakesIn({'a.json': properties(first, rest)})
+      expect([first, found]).toEqual([first, [...places]])
+    }
+    const {places} = await mistakesIn({'a.yaml': 'properties:\n  a:\n    enum:\n  b:\n    type: strng\n'})
+    expect(places).toEqual(['a.yaml:3:5', 'a.yaml:5:11'])
+  })
+
+  test('does not blame an unused definition with the same mistake', async () => {
+    const definitions = '},\n"definitions": {"Unused": {"type": "x"}}, "x": {'
+    expect((await mistakesIn({'a.json': properties('"a": {"type": "x"}', `"b": {}${definitions}`)})).places).toEqual([
+      'a.json:4:15',
+    ])
+  })
+
+  test('a file that a $ref leads to may be JSON with a comma too many', async () => {
+    const {message, places} = await mistakesIn({
+      'a.json': '{"$ref": "b.json#/definitions/B"}',
+      'b.json': '{"definitions": {"A1": {"type": "string"},}}',
+    })
+    expect(message).toContain('there is no "B" in "definitions"')
+    expect(places).toEqual(['a.json:1:10'])
+  })
+
+  test('suggests fast among many long names', async () => {
+    const start = Date.now()
+    const name = (version: string, i: number) => `io.k8s.api.apps.${version}.SomeLongDefinition${i}`
+    const all = Array.from({length: 1000}, (_, i) => i)
+    const schema = {
+      properties: Object.fromEntries(all.map(i => [`p${i}`, {$ref: `#/definitions/${name('v2', i)}`}])),
+      definitions: Object.fromEntries(all.map(i => [name('v1', i), {}])),
+    }
+    const {message} = await mistakesIn({'a.json': JSON.stringify(schema, null, 1)})
+    expect(message).toContain(`Did you mean "${name('v1', 7)}"?`)
+    expect(Date.now() - start).toBeLessThan(4000)
+  })
+
   test('compileFiles gives the mistakes in every file', async () => {
     const files = {'a.json': '{"type": "a"}', 'b.json': '{"type": "b"}', 'c.json': '{"type": '}
     await withFiles(files, async cwd => {

@@ -10,6 +10,7 @@ import {
   hasOwn,
   isUserError,
   parseFileAsJSONSchema,
+  parseYAML,
   RefError,
   SyntaxMistake,
   throwNamed,
@@ -48,8 +49,8 @@ interface Mistake {
   isCauseOf(e: unknown): boolean
   /** It is a mistake for certain, whether or not it is the cause. Not so for a `$ref` that an `$id` may lead elsewhere */
   isSure: boolean
-  /** One of the validator's rules is broken, which is an error in an unused definition too */
-  isRule?: boolean
+  /** A broken rule of the validator's, or a `$ref` that leads nowhere: errors in an unused definition too */
+  kind?: 'rule' | '$ref'
 }
 
 const mistakes = new WeakMap<Error, string[]>()
@@ -142,25 +143,26 @@ function findMistakes(e: Error, path: string | null, text: string, options: Part
   const isDefault = !$refOptions.resolve && !$refOptions.parse && !$refOptions.dereference?.externalReferenceResolution
   const finder = new Finder(main, isDefault && !/^[a-z][a-z\d+.-]+:/i.test(cwd ?? ''))
   finder.visit(main.schema, [], main)
-  const used = finder.found.splice(0)
-  finder.visitDefinitions(main)
-  const all = [...used, ...finder.found]
-  const causes = all.filter(_ => _.isCauseOf(e))
-  if (causes.length) {
-    // (not all that is wrong with a definition that nothing uses is an error)
-    const wereUsed = new Set(used)
-    const isError = (_: Mistake) => wereUsed.has(_) || _.isRule || options.unreachableDefinitions === true
-    return inReadingOrder(
-      all.filter(_ => _.isCauseOf(e) || (_.isSure && isError(_))),
-      main,
-    )
+  const used = new Set(finder.found)
+  finder.visitDefinitions()
+
+  // Not all that is wrong with a definition that nothing uses is an error
+  const errors = finder.found.filter(
+    _ => used.has(_) || _.kind === 'rule' || (_.kind === '$ref' && _.file === main) || options.unreachableDefinitions,
+  )
+  const found = errors.filter(_ => _.isSure || _.isCauseOf(e))
+  if (!errors.some(_ => _.isCauseOf(e))) {
+    // What the compiler stopped at is something else
+    const cause = {file: main, path: [], message: e.message, isCauseOf: () => true, isSure: true}
+    const [, $ref] = /\$ref (?:pointer )?"((?:[^"\\]|\\.)*)"/.exec(e.message) ?? []
+    const ref = finder.refs.find(_ => _.$ref === $ref) ?? finder.refs.find(_ => `#${splitRef(_.$ref)[1]}` === $ref)
+    if (ref) {
+      found.push({...cause, file: ref.file, path: [...ref.path, '$ref']})
+    } else if (found.length) {
+      found.push(cause)
+    }
   }
-  // An error about a `$ref` that is none of the usual ones
-  const [, $ref] = /\$ref "((?:[^"\\]|\\.)*)"/.exec(e.message) ?? []
-  const ref = finder.refs.find(_ => _.$ref === $ref)
-  return ref
-    ? [{file: ref.file, path: [...ref.path, '$ref'], message: e.message, isCauseOf: () => true, isSure: true}]
-    : []
+  return inReadingOrder(found, main)
 }
 
 /** Those in the file being compiled first, each file from top to bottom */
@@ -193,10 +195,14 @@ function isRef(value: unknown): value is {$ref: string} {
   return isPlainObject(value) && typeof (value as JSONSchema).$ref === 'string'
 }
 
+const MAX_NAMES_COMPARED = 100_000
+
 /** Goes through the schemas in a file, and those that `$ref`s lead to, as they were written */
 class Finder {
   readonly found: Mistake[] = []
   readonly refs: {$ref: string; file: File; path: string[]}[] = []
+  private readonly definitions: Target[] = []
+  private namesCompared = 0
   private readonly visited = new Set<object>()
   private readonly files = new Map<string, File | undefined>()
 
@@ -226,7 +232,9 @@ class Finder {
       return // whatever else it says
     }
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
-      if (node[keyword] !== undefined && keyword !== 'definitions' && keyword !== '$defs') {
+      if (keyword === 'definitions' || keyword === '$defs') {
+        this.definitions.push({node: node[keyword], path: [...path, keyword], file})
+      } else if (node[keyword] !== undefined) {
         this.visitHeld(keyword, holds, {node: node[keyword], path: [...path, keyword], file}, isUnused)
       }
     }
@@ -259,21 +267,27 @@ class Finder {
     }
   }
 
-  /** Those that no `$ref` led to */
-  visitDefinitions(file: File): void {
-    for (const keyword of ['definitions', '$defs']) {
-      const map = (file.schema as Record<string, unknown> | null)?.[keyword]
-      if (isPlainObject(map)) {
-        const definitions = map as Record<string, unknown>
-        Object.keys(definitions).forEach(key => this.visit(definitions[key], [keyword, key], file, true))
+  /** Visits those in the schemas visited so far that no `$ref` led to */
+  visitDefinitions(): void {
+    for (let next = this.definitions.pop(); next; next = this.definitions.pop()) {
+      const {node, path, file} = next
+      if (isPlainObject(node) && !isRef(node)) {
+        const map = node as Record<string, unknown>
+        Object.keys(map).forEach(key => this.visit(map[key], [...path, key], file, true))
       }
     }
+  }
+
+  /** Stops at some point: with thousands of definitions and as many mistakes it would take minutes */
+  private suggest(written: string, names: string[]): string {
+    this.namesCompared += names.length
+    return this.namesCompared > MAX_NAMES_COMPARED ? '' : didYouMean(written, names)
   }
 
   private checkRules(schema: JSONSchema, path: string[], file: File): void {
     for (const {rule, keyword} of brokenRules(schema)) {
       const isCauseOf = (e: unknown) => e instanceof ValidationError && e.message.includes(rule)
-      this.found.push({file, path: [...path, keyword], message: rule, isCauseOf, isSure: true, isRule: true})
+      this.found.push({file, path: [...path, keyword], message: rule, isCauseOf, isSure: true, kind: 'rule'})
     }
   }
 
@@ -307,8 +321,11 @@ class Finder {
     }
   }
 
-  /** @param path of the schema that has the `$ref` */
-  private follow($ref: string, path: string[], from: File): Target | undefined {
+  /**
+   * @param path of the schema that has the `$ref`
+   * @param depth how many others led here: they can go round in circles
+   */
+  private follow($ref: string, path: string[], from: File, depth = 0): Target | undefined {
     this.refs.push({$ref, file: from, path})
     const [target, fragment] = splitRef($ref)
     const at = [...path, '$ref']
@@ -327,9 +344,10 @@ class Finder {
       return {node: file.schema, path: [], file} // (as good as `#`)
     }
     const keys = fragment.split('/').slice(1).map(decodeSegment)
-    const found: string[] = []
-    let node: unknown = file.schema
+    let place: Target = {node: file.schema, path: [], file}
+    let isSure = target ? !from.hasIds : !from.hasInnerIds
     for (let i = 0; i < keys.length; i++) {
+      const {node} = place
       const isContainer = typeof node === 'object' && node !== null
       // (a key with a `/` that isn't escaped takes several: `/paths//users/get`)
       let end = keys.length
@@ -337,31 +355,45 @@ class Finder {
         end--
       }
       const key = isContainer && hasOwn(node, keys[i]) ? keys[i] : keys.slice(i, end).join('/')
-      if (!isContainer || !hasOwn(node, key)) {
-        if (!isRef(node)) {
-          const hint = isPlainObject(node) ? didYouMean(keys[i], Object.keys(node as object)) : ''
-          const place = found.length ? found[found.length - 1] : target
-          this.found.push({
-            file: from,
-            path: at,
-            message: `$ref "${$ref}" leads nowhere: there is no "${keys[i]}" in ${place ? `"${place}"` : 'the schema'}.${hint}`,
-            isCauseOf: e => e instanceof RefError && e.message.includes(`"#${fragment}"`),
-            isSure: target ? !from.hasIds : !from.hasInnerIds,
-          })
-        } // (else it goes on where that one leads)
-        return undefined
+      if (isContainer && hasOwn(node, key)) {
+        i += key === keys[i] ? 0 : end - i - 1
+        place = {...place, node: (node as Record<string, unknown>)[key], path: [...place.path, key]}
+        continue
       }
-      i += key === keys[i] ? 0 : end - i - 1
-      found.push(key)
-      node = (node as Record<string, unknown>)[key]
+      if (isRef(node)) {
+        // It goes on where that one leads
+        const next = depth < 100 ? this.follow(node.$ref, place.path, place.file, depth + 1) : undefined
+        if (!next) {
+          return undefined
+        }
+        place = next
+        isSure = false
+        i--
+        depth++
+        continue
+      }
+      const hint = isPlainObject(node) ? this.suggest(keys[i], Object.keys(node as object)) : ''
+      const parent = place.path[place.path.length - 1] ?? target
+      this.found.push({
+        file: from,
+        path: at,
+        message: `$ref "${$ref}" leads nowhere: there is no "${keys[i]}" in ${parent ? `"${parent}"` : 'the schema'}.${hint}`,
+        isCauseOf: e => e instanceof RefError && e.message.includes(`"#${fragment}"`),
+        isSure,
+        kind: '$ref',
+      })
+      return undefined
     }
-    return {node, path: found, file}
+    return place
   }
 
   /** The file that a `$ref` leads to, unless it can't be read */
   private read(location: string, $ref: string, at: string[], from: File): File | undefined {
     const isCauseOf = (e: unknown) =>
-      e instanceof RefError && e.file !== undefined && paths.resolve(e.file) === location
+      e instanceof RefError &&
+      e.file !== undefined &&
+      paths.resolve(e.file) === location &&
+      /^Unable to (read|parse) /.test(e.message)
     const known = this.files.get(location)
     if (known) {
       return known
@@ -373,7 +405,8 @@ class Finder {
       const {code, message} = e as NodeJS.ErrnoException
       const reason = code === 'ENOENT' ? `there is no file "${location}".${similarFile($ref, location)}` : `${message}.`
       const isSure = !from.hasIds
-      this.found.push({file: from, path: at, message: `Unable to read $ref "${$ref}": ${reason}`, isCauseOf, isSure})
+      const problem = `Unable to read $ref "${$ref}": ${reason}`
+      this.found.push({file: from, path: at, message: problem, isCauseOf, isSure, kind: '$ref'})
       return undefined
     }
     const file = toFile(location, text)
@@ -382,11 +415,15 @@ class Finder {
     try {
       setSchema(file, parseFileAsJSONSchema(file.name, text))
     } catch (e) {
-      if (e instanceof SyntaxMistake && isFirst) {
-        // (not for certain: behind a `$ref`, JSON may have the liberties that YAML takes)
-        this.found.push({...syntaxMistake(e, file), isCauseOf, isSure: false})
+      try {
+        // (behind a `$ref`, JSON may have the liberties that YAML takes)
+        setSchema(file, parseYAML(file.source.text))
+      } catch {
+        if (e instanceof SyntaxMistake && isFirst) {
+          this.found.push({...syntaxMistake(e, file), isCauseOf, kind: '$ref'})
+        }
+        return undefined
       }
-      return undefined
     }
     this.files.set(location, file)
     return file
@@ -433,11 +470,11 @@ export function didYouMean(written: unknown, names: Iterable<string>): string {
   }
   const name = written.toLowerCase()
   let best: string | undefined
-  let bestDistance = Math.floor(name.length / 3) + 1
+  let bestDistance = Math.min(5, Math.floor(name.length / 3) + 1)
   for (const candidate of names) {
     const other = candidate.toLowerCase()
     // (`int`, `bool`, `str`)
-    const distance = name.length >= 3 && other.startsWith(name) ? 0.5 : editDistance(name, other)
+    const distance = name.length >= 3 && other.startsWith(name) ? 0.5 : editDistance(name, other, bestDistance)
     if (distance < bestDistance && candidate !== written) {
       best = candidate
       bestDistance = distance
@@ -446,8 +483,22 @@ export function didYouMean(written: unknown, names: Iterable<string>): string {
   return best === undefined ? '' : ` Did you mean ${JSON.stringify(best)}?`
 }
 
-/** How many letters to add, drop, replace or swap to get from one to the other */
-function editDistance(a: string, b: string): number {
+/** How many letters to add, drop, replace or swap to get from one to the other, if that is less than `limit` */
+function editDistance(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) >= limit) {
+    return limit
+  }
+  // Long names in one schema often differ in a few letters only
+  let start = 0
+  while (start < a.length && a[start] === b[start]) {
+    start++
+  }
+  let end = 0
+  while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) {
+    end++
+  }
+  a = a.slice(start, a.length - end)
+  b = b.slice(start, b.length - end)
   const rows = [Array.from({length: b.length + 1}, (_, i) => i)]
   for (let i = 1; i <= a.length; i++) {
     rows.push([i])
@@ -459,6 +510,9 @@ function editDistance(a: string, b: string): number {
         rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
         isSwap ? rows[i - 2][j - 2] + 1 : Infinity,
       )
+    }
+    if (Math.min(...rows[i], ...rows[i - 1]) >= limit) {
+      return limit
     }
   }
   return rows[a.length][b.length]

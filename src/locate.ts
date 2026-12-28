@@ -50,9 +50,10 @@ export class SourceText {
         break
       }
       node = member.value
-      range = node.members ? (member.key ?? node.range) : node.range
+      // (a YAML key with nothing after it has a value that is nowhere)
+      range = (node.members || node.range[0] < 0) && member.key ? member.key : node.range
     }
-    return range
+    return range && range[0] >= 0 ? range : undefined
   }
 
   /**
