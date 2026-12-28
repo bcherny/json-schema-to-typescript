@@ -124,7 +124,7 @@ export function nameAfterFile(schema: unknown, file: string, isChosen = false): 
   // (`compile(schema, schema.$id)` chooses no other name than the `$id`)
   const isIdBetter =
     (isChosen ? file === stripSchemaExtension(address) : isVague(path.basename(file))) &&
-    (address.includes('/') || nameFromEnd(address) !== '')
+    (/[^./]\//.test(address) || nameFromEnd(address) !== '')
   if (!isIdBetter) {
     Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
   }
@@ -591,10 +591,14 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
    * each place, or a new one would take the others' name. (What just has a `$ref` to one is no place of its own.)
    */
   const byPlace = (all: ASTWithStandaloneName[]): ASTWithStandaloneName[][] => {
-    // (the whole URL in their `$id` is no name of a place)
-    const fullName = all[0]?.naming?.fullName
-    if (all.some(_ => _ === root || isDefinition(_)) || (fullName && all.every(_ => _.naming?.fullName === fullName))) {
+    if (all.some(_ => _ === root || isDefinition(_))) {
       return [all]
+    }
+    // (the whole URL in an `$id` is no name of a place)
+    const byUrl = all.filter(_ => _.naming?.fullName)
+    if (byUrl.length) {
+      const rest = all.filter(_ => !byUrl.includes(_))
+      return [...groupBy(byUrl, _ => _.naming!.fullName).values(), ...byPlace(rest)]
     }
     const written = [
       ...groupBy(

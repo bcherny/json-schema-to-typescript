@@ -1383,7 +1383,8 @@ function nameFor(
       wish || definitionKey !== undefined || title !== undefined || origin || isDefinitionCopy !== undefined
         ? {
             source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
-            fullName: wish?.fullName,
+            // (the URL is that of the definition itself, not of what adds to it)
+            fullName: isDefinitionCopy ? undefined : wish?.fullName,
             definitionKey,
             title,
             origin,

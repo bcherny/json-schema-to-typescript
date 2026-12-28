@@ -606,9 +606,17 @@ describe('names', () => {
       expect(await namesOf({properties: {a, b, c}})).toEqual(
         ['CEvent', 'Config', 'HttpsExampleComV1Event', 'HttpsExampleComV2Event'].sort(),
       )
+      // What adds to a definition is named after its place, as ever
+      const more = {b: {$ref: '#/$defs/V1'}, work: {$ref: '#/$defs/V1', additionalProperties: true}}
+      expect(await namesOf({properties: more, $defs: {V1}})).toEqual(['Config', 'Event', 'WorkEvent'])
       // One schema that is there twice is one type
-      const twice = {properties: {a: event('v1'), b: event('v1'), c: event('v2')}}
-      expect(await namesOf(twice)).toEqual(['Config', 'HttpsExampleComV1Event', 'HttpsExampleComV2Event'])
+      const twice = {properties: {a: event('v1'), b: event('v1'), c: {...event('v1'), $id: V2.$id}, d: event('v3')}}
+      expect(await namesOf(twice)).toEqual([
+        'Config',
+        'HttpsExampleComV1Event',
+        'HttpsExampleComV2Event',
+        'HttpsExampleComV3Event',
+      ])
     })
 
     test('what refers to the root has its name, also with more beside the $ref', async () => {
