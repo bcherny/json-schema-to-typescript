@@ -1,16 +1,12 @@
 import type {IncomingMessage} from 'http'
 import type {Transform} from 'stream'
+import {builtin} from './node'
 import {hasOwn} from './utils'
 
-// (Not imported, as bundlers for browsers stop at modules that they have no stand-in for. There this file may run,
-// though nothing calls it)
-const builtin = (process.getBuiltinModule ?? (() => ({}))) as typeof process.getBuiltinModule
-const {lookup} = builtin('dns/promises')
-const {request: httpRequest} = builtin('http')
-const {request: httpsRequest} = builtin('https')
-const {BlockList} = builtin('net')
-const {pipeline} = builtin('stream/promises')
-const {createBrotliDecompress, createGunzip, createInflate} = builtin('zlib')
+/*
+ * Downloads files in Node. A browser has no `builtin`, and doesn't get here: see `fetchText`. The modules are loaded
+ * when they are needed, as most schemas download nothing.
+ */
 
 export interface DownloadOptions {
   /** Sent along, but not to another site that the first one redirects to */
@@ -29,7 +25,7 @@ export interface DownloadOptions {
 export async function download(
   url: string,
   {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
-): Promise<Buffer> {
+): Promise<Uint8Array> {
   const signal = timeout ? AbortSignal.timeout(timeout) : undefined
   try {
     return await follow(url, new Headers(headers ?? undefined), {maxContentLength, redirects, safeUrlResolver, signal})
@@ -89,7 +85,7 @@ async function get(
   }
   const addresses = isSafe ? await publicAddressesOf(url) : undefined
   return new Promise((resolve, reject) => {
-    const request = url.protocol === 'https:' ? httpsRequest : httpRequest
+    const {request} = url.protocol === 'https:' ? builtin!('https') : builtin!('http')
     request(
       url,
       {
@@ -111,10 +107,10 @@ async function get(
 }
 
 const UNPACKERS: Record<string, () => Transform> = {
-  br: createBrotliDecompress,
-  deflate: createInflate,
-  gzip: createGunzip,
-  'x-gzip': createGunzip,
+  br: () => builtin!('zlib').createBrotliDecompress(),
+  deflate: () => builtin!('zlib').createInflate(),
+  gzip: () => builtin!('zlib').createGunzip(),
+  'x-gzip': () => builtin!('zlib').createGunzip(),
 }
 
 async function unpack(response: IncomingMessage, maxLength: number, signal?: AbortSignal): Promise<Buffer> {
@@ -147,9 +143,11 @@ async function unpack(response: IncomingMessage, maxLength: number, signal?: Abo
     }
   }
   const steps = encodings.reverse().flatMap(_ => [UNPACKERS[_](), limit])
-  await pipeline([response, limit, ...steps, collect], {signal}).catch(error => {
-    throw tooLarge ?? error // (Node's may only say that it was aborted)
-  })
+  await builtin!('stream/promises')
+    .pipeline([response, limit, ...steps, collect], {signal})
+    .catch(error => {
+      throw tooLarge ?? error // (Node's may only say that it was aborted)
+    })
   return Buffer.concat(chunks)
 }
 
@@ -165,7 +163,7 @@ const PRIVATE_PORTS = new Set(
 
 /** https://www.iana.org/assignments/iana-ipv4-special-registry and iana-ipv6-special-registry */
 function privateAddresses() {
-  const addresses = new BlockList()
+  const addresses = new (builtin!('net').BlockList)()
   for (const [address, prefix] of [
     ['0.0.0.0', 8],
     ['10.0.0.0', 8],
@@ -197,7 +195,7 @@ function privateAddresses() {
 async function publicAddressesOf(url: URL): Promise<Array<{address: string; family: number}>> {
   const name = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
   if (!PRIVATE_NAME.test(name) && !PRIVATE_PORTS.has(url.port)) {
-    const addresses = await lookup(name, {all: true})
+    const addresses = await builtin!('dns/promises').lookup(name, {all: true})
     const privates = privateAddresses()
     if (addresses.length && !addresses.some(_ => privates.check(_.address, _.family === 6 ? 'ipv6' : 'ipv4'))) {
       return addresses

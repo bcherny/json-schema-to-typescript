@@ -201,6 +201,27 @@ jobs:
           exit $status
         fi
 
+  # Bundle the package for browsers without any setup, and run it in the Chrome that GitHub's machines have.
+  browser:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    - name: Build
+      run: bun run build:server
+    - name: Run it in Chrome
+      run: bun run browser
+
   # Build the playground as playground.yml does. The tests in `build` cover what it does.
   playground:
     runs-on: ubuntu-latest
@@ -224,7 +245,7 @@ jobs:
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, playground]
+    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, browser, playground]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed

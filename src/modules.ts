@@ -1,6 +1,7 @@
-import * as path from 'path'
+import type * as nodePath from 'path'
 import {findDeclarations, generate, ModuleLinker} from './generator'
 import type {Options} from './index'
+import {path} from './node'
 import {print, Style, toFile} from './layout'
 import {fileKey} from './resolver'
 import {AST, ASTWithStandaloneName} from './types/AST'
@@ -81,7 +82,7 @@ export function generateModules(modules: Module[]): string[] {
 }
 
 /** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
-type PathModule = Pick<typeof path, 'relative' | 'dirname' | 'sep'>
+type PathModule = Pick<typeof nodePath, 'relative' | 'dirname' | 'sep'>
 
 function exportKey(source: SchemaSource, ast: ASTWithStandaloneName): string {
   return `${source.pointer}|${ast.type}`

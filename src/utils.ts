@@ -1,9 +1,8 @@
-import {basename, dirname, extname, normalize, sep, posix} from 'path'
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
 import {matchesPattern} from './patterns'
 import {decodePercent, decodeSegment} from './pointer'
-import {styleText} from 'util'
+import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
 import {
   binaryTag,
@@ -238,9 +237,9 @@ function isSchemaMap(key: string, value: object, parent: object): boolean {
 export function justName(filename = ''): string {
   const hashIndex = filename.indexOf('#')
   if (hashIndex !== -1) {
-    return decodeSegment(basename(filename.slice(hashIndex + 1)))
+    return decodeSegment(path.basename(filename.slice(hashIndex + 1)))
   }
-  return stripExtension(decodePercent(basename(filename.replace(/\?.*$/, ''))))
+  return stripExtension(decodePercent(path.basename(filename.replace(/\?.*$/, ''))))
 }
 
 /**
@@ -253,7 +252,7 @@ export function stripSchemaExtension(name: string): string {
 
 /** The path without its file's extension, whatever that is */
 export function stripExtension(filename: string): string {
-  return filename.slice(0, filename.length - extname(filename).length)
+  return filename.slice(0, filename.length - path.extname(filename).length)
 }
 
 /** The Latin letters up to U+017F that Unicode doesn't define as a basic letter with an accent */
@@ -398,10 +397,10 @@ export function testPattern(pattern: string, key: string): boolean | undefined {
 }
 
 export function error(...messages: any[]): void {
-  if (!process.env.VERBOSE) {
+  if (!isVerbose()) {
     return console.error('error:', ...messages)
   }
-  console.error(stylize('red', 'error', process.stderr), ...messages)
+  console.error(stylize('red', 'error', stderr()), ...messages)
 }
 
 const LOG_STYLES = {
@@ -417,9 +416,9 @@ const LOG_STYLES = {
 type LogStyle = keyof typeof LOG_STYLES
 
 /** Colored if `stream`, where the text is going, is a terminal (`NO_COLOR` and `FORCE_COLOR` are respected) */
-function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream): string {
+function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream | undefined): string {
   try {
-    return styleText(LOG_STYLES[style], text, {stream})
+    return styleText ? styleText(LOG_STYLES[style], text, {stream}) : text
   } catch {
     return text // not a stream that `styleText` knows: a stand-in for stdout, or Cloudflare Workers' own
   }
@@ -430,10 +429,10 @@ function stylize(style: LogStyle, text: string, stream: NodeJS.WriteStream): str
  * `compile()` (`readVerbose`) rather than on every call -- `log()` is called for every schema
  * node and every generated type, and a `process.env` read is not free.
  */
-let verbose = Boolean(process.env.VERBOSE)
+let verbose = isVerbose()
 
 export function readVerbose(): void {
-  verbose = Boolean(process.env.VERBOSE)
+  verbose = isVerbose()
 }
 
 export function log(style: LogStyle, title: string, ...messages: unknown[]): void {
@@ -444,29 +443,10 @@ export function log(style: LogStyle, title: string, ...messages: unknown[]): voi
   if (messages.length > 1 && typeof messages[messages.length - 1] !== 'string') {
     lastMessage = messages.splice(messages.length - 1, 1)
   }
-  console.info(stylize('cyan', 'debug', process.stdout), stylize(style, title, process.stdout), ...messages)
+  console.info(stylize('cyan', 'debug', stdout()), stylize(style, title, stdout()), ...messages)
   if (lastMessage) {
     console.dir(lastMessage, {depth: 6, maxArrayLength: 6})
   }
-}
-
-/*
-the following logic determines the out path by comparing the in path to the users specified out path.
-For example, if input directory MultiSchema looks like:
-  MultiSchema/foo/a.json
-  MultiSchema/bar/fuzz/c.json
-  MultiSchema/bar/d.json
-And the user wants the outputs to be in MultiSchema/Out, then this code will be able to map the inner directories foo, bar, and fuzz into the intended Out directory like so:
-  MultiSchema/Out/foo/a.json
-  MultiSchema/Out/bar/fuzz/c.json
-  MultiSchema/Out/bar/d.json
-*/
-export function pathTransform(outputPath: string, inputPath: string, filePath: string): string {
-  const inPathList = normalize(inputPath).split(sep)
-  const filePathList = dirname(normalize(filePath)).split(sep)
-  const filePathRel = filePathList.filter((f, i) => f !== inPathList[i])
-
-  return posix.join(posix.normalize(outputPath), ...filePathRel)
 }
 
 export function hasType(schema: JSONSchema, type: JSONSchemaTypeName): boolean {

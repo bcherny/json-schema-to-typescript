@@ -1,7 +1,5 @@
-import {promises, readFileSync, statSync} from 'fs'
-import {sep} from 'path'
-import {fileURLToPath} from 'url'
-import type {DownloadOptions} from './download'
+import {download, DownloadOptions} from './download'
+import {builtin, fileURLToPath, fs, path} from './node'
 import {hasOwn, parseYAML, RefError} from './utils'
 
 /*
@@ -71,8 +69,9 @@ export function toPath(location: string): string {
     if (!location.startsWith('file:')) {
       return location
     }
-    // (stand-ins for Node's `url` in browsers don't have it)
-    return fileURLToPath ? fileURLToPath(location).split(sep).join('/') : decodeURIComponent(new URL(location).pathname)
+    return fileURLToPath
+      ? fileURLToPath(location).split(path.sep).join('/')
+      : decodeURIComponent(new URL(location).pathname)
   } catch {
     return location // (`file://server/a.json` has no path on Linux)
   }
@@ -83,21 +82,20 @@ const RESOLVERS: Record<string, Resolver> = {
     order: 100,
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
     read({url}) {
-      if (!promises?.readFile || !fileURLToPath) {
+      if (!fs || !fileURLToPath) {
         throw new NoSuchFile('there are no files in a browser')
       }
-      const path = fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)
+      const file = fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)
       // (much faster for hundreds of small files. But a pipe, or one of `/proc`, which has no size, may never end)
-      const stats = statSync(path, {throwIfNoEntry: false})
-      return stats?.isFile() && stats.size > 0 ? readFileSync(path) : promises.readFile(path)
+      const stats = fs.statSync(file, {throwIfNoEntry: false})
+      return stats?.isFile() && stats.size > 0 ? fs.readFileSync(file) : fs.promises.readFile(file)
     },
   },
   http: {
     order: 200,
     canRead: /^https?:/i,
-    async read(this: DownloadOptions, {url}: FileInfo) {
-      const {download} = 'getBuiltinModule' in process ? await import('./download.js') : {download: fetchText}
-      return download(url, this)
+    read(this: DownloadOptions, {url}: FileInfo) {
+      return builtin ? download(url, this) : fetchText(url, this)
     },
   },
 }
