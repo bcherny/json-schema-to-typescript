@@ -120,6 +120,21 @@ export function nameAfterFile(schema: unknown, file: string, isChosen = false): 
   }
 }
 
+/** What `customName` says of a schema, which has the members of the document while it's asked */
+function askCustomName(schema: LinkedJSONSchema, definitionKey: string | undefined, options: Options) {
+  const lists = (['anyOf', 'oneOf'] as const).flatMap(keyword => {
+    const members: unknown = schema[keyword]
+    return Array.isArray(members) && members.some(_ => isPlainObject(_) && _[Added]) ? [{keyword, members}] : []
+  })
+  // (it may compare the schema with others, so it doesn't get a copy)
+  lists.forEach(({keyword, members}) => (schema[keyword] = members.map(_ => (isPlainObject(_) && _[Added]) || _)))
+  try {
+    return options.customName?.(schema, definitionKey)
+  } finally {
+    lists.forEach(({keyword, members}) => (schema[keyword] = members))
+  }
+}
+
 /** The name that a schema asks for, if any, and where it is from */
 export function nameOf(
   schema: LinkedJSONSchema,
@@ -129,7 +144,7 @@ export function nameOf(
   const {title, $id} = schema
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
-  const custom = schema[Added] ? undefined : options.customName?.(schema, definitionKey)
+  const custom = schema[Added] ? undefined : askCustomName(schema, definitionKey, options)
   let name = custom !== undefined && custom === $id ? nameFromId($id) : typeName(custom)
   if (name) {
     // It may well return one of the others, which then is no more than that

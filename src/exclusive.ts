@@ -14,7 +14,7 @@ type Schema = LinkedJSONSchema
 const MAX_MEMBERS = 50
 /** If the members would rule out more than this together, they only rule out what the others require */
 const MAX_FOR_ALL = 50
-/** And if that is still more than this, nothing */
+/** And if that is still more than this, in all places that have the same list, nothing */
 const MAX_FOR_REQUIRED = 500
 
 /** Everything that holds for a value of one member, as far as this reads it */
@@ -68,8 +68,25 @@ export function readExclusions(
   const holdersOf = findHolders(schemas)
   // With a `default`, a property that a valid object doesn't have is there in its type
   const isDefaulted = options.removeOptionalIfDefaultExists ? findDefaults(holdersOf) : () => false
+  const idOf = numberer()
+  const keyOf = ({keyword, members}: (typeof lists)[number]) => [keyword, ...members.map(idOf)].join()
+  const timesUsed = new Map<string, number>()
+  lists.forEach(_ => timesUsed.set(keyOf(_), (timesUsed.get(keyOf(_)) ?? 0) + 1))
+  const results = new Map<string, string[][] | undefined>()
   const found = lists.flatMap(list => {
-    const excluded = findExcluded(list.schema, list.members, list.keyword === 'oneOf', isDefaulted, options)
+    // (a list of the same members, in a schema that says nothing else, has the same result)
+    const saysMore =
+      options.removeOptionalIfDefaultExists ||
+      Object.keys(list.schema).some(_ => _ !== list.keyword && !isDescriptive(_))
+    const key = `${saysMore ? idOf(list.schema) : ''}:${keyOf(list)}`
+    if (!results.has(key)) {
+      const {schema, members, keyword} = list
+      results.set(
+        key,
+        findExcluded(schema, members, keyword === 'oneOf', isDefaulted, timesUsed.get(keyOf(list))!, options),
+      )
+    }
+    const excluded = results.get(key)
     return excluded ? [{...list, excluded}] : []
   })
   if (!found.length) {
@@ -118,7 +135,7 @@ function without(member: Schema, keys: string[], isPart: boolean, isOwn: boolean
     Object.assign(member.properties!, properties)
     return member
   }
-  if (isOwn && Object.keys(member).every(_ => _ === 'required' || _ === 'type' || DESCRIPTIVE_KEYWORDS.has(_))) {
+  if (isOwn && Object.keys(member).every(_ => _ === 'required' || _ === 'type' || isDescriptive(_))) {
     member.properties = properties
     if (isPart || member.type === undefined) {
       member.additionalProperties = !isPart // (whatever the option says of objects, if it didn't name the type)
@@ -126,7 +143,7 @@ function without(member: Schema, keys: string[], isPart: boolean, isOwn: boolean
     return member
   }
   const others = {type: 'object', properties, additionalProperties: false, [Added]: true} as unknown as Schema
-  return {type: 'object', allOf: [member, others], [Added]: true} as Schema
+  return {type: 'object', allOf: [member, others], [Added]: member} as Schema
 }
 
 /** The properties that each member rules out, or `undefined` if none does */
@@ -135,6 +152,7 @@ function findExcluded(
   members: Schema[],
   isOneOf: boolean,
   isDefaulted: (schema: Schema, key: string) => boolean,
+  timesUsed: number,
   options: Options,
 ): string[][] | undefined {
   const around = [...allOfs(schema)]
@@ -186,13 +204,15 @@ function findExcluded(
     return [...found].sort()
   })
 
-  if (count(excluded) <= MAX_FOR_ALL) {
+  if (count(excluded) <= MAX_FOR_ALL && count(excluded) * timesUsed <= MAX_FOR_REQUIRED) {
     return count(excluded) ? excluded : undefined
   }
   const requiredByOthers = excluded.map((all, i) =>
     all.filter(key => facts.some((_, j) => i !== j && _.required.has(key))),
   )
-  return count(requiredByOthers) && count(requiredByOthers) <= MAX_FOR_REQUIRED ? requiredByOthers : undefined
+  return count(requiredByOthers) && count(requiredByOthers) * timesUsed <= MAX_FOR_REQUIRED
+    ? requiredByOthers
+    : undefined
 }
 
 /** Whether no type is given as text. (It could be `any`, which undoes what others say, next to a `never`) */
@@ -201,8 +221,21 @@ function hasNoTsType(schema: Schema): boolean {
 }
 
 /** Whether other properties don't have a type of their own. (With a `never`, that would also be `undefined`) */
-function hasNoTypedRest({additionalProperties}: Schema): boolean {
-  return !isPlainObject(additionalProperties) || isShapeless(additionalProperties as Schema)
+function hasNoTypedRest({additionalProperties, patternProperties, unevaluatedProperties}: Schema): boolean {
+  return [additionalProperties, unevaluatedProperties, ...Object.values(patternProperties ?? {})].every(
+    _ => !isPlainObject(_) || isShapeless(_ as Schema),
+  )
+}
+
+/** Gives each value a number of its own */
+function numberer(): (value: unknown) => number {
+  const ids = new Map<unknown, number>()
+  return value => {
+    if (!ids.has(value)) {
+      ids.set(value, ids.size)
+    }
+    return ids.get(value)!
+  }
 }
 
 function count(lists: string[][]): number {
@@ -316,8 +349,15 @@ function saysNever(schema: Schema, key: string): boolean {
 }
 
 /** Whether an object can only have the properties that `schema` itself lists. (Not if only the option says so) */
-function isClosed({additionalProperties, patternProperties}: Schema): boolean {
-  return additionalProperties === false && patternProperties === undefined
+function isClosed(schema: Schema): boolean {
+  const {additionalProperties, patternProperties, unevaluatedProperties} = schema
+  // (`unevaluatedProperties` also allows what the members and other keywords here list)
+  const isAlone = Object.keys(schema).every(_ => LISTS_NO_OTHERS.has(_) || isDescriptive(_))
+  return (
+    patternProperties === undefined &&
+    (additionalProperties === false ||
+      (additionalProperties === undefined && unevaluatedProperties === false && isAlone))
+  )
 }
 
 /** Whether the type is `{[k: string]: never}` */
@@ -410,7 +450,7 @@ function isValidWith(
       case 'anyOf':
         return Array.isArray(value) && value.some(check)
       default:
-        return DESCRIPTIVE_KEYWORDS.has(keyword)
+        return isDescriptive(keyword)
     }
   })
   known.set(schema, isValid)
@@ -429,7 +469,7 @@ function isWithin(one: unknown, other: unknown): boolean {
   return Object.entries(other as Schema).every(([keyword, value]) => {
     const own: unknown = (one as Schema)[keyword]
     const allowed: unknown[] = [value].flat()
-    if (DESCRIPTIVE_KEYWORDS.has(keyword) || (own === value && !keyword.startsWith('unevaluated'))) {
+    if (isDescriptive(keyword) || (own === value && !keyword.startsWith('unevaluated'))) {
       return !ABOUT_THE_REST.has(keyword) || SAYS_WHICH_REST.every(_ => (one as Schema)[_] === (other as Schema)[_])
     }
     if (keyword === 'enum') {
@@ -443,6 +483,12 @@ function isWithin(one: unknown, other: unknown): boolean {
   })
 }
 
+/** Whether a keyword says nothing about which values are valid */
+function isDescriptive(keyword: string): boolean {
+  return keyword === 'default' || DESCRIPTIVE_KEYWORDS.has(keyword)
+}
+
 /** Keywords about what others in the same schema don't mention, and those others */
+const LISTS_NO_OTHERS = new Set(['type', 'properties', 'required', 'minProperties', 'unevaluatedProperties'])
 const ABOUT_THE_REST = new Set(['additionalProperties', 'items', 'additionalItems', 'contains'])
 const SAYS_WHICH_REST = ['properties', 'patternProperties', 'items', 'prefixItems', 'minContains']

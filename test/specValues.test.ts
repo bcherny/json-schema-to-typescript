@@ -111,6 +111,34 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
+    'oneOf with a member that also has a base in allOf',
+    {
+      definitions: {Base: {title: 'Base', type: 'object', properties: {id: text}, required: ['id']}},
+      type: 'object',
+      properties: {card: text, cash: text},
+      oneOf: [
+        {allOf: [{$ref: '#/definitions/Base'}], required: ['card'], properties: {cash: false}},
+        {required: ['cash']},
+      ],
+    },
+    [{id: 'a', card: 'b'}, {cash: 'a'}],
+    [{card: 'b'}, {id: 'a'}],
+  ],
+  [
+    'oneOf of objects closed by unevaluatedProperties, with defaults',
+    {
+      oneOf: ['foo', 'bar'].map(_ => ({
+        type: 'object',
+        properties: {[_]: text},
+        required: [_],
+        unevaluatedProperties: false,
+        default: {[_]: ''},
+      })),
+    },
+    [{foo: 'a'}, {bar: 'b'}],
+    [{foo: 'a', bar: 'b'}],
+  ],
+  [
     'closed objects in an anyOf that is a member of a oneOf',
     {
       type: 'object',
@@ -1246,8 +1274,23 @@ suite('if, then and else', () => {
     const other = {type: 'object', required: ['b']}
     const any = {type: 'object', properties: {a: {tsType: 'any'}}, required: ['a']}
     const typed = {type: 'object', properties: {a: text}, required: ['a'], additionalProperties: text}
+    const pattern = {type: 'object', properties: {a: text}, required: ['a'], patternProperties: {'^b': text}}
     expect(await compileWith({oneOf: [any, other]})).not.toContain('b?: never')
+    expect(await compileWith({oneOf: [pattern, other]})).not.toContain('undefined')
     expect(await compileWith({oneOf: [typed, other]})).not.toContain('undefined')
+  })
+
+  test('a long oneOf in many places rules nothing out, as every place would repeat it', async () => {
+    const keys = Array.from({length: 20}, (_, i) => `k${i}`)
+    const definitions = Object.fromEntries(keys.map(_ => [_, closed({[_]: text}, [_])]))
+    const oneOf = keys.map(_ => ({$ref: `#/definitions/${_}`}))
+    const inPlaces = (count: number) => ({
+      type: 'object',
+      definitions,
+      properties: Object.fromEntries(keys.slice(0, count).map(_ => [_, {oneOf}])),
+    })
+    expect(await compileWith(inPlaces(1))).toContain('never')
+    expect(await compileWith(inPlaces(20))).not.toContain('never')
   })
 
   test('unions of dependentRequired count for the limit', async () => {

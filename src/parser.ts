@@ -1061,6 +1061,7 @@ function isRequiredOnly(schema: NormalizedJSONSchema): boolean {
   return (
     Array.isArray(schema.required) &&
     schema.required.length > 0 &&
+    !schema[Intersection] && // (its `allOf` is there)
     Object.keys(schema).every(
       key =>
         key === 'required' ||

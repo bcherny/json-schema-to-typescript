@@ -121,7 +121,7 @@ export const Unresolved = Symbol('Unresolved')
 /** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
 export const WrittenIn = Symbol('WrittenIn')
 
-/** Marks a schema that isn't in the document, so that `customName` isn't asked about it */
+/** Marks a schema that isn't in the document, and holds the one that it stands for, if any. `customName` only gets that */
 export const Added = Symbol('Added')
 
 /** On a schema whose `$id` the normalizer made from the key of the property that it is in */
@@ -157,7 +157,7 @@ export interface SchemaOrigin {
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
-  [Added]?: true
+  [Added]?: LinkedJSONSchema | true
   [Source]?: SchemaSource
   [ExternalOrigin]?: JSONSchemaOrigin
   [Unresolved]?: Error

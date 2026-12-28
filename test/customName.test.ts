@@ -113,3 +113,16 @@ test('`customName` is only asked about schemas that are in the document', async 
   )
   expect(types.match(/export interface \w+/g)).toEqual(['export interface Haspath', 'export interface Hasgit'])
 })
+
+test('`customName` gets the members of a union as the document has them', async () => {
+  const of = (title: string, key: string) => ({
+    title,
+    type: 'object',
+    properties: {[key]: text},
+    required: [key],
+    additionalProperties: false,
+  })
+  const schema = {type: 'object', properties: {x: {oneOf: [of('Path', 'path'), of('Git', 'git')]}}} as JSONSchema4
+  const types = await typesOf(schema, _ => _.oneOf?.map(_ => _.title!.toUpperCase()).join('Or'))
+  expect(types).toContain('export type PATHOrGIT =')
+})
