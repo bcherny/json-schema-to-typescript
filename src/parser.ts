@@ -1501,7 +1501,7 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
-    defaultText: defaultTextOf(value),
+    defaultText: defaultTextOf(schema.properties!, key),
     siblingPatterns,
     isReference: isReference(value, schema.properties!, key),
     keyName: key,

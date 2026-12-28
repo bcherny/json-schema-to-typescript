@@ -1,4 +1,4 @@
-import {Compared, keepSharedDefaults} from './defaults'
+import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
 import {declareRepeatedItems, namesIn} from './items'
 import {declarationFinder, Declared, Module} from './modules'
@@ -239,8 +239,6 @@ function collect(modules: Module[], withUnused: boolean): Collected {
       }
     }
   }
-  const compared: Compared = new Map()
-  links.forEach((target, copy) => keepSharedDefaults(target, copy, compared))
   return {declarations, all, links, mentions, fileAliases, sameName, provided}
 }
 
@@ -430,8 +428,10 @@ function mergeSame(
       first.set(classes[i], declaration)
     }
   })
-  const compared: Compared = new Map()
-  all.forEach(({ast}, i) => keepSharedDefaults(first.get(classes[i])!.ast, ast, compared))
+  const sameTypes = new SameTypes()
+  links.forEach((target, copy) => sameTypes.add(target, copy))
+  all.forEach(({ast}, i) => sameTypes.add(first.get(classes[i])!.ast, ast))
+  sameTypes.leaveOutOthers()
   return new Map(all.map(({ast}, i) => [ast, first.get(classes[i])!]))
 }
 

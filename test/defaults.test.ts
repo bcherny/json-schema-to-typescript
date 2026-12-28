@@ -143,6 +143,43 @@ export interface Named {
       expect(output).not.toContain('@default')
     })
 
+    test('types that are the same as others only through a third one', async () => {
+      const T = (title: string, properties: object) => ({
+        title,
+        type: 'object',
+        properties,
+        additionalProperties: false,
+      })
+      const T0 = (value: boolean) => T('T0', yes.properties.on.default === value ? yes.properties : no.properties)
+      const schema = {
+        properties: {
+          a: {$ref: '#/definitions/D1'},
+          b: {anyOf: [{type: 'object', properties: {x: T0(true)}}, T('T1', {x: T0(true)})]},
+          c: T('T2', {p: T('T1', {x: T0(false)})}),
+        },
+        definitions: {D1: T('T0', {z: {type: 'string'}})},
+      }
+      expect(await compile(schema as JSONSchema, 'Root')).not.toContain('@default')
+
+      const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
+      const set = {
+        'a.json': {title: 'A', properties: {p: T('Border', {n: {...no, title: 'N'}}), q: {$ref: 'b.json'}}},
+        'b.json': T('Border', {n: {$ref: 'c.json'}}),
+        'c.json': {...yes, title: 'N'},
+      }
+      Object.entries(set).forEach(([name, _]) => writeFileSync(join(cwd, name), JSON.stringify(_)))
+      for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+        const files = [...order].map(_ => join(cwd, `${_}.json`))
+        const outputs = await compileFiles(files.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
+        const output = await compileToOneFile(files)
+        expect({order, output, outputs}).toEqual({
+          order,
+          output: expect.not.stringContaining('@default'),
+          outputs: outputs.map(() => expect.not.stringContaining('@default')),
+        })
+      }
+    })
+
     test('several files in one output', async () => {
       const file = (_: object) => ({properties: {p: {$ref: '#/definitions/Border'}}, definitions: {Border: _}})
       const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
@@ -197,9 +234,12 @@ export interface Named {
     const Flag = {title: 'Flag', description: 'x'}
     const flag = {$ref: '#/definitions/Flag', title: 'Flag', default: true, definitions: {Flag}}
     expect(await compile(flag as JSONSchema, 'Root')).toContain('export type Flag = boolean')
+    const self = {Foo: {title: 'Foo', allOf: [{type: 'string'}, {$ref: '#/definitions/Foo'}]}, B: {$ref: '#'}}
+    const recursive = await compile({$ref: '#/definitions/Foo', default: {}, definitions: self} as JSONSchema, 'Root')
+    expect(recursive).not.toContain('Foo1')
     const chain = {Foo: {$id: 'Foo', $ref: '#/definitions/Bar'}, Bar: {default: true}}
-    const output2 = await compile({$ref: '#/definitions/Foo', definitions: chain} as JSONSchema, 'Root')
-    expect(output2).toContain('export type Foo = boolean')
+    const chained = await compile({$ref: '#/definitions/Foo', definitions: chain} as JSONSchema, 'Root')
+    expect(chained).toContain('export type Foo = boolean')
   })
 
   test('that are deep or shared many times take no time', async () => {
@@ -211,7 +251,10 @@ export interface Named {
   })
 
   test('are found where another keyword is beside them', async () => {
-    const definitions = {Port: {title: 'Port', type: 'integer', default: 8080}}
+    const definitions = {
+      Port: {title: 'Port', type: 'integer', default: 8080},
+      Retry: {title: 'Retry', type: 'object', default: {max: 3, wait: 10}},
+    }
     const port = {$ref: '#/definitions/Port'}
     const properties = {
       plain: port,
@@ -220,6 +263,8 @@ export interface Named {
       nullable: {type: 'integer', nullable: true, default: 5},
       nullableRef: {...port, nullable: true},
       written: {anyOf: [{type: 'string', default: 'a'}, {type: 'null'}]},
+      overridden: {allOf: [port, {default: 2}]},
+      overriddenObject: {$ref: '#/definitions/Retry', type: 'object', default: {max: 1}},
       disagreeing: {
         allOf: [
           {type: 'integer', default: 1},
@@ -235,12 +280,25 @@ export interface Named {
       nullable: 5,
       nullableRef: 8080,
       written: 'a',
+      overridden: 2,
+      overriddenObject: {max: 1},
     })
   })
 
-  test('count for how long a tuple gets', async () => {
-    const item = {type: 'object', properties: {a: {type: 'string', default: 'x'.repeat(90)}}}
-    const output = await compile({type: 'array', items: Array(100).fill(item)}, 'Root')
-    expect(output.length).toBeLessThan(50_000)
+  test('make no other type of a long tuple, and are left out where it would repeat them too often', async () => {
+    const compiled = (rest: object) => {
+      const item = {type: 'object', properties: {a: {type: 'string', ...rest}}}
+      return compile({type: 'array', items: Array(100).fill(item)}, 'Root')
+    }
+    expect(await compiled({default: 'x'.repeat(90)})).toBe(await compiled({}))
+  })
+
+  test('make no name for an item', async () => {
+    const f = {
+      type: 'array',
+      maxItems: 2,
+      items: {type: 'object', properties: {a: {type: 'string', default: 'x'}}, additionalProperties: false},
+    }
+    expect(await compile({properties: {f}} as JSONSchema, 'Root')).not.toContain('RootFItem')
   })
 })

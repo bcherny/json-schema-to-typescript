@@ -7,6 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
+import {readDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
@@ -965,6 +966,7 @@ export function inlineReferences(
     parents.delete(node)
   }
 
+  readDefaults(roots, _ => linkOf(_)?.target?.node)
   for (const node of roots) {
     const reference = linkOf(node)
     if (reference?.target && isSameType(node as JSONSchema, reference.target.node)) {
@@ -1024,8 +1026,6 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
   return (
     typeof name === 'string' &&
     toSafeString(name) === toSafeString(String(root.title ?? title ?? root.$id ?? root.id ?? name)) &&
-    // (which others that refer to the target don't have)
-    (!hasOwn(root, 'default') || repeats(root.default, (target as JSONSchema).default)) &&
     Object.keys(root).every(
       _ => !TYPE_RELEVANT_KEYWORDS.has(_) || _ === '$id' || _ === 'id' || repeats(root[_], (target as JSONSchema)[_]),
     )

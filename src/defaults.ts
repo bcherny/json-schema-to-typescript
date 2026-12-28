@@ -1,35 +1,93 @@
 import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
-import {LinkedJSONSchema} from './types/JSONSchema'
+import type {JSONSchema} from './types/JSONSchema'
 import {isDeepEqual, isPlainObject} from './objects'
 
 /** A longer `default` says more than fits in a comment */
 const MAX_DEFAULT_LENGTH = 100
 
+/** For the `properties` of a schema: the default of each one that a `$ref` or an `allOf` may have a say in */
+const written = new WeakMap<object, Map<string, string | undefined>>()
+
 /**
- * The default of a property with this schema, as text for its comment. If the schema has none of its own, that is what its
- * `allOf` says, such as a `$ref` with a `description` beside it, or the schema that it lets be `null`.
+ * Finds the default of each property while its schema is as it was written: once a `$ref` is replaced and the schema is
+ * normalized, it can't be told anymore whose default is whose.
+ *
+ * @param targetOf what the `$ref` of a schema leads to
  */
-export function defaultTextOf(schema: LinkedJSONSchema | boolean): string | undefined {
-  const texts = new Set<string | undefined>()
-  // (a set, as an `allOf` may contain itself)
-  const schemas = new Set([schema])
-  for (const next of schemas) {
-    if (typeof next === 'boolean' || !isPlainObject(next)) {
-      continue // (the parser reports what is no schema)
-    }
-    if ('default' in next) {
-      texts.add(textOfDefault(next.default))
+export function readDefaults(roots: unknown[], targetOf: (schema: object) => unknown): void {
+  const seen = new Set<unknown>()
+  const pending = [...roots]
+  while (pending.length) {
+    const next = pending.pop()
+    if (typeof next !== 'object' || next === null || seen.has(next)) {
       continue
     }
-    const {allOf, anyOf} = next
-    if (Array.isArray(allOf)) {
-      allOf.forEach(_ => schemas.add(_))
+    seen.add(next)
+    const {properties} = next as JSONSchema
+    if (isPlainObject(properties)) {
+      const found = new Map<string, string | undefined>()
+      for (const [key, value] of Object.entries(properties!)) {
+        if (isPlainObject(value) && ('$ref' in value || 'allOf' in value)) {
+          found.set(key, findDefault(value, targetOf))
+        }
+      }
+      if (found.size) {
+        written.set(properties!, found)
+      }
     }
-    if (anyOf?.length === 2 && isPlainObject(anyOf[1]) && isDeepEqual({...anyOf[1]}, {type: 'null'})) {
-      schemas.add(anyOf[0])
+    for (const key of Object.keys(next)) {
+      pending.push((next as Record<string, unknown>)[key])
     }
   }
-  return texts.size === 1 ? [...texts][0] : undefined
+}
+
+/** The default of a property, as text for its comment */
+export function defaultTextOf(properties: Record<string, unknown>, key: string): string | undefined {
+  const found = written.get(properties)
+  return found?.has(key) ? found.get(key) : findDefault(properties[key])
+}
+
+/**
+ * The default that `schema` says itself, also in an `allOf` or beside `null`, or else the one of what its `$ref`s lead to.
+ * None if there are several.
+ */
+function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): string | undefined {
+  const seen = new Set<unknown>()
+  let level = [schema]
+  while (level.length) {
+    const texts = new Set<string | undefined>()
+    const targets: unknown[] = []
+    // (`level` grows meanwhile)
+    for (const next of level) {
+      if (!isPlainObject(next) || seen.has(next)) {
+        continue // (the parser reports what is no schema)
+      }
+      seen.add(next)
+      const {allOf, anyOf} = next as JSONSchema
+      if ('default' in (next as JSONSchema)) {
+        texts.add(textOfDefault((next as JSONSchema).default))
+        continue
+      }
+      if (Array.isArray(allOf)) {
+        allOf.forEach(_ => level.push(_))
+      }
+      if (Array.isArray(anyOf) && anyOf.length === 2 && isNull(anyOf[1])) {
+        level.push(anyOf[0])
+      }
+      if (targetOf && '$ref' in (next as JSONSchema)) {
+        targets.push(targetOf(next as JSONSchema))
+      }
+    }
+    if (texts.size) {
+      return texts.size === 1 ? [...texts][0] : undefined
+    }
+    level = targets
+  }
+  return undefined
+}
+
+function isNull(schema: unknown): boolean {
+  return isPlainObject(schema) && isDeepEqual({...(schema as object)}, {type: 'null'})
 }
 
 /**
@@ -77,59 +135,88 @@ function isShortJSON(value: unknown): boolean {
   return true
 }
 
-/** Which types were compared with which, so that it is done once */
-export type Compared = Map<AST, Set<AST>>
-
 /**
- * Leaves out each `default` in `kept` that `other` doesn't have in the same place, or for which that place isn't found.
- * They are the same type otherwise, and `kept` is to stand for both.
+ * Types of which one is to stand for the others, as they are the same except for their defaults. That one can't have a
+ * default which the others don't have in the same place.
  */
-export function keepSharedDefaults(kept: AST, other: AST, compared: Compared = new Map()): void {
-  const pending: [AST, AST | undefined][] = [[kept, other]]
-  const compareAll = (kept: AST[], others: AST[]) =>
-    kept.forEach((_, i) => pending.push([_, kept.length === others.length ? others[i] : undefined]))
-  while (pending.length) {
-    const [a, b] = pending.pop()!.map(_ => _ && withoutWrapper(_)) as [AST, AST | undefined]
-    if (a === b) {
-      continue
+export class SameTypes {
+  private readonly compared = new Map<AST, Set<AST>>()
+  /** Which properties are the same one */
+  private readonly pairs: [TInterfaceParam, TInterfaceParam][] = []
+
+  /** Tells that one of `one` and `other` stands for both */
+  add(one: AST, other: AST): void {
+    const pending: [AST | undefined, AST | undefined][] = [[one, other]]
+    const addAll = (ones: AST[], others: AST[]) => {
+      if (ones.length === others.length) {
+        ones.forEach((_, i) => pending.push([_, others[i]]))
+      } else {
+        ;[...ones, ...others].forEach(_ => pending.push([_, undefined]))
+      }
     }
-    if (a.type !== b?.type) {
-      leaveOutDefaults(a)
-      continue
-    }
-    const others = compared.get(a) ?? new Set()
-    compared.set(a, others)
-    if (others.has(b)) {
-      continue
-    }
-    others.add(b)
-    if (a.type === 'INTERFACE' && b.type === 'INTERFACE') {
-      const params = paramsByKey(b)
-      for (const [key, param] of paramsByKey(a)) {
-        const same = params.get(key)
-        if (param.defaultText !== same?.defaultText) {
-          delete param.defaultText
+    while (pending.length) {
+      const [a, b] = pending.pop()!.map(_ => _ && withoutWrapper(_))
+      if (a === b) {
+        continue
+      }
+      if (!a || !b || a.type !== b.type) {
+        // (places that aren't found in the other one)
+        ;[a, b].forEach(_ => _ && leaveOutDefaults(_))
+        continue
+      }
+      const others = this.compared.get(a) ?? new Set()
+      this.compared.set(a, others)
+      if (others.has(b)) {
+        continue
+      }
+      others.add(b)
+      if (a.type === 'INTERFACE' && b.type === 'INTERFACE') {
+        const [params, otherParams] = [paramsByKey(a), paramsByKey(b)]
+        for (const key of new Set([...params.keys(), ...otherParams.keys()])) {
+          const [param, same] = [params.get(key), otherParams.get(key)]
+          if (param && same) {
+            this.pairs.push([param, same])
+          } else {
+            delete (param ?? same)!.defaultText
+          }
+          pending.push([param?.ast, same?.ast])
         }
-        pending.push([param.ast, same?.ast])
-      }
-      compareAll(a.superTypes, b.superTypes)
-    } else if (a.type === 'TUPLE' && b.type === 'TUPLE') {
-      // (one may list the items that the other has as its rest)
-      for (let i = 0; i < Math.max(a.params.length, b.params.length); i++) {
-        const item = a.params[i] ?? a.spreadParam
-        if (item) {
-          pending.push([item, b.params[i] ?? b.spreadParam])
+        addAll(a.superTypes, b.superTypes)
+      } else if (a.type === 'TUPLE' && b.type === 'TUPLE') {
+        // (one may list the items that the other has as its rest)
+        for (let i = 0; i < Math.max(a.params.length, b.params.length); i++) {
+          pending.push([a.params[i] ?? a.spreadParam, b.params[i] ?? b.spreadParam])
         }
+        if (a.spreadParam && b.spreadParam) {
+          pending.push([a.spreadParam, b.spreadParam])
+        }
+      } else if (a.type === 'UNION' || a.type === 'INTERSECTION') {
+        addAll(a.params, (b as typeof a).params)
+      } else {
+        addAll(membersOf(a), membersOf(b))
       }
-      if (a.spreadParam && b.spreadParam) {
-        pending.push([a.spreadParam, b.spreadParam])
-      }
-    } else if (a.type === 'UNION' || a.type === 'INTERSECTION') {
-      compareAll(a.params, (b as typeof a).params)
-    } else {
-      compareAll(membersOf(a), membersOf(b))
     }
   }
+
+  /** Leaves out the defaults on which types that are the same disagree. Those may be the same as others, and so on */
+  leaveOutOthers(): void {
+    for (let before = -1, count = 0; count > before;) {
+      before = count
+      for (const pair of this.pairs) {
+        if (pair[0].defaultText !== pair[1].defaultText) {
+          pair.forEach(_ => delete _.defaultText)
+          count++
+        }
+      }
+    }
+  }
+}
+
+/** Leaves out the defaults on which these types disagree, which are the same otherwise */
+export function keepSharedDefaults(one: AST, other: AST): void {
+  const types = new SameTypes()
+  types.add(one, other)
+  types.leaveOutOthers()
 }
 
 function leaveOutDefaults(ast: AST): void {

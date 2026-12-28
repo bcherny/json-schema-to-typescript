@@ -185,23 +185,14 @@ export let generateType = memoize(generateRawType)
 export function forgetGeneratedTypes(): void {
   typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
   generateType = memoize(generateRawType)
-  printedType = memoize(generatePrintedType)
   contradictsBases = memoize(findContradiction)
 }
 
-/** The same with the defaults, for how long it gets */
-export let printedType = memoize(generatePrintedType)
-
-function generatePrintedType(ast: AST, options: Options): string {
-  return generateFlatType(ast, options, true)
-}
-
 function generateRawType(ast: AST, options: Options): string {
-  return generateFlatType(ast, options, false)
+  return withDefaults(false, () => flatTextOf(typeText(ast, options)))
 }
 
-function generateFlatType(ast: AST, options: Options, areDefaultsShown: boolean): string {
-  const {comment, doc} = withDefaults(areDefaultsShown, () => typeText(ast, options))
+function flatTextOf({comment, doc}: TypeText): string {
   return comment === undefined ? flatten(doc) : flatten([comment, '\n', doc])
 }
 
@@ -274,11 +265,13 @@ function generateTypeText(ast: AST, options: Options): TypeText {
         tuples of 30 numbers took 4 MB. So a union that would repeat too much uses the operator. (One
         for a `maxItems` doesn't: the option of that name says how long it may get.)
         */
-          const repetition = items.reduce(
-            (total, _, i) =>
-              total + printedType(astParams[i], options).length * (items.length - 1 - Math.max(i, minItems - 1)),
-            0,
-          )
+          const repetitionOf = (texts: string[]) =>
+            texts.reduce((sum, _, i) => sum + _.length * (items.length - 1 - Math.max(i, minItems - 1)), 0)
+          const repetition = repetitionOf(astParams.map(_ => generateType(_, options)))
+          // (which type it is doesn't depend on the defaults)
+          if (showsDefaults && repetitionOf(items.map(flatTextOf)) > MAX_TUPLE_REPETITION) {
+            return withDefaults(false, () => typeText(ast, options))
+          }
           if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {
             return toTuple(withSpreadParam(items.map((item, i) => (i < minItems ? item : syntax.optional(item)))))
           }

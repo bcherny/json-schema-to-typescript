@@ -279796,6 +279796,9 @@ export type CoreSchemaMetaSchema =
       minimum?: number;
       exclusiveMinimum?: number;
       maxLength?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minLength?: NonNegativeIntegerDefault0;
       pattern?: string;
       /**
@@ -279807,6 +279810,9 @@ export type CoreSchemaMetaSchema =
        */
       items?: CoreSchemaMetaSchema | SchemaArray;
       maxItems?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minItems?: NonNegativeIntegerDefault0;
       /**
        * @default false
@@ -279817,6 +279823,9 @@ export type CoreSchemaMetaSchema =
        */
       contains?: CoreSchemaMetaSchema;
       maxProperties?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minProperties?: NonNegativeIntegerDefault0;
       /**
        * @default []
@@ -287910,6 +287919,9 @@ export type JSONSchema = (
      */
     exclusiveMinimum?: boolean;
     maxLength?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minLength?: PositiveIntegerDefault0;
     pattern?: string;
     /**
@@ -287921,12 +287933,18 @@ export type JSONSchema = (
      */
     items?: JSONSchema | SchemaArray;
     maxItems?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minItems?: PositiveIntegerDefault0;
     /**
      * @default false
      */
     uniqueItems?: boolean;
     maxProperties?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minProperties?: PositiveIntegerDefault0;
     required?: StringArray;
     /**
