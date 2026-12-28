@@ -605,7 +605,17 @@ function withItemsComment<A extends AST>(ast: A): A {
   if (itemsComment === undefined) {
     return ast
   }
-  return {...ast, comment: ast.comment ? ast.comment + '\n\n' + itemsComment : itemsComment}
+  return {...ast, comment: ast.comment ? addItemsComment(ast.comment, itemsComment) : itemsComment}
+}
+
+/** The tags that the normalizer ends the comment of an array with */
+const LIMITS = /(^|\n\n)(@minItems \S+\n)?@(min|max)Items \S+$/
+
+/** Before those tags: editors read what follows a tag as the text of that tag */
+function addItemsComment(comment: string, itemsComment: string): string {
+  const [limits] = LIMITS.exec(comment) ?? ['']
+  const description = comment.slice(0, comment.length - limits.length)
+  return [description, itemsComment, limits.trim()].filter(Boolean).join('\n\n')
 }
 
 function getItemsComment(ast: AST): string | undefined {

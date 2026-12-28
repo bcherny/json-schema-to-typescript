@@ -283585,6 +283585,20 @@ export interface Trip {
    */
   atLeastOne?: [string, ...string[]];
   /**
+   * Goes before the tags
+   *
+   * Items: Item desc
+   *
+   * @maxItems 300
+   */
+  limited?: [string, ...string[]];
+  /**
+   * Items: Item desc only
+   *
+   * @maxItems 300
+   */
+  limitedUndescribed?: string[];
+  /**
    * Items: First line
    * Second line
    */
