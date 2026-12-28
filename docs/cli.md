@@ -83,7 +83,7 @@ error: These types are out of date:
 To update them, run the same without --check.
 ```
 
-It doesn't notice types that are left over from a schema you deleted. Delete those yourself, or let `--watch` do it.
+It doesn't notice types that are left over from a schema you deleted. Delete those yourself. (`--watch` does it for you if it is running when you delete the schema.)
 
 ## Many schemas, one output
 
