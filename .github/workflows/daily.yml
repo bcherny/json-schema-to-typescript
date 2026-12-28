@@ -37,7 +37,7 @@ jobs:
       run: bun run fuzz:cli --seed ${{ github.run_id }} --runs 30000 --processes 200
     - name: Check random values against the types
       if: ${{ !cancelled() }}
-      run: bun run fuzz:values --start ${{ github.run_id }} --seeds 10000 --allow-inferred
+      run: bun run fuzz:values --start ${{ github.run_id }} --seeds 10000 --any-seed
 
   newest-dependencies:
     if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'

@@ -4,7 +4,7 @@
  * a value that Ajv says is valid and known-values.json doesn't list it: README.md, "Values", has more.
  *
  * Usage, after `bun run build:server`:
- *   node test/fuzz/values.js [--start N] [--seeds N] [--allow-inferred]
+ *   node test/fuzz/values.js [--start N] [--seeds N] [--any-seed]
  */
 const Ajv = require('ajv').default
 const Ajv2020 = require('ajv/dist/2020').default
@@ -116,15 +116,19 @@ async function tryCases(cases) {
     }
     for (const file in files) sources.set(`${n}/${file}`, files[file])
     const tried = Object.entries(valid).flatMap(([name, values]) => {
-      // The type of a `$ref` that adds something to a definition can have the definition's name, if that has no type here
       if (name && !one.options.unreachableDefinitions && !files['defs.ts']) return []
+      if (isChanged(name, one.schema)) return []
       const file = name && files['defs.ts'] ? 'defs' : 'out'
-      const type = name || 'Main'
-      const isDeclared = new RegExp(`^export (interface|type) ${type}\\b`, 'm').test(files[`${file}.ts`])
-      // (one that is only `true` or a `$ref` needs no type)
-      const definition = name && one.schema[definitionsKey(one.schema)][name]
-      if (!isDeclared && definition !== true && !definition.$ref) problems[n].push({kind: 'invalid output', message: `There is no type ${type}`})
-      return isDeclared ? values.map(value => ({name, value, type: `import('./${file}').${type}`})) : []
+      // (in one file, the type can be named after the file it is from: `DefsNode`)
+      const type = [name || 'Main', `Defs${name}`].find(_ =>
+        new RegExp(`^export (interface|type) ${_}\\b`, 'm').test(files[`${file}.ts`]),
+      )
+      if (type) return values.map(value => ({name, value, type: `import('./${file}').${type}`}))
+      // One that is only `true` or a `$ref` needs no type
+      const definition = one.schema[definitionsKey(one.schema)]?.[name]
+      if (!name || (definition && definition !== true && !definition.$ref))
+        problems[n].push({kind: 'invalid output', message: `There is no type ${name || 'Main'}`})
+      return []
     })
     lines.set(`${n}/values.ts`, tried)
   }
@@ -163,14 +167,28 @@ async function tryCases(cases) {
   return problems
 }
 
-/** A value whose strings, numbers, booleans and empty lists have the narrowest type, whatever is expected there */
+/** Whether a `$ref` to a definition adds something to it. The type of that can take the definition's name */
+function isChanged(name, node) {
+  if (node === null || typeof node !== 'object') return false
+  const {$ref, description: _, ...rest} = node
+  if (typeof $ref === 'string' && $ref.endsWith(`/${name}`) && Object.keys(rest).length) return true
+  return Object.values(node).some(child => isChanged(name, child))
+}
+
+/**
+ * A value whose strings, numbers, booleans and lists have the narrowest type, whatever is expected there. Objects
+ * stay as they are, and so do lists of them: TypeScript finds no properties that shouldn't be there after an `as`.
+ */
 function asConst(value) {
-  if (Array.isArray(value) && !value.length) return '[] as []'
+  if (Array.isArray(value) && !hasObject(value)) return `${literal(value)} as ${literal(value)}`
   if (Array.isArray(value)) return `[${value.map(asConst).join(', ')}]`
   if (value === null) return 'null'
   if (typeof value !== 'object') return `${literal(value)} as const`
   return `{${Object.entries(value).map(([key, one]) => `${literal(key)}: ${asConst(one)}`).join(', ')}}`
 }
+
+const hasObject = value =>
+  Array.isArray(value) ? value.some(hasObject) : value !== null && typeof value === 'object'
 
 // ------------------------------------------------------------------------- shrinking
 
@@ -201,7 +219,7 @@ async function shrink(one, problem) {
   // Leaving things out can cause other errors, but those begin with other words
   const isSame = _ => _.kind === kind && (isAboutValue || _.message.slice(0, 20) === message.slice(0, 20))
   let now = problem
-  let best = {...one, valid: isAboutValue ? {[name]: [problem.value]} : {'': []}}
+  let best = {...one, valid: isAboutValue ? {[name]: [problem.value]} : Object.fromEntries(Object.keys(one.valid).map(_ => [_, []]))}
   for (;;) {
     const candidates = []
     const add = change => {
@@ -233,8 +251,8 @@ async function shrink(one, problem) {
 // ------------------------------------------------------------------------------ main
 
 function parseArgs(argv) {
-  const defaults = {start: 1, seeds: 1000, 'allow-inferred': false}
-  const args = minimist(argv, {default: defaults, boolean: ['allow-inferred']})
+  const defaults = {start: 1, seeds: 1000, 'any-seed': false}
+  const args = minimist(argv, {default: defaults, boolean: ['any-seed']})
   const unknown = [...Object.keys(args).filter(k => k !== '_' && !(k in defaults)), ...args._]
   if (unknown.length) throw new Error(`unknown arguments: ${unknown.join(' ')}`)
   return args
@@ -292,9 +310,11 @@ async function main() {
   console.log(`${args.seeds} schemas and ${tried} valid values in ${((Date.now() - started) / 1000).toFixed(1)} s`)
 
   const known = JSON.parse(readFileSync(KNOWN, 'utf8')).findings
-  const isKnown = ({seed, problem}) => known.some(_ => _.kind === problem.kind && _.seeds.includes(seed))
-  const isAllowed = ({problem}) => args['allow-inferred'] && problem.kind === 'inferred'
-  const fresh = findings.filter(_ => !isKnown(_) && !isAllowed(_))
+  const isKnown = ({seed, problem: {kind, message}}) =>
+    known.some(
+      _ => _.kind === kind && message.startsWith(_.message ?? '') && (args['any-seed'] || _.seeds.includes(seed)),
+    )
+  const fresh = findings.filter(_ => !isKnown(_))
   console.log(`${findings.length} findings, ${fresh.length} of them new`)
   for (const {kind, seeds} of known)
     for (const seed of seeds)
