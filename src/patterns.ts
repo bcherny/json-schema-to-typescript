@@ -13,10 +13,13 @@ const MAX_STEPS = 1_000_000
 /** For everything that a compile tests. Enough for thousands of keys and patterns, and done within seconds */
 const MAX_STEPS_IN_ALL = 100_000_000
 
-/** What `RegExp` may take for one text, in its own steps, which are shorter. More if only it can follow the pattern */
+/** What `RegExp` may take for one text, in its own steps, which are shorter. More if this can't decide it in fewer */
 const MAX_STEPS_OF_REGEXP = 100_000
-const MAX_STEPS_OF_ONLY_REGEXP = 5_000_000
+const MAX_STEPS_OF_REGEXP_AFTER_ALL = 5_000_000
 const REGEXP_STEPS_PER_STEP = 100
+
+/** That text in a pattern is compared with */
+const CHARACTERS_PER_STEP = 20
 
 /** Reading a pattern takes memory: up to 100 bytes for each character */
 const MAX_LENGTH = 1_000_000
@@ -31,7 +34,7 @@ class Undecided extends Error {}
  */
 export class Patterns {
   private stepsLeft = MAX_STEPS_IN_ALL
-  private readonly known = new Map<string, KnownPattern>()
+  private readonly known = new Map<string, KnownPattern | Error>()
 
   /**
    * Whether some part of `text` matches `pattern`, or `undefined` if that can't be told in a reasonable time. Throws if
@@ -46,17 +49,24 @@ export class Patterns {
     return known.results.get(text)
   }
 
-  private decide({regExp, reader}: KnownPattern, text: string): boolean | undefined {
+  private decide({pattern, regExp, reader}: KnownPattern, text: string): boolean | undefined {
     if (!reader || this.stepsLeft <= 0) {
       return undefined
     }
-    const stepsOfRegExp = reader.stepsOfRegExp(text.length)
-    if (stepsOfRegExp > (reader.isOnlyForRegExp ? MAX_STEPS_OF_ONLY_REGEXP : MAX_STEPS_OF_REGEXP)) {
-      const {isMatch, steps} = reader.follow(text, Math.min(this.stepsLeft, MAX_STEPS))
-      this.stepsLeft -= steps
-      return isMatch
+    if (!reader.knowsSteps(text.length)) {
+      this.stepsLeft -= pattern.length // (it goes through the whole pattern)
     }
-    this.stepsLeft -= Math.ceil(stepsOfRegExp / REGEXP_STEPS_PER_STEP)
+    const stepsOfRegExp = reader.stepsOfRegExp(text.length)
+    const steps = Math.ceil(stepsOfRegExp / REGEXP_STEPS_PER_STEP)
+    const mayUseRegExp = stepsOfRegExp <= MAX_STEPS_OF_REGEXP_AFTER_ALL
+    if (stepsOfRegExp > MAX_STEPS_OF_REGEXP) {
+      const followed = reader.follow(text, Math.max(0, Math.min(this.stepsLeft, mayUseRegExp ? steps : MAX_STEPS)))
+      this.stepsLeft -= followed.steps
+      if (followed.isMatch !== undefined || !mayUseRegExp || this.stepsLeft <= 0) {
+        return followed.isMatch
+      }
+    }
+    this.stepsLeft -= steps
     return regExp.test(text)
   }
 
@@ -64,19 +74,32 @@ export class Patterns {
     const id = `${flags}/${pattern}`
     let known = this.known.get(id)
     if (!known) {
-      const regExp = new RegExp(pattern, flags)
-      const steps = pattern.length * STEPS_TO_READ_CHARACTER
-      const isTooLong = pattern.length > MAX_LENGTH || steps > this.stepsLeft
-      const reader = isTooLong ? undefined : unlessUndecided(() => new PatternReader(pattern, flags))
-      this.stepsLeft -= isTooLong ? 0 : steps
-      known = {regExp, reader, results: new Map()}
+      known = this.readNew(pattern, flags)
       this.known.set(id, known)
     }
+    if (known instanceof Error) {
+      throw known
+    }
     return known
+  }
+
+  private readNew(pattern: string, flags: 'u' | ''): KnownPattern | Error {
+    let regExp: RegExp
+    try {
+      regExp = new RegExp(pattern, flags)
+    } catch (error) {
+      return error as Error
+    }
+    const steps = pattern.length * STEPS_TO_READ_CHARACTER
+    const isTooLong = pattern.length > MAX_LENGTH || steps > this.stepsLeft
+    const reader = isTooLong ? undefined : unlessUndecided(() => new PatternReader(pattern, flags))
+    this.stepsLeft -= isTooLong ? 0 : steps
+    return {pattern, regExp, reader, results: new Map()}
   }
 }
 
 interface KnownPattern {
+  pattern: string
   regExp: RegExp
   /** Not if the pattern is too long */
   reader: PatternReader | undefined
@@ -134,8 +157,6 @@ const NOWHERE: Places = new Set()
 
 /** The pattern has to be one that `RegExp` accepts */
 export class PatternReader {
-  /** Whether it has a part that `follow` can't follow */
-  isOnlyForRegExp = false
   private at = 0
   private readonly alternatives: {parts: Part[]; isFromStart: boolean}[] = []
   private readonly classes = new Map<string, RegExp>()
@@ -151,6 +172,10 @@ export class PatternReader {
       const isFromStart = this.pattern[this.at] === '^'
       this.alternatives.push({parts: this.readSequence(), isFromStart})
     } while (this.take('|'))
+  }
+
+  knowsSteps(length: number): boolean {
+    return this.knownSteps.has(length)
   }
 
   /** How many steps `RegExp` takes at most to test a text of this length */
@@ -242,6 +267,9 @@ export class PatternReader {
       },
       effort: length => {
         const times = Math.max(min, Math.min(max, length + 1))
+        if (!times) {
+          return ONE_STEP
+        }
         const {ways, steps} = part.effort(length)
         return ways === 1
           ? {ways: times - min + 1, steps: 1 + times * steps}
@@ -288,7 +316,7 @@ export class PatternReader {
       return {ways: sum(efforts.map(_ => _.ways)), steps: 1 + sum(efforts.map(_ => _.steps))}
     }
     if (flags) {
-      return this.onlyForRegExp(effort) // (`(?i:x)`)
+      return onlyForRegExp(effort) // (`(?i:x)`)
     }
     const endsOf = (from: Places, direction: Direction) => {
       if (sequences.length === 1) {
@@ -320,7 +348,7 @@ export class PatternReader {
     }
     // A backreference (`\1`, `\k<name>`), or what only patterns without the flag `u` have: `\012`, or a `\c` for itself
     if (this.takeMatch(/[1-9]\d*|k(?:<[^>]*>)?|0\d+|c(?![a-zA-Z])/y)) {
-      return this.onlyForRegExp(length => ({ways: 1, steps: length + 1}))
+      return onlyForRegExp(length => ({ways: 1, steps: length + 1}))
     }
     const [escaped] = this.takeMatch(
       this.flags
@@ -351,7 +379,7 @@ export class PatternReader {
       while (i < characters.length && characters[i] === this.characters[place + i]) {
         i++
       }
-      this.count(i)
+      this.count(i / CHARACTERS_PER_STEP)
       return i === characters.length
     })
   }
@@ -382,16 +410,6 @@ export class PatternReader {
         return new Set([...from].filter(isMatch))
       },
       effort: () => ONE_STEP,
-    }
-  }
-
-  private onlyForRegExp(effort: Part['effort']): Part {
-    this.isOnlyForRegExp = true
-    return {
-      endsOf: () => {
-        throw new Undecided()
-      },
-      effort,
     }
   }
 
@@ -430,6 +448,15 @@ function effortOfSequence(parts: Part[], length: number): Effort {
     ways *= next.ways
   }
   return {ways, steps}
+}
+
+function onlyForRegExp(effort: Part['effort']): Part {
+  return {
+    endsOf: () => {
+      throw new Undecided()
+    },
+    effort,
+  }
 }
 
 function sum(numbers: number[]): number {

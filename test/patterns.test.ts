@@ -83,6 +83,9 @@ test('random patterns match what they match in JavaScript', () => {
 })
 
 test('an invalid pattern throws', () => {
+  const patterns = new Patterns()
+  expect(() => patterns.test('(', 'a', '')).toThrow()
+  expect(() => patterns.test('(', 'a', '')).toThrow()
   expect(() => matchesPattern('(', 'a', '')).toThrow()
   expect(() => matchesPattern('\\-', 'a', 'u')).toThrow()
 })
@@ -131,6 +134,10 @@ test('ordinary patterns are decided, however many there are', () => {
   expect(new Patterns().test(unanchored.join('|'), 'n'.repeat(100), 'u')).toBe(false)
   const urls = names.map(_ => `https://example\\.com/schemas/${_}/v1/${'x'.repeat(40)}`)
   expect(new Patterns().test(`^(${urls.join('|')})$`, urls[0].replace('\\', ''), 'u')).toBe(true)
+  const alike = new Patterns()
+  expect(urls.slice(0, 1500).every(_ => alike.test(`^(${urls.join('|')})$`, _.replace('\\', ''), 'u') === true)).toBe(
+    true,
+  )
   const isRepeated = (_: string) => new Patterns().test('^([a-z]+)_\\1_(id|name|type)$', _, 'u')
   expect(isRepeated('widget_widget_name')).toBe(true)
   expect(isRepeated('some_long_property_name')).toBe(false)
@@ -151,6 +158,10 @@ test.each<[string, boolean | undefined]>([
   ['^((((()){99999}){99999}){99999}){99999}$', undefined],
   [`^${'('.repeat(50)}a${')*'.repeat(50)}$`, undefined],
   ['^(?!(a+)+$)', true],
+  ['^(?:((a+)+)+){0}(a+)+$', false],
+  ['^(?:(?!.*--).)*-$', false],
+  ['^(?:(?=[^!]*[^!]$)a)*-$', false],
+  [`^b${'(?:a)'.repeat(100_000)}`, false],
 ])('%s takes no time', (pattern, isMatch) => {
   const start = performance.now()
   expect(matchesPattern(pattern, `${LONG}!`, 'u')).toBe(isMatch)
