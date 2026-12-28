@@ -26,8 +26,9 @@
 
 ## Type names
 
-A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`. The root type can also take the file's name. To choose names yourself, use [`customName`](options.md).
+A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`, else its file. To choose names yourself, use [`customName`](options.md).
 
+- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`.
 - **Same title, same type:** schemas that are identical share one type.
 - **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name.
 
@@ -89,7 +90,7 @@ Versions of JSON Schema are called drafts. The table above covers draft 4 and th
 | `$ref` next to other keywords | 2019-09 | Keywords that add to the target, such as `properties` or `required`, give `Foo & {…}`. Keywords that adjust it, such as `type`, `enum` or `additionalProperties`, give a changed copy, which may get a name of its own |
 | `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`, but the type stays open where another keyword may allow more |
 | `dependentRequired` | 2019-09 | A union: `{card?: never} \| {address: string}` if a `card` needs an `address`. With more than five in a schema, they are ignored. Lists in draft 4's `dependencies` work the same way |
-| `if`, `then`, `else` | draft 7 | A union with a member for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. If the schema doesn't list all values, as in an `enum`, there is a member for the others: `{by: 'email'; to: string} \| {by: string}`. A member says which properties are required or not allowed, and gives a type to those that have none outside the `then` or `else`. The rest is ignored |
+| `if`, `then`, `else` | draft 7 | A union with a member for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list the values, as in an `enum`; otherwise, only whether the property is there counts. A member says which properties are required or not allowed, is a closed object if its `then` or `else` has `additionalProperties: false`, and gives a type to those that have none outside the `then` or `else`. The rest is ignored |
 | `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching anchor in the schema you compile, or else the only one there is. `unknown` if several match |
 
 ## Not supported

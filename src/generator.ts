@@ -553,8 +553,13 @@ function generateIndexSignatureType(
   return members.length === 1 ? members[0] : syntax.union(members)
 }
 
+/** (The others are in the AST for their types alone, which are declared by themselves) */
+function isPrinted(param: TInterfaceParam): boolean {
+  return !param.isPatternProperty && !param.isUnreachableDefinition
+}
+
 function generateInterface(ast: TInterface, options: Options, isDeclaration = false): TypeText {
-  const params = ast.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
+  const params = ast.params.filter(isPrinted)
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
@@ -706,7 +711,10 @@ function intersectWithBases(ast: TInterface, body: TypeText, options: Options): 
   if (!bases.length) {
     return body
   }
-  return syntax.intersection([...bases.map(_ => typeText(_, options)), body])
+  // (`A & {}` is `A` if that is an object. If `A` may be `null`, the `{}` rules that out)
+  const isBodyNeeded = ast.params.some(isPrinted) || !bases.some(_ => _.type === 'INTERFACE')
+  const members = [...bases.map(_ => typeText(_, options)), ...(isBodyNeeded ? [body] : [])]
+  return members.length === 1 ? members[0] : syntax.intersection(members)
 }
 
 /** Whether TypeScript has to know what `part` is to tell what `ast` is: it doesn't for the members of an interface */
@@ -751,7 +759,7 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of a property that a base has as well, and requires or gives another type (TS2430)
  */
 const contradictsBases = memoize((ast: TInterface): boolean => {
-  const membersOf = (_: TInterface) => _.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
+  const membersOf = (_: TInterface) => _.params.filter(isPrinted)
   const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
       return []
@@ -839,7 +847,7 @@ function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
 
 /** Its only rendered member is the `never` index signature (declared-only params may sit beside it) */
 function isClosedEmptyObject(ast: TInterface): boolean {
-  const rendered = ast.params.filter(_ => !_.isPatternProperty && !_.isUnreachableDefinition)
+  const rendered = ast.params.filter(isPrinted)
   return rendered.length === 1 && rendered[0].isIndexSignature && rendered[0].ast.type === 'NEVER'
 }
 

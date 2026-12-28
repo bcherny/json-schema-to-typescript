@@ -1,4 +1,4 @@
-/** Each `then` and `else` here lists all properties. The values of `type` that no `if` tests for have a member too */
+/** Each `then` and `else` here lists all properties */
 const closed = (properties: object, required: string[]) => ({
   properties: {type: true, ...properties},
   required,
@@ -15,7 +15,7 @@ export const input = {
   definitions: {
     step: {
       type: 'object',
-      properties: {type: {description: 'The name of a plugin, or one of ours', type: 'string'}},
+      properties: {type: {description: 'The name of a plugin, or one of ours', enum: ['run', 'wait', 'plugin']}},
       required: ['type'],
       if: {properties: {type: {const: 'run'}}},
       then: closed({command: {type: 'string'}}, ['command']),

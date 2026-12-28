@@ -1,5 +1,6 @@
 /**
  * What `extends` another schema has the properties of that too, also with no name to declare it by.
+ * `memberless` is just `Base`, but `Nullable` still needs `& {}`, which rules out `null`.
  * Of `anything` and `closed`, nothing can be added to `a`. `Node` is one of its own members, whose base adds nothing.
  *
  * @see https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26
@@ -17,6 +18,8 @@ export const input = {
     anything: {...extending, extends: {title: 'Anything'}},
     closed: {...extending, extends: {title: 'Closed', type: 'object', additionalProperties: false}},
     union: {anyOf: [extending, {type: 'number'}]},
+    memberless: {type: 'object', extends: [base]},
+    memberlessOfNullable: {type: 'object', extends: {title: 'Nullable', type: ['object', 'null'], properties: {c: {}}}},
   },
   definitions: {
     Node: {
