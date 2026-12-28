@@ -6,13 +6,13 @@ From version 15, 16 or 17, in one step. Your generated types will change, becaus
 2. Install version 18, a preview for now:
 
    ```sh
-   npm install --save-dev json-schema-to-typescript@next
+   npm install json-schema-to-typescript@next
    ```
 
 3. Delete the generated files, and generate them again. If that fails, see [Errors when you generate types](#errors-when-you-generate-types).
 4. Compile your code. If that fails, see [Errors in your code](#errors-in-your-code).
 
-If you can't update Node.js yet, stay on version 16: `npm install --save-dev json-schema-to-typescript@16`.
+If you can't update Node.js yet, stay on version 16: `npm install json-schema-to-typescript@16`.
 
 ## Errors when you generate types
 
