@@ -19,6 +19,7 @@ import {
   Intersection,
   Shared,
   Source,
+  NameForId,
   NamedByKey,
   Origin,
   Referenced,
@@ -1317,6 +1318,7 @@ function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
   return {
     ...schema,
     ...given,
+    [NameForId]: schema[NameForId],
     [NamedByKey]: schema[NamedByKey],
     [Origin]: schema[Origin],
     [Referenced]: schema[Referenced],

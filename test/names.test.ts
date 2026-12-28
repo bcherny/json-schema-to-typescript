@@ -2,7 +2,7 @@ import {describe, expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join} from 'path'
-import {compile, compileFiles, compileFromFile, JSONSchema, Options} from '../src'
+import {compile, compileFiles, compileFromFile, compileToOneFile, JSONSchema, Options} from '../src'
 import {withoutCommonFolder} from '../src/origins'
 
 /** Each declaration of `schema`'s output, by name: its lines, in alphabetical order */
@@ -523,6 +523,108 @@ describe('names', () => {
       at: {title: 'Moment', tsType: 'Date'},
     }
     expect(await namesOf({properties})).toEqual(['Config', 'SaveHandler'])
+  })
+
+  describe('of a schema with a URL as its $id', () => {
+    const url = 'https://example.com/v1/order.schema.json'
+    const first = async (schema: object, name: string, options: Partial<Options> = {}) =>
+      /^export \w+ (\w+)/m.exec(await compile(schema as JSONSchema, name, {bannerComment: '', ...options}))![1]
+
+    test('the root is named after its title, else what `compile` is given, else its $id', async () => {
+      expect(await first({title: 'Purchase', $id: url, ...object('a')}, 'Person')).toBe('Purchase')
+      expect(await first({$id: url, ...object('a')}, 'Person')).toBe('Person')
+      expect(await first({id: url, ...object('a')}, 'schemas/person.json')).toBe('Person')
+      for (const name of ['', '2024.json', 'NoName']) {
+        expect(await first({$id: url, ...object('a')}, name)).toBe('Order')
+      }
+      expect(await first({$id: 'Order', ...object('a')}, 'Person')).toBe('Order')
+    })
+
+    test('any other one is named after the last part', async () => {
+      const names = {
+        [url]: 'Order',
+        'https://example.com/order': 'Order',
+        'https://example.com/v1/order/#': 'Order',
+        'https://example.com/order%20item.json?v=1': 'OrderItem',
+        'https://example.com/kestra-0.18.json': 'Kestra018',
+        'https://example.com/schemas.json#order': 'Order',
+        'https://example.com/schemas.json#/definitions/order': 'Order',
+        'order.json': 'Order',
+        '../order.yaml': 'Order',
+        // These say too little
+        'https://example.com/order/schema#': 'HttpsExampleComOrderSchema',
+        'https://example.com/order/v1.json': 'HttpsExampleComOrderV1Json',
+        'https://example.com/order/2019-04-02': 'HttpsExampleComOrder20190402',
+        'https://example.com': 'HttpsExampleCom',
+        // These are no URLs
+        Order: 'Order',
+        'Microsoft.Order': 'MicrosoftOrder',
+        '#/properties/order': 'PropertiesOrder',
+        'urn:example:order': 'UrnExampleOrder',
+      }
+      for (const [$id, name] of Object.entries(names)) {
+        expect([$id, await namesOf({properties: {a: {$id, ...object('a')}}})]).toEqual([$id, ['Config', name].sort()])
+      }
+    })
+
+    test('what refers to the root has its name, also with more beside the $ref', async () => {
+      const properties = {a: {$ref: '#'}, b: {$ref: '#', description: 'B'}, c: {$ref: url, description: 'C'}}
+      expect(await namesOf({$id: url, properties})).toEqual(['Config'])
+    })
+
+    test('`customName` gets the $id as it is, and returning that is the same as returning nothing', async () => {
+      const ids: unknown[] = []
+      const customName: Options['customName'] = schema => {
+        ids.push(schema.$id)
+        return schema.$id
+      }
+      expect(await first({$id: url, ...object('a')}, 'Person', {customName})).toBe('Person')
+      expect(new Set(ids)).toEqual(new Set([url, undefined]))
+      expect(await first({$id: url, ...object('a')}, 'Person', {customName: _ => (_.$id ? 'Mine' : undefined)})).toBe(
+        'Mine',
+      )
+    })
+
+    test('the key of a nullable `enum` is no URL', async () => {
+      const size = {enum: ['a', 'b'], tsEnumNames: ['A', 'B']}
+      for (const nullable of [true, false]) {
+        const names = await namesOf({properties: {'config.json': {...size, nullable}}})
+        expect(names).toEqual(['Config', 'ConfigJson'])
+      }
+    })
+
+    test('a file has the same name wherever it is referred to', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'names-'))
+      const files = {
+        'person.json': {
+          $id: 'https://example.com/v1/person-record.json',
+          ...object('name'),
+          properties: {friend: {$ref: '#', description: 'A friend'}, order: {$ref: '#/definitions/x'}},
+          definitions: {x: {$id: url, ...object('a')}},
+        },
+        'user.json': {
+          $id: 'https://example.com/v1/schema',
+          properties: {
+            a: {$ref: 'person.json'},
+            b: {$ref: 'person.json', description: 'Beside it'},
+            c: {$ref: 'https://example.com/v1/person-record.json'},
+          },
+        },
+      }
+      try {
+        Object.entries(files).forEach(([name, schema]) => writeFileSync(join(dir, name), JSON.stringify(schema)))
+        const paths = Object.keys(files).map(_ => join(dir, _))
+        const declared = (text: string) => [...text.matchAll(/^export interface (\w+)/gm)].map(_ => _[1]).sort()
+        expect(declared(await compileFromFile(paths[0]))).toEqual(['Order', 'Person'])
+        expect(declared(await compileFromFile(paths[1]))).toEqual(['Order', 'Person', 'User'])
+        expect(declared(await compileToOneFile(paths))).toEqual(['Order', 'Person', 'User'])
+        const modules = await compileFiles(paths.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
+        expect(modules.map(declared)).toEqual([['Order', 'Person'], ['User']])
+        expect(modules[1]).toContain('import type {Person} from "./person.js"')
+      } finally {
+        rmSync(dir, {recursive: true})
+      }
+    })
   })
 
   describe('of several files', () => {

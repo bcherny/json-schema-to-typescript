@@ -1,7 +1,8 @@
-import {nameOf, rootNameFromFile, typeName} from './names'
+import {isAddress, nameOf, NO_NAME, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
   DefinitionKey,
+  NameForId,
   NamedByKey,
   Origin,
   Referenced,
@@ -32,6 +33,7 @@ import {
   withParts,
 } from './utils'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {path} from './node'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -618,8 +620,19 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
     return
   }
 
-  // Sub-schemas with references
+  // An address names a whole file less well than the file does (`https://example.com/v1/schema`). A `$ref` with more
+  // beside it is a copy of its target, `$id` included, and has the same name.
   const dereferencedName = dereferencedPaths.get(schema)
+  if (isAddress(schema.$id)) {
+    const isRoot = schema === rootSchema || schema.$id === rootSchema.$id
+    const file = isRoot ? fileName : dereferencedName?.includes('#') ? undefined : dereferencedName
+    const value = file && typeName(isRoot ? path.basename(file) : justName(file))
+    if (value && value !== NO_NAME) {
+      Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
+    }
+  }
+
+  // Sub-schemas with references
   if (dereferencedName === undefined) {
     return
   }
@@ -863,8 +876,12 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
-  if (inner.$id !== undefined && dereferencedName === undefined) {
-    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+  if (inner.$id !== undefined) {
+    // (the key `config.json` is no address)
+    Object.defineProperty(inner, NameForId, {enumerable: false, value: typeName(inner.$id)})
+    if (dereferencedName === undefined) {
+      Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+    }
   }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`

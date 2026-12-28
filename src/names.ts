@@ -1,8 +1,9 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
-import {LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
-import {hasTag, justName, toSafeString} from './utils'
+import {NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {hasTag, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
+import {decodePercent, splitRef} from './pointer'
 
 /*
  * Which name each exported type gets.
@@ -43,7 +44,7 @@ export interface Naming {
   isProperty?: boolean
 }
 
-const NO_NAME = 'NoName'
+export const NO_NAME = 'NoName'
 
 /** The names that definitions ask for, each with the `enum`s among them: see `describeEnum` */
 type ReservedNames = ReadonlyMap<string, ReadonlySet<string | undefined>>
@@ -70,6 +71,28 @@ export function rootNameFromFile(fileName: string): string {
   return typeName(path.basename(fileName)) || NO_NAME
 }
 
+const SCHEMA_FILE = /\.(json|ya?ml)#?$/i
+
+/** Whether an `$id` says where the schema is, as most do, rather than what it is called */
+export function isAddress($id: unknown): $id is string {
+  return typeof $id === 'string' && (/^[a-z][a-z\d+.-]*:\/\//i.test($id) || SCHEMA_FILE.test($id))
+}
+
+/**
+ * The name for a schema with this `$id`. For an address, that is its last part: `https://example.com/v1/order.schema.json`
+ * is an `Order`. One that ends in a version, or in `schema`, says too little there, so all of it is the name.
+ */
+function nameFromId($id: unknown): string {
+  if (!isAddress($id)) {
+    return typeName($id)
+  }
+  const [url, fragment] = splitRef($id)
+  const location = url.replace(/^[^:/]+:\/\/[^/?]*/, '').replace(/\?.*$/, '')
+  const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
+  const name = stripSchemaExtension(decodePercent(last)).replace(/\.schema$/i, '')
+  return /^(schema|v?[\d._-]*)$/i.test(name) ? typeName($id) : typeName(name) || typeName($id)
+}
+
 /** The name that a schema asks for, if any, and where it is from */
 export function nameOf(
   schema: LinkedJSONSchema,
@@ -80,7 +103,8 @@ export function nameOf(
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)
-  let name = typeName(custom)
+  const nameOfId = ($id && schema[NameForId]) || nameFromId($id)
+  let name = custom === $id ? nameOfId : typeName(custom)
   if (name) {
     // It may well return one of the others, which then is no more than that
     // (but a title that it returns is to be a name, also for a `string`)
@@ -89,7 +113,7 @@ export function nameOf(
   if ((name = typeName(title))) {
     return {name, source: 'title'}
   }
-  if ((name = typeName($id))) {
+  if ((name = nameOfId)) {
     return {name, source: sourceOfId}
   }
   if ((name = typeName(definitionKey))) {

@@ -244,8 +244,8 @@ suite('CLI', () => {
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
     ({stdout}) => {
-      expect(stdout).toContain('export type TestResourcesRefOptionsSpecificSpecificYml =')
-      expect(stdout).toContain('export interface TestResourcesRefOptionsCommonYml {')
+      expect(stdout).toContain('export type Specific =')
+      expect(stdout).toContain('export interface Common {')
     },
   )
 
