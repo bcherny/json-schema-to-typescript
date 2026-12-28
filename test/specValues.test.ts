@@ -965,6 +965,65 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'a', y: 1}, {kind: 'a'}, {kind: 'a', y: '1', z: '1'}],
   ],
   [
+    'a closed then that lists a property, which a then about another property types',
+    {
+      ...ifA(
+        {properties: {kind: {}, mode: {}, x: {}}, ...CLOSED},
+        {mode: {enum: ['a', 'b']}},
+        {required: ['kind', 'mode']},
+      ),
+      allOf: [{if: {properties: {mode: {const: 'a'}}}, then: {properties: {x: text}, required: ['x']}}],
+    },
+    [
+      {kind: 'a', mode: 'a', x: '1'},
+      {kind: 'a', mode: 'b', x: 1},
+    ],
+    [
+      {kind: 'b', mode: 'a', x: 1},
+      {kind: 'a', mode: 'a', x: 1},
+      {kind: 'a', mode: 'b', y: 1},
+    ],
+  ],
+  [
+    'an if about any string beside one about listed values, which both type a property',
+    {
+      ...{type: 'object', properties: {kind: text, mode: {enum: ['a', 'b']}}, required: ['kind', 'mode']},
+      allOf: [
+        {if: {properties: {kind: {const: 'a'}}}, then: {}, else: {properties: {x: {type: 'number'}}}},
+        {if: {properties: {mode: {const: 'a'}}}, then: {properties: {x: text}, required: ['x']}},
+      ],
+    },
+    [{kind: 'a', mode: 'a', x: '1'}],
+    [{kind: 'a', mode: 'a', x: 1}],
+  ],
+  [
+    'an if about any string next to propertyNames, which rules out what the branches mention',
+    {
+      ...{type: 'object', propertyNames: {enum: ['kind', 'x']}, properties: {kind: text}, required: ['kind']},
+      ...{if: {properties: {kind: {const: 'a'}}}, then: {required: ['x']}, else: {properties: {y: text}}},
+    },
+    [{kind: 'a', x: 1}, {kind: 'b'}],
+    [
+      {kind: 'a', x: 1, z: 1},
+      {kind: 'b', y: '1'},
+    ],
+  ],
+  [
+    'a closed then for many values',
+    ((kinds: string[]) => ({
+      type: 'object',
+      properties: {kind: {enum: ['z', ...kinds]}, ...Object.fromEntries(seven.map(_ => [_, text]))},
+      required: ['kind'],
+      if: {properties: {kind: {enum: kinds}}},
+      then: {properties: {kind: {}, x: text}, ...CLOSED},
+    }))(Array.from({length: 90}, (_, i) => `k${i}`)),
+    [
+      {kind: 'k0', x: '1'},
+      {kind: 'z', o0: '1'},
+    ],
+    [{kind: 'k0', o0: '1'}],
+  ],
+  [
     'a closed then with patternProperties, which says less',
     ifA({properties: {kind: {}}, patternProperties: {'^x': text}, ...CLOSED}, {y: {}}),
     [
@@ -1002,21 +1061,6 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
       {kind: null, x: 1},
     ],
     [{kind: 1, x: 1}],
-  ],
-  [
-    'a then that says more of a property than the schema does',
-    ifA(
-      {properties: {x: {enum: ['1', '2']}, y: {type: 'object', properties: {deep: {const: 1}}, required: ['deep']}}},
-      {x: text, y: {type: 'object', properties: {deep: {type: 'number'}, other: {type: 'number'}}, ...CLOSED}},
-    ),
-    [
-      {kind: 'a', x: '1', y: {deep: 1, other: 2}},
-      {kind: 'b', x: '3', y: {deep: 2}},
-    ],
-    [
-      {kind: 'a', x: '3'},
-      {kind: 'b', y: {deep: 1, more: 1}},
-    ],
   ],
   [
     'a then about an object that others leave open, or that only a member of a oneOf has',
@@ -1169,6 +1213,22 @@ suite('if, then and else', () => {
     expect(types).toContain('type: "run";')
   })
 
+  test('an if about any string gives no union if the else adds nothing', async () => {
+    const schema = {
+      ...{type: 'object', properties: {kind: text, x: text}, required: ['kind']},
+      ...{if: {properties: {kind: {const: 'a'}}}, then: {required: ['x']}, else: {required: ['kind']}},
+    }
+    expect(await compileWith(schema)).toContain('export interface T {')
+  })
+
+  test('a nested if keeps its types where the schema around it types other properties', async () => {
+    const step = ifA({properties: {x: text}, required: ['x']})
+    for (const others of [{patternProperties: {'^x-': text}}, {additionalProperties: text}]) {
+      const schema = {type: 'object', properties: {step}, ...others, anyOf: [numbered('p'), numbered('q')]}
+      expect(await compileWith(schema)).toContain('x: string;')
+    }
+  })
+
   test('a declared property that a then mentions keeps the types in it', async () => {
     const X = ifA({properties: {foo: text}, required: ['foo']})
     const allOf = [{if: {properties: {k: {const: 1}}}, then: {properties: {x: {required: ['bar']}}}}]
@@ -1189,15 +1249,6 @@ suite('if, then and else', () => {
   test('a property that only a closed then lists is no any with unknownAny: false', async () => {
     const schema = ifA({properties: {kind: {}, x: {}}, ...CLOSED})
     expect(await compileWith(schema, {unknownAny: false})).toContain('x?: {} | null;')
-  })
-
-  test('a then that narrows a property in the same way for some values makes one member', async () => {
-    const kinds = {enum: ['a', 'b', 'c']}
-    const schema = {
-      ...{type: 'object', properties: {kind: {enum: ['a', 'b', 'c', 'd']}, x: text}, required: ['kind']},
-      ...{if: {properties: {kind: kinds}}, then: {properties: {x: {const: '1'}}}},
-    }
-    expect((await compileWith(schema)).match(/x\?: "1"/g)).toHaveLength(1)
   })
 
   test('nested objects are written once', async () => {
