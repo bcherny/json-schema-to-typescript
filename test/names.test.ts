@@ -526,7 +526,7 @@ describe('names', () => {
   })
 
   describe('of a schema with a URL as its $id', () => {
-    const url = 'https://example.com/v1/order.schema.json'
+    const url = 'https://example.com/v1/order.json'
     const first = async (schema: object, name: string, options: Partial<Options> = {}) =>
       /^export \w+ (\w+)/m.exec(await compile(schema as JSONSchema, name, {bannerComment: '', ...options}))![1]
 
@@ -543,6 +543,8 @@ describe('names', () => {
     test('any other one is named after the last part', async () => {
       const names = {
         [url]: 'Order',
+        // (as a file is, so that it has one name when it is part of another)
+        'https://example.com/order.schema.json': 'OrderSchema',
         'https://example.com/order': 'Order',
         'https://example.com/v1/order/#': 'Order',
         'https://example.com/order%20item.json?v=1': 'OrderItem',
@@ -566,6 +568,47 @@ describe('names', () => {
       for (const [$id, name] of Object.entries(names)) {
         expect([$id, await namesOf({properties: {a: {$id, ...object('a')}}})]).toEqual([$id, ['Config', name].sort()])
       }
+    })
+
+    test('`compile` can be given the $id for a name', async () => {
+      const names = {
+        'https://example.com/order.json': 'Order',
+        'https://example.com/order.json?v=1': 'Order',
+        'https://example.com/order/v1.json': 'HttpsExampleComOrderV1Json',
+        'https://example.com/order/schema#': 'HttpsExampleComOrderSchema',
+      }
+      for (const [$id, name] of Object.entries(names)) {
+        expect([$id, await first({$id, ...object('a')}, $id)]).toEqual([$id, name])
+      }
+      expect(await first({$id: 'v1.json', ...object('a')}, 'v1')).toBe('V1')
+    })
+
+    test('one that wants the same name as another type has all of its URL in it', async () => {
+      const event = (version: string) => ({$id: `https://example.com/${version}/event`, ...object(version)})
+      const names = (...versions: string[]) => namesOf({properties: {a: {anyOf: versions.map(event)}}})
+      expect(await names('v1', 'v2')).toEqual(['Config', 'HttpsExampleComV1Event', 'HttpsExampleComV2Event'])
+      expect(await names('v0', 'v1', 'v2')).toEqual([
+        'Config',
+        'HttpsExampleComV0Event',
+        'HttpsExampleComV1Event',
+        'HttpsExampleComV2Event',
+      ])
+      // A definition has its key
+      const {V1, V2} = {V1: event('v1'), V2: event('v2')}
+      const used = {properties: {a: {$ref: '#/$defs/V1'}, b: {$ref: '#/$defs/V2'}}, $defs: {V1, V2}}
+      expect(await namesOf(used)).toEqual(['Config', 'V1', 'V2'])
+      const types = await typesOf({properties: {a: event('v2'), b: {$ref: '#/$defs/Event'}}, $defs: {Event: V1}})
+      expect(Object.keys(types).sort()).toEqual(['Config', 'Event', 'HttpsExampleComV2Event'])
+      expect(types.Event).toContain('  v1?: string;')
+      // No other type gets the name that neither has
+      const size = {enum: ['a'], tsEnumNames: ['A']}
+      const {a, b, c} = {a: event('v1'), b: event('v2'), c: {type: 'object', properties: {event: size}}}
+      expect(await namesOf({properties: {a, b, c}})).toEqual(
+        ['CEvent', 'Config', 'HttpsExampleComV1Event', 'HttpsExampleComV2Event'].sort(),
+      )
+      // One schema that is there twice is one type
+      const twice = {properties: {a: event('v1'), b: event('v1'), c: event('v2')}}
+      expect(await namesOf(twice)).toEqual(['Config', 'HttpsExampleComV1Event', 'HttpsExampleComV2Event'])
     })
 
     test('what refers to the root has its name, also with more beside the $ref', async () => {
@@ -668,6 +711,10 @@ describe('names', () => {
         const modules = await compileFiles(paths.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
         expect(modules.map(declared)).toEqual([['Order', 'Person'], ['User']])
         expect(modules[1]).toContain('import type {Person} from "./person.js"')
+
+        // A file called v1.json says as little as such a URL
+        writeFileSync(join(dir, 'v1.json'), JSON.stringify({$id: 'https://example.com/order/v1.json', ...object('a')}))
+        expect(declared(await compileFromFile(join(dir, 'v1.json')))).toEqual(['HttpsExampleComOrderV1Json'])
 
         // A file called schema.json says less than its $id
         writeFileSync(join(dir, 'schema.json'), JSON.stringify({$id: url, ...object('a')}))

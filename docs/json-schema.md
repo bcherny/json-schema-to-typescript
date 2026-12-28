@@ -28,7 +28,7 @@
 
 A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`, else its file. To choose names yourself, use [`customName`](options.md).
 
-- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`.
+- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if another type wants that name.
 - **Same title, same type:** schemas that are identical share one type.
 - **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name.
 

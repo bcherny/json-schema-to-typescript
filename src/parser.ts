@@ -1360,7 +1360,7 @@ function nameFor(
       return definitionKey === undefined
         ? {
             standaloneName: wish?.name ?? nameByKey(keyName),
-            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source},
+            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source, fullName: wish?.fullName},
           }
         : byKey(`${wish?.name ?? definitionKey} enum`)
     }
@@ -1383,6 +1383,7 @@ function nameFor(
       wish || definitionKey !== undefined || title !== undefined || origin || isDefinitionCopy !== undefined
         ? {
             source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
+            fullName: wish?.fullName,
             definitionKey,
             title,
             origin,
