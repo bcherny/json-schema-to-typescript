@@ -1,23 +1,27 @@
 import {beforeAll, describe, expect, test} from 'bun:test'
+import {buildSync} from 'esbuild'
 import {readdirSync, readFileSync} from 'fs'
-import {join} from 'path'
+import {join, posix} from 'path'
 import {createContext, runInContext, runInNewContext} from 'vm'
+import {browserPath} from '../src/node'
 import {isDeepEqual} from '../src/objects'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
 
 suite('in a browser', () => {
-  // The built package, with the stand-ins for Node's modules that a bundler adds, where there is no Node
+  // The built package, bundled without any setup, where there is no Node. (run.js does it in a real browser)
   let compile: (schema: string) => Promise<string>
-  beforeAll(async () => {
-    const {outputs} = await Bun.build({
-      entrypoints: [join(__dirname, 'browserEntry.mjs')],
-      target: 'browser',
+  let browser: ReturnType<typeof createContext>
+  beforeAll(() => {
+    const {outputFiles} = buildSync({
+      bundle: true,
+      entryPoints: [join(__dirname, 'browser/entry.mjs')],
+      platform: 'browser',
+      write: false,
     })
-    const browser = createContext({AbortSignal, console, fetch, TextDecoder, URL})
-    runInContext('globalThis.process = {env: {}, cwd: () => "/"}', browser)
-    runInContext(await outputs[0]!.text(), browser)
+    browser = createContext({AbortSignal, console, fetch, TextDecoder, URL})
+    runInContext(outputFiles[0]!.text, browser)
     compile = runInContext('schema => compile(JSON.parse(schema), "Root", {bannerComment: ""})', browser)
   })
 
@@ -40,12 +44,51 @@ export interface Root {
 `)
   })
 
+  test('files are an error', async () => {
+    const message = (code: string) => runInContext(`(async () => ${code})().catch(_ => _.message)`, browser)
+    expect(await message('compileFromFile("a.json")')).toBe(
+      'Unable to read file "a.json" (there are no files in a browser)',
+    )
+    expect(await message('compile({properties: {a: {$ref: "b.json"}}}, "A")')).toBe(
+      'Unable to read "/b.json", which a $ref leads to: there are no files in a browser',
+    )
+  })
+
   const schemas = join(__dirname, 'corpus/schemas')
   for (const file of readdirSync(schemas)) {
     test(file, async () => {
       expect(await compile(readFileSync(join(schemas, file), 'utf8'))).toContain('export ')
     })
   }
+})
+
+suite('browserPath', () => {
+  const paths = [
+    '',
+    '/',
+    '.',
+    '..',
+    'a',
+    'a/',
+    '/a',
+    'a//b/',
+    '/a/b.c.d',
+    '.x',
+    '/a/.x',
+    'x.',
+    'a/..',
+    '../b/./c',
+    '/a/bc',
+  ]
+
+  test.each(['basename', 'dirname', 'extname'] as const)('%s is that of Node', name => {
+    expect(paths.map(_ => browserPath[name](_))).toEqual(paths.map(_ => posix[name](_)))
+  })
+
+  test.each(['relative', 'resolve'] as const)('%s is that of Node', name => {
+    const pairs = paths.flatMap(a => paths.map(b => [`/r/${a}`, name === 'relative' ? `/r/${b}` : b] as const))
+    expect(pairs.map(_ => browserPath[name](..._))).toEqual(pairs.map(_ => posix[name](..._)))
+  })
 })
 
 suite('isDeepEqual', () => {

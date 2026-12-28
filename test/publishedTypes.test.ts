@@ -9,12 +9,13 @@ const suite = hasOnly() ? describe.skip : describe
 suite('published types', () => {
   const {ModuleKind, ModuleResolutionKind} = ts
   test.each([
-    ['node16', ModuleKind.Node16, ModuleResolutionKind.Node16],
-    ['nodenext', ModuleKind.NodeNext, ModuleResolutionKind.NodeNext],
-    ['bundler', ModuleKind.ESNext, ModuleResolutionKind.Bundler],
-  ])('dist/src/index.d.ts has no errors under moduleResolution: %s', (_, module, moduleResolution) => {
+    ['node16', ModuleKind.Node16, ModuleResolutionKind.Node16, ['node']],
+    ['nodenext', ModuleKind.NodeNext, ModuleResolutionKind.NodeNext, ['node']],
+    ['bundler', ModuleKind.ESNext, ModuleResolutionKind.Bundler, ['node']],
+    ['bundler, in a project without the types of Node', ModuleKind.ESNext, ModuleResolutionKind.Bundler, []],
+  ])('dist/src/index.d.ts has no errors under moduleResolution: %s', (_, module, moduleResolution, types) => {
     const entry = resolve('dist/src/index.d.ts')
-    const program = ts.createProgram([entry], {module, moduleResolution, noEmit: true, strict: true, types: ['node']})
+    const program = ts.createProgram([entry], {module, moduleResolution, noEmit: true, strict: true, types})
     const errors = [
       ...program.getOptionsDiagnostics(),
       ...program.getSyntacticDiagnostics(program.getSourceFile(entry)),
