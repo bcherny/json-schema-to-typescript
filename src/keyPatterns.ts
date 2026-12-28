@@ -129,10 +129,23 @@ class PatternReader {
   private readSequence(): KeyTemplate[] {
     let sequences: KeyTemplate[] = [[]]
     while (this.at < this.pattern.length && !['|', ')', '$'].includes(this.pattern[this.at])) {
-      const next = this.readTerm()
+      const text = this.readText()
+      const next = text ? [[text]] : this.readTerm()
       sequences = this.limit(sequences.flatMap(start => next.map(end => [...start, ...end])))
     }
     return sequences
+  }
+
+  /** Characters that stand for themselves, up to one with a `*`, `+`, `?` or `{1,2}` after it */
+  private readText(): string {
+    const start = this.at
+    while (this.at < this.pattern.length && !'\\^$.*+?()[]{}|'.includes(this.pattern[this.at])) {
+      this.at++
+    }
+    if (this.at > start && '*+?{'.includes(this.pattern[this.at] ?? ' ')) {
+      this.at--
+    }
+    return this.pattern.slice(start, this.at).join('')
   }
 
   /** One character, class or group, with the `*`, `+`, `?` or `{1,2}` after it */

@@ -99,12 +99,14 @@ test.each(['()\\1{1000000}b', '^(a)\\1(b+)+$', '^(?<n>a)\\k<n>(b+)+$', '^(a+)+\\
 
 test('many slow tests take no more than seconds together, and then ordinary ones are undecided too', () => {
   const patterns = new Patterns()
+  expect(patterns.test('^b', 'b', 'u')).toBe(true)
   const start = performance.now()
   for (let i = 0; i < 20_000; i++) {
     patterns.test('^(?:(?:(?:(?:a?){99}){99}){99}){99}0$', 'a'.repeat(20) + i, 'u')
   }
   expect(performance.now() - start).toBeLessThan(30_000) // (about 2 seconds)
   expect(patterns.test('^a', 'a', 'u')).toBeUndefined()
+  expect(patterns.test('^b', 'b', 'u')).toBe(true) // (as before)
   expect(new Patterns().test('^a', 'a', 'u')).toBe(true)
 })
 
@@ -118,6 +120,17 @@ test('ordinary patterns are decided, however many there are', () => {
     const isMatch = names.slice(0, 1000).map(_ => many.test(`^prefix-${i}-[a-zA-Z0-9_-]+$`, _, 'u'))
     expect(isMatch.every(_ => _ === false)).toBe(true)
   }
+  const words = ['alpha', 'bravo', 'charlie', 'delta', 'total', 'count', 'id', 'name', 'size', 'x-kind']
+  const keys = names.slice(0, 1000).map(_ => _.replace(/\d/g, digit => `_${words[+digit]}`))
+  const ends = new Patterns()
+  for (const word of words) {
+    const isMatch = keys.map(_ => ends.test(`^(?:x-)?[a-z-]+(?:_[a-z]+){0,2}_${word}$`, _, 'u'))
+    expect(isMatch).not.toContain(undefined)
+  }
+  const unanchored = Array.from({length: 3000}, (_, i) => `${i}`.padStart(40, 'name-'))
+  expect(new Patterns().test(unanchored.join('|'), 'n'.repeat(100), 'u')).toBe(false)
+  const urls = names.map(_ => `https://example\\.com/schemas/${_}/v1/${'x'.repeat(40)}`)
+  expect(new Patterns().test(`^(${urls.join('|')})$`, urls[0].replace('\\', ''), 'u')).toBe(true)
   const isRepeated = (_: string) => new Patterns().test('^([a-z]+)_\\1_(id|name|type)$', _, 'u')
   expect(isRepeated('widget_widget_name')).toBe(true)
   expect(isRepeated('some_long_property_name')).toBe(false)
@@ -133,7 +146,7 @@ test.each<[string, boolean | undefined]>([
   ['^(.*a){20}$', false],
   ['a*a*a*a*b', false],
   ['^((a{1,1000}){1,1000}){1,1000}$', false],
-  [`^${'a?'.repeat(500)}$`, undefined],
+  [`^${'a?'.repeat(500)}$`, false],
   ['^(((a{999}){999}){999}){999}$', false],
   ['^((((()){99999}){99999}){99999}){99999}$', undefined],
   [`^${'('.repeat(50)}a${')*'.repeat(50)}$`, undefined],
@@ -142,6 +155,14 @@ test.each<[string, boolean | undefined]>([
   const start = performance.now()
   expect(matchesPattern(pattern, `${LONG}!`, 'u')).toBe(isMatch)
   expect(performance.now() - start).toBeLessThan(1000)
+})
+
+test('a list of keys with a long text after it is read', () => {
+  const names = Array.from({length: 50}, (_, i) => `some-property-name-${i}`)
+  expect(keysOfPattern(`^(${names.join('|')})/${'x'.repeat(200)}$`)).toEqual({
+    keys: names.map(_ => [`${_}/${'x'.repeat(200)}`]),
+    isExact: true,
+  })
 })
 
 test('reading the keys of a very long pattern takes no time', () => {
