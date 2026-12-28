@@ -965,7 +965,7 @@ export function normalize(
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   const applyConditions = readConditions(rootSchema, schemas, options)
-  const applyExclusions = readExclusions(rootSchema, schemas, options)
+  const applyExclusions = readExclusions(rootSchema, schemas, dereferencedPaths, options)
   applyNots(rootSchema, schemas, options)
   close.before?.()
   applyConditions?.()

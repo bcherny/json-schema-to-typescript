@@ -3,9 +3,10 @@ import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './membe
 import {requiredKeysOf} from './not'
 import {Options} from './'
 import {impliedTypes, namedTypes, typeOfValue} from './saidTypes'
-import {LinkedJSONSchema, Shared} from './types/JSONSchema'
+import type {DereferencedPaths} from './resolver'
+import {LinkedJSONSchema, markShared, Shared} from './types/JSONSchema'
 import {allowsAnything, isShapeless} from './typesOfSchema'
-import {hasOwn, isPlainObject, withParts} from './utils'
+import {hasDefault, hasOwn, isPlainObject, withParts} from './utils'
 
 type Schema = LinkedJSONSchema
 
@@ -44,7 +45,18 @@ interface Facts {
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.3
  */
-export function readExclusions(rootSchema: Schema, schemas: Schema[], options: Options): (() => void) | undefined {
+export function readExclusions(
+  rootSchema: Schema,
+  schemas: Schema[],
+  dereferencedPaths: DereferencedPaths,
+  options: Options,
+): (() => void) | undefined {
+  if (!options.unknownAny) {
+    // TypeScript finds the member by a property that is `never` in others, and doesn't compare the rest with each part of
+    // an intersection then. An `any` in one of these would undo what the others say
+    return undefined
+  }
+
   const lists = schemas.flatMap(schema =>
     (['anyOf', 'oneOf'] as const).flatMap(keyword => {
       const members: unknown = schema[keyword]
@@ -54,9 +66,9 @@ export function readExclusions(rootSchema: Schema, schemas: Schema[], options: O
     }),
   )
   // With a `default`, a property that a valid object doesn't have is there in its type
-  const defaulted = new Set(options.removeOptionalIfDefaultExists ? schemas.flatMap(keysWithDefault) : [])
+  const isDefaulted = options.removeOptionalIfDefaultExists ? findDefaults(schemas) : () => false
   const found = lists.flatMap(list => {
-    const excluded = findExcluded(list.schema, list.members, list.keyword === 'oneOf', defaulted)
+    const excluded = findExcluded(list.schema, list.members, list.keyword === 'oneOf', isDefaulted)
     return excluded ? [{...list, excluded}] : []
   })
   if (!found.length) {
@@ -72,10 +84,16 @@ export function readExclusions(rootSchema: Schema, schemas: Schema[], options: O
       uses.set(_, (uses.get(_) ?? 0) + 1),
     )
   }
-  const isOwn = (_: Schema) => !hasName(_) && uses.get(_) === 1 && (uses.get(_.properties) === 1 || !_.properties)
+  // (`customName` can only be asked later, so any member could have a name)
+  const isOwn = (_: Schema) =>
+    !options.customName &&
+    !hasName(_) &&
+    !dereferencedPaths.has(_) &&
+    uses.get(_) === 1 &&
+    (uses.get(_.properties) === 1 || !_.properties)
   const changes = found.map(({schema, keyword, members, excluded}) => {
     // (then the object itself says if it can have other keys)
-    const isPart = isWhole(schema) || parts.has(schema) || hasOwnKeys(schema)
+    const isPart = isWhole(schema) || (parts.has(schema) && !hasName(schema)) || hasOwnKeys(schema)
     const canChange = uses.get(members) === 1 && !(members as {[Shared]?: true})[Shared]
     return () => {
       schema[keyword] = members.map((member, i) =>
@@ -83,6 +101,9 @@ export function readExclusions(rootSchema: Schema, schemas: Schema[], options: O
           ? without(member, excluded[i], isPart, canChange && isOwn(member))
           : member,
       )
+      if (!canChange) {
+        markShared(schema[keyword]!) // (as its members still are)
+      }
     }
   })
   return () => changes.forEach(change => change())
@@ -112,7 +133,7 @@ function findExcluded(
   schema: Schema,
   members: Schema[],
   isOneOf: boolean,
-  defaulted: ReadonlySet<string>,
+  isDefaulted: (schema: Schema, key: string) => boolean,
 ): string[][] | undefined {
   const around = [...allOfs(schema)]
   const own = members.map(_ => (isPlainObject(_) ? [...allOfs(_)] : []))
@@ -146,10 +167,10 @@ function findExcluded(
       for (const key of keys[j]) {
         if (
           !found.has(key) &&
-          !defaulted.has(key) &&
           !facts[i].required.has(key) && // (nothing would be valid for the member)
           !facts[i].schemas.some(_ => saysNever(_, key)) &&
           !around.some(_ => isClosedTo(_, key)) &&
+          !isDefaulted(schema, key) &&
           (own[i].some(_ => isClosedTo(_, key))
             ? !partsOf[i].some(_ => propertyOf(_, key)) && !(isTold ??= isToldApart(facts[i], facts[j]))
             : canMakeValid(key))
@@ -177,8 +198,8 @@ function count(lists: string[][]): number {
 /** Whether the type of a `member` is an object. `required` alone is read as an object too */
 function isObject(member: Schema, holder: Schema): boolean {
   const named = namedTypes(member) ?? namedTypes({...holder, anyOf: undefined, oneOf: undefined} as Schema)
-  // (the type of one that says nothing is `unknown`, and that & `{a?: never}` isn't open)
-  if (isShapeless(member)) {
+  // (`& {a?: never}` would take the `null` out of one, and close one that says nothing)
+  if (isShapeless(member) || member.nullable === true) {
     return false
   }
   const types = named ?? [...impliedTypes(member), ...(member.required && !member.allOf ? ['object'] : [])]
@@ -208,8 +229,17 @@ function propertyOf(schema: Schema, key: string): Schema | undefined {
   return hasOwn(propertiesOf(schema), key) ? propertiesOf(schema)[key] : undefined
 }
 
-function keysWithDefault(schema: Schema): string[] {
-  return Object.entries(propertiesOf(schema)).flatMap(([key, _]) => (isPlainObject(_) && 'default' in _ ? [key] : []))
+/** Finds out if a property has a `default` in a schema, or in one that this is a part of */
+function findDefaults(schemas: Schema[]): (schema: Schema, key: string) => boolean {
+  const heldBy = new Map<Schema, Schema[]>()
+  for (const schema of schemas) {
+    membersOf(schema).forEach(_ => heldBy.set(_, [...(heldBy.get(_) ?? []), schema]))
+  }
+  return (schema, key) => {
+    const holders = new Set([schema])
+    holders.forEach(one => heldBy.get(one)?.forEach(_ => holders.add(_)))
+    return [...holders].some(_ => hasDefault(_, key))
+  }
 }
 
 function saysNever(schema: Schema, key: string): boolean {
@@ -253,16 +283,22 @@ function valuesOf(schema: unknown): unknown[] | undefined {
  * Whether every object that the `facts` hold for is also valid for `schema`, if it has the `key` (when given), whatever
  * that is. If this can't tell, it's `false`
  */
-function isValidWith(key: string | undefined, facts: Facts, schema: unknown, seen: readonly unknown[] = []): boolean {
+function isValidWith(
+  key: string | undefined,
+  facts: Facts,
+  schema: unknown,
+  known: Map<unknown, boolean> = new Map(),
+): boolean {
   if (schema === true || facts.schemas.includes(schema as Schema)) {
     return true
   }
-  if (!isPlainObject(schema) || seen.includes(schema)) {
-    return false
+  if (!isPlainObject(schema) || known.has(schema)) {
+    return known.get(schema) ?? false
   }
-  const check = (_: unknown) => isValidWith(key, facts, _, [...seen, schema])
+  known.set(schema, false) // (for one that leads to itself)
+  const check = (_: unknown) => isValidWith(key, facts, _, known)
   const cantHave = (name: string) => name !== key && facts.schemas.some(_ => saysNever(_, name) || isClosedTo(_, name))
-  return Object.entries(schema as Schema).every(([keyword, value]) => {
+  const isValid = Object.entries(schema as Schema).every(([keyword, value]) => {
     switch (keyword) {
       case 'type':
         return [value].flat().includes('object')
@@ -293,6 +329,8 @@ function isValidWith(key: string | undefined, facts: Facts, schema: unknown, see
         return DESCRIPTIVE_KEYWORDS.has(keyword)
     }
   })
+  known.set(schema, isValid)
+  return isValid
 }
 
 /** Whether every value that is valid for `one` is also valid for `other`. If this can't tell, it's `false` */
@@ -308,7 +346,7 @@ function isWithin(one: unknown, other: unknown): boolean {
     const own: unknown = (one as Schema)[keyword]
     const allowed: unknown[] = [value].flat()
     if (DESCRIPTIVE_KEYWORDS.has(keyword) || own === value) {
-      return true
+      return !ABOUT_THE_REST.has(keyword) || SAYS_WHICH_REST.every(_ => (one as Schema)[_] === (other as Schema)[_])
     }
     if (keyword === 'enum') {
       return values !== undefined && values.every(_ => allowed.includes(_))
@@ -320,3 +358,14 @@ function isWithin(one: unknown, other: unknown): boolean {
     return false
   })
 }
+
+/** Keywords about what others in the same schema don't mention, and those others */
+const ABOUT_THE_REST = new Set([
+  'additionalProperties',
+  'unevaluatedProperties',
+  'items',
+  'additionalItems',
+  'unevaluatedItems',
+  'contains',
+])
+const SAYS_WHICH_REST = ['properties', 'patternProperties', 'items', 'prefixItems', 'minContains']

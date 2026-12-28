@@ -111,6 +111,38 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
+    'oneOf with members that can be null',
+    {
+      definitions: {Path: {...closed({path: text}, ['path']), nullable: true}},
+      oneOf: [{$ref: '#/definitions/Path'}, closed({git: text}, ['git'])],
+    },
+    [null, {path: 'a'}, {git: 'b'}],
+    [{path: 'a', git: 'b'}],
+  ],
+  [
+    'oneOf where a property allows more in one member, by the keywords beside a common one',
+    {
+      type: 'object',
+      oneOf: [
+        {properties: {foo: text, bar: closed({x: text}, [])}, required: ['foo']},
+        {properties: {bar: {type: 'object', additionalProperties: false}}, required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: {}}, {foo: 'a', bar: {x: 'b'}}],
+    [{}, {foo: 1}],
+  ],
+  [
+    'oneOf with unknownAny: false, where the object says nothing of a property',
+    {
+      type: 'object',
+      properties: {note: {description: 'A note'}},
+      oneOf: [closed({foo: text, note: text}, ['foo']), closed({bar: text}, ['bar'])],
+    },
+    [{foo: 'a', note: 'n'}, {bar: 'b'}],
+    [{foo: 'a', note: 1}],
+    {unknownAny: false},
+  ],
+  [
     'oneOf next to a type that can be null',
     {type: ['object', 'null'], oneOf: [closed({path: text}, ['path']), closed({git: text}, ['git'])]},
     [{path: 'a'}, {git: 'b'}],
@@ -1136,6 +1168,36 @@ suite('if, then and else', () => {
     expect(types).toContain('export interface Path {\n  path: string;\n}')
     expect(types).toContain('(Path & {\n        git?: never;\n      })')
     expect(types).toContain('to?: Path;')
+  })
+
+  test('a list of members that two schemas share', async () => {
+    const name = {type: 'object', properties: {name: text}, required: ['name']}
+    const anyOf = [{anyOf: [text, name]}, closed({path: text}, ['path']), closed({git: text}, ['git'])]
+    const types = await compileWith({
+      definitions: {Source: {anyOf}},
+      type: 'object',
+      properties: {x: {$ref: '#/definitions/Source', type: 'object'}, y: {$ref: '#/definitions/Source'}},
+    })
+    expect(types).toContain('y?: Source;')
+    expect(types).toMatch(/export type Source =\s+(\| )?\(?\s*(\| )?string/)
+  })
+
+  test('a definition stays open though a closed object uses it', async () => {
+    const types = await compileWith({
+      definitions: {Either: {oneOf: [{required: ['a']}, {required: ['b']}]}},
+      ...closed({a: text, b: text}, []),
+      allOf: [{$ref: '#/definitions/Either'}],
+    })
+    expect(types.match(/\[k: string\]: unknown/g)).toHaveLength(2)
+  })
+
+  test('definitions with many paths to them are read once', async () => {
+    const layers = Array.from({length: 40}, (_, i) => ['x', 'y'].map(_ => [`L${i}${_}`, i]))
+    const next = (i: number) => (i < 39 ? {anyOf: ['x', 'y'].map(_ => ({$ref: `#/definitions/L${i + 1}${_}`}))} : text)
+    const definitions = Object.fromEntries(layers.flat().map(([name, i]) => [name, next(i as number)]))
+    const anyOf = [{$ref: '#/definitions/L0x'}, {$ref: '#/definitions/L0y'}]
+    const types = await compileWith({definitions, type: 'object', oneOf: [{required: ['a']}, {required: ['b'], anyOf}]})
+    expect(types).toContain('export')
   })
 
   test('members that a property tells apart stay as they are', async () => {

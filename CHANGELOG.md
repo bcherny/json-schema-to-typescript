@@ -140,7 +140,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {path: string; git?: never} | {git: string; path?: never}    // after
   ```
 
-  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`.
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. With `unknownAny: false`, nothing changes.
 
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
 - **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
