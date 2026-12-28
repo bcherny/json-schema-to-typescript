@@ -59,6 +59,34 @@ export interface JSONSchema extends JSONSchema4 {
   [DefinitionKeywords]?: Set<'definitions' | '$defs'>
 }
 
+/**
+ * The type that TypeScript infers for a schema in a variable or a .json file. `JSONSchema4` and the others don't take
+ * that, because its `type` is any `string`; `compile` reports one that isn't a type. It doesn't report a mistake like
+ * `properties: {name: 'string'}`, so the keywords that hold schemas are listed here, for TypeScript to do it.
+ *
+ * (`undefined`, because TypeScript gives the objects in a list each other's keys: `[{a: 1}, {b: 1}]` is a list of
+ * `{a: number; b?: undefined} | {a?: undefined; b: number}`)
+ */
+export interface InferredSchema {
+  type?: string | readonly string[] | undefined
+  properties?: InferredSchemas | undefined
+  patternProperties?: InferredSchemas | undefined
+  additionalProperties?: InferredSchema | boolean | undefined
+  required?: boolean | readonly string[] | undefined
+  items?: InferredSchema | boolean | readonly (InferredSchema | boolean)[] | undefined
+  enum?: readonly unknown[] | undefined
+  allOf?: readonly (InferredSchema | boolean)[] | undefined
+  anyOf?: readonly (InferredSchema | boolean)[] | undefined
+  oneOf?: readonly (InferredSchema | boolean)[] | undefined
+  not?: InferredSchema | boolean | undefined
+  definitions?: InferredSchemas | undefined
+  $defs?: InferredSchemas | undefined
+  [keyword: string]: any
+}
+interface InferredSchemas {
+  readonly [name: string]: InferredSchema | boolean | undefined
+}
+
 export const Shared = Symbol('Shared')
 /** Marks a node held in more than one place (see `markSharedNodes`, resolver.ts) */
 export function markShared(node: object): void {
