@@ -19,6 +19,9 @@ export interface PatternKeys {
 /** More than this many keys are not worth listing: `(a|b|c|d)(a|b|c|d)(a|b|c|d)` is any key */
 const MAX_KEYS = 50
 
+/** Nor are keys this long, in characters that were put together to read them */
+const MAX_STEPS = 1_000_000
+
 const ANY_KEY: PatternKeys = {keys: [[ANYTHING]], isExact: false}
 
 /** The keys that match `pattern`, or a few more: any key at all, if there is no better way to say it */
@@ -92,6 +95,7 @@ class Unreadable extends Error {}
 class PatternReader {
   private at = 0
   private isExact = true
+  private steps = 0
   private readonly pattern: string[]
 
   constructor(pattern: string) {
@@ -125,10 +129,23 @@ class PatternReader {
   private readSequence(): KeyTemplate[] {
     let sequences: KeyTemplate[] = [[]]
     while (this.at < this.pattern.length && !['|', ')', '$'].includes(this.pattern[this.at])) {
-      const next = this.readTerm()
+      const text = this.readText()
+      const next = text ? [[text]] : this.readTerm()
       sequences = this.limit(sequences.flatMap(start => next.map(end => [...start, ...end])))
     }
     return sequences
+  }
+
+  /** Characters that stand for themselves, up to one with a `*`, `+`, `?` or `{1,2}` after it */
+  private readText(): string {
+    const start = this.at
+    while (this.at < this.pattern.length && !'\\^$.*+?()[]{}|'.includes(this.pattern[this.at])) {
+      this.at++
+    }
+    if (this.at > start && '*+?{'.includes(this.pattern[this.at] ?? ' ')) {
+      this.at--
+    }
+    return this.pattern.slice(start, this.at).join('')
   }
 
   /** One character, class or group, with the `*`, `+`, `?` or `{1,2}` after it */
@@ -242,7 +259,8 @@ class PatternReader {
     const joined = new Map(
       keys.map(join).map(_ => [_.map(part => (part === ANYTHING ? '*' : `"${part}`)).join('\0'), _]),
     )
-    if (joined.size > MAX_KEYS) {
+    this.steps += [...joined.keys()].reduce((sum, _) => sum + _.length, 0)
+    if (joined.size > MAX_KEYS || this.steps > MAX_STEPS) {
       throw new Unreadable()
     }
     return [...joined.values()]

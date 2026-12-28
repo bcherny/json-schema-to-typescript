@@ -17,8 +17,10 @@ import {
   Source,
   markShared,
 } from './types/JSONSchema'
-import {basename, resolve as pathResolve} from 'path'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, UserReferenceError} from './utils'
+import {memoize} from './memoize'
+import {nameAfterFile} from './names'
+import {cwd as workingDirectory, path} from './node'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, stripExtension, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -35,6 +37,8 @@ export interface SchemaSet {
   externalKey?: string
   /** What `dereference` found as `documentsById`, for that */
   documentsById?: ReadonlyMap<string, string[]>
+  /** Whether each file is to get the types that it has alone, also where a `$dynamicRef` makes them its own */
+  isOneFile?: boolean
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
@@ -96,10 +100,9 @@ export async function dereference(
   let prepareSource: <T>(document: T, location: string) => T = _ => _
   let resolve = $refOptions.resolve
   if (set) {
-    const keyOf = set.externalKey === undefined ? fileKey : (key: string) => key
     prepareSource = (document, location) => stampSource(document, fileKey(location))
     stampSource(schema, set.externalKey ?? fileKey(set.file))
-    const files = new Map([...set.files].map(([file, contents]) => [keyOf(file), contents]))
+    const files = set.externalKey === undefined ? byFileKey(set.files) : set.files
     // Serves the files of the set from memory, ahead of every other resolver (copies, as they may be objects)
     const inMemory: Resolver = {
       order: Number.MIN_SAFE_INTEGER,
@@ -125,11 +128,11 @@ export async function dereference(
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const {links, documents, pointerOf} = await linkReferences(
     schema,
-    toLocation(set?.file ?? (isUrl(cwd) ? cwd : pathResolve(cwd) + '/')),
+    toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/')),
     read,
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
-    externalReferenceResolution === 'root' ? toLocation(`${process.cwd()}/`) : undefined,
-    set && [...set.files.keys()].map(toLocation),
+    externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
+    set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
       idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
       onFound(id, {root, location}) {
@@ -141,6 +144,9 @@ export async function dereference(
       },
     },
   )
+  if (set?.isOneFile) {
+    documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
+  }
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
     prenormalizeDocument(root)
@@ -150,6 +156,9 @@ export async function dereference(
   const names = withoutCommonFolder(others.map(_ => fileKey(_.location)))
   origins.mark(schema)
   others.forEach((_, i) => origins.mark(_.root, names[i]))
+  // (what is at a URL may well be a `schema` or `v1`)
+  const local = others.filter(_ => !isUrl(fileKey(_.location)))
+  local.forEach(_ => nameAfterFile(_.root, stripExtension(fileKey(_.location))))
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }
@@ -193,6 +202,11 @@ export async function dereference(
   }
 }
 
+// (once for a set, as each of its files needs them)
+const byFileKey = memoize((files: SchemaSet['files']) => new Map([...files].map(([file, _]) => [fileKey(file), _])))
+const locationsOf = memoize((files: SchemaSet['files']) => [...files.keys()].map(toLocation))
+const fileKeysOf = memoize((paths: string[]) => new Set(paths.map(fileKey)))
+
 /** Which files may have which `$id`s, by the set of files that is compiled together */
 const setIds = new WeakMap<SchemaSet['files'], Promise<Map<string, string[]>>>()
 
@@ -222,13 +236,13 @@ function tagDocuments(
   compiledFiles: CompiledFiles,
   set?: SchemaSet,
 ): void {
-  const compiledKeys = new Set(compiledFiles.paths.map(fileKey))
+  const compiledKeys = fileKeysOf(compiledFiles.paths)
   // A schema can refer to itself by its path, or by its `$id`: it is then loaded again
   const id = idOf(schema)
   const ownLocation = typeof id === 'string' ? locationOf(splitRef(id)[0], documents[0].location) : undefined
   // (or by its file's name, if its `$id` ends in that, as `urn:example:order` and `Order` do for
   // `order.json`; the same `$id` alone may be a copied one)
-  const nameOf = (location: string) => basename(location).split(':').pop()!.split('.')[0].toLowerCase()
+  const nameOf = (location: string) => path.basename(location).split(':').pop()!.split('.')[0].toLowerCase()
   const hasOwnId = ({root, location}: Document) =>
     (!compiledFiles.areKnown || /^https?:/i.test(location)) &&
     ownLocation !== undefined &&
@@ -633,6 +647,22 @@ function stampSource<T>(document: T, file: string): T {
   }
   go(document, '')
   return document
+}
+
+/** Marks what is in `document` as something else than what its file declares */
+function disownSource(document: unknown): void {
+  const seen = new Set<unknown>()
+  const go = (node: unknown) => {
+    if (typeof node === 'object' && node !== null && !seen.has(node)) {
+      seen.add(node)
+      const source = (node as LinkedJSONSchema)[Source]
+      if (source) {
+        source.file = ''
+      }
+      Object.values(node).forEach(go)
+    }
+  }
+  go(document)
 }
 
 const DEFAULT_MAX_DEPTH = 500

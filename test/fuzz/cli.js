@@ -264,7 +264,8 @@ function commandOf({input, output, options, files}, spelling, cwd, top) {
     } else if (spelling.paths === 'dotted' || /^[-!]/.test(spelled)) {
       spelled = `./${spelled}`
     }
-    return spelling.hasTrailingSlash && takesSeveral ? `${spelled}/` : spelled
+    // (it turns the name of a file, `types.ts`, into that of a folder)
+    return spelling.hasTrailingSlash && takesSeveral && !/\.[cm]?ts$/i.test(spelled) ? `${spelled}/` : spelled
   }
   let from
   if (input.glob !== undefined) {
@@ -332,7 +333,13 @@ async function runHere(args, cwd, stdin) {
     throw EXIT
   }
   stdout.write = text => Boolean((current.stdout += text))
-  stderr.write = text => Boolean((current.stderr += text))
+  stderr.write = (text, onWritten) => {
+    current.stderr += text
+    if (typeof onWritten === 'function') {
+      setImmediate(onWritten)
+    }
+    return true
+  }
   Object.defineProperty(process, 'stdin', {value: Readable.from([Buffer.from(stdin ?? '')]), configurable: true})
   try {
     delete require.cache[CLI]
@@ -572,18 +579,24 @@ async function check(scenario, run = runHere) {
           ...told,
           types,
         )
+      } else if (output === undefined || (/\.[cm]?ts$/.test(output) && fs.statSync(join(top, output)).isFile())) {
+        const types = output === undefined ? result.stdout : written.get(target)?.slice(6)
+        const names = [...(types ?? '').matchAll(/^export (?:interface|type|(?:const )?enum) (\S+)/gm)].map(_ => _[1])
+        must(names.length, 'Several schemas give types', ...told, [...written.keys()])
+        must(new Set(names).size === names.length, 'Each type is declared once', ...told, types)
+        must(target === undefined || written.size === 1, 'There are no other files', ...told, [...written.keys()])
       } else if (path !== undefined) {
         const outputOf = schema =>
-          target && relative(project, realPath(join(project, target, typesFor(relative(path, schema)))))
+          relative(project, realPath(join(project, target, typesFor(relative(path, schema)))))
         const schemas = inputs.filter(_ => !isList(join(top, _)))
         must(schemas.length, 'It is an error if there is nothing to compile', ...told)
         for (const schema of schemas) {
           const out = outputOf(schema)
-          must(target === undefined || written.has(out), `There are types for ${schema}`, ...told, [...written.keys()])
+          must(written.has(out), `There are types for ${schema}`, ...told, [...written.keys()])
           if (!given.imports) {
             const types = await fromAPI(schema)
             must(
-              target === undefined ? result.stdout.includes(types) : written.get(out).slice(6) === types,
+              written.get(out).slice(6) === types,
               `A folder gives what the API gives for ${schema}`,
               ...told,
               types,
@@ -591,13 +604,13 @@ async function check(scenario, run = runHere) {
           }
         }
         must(
-          target === undefined || [...written.keys()].every(_ => allInputs.map(outputOf).includes(_)),
+          [...written.keys()].every(_ => allInputs.map(outputOf).includes(_)),
           'There are no other files',
           ...told,
           [...written.keys()],
         )
       } else {
-        must(target === undefined || written.size, 'A glob gives files', ...told)
+        must(written.size, 'A glob gives files', ...told)
       }
     }
 
@@ -609,6 +622,11 @@ async function check(scenario, run = runHere) {
       ...told,
       again,
     )
+    if (result.code === 0 && output !== undefined) {
+      const checked = await run([...args, '--check'], cwd, stdin)
+      must(checked.code === 0, 'What was just written is up to date', ...told, checked)
+      must(isDeepStrictEqual(snapshot(project), after), 'A check writes nothing', ...told, checked)
+    }
     const {code, stdout, stderr} = await run(other.args, other.cwd, stdin)
     must(
       code === result.code && stdout === result.stdout && isDeepStrictEqual(snapshot(other.project), after),

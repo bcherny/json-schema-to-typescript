@@ -2,6 +2,7 @@ import {DESCRIPTIVE_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from
 import {findParts, hasName, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
+import {type Patterns, patternsFor} from './patterns'
 import {impliedTypes, namedTypes, saidTypes, typeOfValue} from './saidTypes'
 import {isCompound, LinkedJSONSchema} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
@@ -204,6 +205,7 @@ function findUnions(
   conditional: ReadonlySet<Schema>,
   options: Options,
 ): Union[] {
+  const patterns = patternsFor(options)
   const wholes = allOfs(schema)
   const required = new Set([...wholes].flatMap(_ => (Array.isArray(_.required) ? _.required : [])))
   const declared = memo((key: string) => declarationsOf(key, wholes))
@@ -258,7 +260,7 @@ function findUnions(
     const news = new Set<string>()
     for (const state of states) {
       const demands: Demands = {required: new Set(), excluded: new Set(), properties: new Map()}
-      if (!relevant(state).every(_ => readDemands(branchOf(_, key, state), key, state, demands))) {
+      if (!relevant(state).every(_ => readDemands(branchOf(_, key, state, patterns), key, state, demands, patterns))) {
         continue // (no object is in this state)
       }
       const isNews = (_: string) => _ !== key && (declared(_).length > 0 || canHaveOthers)
@@ -399,8 +401,8 @@ function keysIn(schema: Schema): Set<string> {
 }
 
 /** The `then` or the `else` of `schema`, if it is certain which one counts */
-function branchOf(schema: Schema, key: string, state: State): unknown {
-  const isMet = schema.if === undefined ? undefined : isValid(schema.if, state, key)
+function branchOf(schema: Schema, key: string, state: State, patterns: Patterns): unknown {
+  const isMet = schema.if === undefined ? undefined : isValid(schema.if, state, patterns, key)
   return isMet === undefined ? undefined : isMet ? schema.then : schema.else
 }
 
@@ -410,6 +412,7 @@ function readDemands(
   key: string,
   state: State,
   demands: Demands,
+  patterns: Patterns,
   seen: Set<unknown> = new Set(),
 ): boolean {
   if (schema === false) {
@@ -435,8 +438,8 @@ function readDemands(
       demands.excluded.add(name)
     }
   }
-  return [...(Array.isArray(allOf) ? allOf : []), branchOf(schema as Schema, key, state)].every(_ =>
-    readDemands(_, key, state, demands, seen),
+  return [...(Array.isArray(allOf) ? allOf : []), branchOf(schema as Schema, key, state, patterns)].every(_ =>
+    readDemands(_, key, state, demands, patterns, seen),
   )
 }
 
@@ -444,14 +447,20 @@ function readDemands(
  * Whether a value in that `state` is valid, or, given a `key`, an object where this property is. If that depends on
  * anything else, or on a keyword that this doesn't know, it's `undefined`
  */
-function isValid(schema: unknown, state: State, key?: string, seen: readonly unknown[] = []): boolean | undefined {
+function isValid(
+  schema: unknown,
+  state: State,
+  patterns: Patterns,
+  key?: string,
+  seen: readonly unknown[] = [],
+): boolean | undefined {
   if (typeof schema === 'boolean') {
     return schema
   }
   if (!isPlainObject(schema) || seen.includes(schema) || (state === null && 'nullable' in (schema as Schema))) {
     return undefined
   }
-  const check = (_: unknown) => isValid(_, state, key, [...seen, schema])
+  const check = (_: unknown) => isValid(_, state, patterns, key, [...seen, schema])
   const isKnown = key === undefined && typeof state !== 'symbol'
   const checkKeyword = (keyword: string, value: unknown): boolean | undefined => {
     switch (keyword) {
@@ -485,7 +494,7 @@ function isValid(schema: unknown, state: State, key?: string, seen: readonly unk
       case 'nullable':
         return true // (for all but `null`)
       case 'pattern':
-        return isKnown ? typeof state !== 'string' || matches(state, value) : undefined
+        return isKnown ? typeof state !== 'string' || matches(state, value, patterns) : undefined
       case 'properties':
         return key !== undefined && isPlainObject(value)
           ? every(
@@ -493,7 +502,7 @@ function isValid(schema: unknown, state: State, key?: string, seen: readonly unk
                 one === true || (name === key && state === ABSENT)
                   ? true
                   : name === key
-                    ? isValid(one, state, undefined, [...seen, schema])
+                    ? isValid(one, state, patterns, undefined, [...seen, schema])
                     : undefined,
               ),
             )
@@ -518,9 +527,9 @@ function not(result: boolean | undefined): boolean | undefined {
   return result === undefined ? undefined : !result
 }
 
-function matches(value: string, pattern: unknown): boolean | undefined {
+function matches(value: string, pattern: unknown, patterns: Patterns): boolean | undefined {
   try {
-    return new RegExp(pattern as string, 'u').test(value)
+    return typeof pattern === 'string' ? patterns.test(pattern, value, 'u') : undefined
   } catch {
     return undefined
   }

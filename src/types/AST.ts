@@ -48,6 +48,8 @@ export interface AbstractAST {
   mergedSources?: SchemaSource[]
   /** Where the schema is from, if from another file: see `ExternalOrigin` */
   externalOrigin?: JSONSchemaOrigin
+  /** What `comment` was before it said which `patternProperties` the type is of */
+  ownComment?: {comment?: string}
   /** The same for each type that this one stands for */
   mergedOrigins?: (JSONSchemaOrigin | undefined)[]
 }

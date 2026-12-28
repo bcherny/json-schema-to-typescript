@@ -1,21 +1,20 @@
-import {readFileSync} from 'fs'
 import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // The published .d.ts carries the `@ts-ignore` (as JSDoc, or tsc would drop it): under `module: node16`, importing this
 // ES module from it is TS1541. The type resolves regardless, and the `resolution-mode` attribute that TypeScript asks for
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
-import {dirname, resolve} from 'path'
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
-import {assignNames} from './names'
+import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
+import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {isUrl} from './references'
 import {
-  allInOrder,
   cloneDeepPlain,
   error,
   isOpaque,
@@ -24,9 +23,9 @@ import {
   readVerbose,
   stripExtension,
   stripSchemaExtension,
-  throwNamed,
   UserError,
   UserReferenceError,
+  ValidationError,
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
@@ -35,6 +34,8 @@ import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './ex
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
+import {generateOneFile} from './oneFile'
+import {allOrMistakes, explain, throwInFile} from './mistakes'
 
 // These are all interfaces, so re-export them as types -- transpilers that
 // compile a file at a time (bun, esbuild) can't tell on their own, and fail to
@@ -153,7 +154,7 @@ export const DEFAULT_OPTIONS: Options = {
  * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
  * and run json-schema-to-typescript to regenerate this file.
  */`,
-  cwd: process.cwd(),
+  cwd: cwd(),
   declarationStyle: 'interface',
   declareExternallyReferenced: true,
   enableConstEnums: true,
@@ -183,9 +184,27 @@ export const DEFAULT_OPTIONS: Options = {
   unknownAny: true,
 }
 
-export function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
-  const schema = parseFileAsJSONSchema(filename, readSchemaFile(filename))
-  return compileDocument(schema, stripExtension(filename), {cwd: dirname(resolve(filename)), ...options}, filename)
+export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
+  return compileText(readSchemaFile(filename), filename, options)
+}
+
+/**
+ * Compiles what was read from a file, or from standard input if `filename` is null
+ *
+ * @internal
+ */
+export async function compileText(text: string, filename: string | null, options: Partial<Options>): Promise<string> {
+  // $refs are relative to the directory of the file, unless the user passed a `cwd` (see #324)
+  const cwd = filename === null ? DEFAULT_OPTIONS.cwd : path.dirname(path.resolve(filename))
+  const allOptions = {cwd, ...options}
+  try {
+    const schema = parseFileAsJSONSchema(filename, text)
+    // (standard input has no name, so it gets the one that other schemas without one get)
+    const name = filename === null ? 'NoName' : stripExtension(filename)
+    return await compileDocument(schema, name, allOptions, filename ?? undefined)
+  } catch (e) {
+    throw explain(e, filename && path.resolve(filename), text, allOptions)
+  }
 }
 
 /**
@@ -211,33 +230,68 @@ export async function compileFiles(
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
-    file: resolve(cwd, _.filename),
-    outputPath: resolve(cwd, _.outputPath),
+    file: path.resolve(cwd, _.filename),
+    outputPath: path.resolve(cwd, _.outputPath),
   }))
   assertDistinct(members, 'file', 'are the same schema file')
   assertDistinct(members, 'outputPath', 'would both be written to the same file')
 
+  // A file's definitions are what the others import from it, so they are always declared
+  return generateModules(await compileSet(members, {...options, unreachableDefinitions: true}))
+}
+
+/**
+ * Compiles schema files into the text of one: each type is there once, whichever files refer to it, and different
+ * types with the same name get names of their own (see `generateOneFile`).
+ *
+ * @param filenames relative to the working directory, if not absolute
+ * @internal
+ */
+export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
+  validateOptions(options)
+  const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
+  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
+}
+
+/**
+ * Every phase up to the generator, for files that are compiled together
+ *
+ * @param isOneFile whether they are for one output. Another file may refer to a definition that its own file doesn't
+ * use, so all of those are looked at then, but one that nothing refers to may be malformed.
+ */
+function compileSet(
+  members: {name: string; file: string; outputPath: string}[],
+  options: Partial<Options>,
+  isOneFile = false,
+): Promise<Module[]> {
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
-  const modules = await allInOrder(
+  const compiledFiles = {paths: [...contents.keys()], areKnown: true}
+  return allOrMistakes(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
-      const schema = parseFileAsJSONSchema(file, contents.get(file)!)
-      const set: SchemaSet = {file, files: contents}
-      // A file's definitions are what the others import from it, so they are always declared
-      const {
-        ast,
-        unreachableDefinitions,
-        options: full,
-      } = await compileToAST(
-        schema,
-        stripExtension(name),
-        {...options, cwd: dirname(file), unreachableDefinitions: true},
-        {paths: [...contents.keys()], areKnown: true},
-        set,
-      ).catch(e => throwNamed(e, name))
+      const text = contents.get(file)!
+      const set: SchemaSet = {file, files: contents, isOneFile}
+      const compileWith = async (options: Partial<Options>) => {
+        const allOptions = {...options, cwd: path.dirname(file)}
+        try {
+          return await compileToAST(
+            parseFileAsJSONSchema(file, text),
+            stripExtension(name),
+            allOptions,
+            compiledFiles,
+            set,
+          )
+        } catch (e) {
+          return throwInFile(explain(e, file, text, allOptions), name)
+        }
+      }
+      const compiled =
+        isOneFile && !options.unreachableDefinitions
+          ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
+          : compileWith(options)
+      const {ast, unreachableDefinitions, options: full} = await compiled
       return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
-  return generateModules(modules)
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -253,9 +307,13 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
   }
 }
 
-function readSchemaFile(filename: string): string {
+/** @internal */
+export function readSchemaFile(filename: string): string {
   try {
-    return readFileSync(filename, 'utf8')
+    if (!fs) {
+      throw new Error('there are no files in a browser')
+    }
+    return fs.readFileSync(filename, 'utf8')
   } catch (error) {
     throw new UserReferenceError(`Unable to read file "${filename}" (${(error as Error).message})`)
   }
@@ -266,7 +324,12 @@ export function compile(
   name: string,
   options: Partial<Options> = {},
 ): Promise<string> {
-  return compileDocument(schema, name, options)
+  return compileDocument(schema, name, options).catch(e => {
+    if (e instanceof ValidationError) {
+      e.message.split('\n').forEach(_ => error(_))
+    }
+    throw e
+  })
 }
 
 /** Where a schema called `name` may have been read from: that path, or without an extension one of the usual ones */
@@ -275,7 +338,7 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
     return [] // (JavaScript callers can leave the name out)
   }
   const names = stripSchemaExtension(name) !== name ? [name] : ['', '.json', '.yaml', '.yml'].map(_ => name + _)
-  return names.flatMap(_ => [resolve(_), resolve(cwd, _)])
+  return names.flatMap(_ => [path.resolve(_), path.resolve(cwd, _)])
 }
 
 /** @param file the path that `schema` was read from, if that is known */
@@ -296,7 +359,7 @@ async function compileDocument(
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
-      : {paths: [resolve(file)], areKnown: true}
+      : {paths: [path.resolve(file)], areKnown: true}
   return compileToAST(
     clone(),
     file === undefined ? stripSchemaExtension(name ?? '') : name,
@@ -401,13 +464,17 @@ async function parseDocument(
     _options.cwd += '/'
   }
 
+  // (the resolver doesn't name what is at a URL after that either)
+  if (!isUrl(set?.externalKey ?? '')) {
+    nameAfterFile(schema, name, !compiledFiles.areKnown)
+  }
   const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
     schema,
     _options,
     set,
     _options.declareExternallyReferenced ? undefined : compiledFiles,
   )
-  if (process.env.VERBOSE) {
+  if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
     } else {
@@ -417,9 +484,6 @@ async function parseDocument(
 
   const errors = validate(dereferencedSchema, name)
   if (errors.length) {
-    if (set?.externalKey === undefined) {
-      errors.forEach(_ => error(_))
-    }
     throw new ValidationError(errors.join('\n'))
   }
   log('green', 'validator', time(), '✅ No change')
@@ -461,7 +525,7 @@ async function nameTypes(
     parsed,
     parsedDefinitions,
     reservedNames,
-    set !== undefined && set.externalKey === undefined,
+    set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
@@ -647,7 +711,5 @@ function optionsKey(options: Options): string | undefined {
   }
 }
 
-export class ValidationError extends Error {}
-
-export {UserError} from './utils'
+export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'

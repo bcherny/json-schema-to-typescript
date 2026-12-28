@@ -244,8 +244,8 @@ suite('CLI', () => {
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
     ({stdout}) => {
-      expect(stdout).toContain('export type TestResourcesRefOptionsSpecificSpecificYml =')
-      expect(stdout).toContain('export interface TestResourcesRefOptionsCommonYml {')
+      expect(stdout).toContain('export type Specific =')
+      expect(stdout).toContain('export interface Common {')
     },
   )
 
@@ -547,6 +547,17 @@ suite('CLI', () => {
     },
   )
 
+  cliFailTest(
+    'the format flag, which version 18 removed, gets an error that says so',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --no-format',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toBe(
+        'error: Unknown option: --no-format. Version 18 removed it, because the output is always laid out. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
   // Every option in --help, in each spelling that the CLI takes
   cliTest(
     'no known flag is taken for an unknown one',
@@ -608,8 +619,8 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toStartWith('error: ')
-      expect(stderr).toContain('When minItems exists, minItems >= 0')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('minItems must not be negative')
+      expect(stderr.match(/^error: /gm)).toHaveLength(1)
       expect(stderr).not.toMatch(/^\s+at /m)
     },
     '{"type": "array", "minItems": -1}',
@@ -644,11 +655,20 @@ suite('CLI', () => {
 
   // ...but a pointer into the schema itself is not suffixed with its directory
   cliFailTest(
-    'a $ref to a missing pointer in the schema itself is the message alone',
+    'a $ref to a missing pointer in the schema itself says where the $ref is',
     'node dist/src/cli.js',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr).toBe('error: Missing $ref pointer "#/definitions/nope". Token "definitions" does not exist.\n')
+      expect(stderr).toBe(
+        [
+          'error: $ref "#/definitions/nope" leads nowhere: there is no "definitions" in the schema.',
+          '',
+          '  <stdin>:1:31',
+          '  1 | {"properties": {"x": {"$ref": "#/definitions/nope"}}}',
+          '    |                               ^^^^^^^^^^^^^^^^^^^^',
+          '',
+        ].join('\n'),
+      )
     },
     '{"properties": {"x": {"$ref": "#/definitions/nope"}}}',
   )
@@ -660,10 +680,11 @@ suite('CLI', () => {
     'node dist/src/cli.js',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr).toStartWith('error: Missing $ref pointer "#/definitions/nope"')
-      // the resolver reports the path with forward slashes on every OS, so match the file name, not resolve()
-      expect(stderr).toMatch(/ \(in \S*test\/resources\/ReferencedType\.json\)\n$/)
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      const file = './test/resources/ReferencedType.json'
+      expect(stderr).toStartWith(
+        `error: $ref "${file}#/definitions/nope" leads nowhere: there is no "definitions" in "${file}".\n`,
+      )
+      expect(stderr.match(/^error: /gm)).toHaveLength(1)
     },
     '{"properties": {"x": {"$ref": "./test/resources/ReferencedType.json#/definitions/nope"}}}',
   )
@@ -674,9 +695,8 @@ suite('CLI', () => {
     'node dist/src/cli.js -i ./test/resources/BrokenRefs',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr.replace(/\\/g, '/')).toBe(
-        'error: Missing $ref pointer "#/definitions/nope". Token "definitions" does not exist. (in test/resources/BrokenRefs/Broken.json)\n',
-      )
+      expect(stderr).toStartWith('error: $ref "#/definitions/nope" leads nowhere')
+      expect(stderr.replace(/\\/g, '/')).toContain('\n  test/resources/BrokenRefs/Broken.json:1:50\n')
     },
   )
 
@@ -710,7 +730,7 @@ suite('CLI', () => {
       const {error, stderr} = await compile()
       expect(error).toBeNull()
       expect(stderr.replace(/\\/g, '/')).toBe(
-        'warning: skipped "schemas/old.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+        'warning: skipped "schemas/old.d.ts", which is a TypeScript file and not a JSON Schema\n',
       )
       expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
 
@@ -930,7 +950,7 @@ suite('CLI', () => {
             name: 'a $ref that ends like the path of its file is said to be in its file',
             files: {'a.json': '{"$ref": "data.json"}', 'data.json': S},
             args: ". out '--$refOptions.resolve.external=false'",
-            error: '(in a.json)',
+            error: '  a.json:1:10',
           },
           {
             name: 'an escaped glob below a directory with braces',
@@ -970,9 +990,8 @@ suite('CLI', () => {
           }
         } else {
           expect(result.error?.code).toBe(1)
-          expect(stderr).toStartWith('error: ')
           expect(stderr).toContain(error)
-          expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+          expect(stderr.match(/^error: /gm)).toHaveLength(1)
           expect(readdirSync(dir)).toEqual(before)
           for (const path in files) {
             expect(readFileSync(join(dir, path), 'utf-8')).toBe(files[path])
@@ -1088,7 +1107,7 @@ suite('CLI', () => {
       expect(stdout).toBe('')
       expect(stderr).toStartWith('error: Error parsing JSON from standard input: ')
       expect(stderr).toContain('is not valid JSON')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('\n  <stdin>:1:10\n')
       expect(stderr).not.toMatch(/^\s+at /m)
     },
     '{"type": nope',
@@ -1101,7 +1120,7 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: Error parsing JSON from standard input: ')
       expect(stderr).toContain('line 1 column 19')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('\n  <stdin>:1:19\n')
     },
     '{"type": "string",}',
   )
@@ -1113,10 +1132,68 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: Error parsing JSON in file "./test/resources/Malformed.json": ')
       expect(stderr).toContain('is not valid JSON')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('Malformed.json:1:')
       expect(stderr).not.toMatch(/^\s+at /m)
     },
   )
+
+  test('errors are complete, also in a pipe that is read slowly', () => {
+    const properties = Object.fromEntries(Array.from({length: 2000}, (_, i) => [`property${i}`, {type: 'wrong'}]))
+    const {stdout} = spawnSync('sh', ['-c', 'node "$0" 2>&1 | (sleep 0.5; cat)', CLI], {
+      encoding: 'utf-8',
+      input: JSON.stringify({properties}, null, 1),
+    })
+    expect(stdout.length).toBeGreaterThan(100_000)
+    expect(stdout).toContain('property1999')
+  })
+
+  test('--check fails if types are out of date, and writes nothing', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'json2ts-check-'))
+    const json2ts = (...args: string[]) => {
+      const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
+      return {status, stdout, stderr}
+    }
+    const isFine = {status: 0, stdout: '', stderr: ''}
+    try {
+      mkdirSync(join(directory, 'schemas'))
+      // (half of an emoji, which a file can't have)
+      writeFileSync(join(directory, 'schemas/a.json'), '{"const": 1, "description": "\\ud83d"}')
+      writeFileSync(join(directory, 'schemas/b.json'), '{"const": 2}')
+      expect(json2ts('schemas', 'types', '--check').stderr).toContain(`types/b.d.ts (missing)`)
+      expect(readdirSync(directory)).toEqual(['schemas'])
+
+      expect(json2ts('schemas', 'types')).toEqual(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+
+      // Git may have changed the line endings
+      const types = readFileSync(join(directory, 'types/a.d.ts'), 'utf-8')
+      writeFileSync(join(directory, 'types/a.d.ts'), types.replace(/\n/g, '\r\n'))
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+
+      writeFileSync(join(directory, 'schemas/b.json'), '{"const": 3}')
+      expect(json2ts('schemas', 'types', '--check')).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: `error: These types are out of date:\n\n  types/b.d.ts\n\nTo update them, run the same without --check.\n`,
+      })
+      expect(readFileSync(join(directory, 'types/b.d.ts'), 'utf-8')).toContain('2')
+
+      expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
+      expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
+      const amongSchemas = ['schemas', 'schemas/types.ts', '--bannerComment=// mine']
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      expect(json2ts(...amongSchemas, '--check')).toEqual(isFine)
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      writeFileSync(join(directory, 'schemas/types.ts'), '// mine')
+      expect(json2ts(...amongSchemas, '--check').stderr).toContain('types.ts" would be replaced')
+      expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')
+      expect(json2ts('schemas', 'types', '--check', '--watch').stderr).toContain(
+        "--check can't be combined with --watch",
+      )
+    } finally {
+      rimraf.sync(directory)
+    }
+  })
 
   // js-yaml's message carries the reason, the line and column, and a caret under the line
   cliFailTest(

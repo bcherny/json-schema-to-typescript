@@ -44,21 +44,28 @@ Try your own schema in the [playground](https://bcherny.github.io/json-schema-to
 
 ## Installation
 
+Try it on a schema of yours, without installing anything:
+
 ```sh
-npm install json-schema-to-typescript
+npx json-schema-to-typescript person.json
+```
+
+To keep it in your project:
+
+```sh
+npm install --save-dev json-schema-to-typescript
 ```
 
 Requires Node.js 22.19 or later. On Node.js 16–20, install `json-schema-to-typescript@16`.
 
 ## Usage
 
-Install the package first: without it, `npx json2ts` downloads an unrelated package.
-
-From the [command line](docs/cli.md), with JSON or YAML files:
+From the [command line](docs/cli.md), with JSON or YAML files. `json2ts` is the installed package's command (without it, `npx json2ts` downloads an unrelated package):
 
 ```sh
 npx json2ts -i person.json -o person.d.ts   # one file
 npx json2ts -i schemas/ -o types/           # a directory
+npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
 ```
 
 From [code](docs/api.md):
@@ -80,6 +87,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported
+- [Upgrading](docs/upgrading.md) from version 15, 16 or 17
 - [Changelog](CHANGELOG.md)
 
 ## Alternatives

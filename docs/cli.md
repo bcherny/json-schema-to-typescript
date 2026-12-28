@@ -12,9 +12,27 @@ cat foo.json | npx json2ts > foo.d.ts
 # a directory, or a glob (quote it, so that your shell doesn't expand it)
 npx json2ts -i schemas/ -o types/
 npx json2ts -i 'schemas/**/*.json' -o types/
+
+# many schemas, one output
+npx json2ts -i schemas/ -o types.d.ts
 ```
 
-To run it without installing, use `npx --package=json-schema-to-typescript json2ts`.
+To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
+
+## Mistakes in a schema
+
+You get all of them at once, in every file, each with its place. Nothing is written until they are fixed.
+
+```
+error: "strng" is not a type. Did you mean "string"?
+
+  schemas/person.json:4:22
+  3 |   "properties": {
+  4 |     "name": {"type": "strng"}
+    |                      ^^^^^^^
+```
+
+In code, the message of the error that [`compileFromFile` and `compileFiles`](api.md) throw says the same.
 
 ## Options
 
@@ -30,25 +48,49 @@ If [Prettier](https://prettier.io) is installed in your project, the output foll
 
 ## Keep types up to date
 
-Generate the types before each build, so that you don't have to commit them. While you work, [nodemon](https://github.com/remy/nodemon) can generate them again when a schema changes (`npm install --save-dev nodemon`, then `npm run types:watch`).
+Generate the types before each build, so that you don't have to commit them. While you work, `--watch` keeps running, and updates them whenever you save a schema.
 
 ```json
 // package.json
 {
   "scripts": {
     "types": "json2ts -i schemas -o types",
-    "types:watch": "nodemon --watch schemas --ext json,yaml,yml --exec \"npm run types\"",
+    "types:watch": "npm run types -- --watch",
     "build": "npm run types && tsc"
   }
 }
 ```
 
-## Share types between files
+```
+$ npm run types:watch
+14:02:11 Compiled 100 schemas (366 ms). Watching for changes.
+14:02:35 Updated types/person.d.ts (34 ms)
+```
 
-By default, a type that several schemas use is declared again in each output. With `--imports`, which is experimental, the outputs import it from one another:
+- It also sees new and deleted schemas, and changes to files that a schema refers to with `$ref`. If you delete a schema, it deletes the types that it made for it.
+- If a schema has a mistake, it prints the error, keeps the types that were there, and goes on.
+- Restart it after you change your Prettier config. It doesn't check URLs for changes.
+
+If you commit the types, let CI check them. With `--check`, `json2ts` writes nothing, and fails if a file is missing or out of date:
+
+```
+$ npx json2ts -i schemas -o types --check
+error: These types are out of date:
+
+  types/address.d.ts (missing)
+  types/person.d.ts
+
+To update them, run the same without --check.
+```
+
+It doesn't notice types that are left over from a schema you deleted. Delete those yourself. (`--watch` does it for you if it is running when you delete the schema.)
+
+## Many schemas, one output
+
+If the output is a `.ts` file, all of the types go into it. A type that several schemas use is there once:
 
 ```sh
-npx json2ts -i schemas/ -o types/ --imports
+npx json2ts -i schemas/ -o types.d.ts
 ```
 
 ```json
@@ -66,6 +108,28 @@ npx json2ts -i schemas/ -o types/ --imports
   "properties": {"home": {"$ref": "address.json"}},
   "additionalProperties": false
 }
+```
+
+```ts
+// types.d.ts
+export interface Address {
+  city?: string;
+}
+export interface Person {
+  home?: Address;
+}
+```
+
+- Different types with the same name are named after their files: `PersonKind` and `CompanyKind` for the `Kind` in `person.json` and `company.json`.
+- Without `-o`, the same is printed.
+- It can't be combined with `--cwd`.
+
+## Share types between files
+
+With an output for each schema, a type that several of them use is declared again in each. With `--imports`, which is experimental, the outputs import it from one another. For the schemas above:
+
+```sh
+npx json2ts -i schemas/ -o types/ --imports
 ```
 
 ```ts

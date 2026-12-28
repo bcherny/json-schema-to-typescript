@@ -1,6 +1,7 @@
-import * as path from 'path'
+import type * as nodePath from 'path'
 import {findDeclarations, generate, ModuleLinker} from './generator'
 import type {Options} from './index'
+import {path} from './node'
 import {print, Style, toFile} from './layout'
 import {fileKey} from './resolver'
 import {AST, ASTWithStandaloneName} from './types/AST'
@@ -28,49 +29,20 @@ export interface Module {
  * @returns the TypeScript for each module, in order
  */
 export function generateModules(modules: Module[]): string[] {
-  // `Source.file`, as stamped by the resolver, for each module
-  const keys = new Map(modules.map(_ => [_, fileKey(_.file)]))
-  const byKey = new Map(modules.map(_ => [keys.get(_)!, _]))
-  /** The other module of the set that `ast`'s schema was read from, if that is where it is from */
-  function ownerOf(ast: AST, module: Module): Module | undefined {
-    const owner = ast.source && byKey.get(ast.source.file)
-    return owner === module ? undefined : owner
-  }
-
-  // Pass 1: which of its own schemas does each module declare, and under what names? (By
-  // `exportKey`; null where one schema node yields two named types: import neither.)
-  const exports = new Map<Module, Map<string, string | null>>()
-  for (const module of modules) {
-    const own = new Map<string, string | null>()
-    exports.set(module, own)
-    findDeclarations(module.ast, module.unreachableDefinitions, {
-      imports: ast => ownerOf(ast, module) !== undefined,
-      declared(ast) {
-        for (const source of ast.mergedSources ?? (ast.source ? [ast.source] : [])) {
-          if (source.file === keys.get(module)) {
-            const key = exportKey(source, ast)
-            own.set(key, own.has(key) ? null : ast.standaloneName)
-          }
-        }
-      },
-    })
-  }
-
-  // Pass 2: generate each module, importing what the owning module declares under the name
-  // this module's own naming pass gave it
+  const findOwner = declarationFinder(modules)
   return modules.map(module => {
     const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
     const linker: ModuleLinker = {
+      // Imports what the owning module declares, under the name this module's own naming pass gave it
       imports(ast) {
-        const owner = ownerOf(ast, module)
-        const theirs = owner && exports.get(owner)!.get(exportKey(ast.source!, ast))
-        if (!owner || !theirs) {
-          return false // eg. an inline schema that only this module names: declare our copy
+        const owner = findOwner(ast, module)
+        if (!owner) {
+          return false
         }
-        if (!imports.has(owner)) {
-          imports.set(owner, new Map())
+        if (!imports.has(owner.module)) {
+          imports.set(owner.module, new Map())
         }
-        imports.get(owner)!.set(ast.standaloneName, theirs)
+        imports.get(owner.module)!.set(ast.standaloneName, owner.ast.standaloneName)
         return true
       },
     }
@@ -80,11 +52,59 @@ export function generateModules(modules: Module[]): string[] {
   })
 }
 
-/** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
-type PathModule = Pick<typeof path, 'relative' | 'dirname' | 'sep'>
+/** A type, and the module that declares it */
+export interface Declared {
+  ast: ASTWithStandaloneName
+  module: Module
+}
 
-function exportKey(source: SchemaSource, ast: ASTWithStandaloneName): string {
-  return `${source.pointer}|${ast.type}`
+/** Finds the declaration of a type that `module` refers to, if that is in another module of the set */
+export function declarationFinder(modules: Module[]): (ast: AST, module: Module) => Declared | undefined {
+  // `Source.file`, as stamped by the resolver, for each module
+  const keys = new Map(modules.map(_ => [_, fileKey(_.file)]))
+  const byKey = new Map(modules.map(_ => [keys.get(_)!, _]))
+  /** The other module of the set that `ast`'s schema was read from, if that is where it is from */
+  function ownerOf(ast: AST, module: Module): Module | undefined {
+    const owner = ast.source && byKey.get(ast.source.file)
+    return owner === module ? undefined : owner
+  }
+
+  // Which of its own schemas does each module declare? (By `exportKey`; null where one schema node
+  // yields two named types: import neither.)
+  const exports = new Map<Module, Map<string, ASTWithStandaloneName | null>>()
+  for (const module of modules) {
+    const own = new Map<string, ASTWithStandaloneName | null>()
+    exports.set(module, own)
+    findDeclarations(module.ast, module.unreachableDefinitions, {
+      imports: ast => ownerOf(ast, module) !== undefined,
+      declared(ast) {
+        for (const source of ast.mergedSources ?? (ast.source ? [ast.source] : [])) {
+          if (source.file === keys.get(module)) {
+            const key = exportKey(source, ast)
+            own.set(key, own.has(key) ? null : ast)
+          }
+        }
+      },
+    })
+  }
+
+  return (ast, module) => {
+    const owner = ownerOf(ast, module)
+    const theirs = owner && exports.get(owner)!.get(exportKey(ast.source!, ast))
+    // (none for eg. an inline schema that only this module names: it declares its copy)
+    return owner && theirs ? {ast: theirs, module: owner} : undefined
+  }
+}
+
+/** Just what `moduleSpecifier` uses of `path`, so a test can pass `path.win32` */
+type PathModule = Pick<typeof nodePath, 'relative' | 'dirname' | 'sep'>
+
+/**
+ * An interface that is closed may be open where another one extends it, so what other keys may be is part of this.
+ */
+function exportKey(source: SchemaSource, ast: AST): string {
+  const others = ast.type === 'INTERFACE' ? ast.params.find(_ => _.isIndexSignature)?.ast.type : ''
+  return `${source.pointer}|${ast.type}|${others}`
 }
 
 function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {
