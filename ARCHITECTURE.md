@@ -38,6 +38,8 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
 
+`compileToOneFile()` (several schemas and one output in the CLI) starts the same way. Then [src/oneFile.ts](src/oneFile.ts) drops what is there twice, and renames different types that have the same name.
+
 ## Watching for changes
 
 With `--watch`, [src/watch.ts](src/watch.ts) runs the whole command again after each change, so that new, moved and deleted schemas need no special cases. What makes it fast is that it keeps the types of each schema, with a hash of every file that was read for it, and only compiles those with a file that changed.

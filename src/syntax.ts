@@ -306,6 +306,11 @@ export function importTypes(names: string[], from: string, style: Style): Doc {
   return ['import type ', list, ' from ', quote(from, style), style.semi ? ';' : '']
 }
 
+/** `export import A = B`, by which an `enum` gets a second name, to use as a value too */
+export function enumAlias(name: string, of: string, style: Style): Doc {
+  return ['export import ', name, ' = ', of, style.semi ? ';' : '']
+}
+
 function trailingComma(style: Style): Doc {
   return style.trailingComma === 'none' ? '' : ifBreak(',')
 }

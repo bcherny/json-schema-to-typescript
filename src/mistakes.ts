@@ -154,6 +154,12 @@ function findMistakes(e: Error, path: string | null, text: string, options: Part
   const errors = finder.found.filter(
     _ => used.has(_) || _.kind === 'rule' || (_.kind === '$ref' && _.file === main) || options.unreachableDefinitions,
   )
+  if (!errors.some(_ => _.isCauseOf(e))) {
+    // The compiler also reads what is beside the part of a file that a `$ref` leads to
+    const known = finder.found.length
+    finder.visitOtherFiles()
+    errors.push(...finder.found.slice(known).filter(_ => _.isCauseOf(e)))
+  }
   const found = errors.filter(_ => _.isSure || _.isCauseOf(e))
   if (!errors.some(_ => _.isCauseOf(e))) {
     // What the compiler stopped at is something else
@@ -278,6 +284,17 @@ class Finder {
       if (isPlainObject(node) && !isRef(node)) {
         const map = node as Record<string, unknown>
         Object.keys(map).forEach(key => this.visit(map[key], [...path, key], file, true))
+      }
+    }
+  }
+
+  /** Visits all of the files that `$ref`s led to */
+  visitOtherFiles(): void {
+    // (which can lead to more of them)
+    for (const file of this.files.values()) {
+      if (file) {
+        this.visit(file.schema, [], file, true)
+        this.visitDefinitions()
       }
     }
   }
