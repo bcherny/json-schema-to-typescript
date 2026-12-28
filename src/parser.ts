@@ -259,14 +259,20 @@ export function parseFiles(
   const schemas = Object.entries(rootSchema.$defs ?? {})
   const files = schemas.map(([key, schema]): AST => {
     const ast = parse(schema, options, undefined, processed)
-    // (`true`, or a file with only a `$ref` to something that has no name)
-    return hasStandaloneName(ast)
+    const own = {
+      standaloneName: typeName(key) || 'NoName',
+      naming: {...ast.naming, source: 'definition' as const, definitionKey: key},
+    }
+    if (!hasStandaloneName(ast)) {
+      return {...ast, ...own} // (such as `true`)
+    }
+    // A file that is only a `$ref` to another one, or to a part of it, which has a name after that. (A title is the
+    // name of both)
+    const isTitled =
+      ast.naming?.source === 'title' || ast.naming?.source === 'customName' || ast.naming?.source === '$id'
+    return isTitled || [own.standaloneName, rootNameFromFile(key)].includes(ast.standaloneName)
       ? ast
-      : {
-          ...ast,
-          standaloneName: rootNameFromFile(key),
-          naming: {...ast.naming, source: 'definition', definitionKey: key},
-        }
+      : {type: 'UNION', params: [ast], ...own}
   })
   return {files, definitions: schemas.flatMap(([, _]) => parseUnreachableDefinitions(_, options, processed))}
 }

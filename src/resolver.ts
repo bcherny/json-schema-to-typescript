@@ -18,7 +18,7 @@ import {
   markShared,
 } from './types/JSONSchema'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, UserReferenceError} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, parseFileAsJSONSchema, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -113,10 +113,15 @@ export async function dereference(
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   const documentsById = new Map<string, string[]>()
+  const ownFiles = new Map([...(set?.files ?? [])].map(([file, contents]) => [fileKey(file), {file, contents}]))
 
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
-    const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
+    // (options for what `$ref`s lead to are not for the files that are compiled)
+    const own = set?.isOneFile ? ownFiles.get(fileKey(location)) : undefined
+    const {url, data, document} = own
+      ? {url: own.file, data: own.contents, document: parseFileAsJSONSchema(own.file, own.contents as string)}
+      : await readDocument(location, {...$refOptions, resolve})
     if (compiledFiles && document !== undefined) {
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
@@ -125,11 +130,13 @@ export async function dereference(
   }
 
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
+  const main = toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
+  const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
   const {links, documents, pointerOf} = await linkReferences(
     schema,
-    toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/')),
+    main,
     read,
-    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
+    from => isExternalAllowed || (set?.isOneFile === true && from === main),
     externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
     set && [...set.files.keys()].map(toLocation),
     {

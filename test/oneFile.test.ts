@@ -104,10 +104,56 @@ export const enum Color {
 export type None = never;
 export type ListOfNames = string[];
 export type A1 = 1;
-export type Same = string;
+export type SameJson = string;
 export type SameYaml = number;
 `)
+    const inFolder = {'x/a.json': {const: 1}, 'x/a.yaml': 'const: 2', 'x/b/a.json': {const: 3}}
+    expect(await compile(inFolder)).toBe('export type XAJson = 1;\nexport type XAYaml = 2;\nexport type BA = 3;\n')
+    // (the made-up names can be there too)
+    const files = {'a.json': {const: 1}, 'a.yaml': 'const: 2', 'a.yaml.json': {const: 3}}
+    expect((await compile(files)).match(/= [123];/g)).toHaveLength(3)
   })
+
+  test('has a type with the name of a file that only refers to another', async () => {
+    const files = {
+      'a.json': {$ref: 'b.json'},
+      'b.json': object({x: {type: 'object', title: 'Ex'}}),
+      'c.json': {$ref: 'd.json#/definitions/Dee'},
+      'd.json': {type: 'string', definitions: {Dee: {enum: [1, 2]}}},
+      'e.json': object({x: {$ref: 'd.json#/definitions/Dee'}}),
+      'titled.json': {$ref: 'b.json#/properties/x'},
+    }
+    const types = await compile(files)
+    expect(types).toContain('export type A = B;')
+    expect(types).toContain('export type C = 1 | 2;')
+    // (as when it is compiled alone, a title is the name)
+    expect(types).not.toContain('Titled')
+  })
+
+  test('a file elsewhere does not rename those with the same name', async () => {
+    const files = {'x/v1/a.json': {const: 1}, 'x/v2/a.json': {const: 2}}
+    const types = 'export type V1A = 1;\nexport type V2A = 2;\n'
+    expect(await compile(files)).toBe(types)
+    expect(await compile({...files, 'other.json': {const: 3}})).toBe(`${types}export type Other = 3;\n`)
+  })
+
+  test('takes the files themselves as `compileFromFile` does, whatever the options for `$ref`s', async () => {
+    const files = {'a.txt': '{"const": 1}', 'b.json': {const: 2}}
+    const types = 'export type A = 1;\nexport type B = 2;\n'
+    expect(await compile(files)).toBe(types)
+    expect(await compile(files, {$refOptions: {resolve: {external: false}}})).toBe(types)
+    const withRef = {...files, 'c.json': {$ref: 'b.json'}}
+    expect(compile(withRef, {$refOptions: {resolve: {external: false}}})).rejects.toThrow('external is off')
+  })
+
+  test('compiles thousands of files in no time', async () => {
+    const files = Object.fromEntries(
+      [...Array(11_000)].map((_, i) => [i % 2 ? `f${i}.json` : `v${i}/index.json`, '{"type": "string"}']),
+    )
+    const start = Date.now()
+    expect((await compile(files)).match(/^export/gm)).toHaveLength(11_000)
+    expect(Date.now() - start).toBeLessThan(30_000)
+  }, 60_000)
 
   test('declares unused definitions only if asked to', async () => {
     const files = {
@@ -151,6 +197,17 @@ export type SameYaml = number;
     expect(places).toEqual(['a.json:1:10', 'b.json:1:11', 'c.json:1:10', 'e.json:1:31'])
     expect(error.message).not.toContain('all')
   })
+
+  test('only says so for files with a mistake, and not for those that need another one by its `$id`', async () => {
+    const id = 'https://json-schema-to-typescript.invalid/b'
+    const files = {'a.json': {$ref: id}, 'b.json': {$id: id, type: 'string'}, 'c.json': {type: 'strng'}}
+    const error: Error = await compile(files).then(
+      () => new Error('It compiled'),
+      _ => _,
+    )
+    expect(error.message).toContain('Did you mean "string"?')
+    expect(error.message).not.toContain(id)
+  })
 })
 
 suite('one output on the command line', () => {
@@ -178,6 +235,7 @@ suite('one output on the command line', () => {
     withFiles(FILES, dir => {
       for (let i = 0; i < 2; i++) {
         expect(run(dir, 'schemas', 'schemas/index.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+        expect(run(dir, 'schemas', 'schemas/types.ts')).toEqual({status: 0, stdout: '', stderr: ''})
       }
     }))
 

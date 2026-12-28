@@ -719,7 +719,7 @@ suite('CLI', () => {
       const {error, stderr} = await compile()
       expect(error).toBeNull()
       expect(stderr.replace(/\\/g, '/')).toBe(
-        'warning: skipped "schemas/old.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+        'warning: skipped "schemas/old.d.ts", which is a TypeScript file and not a JSON Schema\n',
       )
       expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
 

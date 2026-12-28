@@ -148,14 +148,14 @@ const PREFIX = 'json-schema-to-typescript:ref:'
 
 /**
  * @param read reads and parses another document
- * @param isExternalAllowed whether to follow references to other files
+ * @param isExternalAllowed whether to follow references to other files, from the one at this location
  * @param base what references to files are relative to, if not to the document they are in
  */
 export async function linkReferences(
   root: unknown,
   location: string,
   read: (location: string) => Promise<unknown>,
-  isExternalAllowed: boolean,
+  isExternalAllowed: (from: string) => boolean,
   base?: string,
   /**
    * The files that are compiled together, if they are. They import each other's types, so a type has to be the same
@@ -391,7 +391,7 @@ export async function linkReferences(
 
   /** Why a reference may not lead to a file, if so */
   function refusalOf(location: string, {document}: Resource): string | undefined {
-    if (!isExternalAllowed) {
+    if (!isExternalAllowed(document.location)) {
       return 'to another file: $refOptions.resolve.external is off'
     }
     // Whoever serves a schema should not get to read the files of who compiles it

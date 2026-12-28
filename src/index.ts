@@ -40,7 +40,6 @@ import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './ex
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST, TUnion} from './types/AST'
 import {toLocation} from './references'
-import {withoutCommonFolder} from './origins'
 import {generateModules, Module} from './modules'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 
@@ -240,26 +239,35 @@ export async function compileFiles(
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
   const modules = await allOrMistakes(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
-      const text = contents.get(file)!
-      const set: SchemaSet = {file, files: contents}
-      const allOptions = {...options, cwd: path.dirname(file), unreachableDefinitions: true}
       // A file's definitions are what the others import from it, so they are always declared
-      const {
-        ast,
-        unreachableDefinitions,
-        options: full,
-      } = await (async () =>
-        compileToAST(
-          parseFileAsJSONSchema(file, text),
-          stripExtension(name),
-          allOptions,
-          {paths: [...contents.keys()], areKnown: true},
-          set,
-        ))().catch(e => throwInFile(explain(e, file, text, allOptions), name))
+      const all = {...options, unreachableDefinitions: true}
+      const {ast, unreachableDefinitions, options: full} = await compileInSet(name, file, contents, all)
       return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
   return generateModules(modules)
+}
+
+/** @param contents of all files of the set, by their absolute path */
+async function compileInSet(
+  name: string,
+  file: string,
+  contents: ReadonlyMap<string, string>,
+  options: Partial<Options>,
+): Promise<Compiled> {
+  const text = contents.get(file)!
+  const allOptions = {...options, cwd: path.dirname(file)}
+  try {
+    return await compileToAST(
+      parseFileAsJSONSchema(file, text),
+      stripExtension(name),
+      allOptions,
+      {paths: [...contents.keys()], areKnown: true},
+      {file, files: contents},
+    )
+  } catch (e) {
+    throwInFile(explain(e, file, text, allOptions), name)
+  }
 }
 
 /**
@@ -291,25 +299,45 @@ export async function compileToOneFile(filenames: string[], options: Partial<Opt
     return toText(compiled)
   } catch (e) {
     // The error may be about any of them. Each by itself tells what is wrong with it, and where
-    await allOrMistakes(
-      files.map((file, i) =>
-        compileText(contents.get(file)!, file, {...options, cwd: path.dirname(file)}).catch(e =>
-          throwInFile(e, filenames[i]),
-        ),
-      ),
-    )
+    await allOrMistakes(files.map((file, i) => compileInSet(filenames[i], file, contents, options)))
     throw e
   }
 }
 
-/** What a schema without a title is named after: its file's name, with folders if another one is called the same */
+/**
+ * What a schema without a title is named after: its file's name. Files that are called the same have as many of their
+ * folders before it as it takes to tell them apart, so that a file elsewhere makes no difference.
+ */
 function definitionKeysFor(files: string[]): string[] {
-  const names = files.map(_ => stripExtension(path.basename(_)))
-  const paths = withoutCommonFolder(files.map(_ => stripExtension(_).split(path.sep).join('/')))
-  const isTaken = (name: string, i: number) => names.some((_, j) => j !== i && typeName(_) === typeName(name))
-  const keys = names.map((name, i) => (isTaken(name, i) ? paths[i] : name))
-  // (`a.json` and `a.yaml`)
-  return keys.map((key, i) => (keys.indexOf(key) === i ? key : `${key}${path.extname(files[i])}`))
+  const parts = files.map(_ => stripExtension(_).split(path.sep))
+  const groups = new Map<string, number[]>()
+  parts.forEach((_, i) => {
+    const name = typeName(_[_.length - 1])
+    groups.set(name, [...(groups.get(name) ?? []), i])
+  })
+  const keys: string[] = []
+  for (const group of groups.values()) {
+    const last = (count: number) => group.map(_ => parts[_].slice(-count).join('/'))
+    const paths = last(Infinity).map(typeName)
+    const isTwice = new Set(paths.filter((_, i) => paths.indexOf(_) !== i))
+    let count = 1
+    while (new Set(last(count).map(typeName)).size < new Set(paths).size) {
+      count++
+    }
+    const names = last(count)
+    group.forEach((file, i) => {
+      keys[file] = isTwice.has(paths[i]) ? `${names[i]}${path.extname(files[file])}` : names[i] // (`a.json` and `a.yaml`)
+    })
+  }
+  const taken = new Set<string>()
+  return keys.map(key => {
+    let free = key
+    for (let i = 1; taken.has(free); i++) {
+      free = `${key}${i}`
+    }
+    taken.add(free)
+    return free
+  })
 }
 
 /** @param what is wrong with two of them having the same `key` */

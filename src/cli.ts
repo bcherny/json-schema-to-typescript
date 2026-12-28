@@ -417,11 +417,9 @@ async function processFiles(
     files = files.filter(([file]) => !isEditorFile(file))
     files.forEach(([file]) => watcher!.watchPath(file))
   }
-  const declarations = new Set(files.map(([file]) => file).filter(isDeclarationFile))
+  const declarations = new Set(files.map(([file]) => file).filter(isTypeScriptFile))
   if (files.length && declarations.size === files.length && !watcher?.isStarted) {
-    throw new UsageError(
-      'The input has no schemas, only TypeScript declaration files. Are the input and output swapped?',
-    )
+    throw new UsageError('The input has no schemas, only TypeScript files. Are the input and output swapped?')
   }
   files = files.filter(([file]) => !declarations.has(file) && isSchemaFile(file))
   if (!files.length && !watcher?.isStarted) {
@@ -502,7 +500,7 @@ async function processFiles(
         `"${file}" would be replaced, and it lacks the default --bannerComment, so it may be somebody's work. Delete or rename it, or choose another --output.`,
       )
     }
-    warn(`skipped "${file}", which is a TypeScript declaration file and not a JSON Schema`)
+    warn(`skipped "${file}", which is a TypeScript file and not a JSON Schema`)
   }
   writeResults(
     results.filter((_): _ is [string, string | undefined] => _[0] !== undefined),
@@ -612,8 +610,8 @@ function sameOutputError(file: string, otherFile: string, outputPath: string): U
 }
 
 /** Such as this tool's own output, when a directory is both input and output. (A schema can have any name) */
-function isDeclarationFile(file: string): boolean {
-  return /\.d\.[cm]?ts$/i.test(file) && !/^\uFEFF?\s*[{[]/.test(readFileSync(file, 'utf-8'))
+function isTypeScriptFile(file: string): boolean {
+  return /\.[cm]?ts$/i.test(file) && !/^\uFEFF?\s*[{[]/.test(readFileSync(file, 'utf-8'))
 }
 
 /**
