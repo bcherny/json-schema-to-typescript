@@ -142,7 +142,9 @@ function findExcluded(
   const facts = own.map(_ => factsOf([...around, ..._]))
   const partsOf = members.map(_ => (isPlainObject(_) ? withParts(_) : []))
   const keys = partsOf.map(_ => [...new Set(_.flatMap(_ => [...Object.keys(propertiesOf(_)), ...requiredIn(_)]))])
-  const canExclude = own.map(_ => [...around, ..._].every(_ => _.extends === undefined && _.tsType === undefined))
+  const canExclude = own.map(
+    _ => _.every(hasNoTypedRest) && [...around, ..._].every(_ => _.extends === undefined && hasNoTsType(_)),
+  )
 
   const excluded = members.map((_, i) => {
     const found = new Set<string>()
@@ -193,6 +195,16 @@ function findExcluded(
   return count(requiredByOthers) && count(requiredByOthers) <= MAX_FOR_REQUIRED ? requiredByOthers : undefined
 }
 
+/** Whether no type is given as text. (It could be `any`, which undoes what others say, next to a `never`) */
+function hasNoTsType(schema: Schema): boolean {
+  return [schema, ...Object.values(propertiesOf(schema))].every(_ => !isPlainObject(_) || _.tsType === undefined)
+}
+
+/** Whether other properties don't have a type of their own. (With a `never`, that would also be `undefined`) */
+function hasNoTypedRest({additionalProperties}: Schema): boolean {
+  return !isPlainObject(additionalProperties) || isShapeless(additionalProperties as Schema)
+}
+
 function count(lists: string[][]): number {
   return lists.reduce((all, _) => all + _.length, 0)
 }
@@ -203,11 +215,16 @@ function isObject(member: Schema, holders: Schema[]): boolean {
   if (isShapeless(member) || member.nullable === true || withParts(member).some(allowsAnyMember)) {
     return false
   }
+  const types = holders.flatMap(_ => [_.type ?? [], _.nullable === true ? 'null' : []].flat(2))
+  // (one without a `type` in a list of its own can be anything that the holders allow)
+  const own = member.type === undefined ? [member.anyOf, member.oneOf].flat() : []
+  if (own.some(_ => isPlainObject(_) && _!.type === undefined) && types.some(_ => _ !== 'object')) {
+    return false
+  }
   const named = namedTypes(member)
   if (named) {
     return named.length > 0 && named.every(_ => _ === 'object')
   }
-  const types = holders.flatMap(_ => [_.type ?? [], _.nullable === true ? 'null' : []].flat(2))
   const implied = [...impliedTypes(member), ...types]
   const isRequired = member.required !== undefined && member.allOf === undefined
   return (implied.length > 0 || isRequired) && implied.every(_ => _ === 'object')
@@ -229,7 +246,13 @@ function factsOf(schemas: Schema[]): Facts {
   return {schemas, required: new Set(schemas.flatMap(requiredIn))}
 }
 
-function requiredIn({required}: Schema): string[] {
+function requiredIn(schema: Schema): string[] {
+  const {minProperties, required} = schema
+  const keys = Object.keys(propertiesOf(schema))
+  // (a closed object with as many properties as it can have has all of them)
+  if (typeof minProperties === 'number' && isClosed(schema) && keys.length > 0 && minProperties >= keys.length) {
+    return keys
+  }
   return Array.isArray(required) ? required : []
 }
 
@@ -304,7 +327,9 @@ function hasNoKeys(schema: Schema, options: Options): boolean {
     !Object.keys(propertiesOf(schema)).length &&
     (isClosed(schema) ||
       unevaluatedProperties === false ||
-      (options.additionalProperties === false && additionalProperties === undefined && hasOwnKeys(schema)))
+      (options.additionalProperties === false &&
+        additionalProperties === undefined &&
+        (hasOwnKeys(schema) || (schema.type === 'object' && !requiredIn(schema).length))))
   )
 }
 

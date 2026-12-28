@@ -128,6 +128,9 @@ function isUnknownFlag(arg: string): boolean {
 /** ` Did you mean --no-additionalProperties?` */
 function suggestFlag(arg: string): string {
   const [, no, name, rest] = /^--?(no-)?([^.]*)(.*)$/.exec(arg)!
+  if (name === 'format') {
+    return ' Version 18 removed it, because the output is always laid out.'
+  }
   const hint = didYouMean(name, FLAGS)
   return hint.replace(/"(.*)"/, (_, flag) => `--${no ?? ''}${flag}${rest}`)
 }
@@ -522,6 +525,10 @@ async function processFiles(
       continue
     }
     if (outputs.has(realpathSync.native(file))) {
+      const isThis = (output: string | undefined) => output && existsSync(output) && idOf(output) === idOf(file)
+      if (results.some(([types, output]) => types !== undefined && isThis(output) && isUpToDate(types, file))) {
+        continue // (nothing would be lost)
+      }
       throw new UsageError(
         `"${file}" would be replaced, and it lacks the default --bannerComment, so it may be somebody's work. Delete or rename it, or choose another --output.`,
       )
@@ -534,15 +541,19 @@ async function processFiles(
   )
 }
 
-/** Throws if a file doesn't have the types that would be written to it */
-function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
+function isUpToDate(types: string, outputPath: string): boolean {
   // (Git may give each line another ending where it checks a file out)
   const normalize = (file: Buffer) => file.toString('utf-8').replace(/\r\n/g, '\n')
+  return normalize(readFileSync(outputPath)) === normalize(Buffer.from(types))
+}
+
+/** Throws if a file doesn't have the types that would be written to it */
+function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
   const stale = new Map<string, string>()
   for (const [types, outputPath] of results) {
     if (!statSync(outputPath!, {throwIfNoEntry: false})?.isFile()) {
       stale.set(outputPath!, `${outputPath} (missing)`)
-    } else if (normalize(readFileSync(outputPath!)) !== normalize(Buffer.from(types))) {
+    } else if (!isUpToDate(types, outputPath!)) {
       stale.set(outputPath!, outputPath!)
     }
   }

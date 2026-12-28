@@ -12,11 +12,11 @@ A release candidate: 18.0.0 for you to try before it is final. Please [report](h
 npm install json-schema-to-typescript@18.0.0-rc.4
 ```
 
-If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994) and [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 
-To upgrade:
+To upgrade (from version 15 or 16, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
 
 1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
 2. Delete the old output and generate it again. Fix the mistakes that are now errors.
@@ -63,11 +63,20 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   - These are gone, and an error: `continueOnError`; `encoding` and `allowEmpty` in `parse`; `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`.
   - Your own `read` and `parse` functions return a value or a promise, and get no callback. Their file has a `url`, `extension` and `data`, and no `hash`, `reference` or `baseUrl`. A local file's `url` is its path.
   - A `$ref` that can't be followed throws `UserError`.
+- **The package no longer contains its source code, `src/`,** which nothing in it uses. If you import from `json-schema-to-typescript/src`, import from `json-schema-to-typescript` ([#997](https://github.com/bcherny/json-schema-to-typescript/pull/997)).
 - **The `cwd` option must be a string.** `null` and a repeated `--cwd` gave a path that doesn't exist ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
 
 ### Type names
 
 - **Types that want the same name are named after their place in the schema** ([the rules](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#type-names)). Enums too: `State1` is now, for example, `SpaceState`. Definitions keep their names. If you had both `Address` and `Address1`, also check your imports of `Address`: it can now be the other type. To choose a name, change the title or set [`customName`](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md) ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)).
+- **Types are no longer named after a whole URL.** If a schema has a URL as its `$id` and no `title`, its type is now named after its file, or the name you pass to `compile()`. A type inside a schema is named after the last part of its URL. If a definition had the file's name, such as `Order` in `order.json`, that is now the type of the whole file, and the definition is `Order1` or named after its place. To keep an old name, set it as the `title` ([#998](https://github.com/bcherny/json-schema-to-typescript/pull/998)):
+
+  ```ts
+  // github-action.json: {"$id": "https://json.schemastore.org/github-action.json", …}
+  export interface HttpsJsonSchemastoreOrgGithubActionJson { // before
+  export interface GithubAction {                            // after
+  ```
+
 - **Identical schemas with the same title share one type,** also if their descriptions differ. Import `Point` instead of `Point1` ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
 - **The title of a plain type, such as `string` or `string[]`, is a comment.** To keep a type that you can import, move the schema to `definitions` ([#373](https://github.com/bcherny/json-schema-to-typescript/issues/373)):
 

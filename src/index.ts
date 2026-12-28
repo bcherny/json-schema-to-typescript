@@ -5,7 +5,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
-import {assignNames} from './names'
+import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
@@ -13,6 +13,7 @@ import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {isUrl} from './references'
 import {
   cloneDeepPlain,
   error,
@@ -457,6 +458,10 @@ async function parseDocument(
     _options.cwd += '/'
   }
 
+  // (the resolver doesn't name what is at a URL after that either)
+  if (!isUrl(set?.externalKey ?? '')) {
+    nameAfterFile(schema, name, !compiledFiles.areKnown)
+  }
   const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
     schema,
     _options,

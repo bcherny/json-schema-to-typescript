@@ -244,8 +244,8 @@ suite('CLI', () => {
     'file in (-i), $refOptions flag, pipe out',
     `node dist/src/cli.js -i ./test/resources/refOptions/specific/specific.yml ${quote}--$refOptions.dereference.externalReferenceResolution=root${quote}`,
     ({stdout}) => {
-      expect(stdout).toContain('export type TestResourcesRefOptionsSpecificSpecificYml =')
-      expect(stdout).toContain('export interface TestResourcesRefOptionsCommonYml {')
+      expect(stdout).toContain('export type Specific =')
+      expect(stdout).toContain('export interface Common {')
     },
   )
 
@@ -543,6 +543,17 @@ suite('CLI', () => {
       expect(stdout).toBe('')
       expect(stderr).toBe(
         'error: Unknown option: --unknown-any, --no-formt, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+      )
+    },
+  )
+
+  cliFailTest(
+    'the format flag, which version 18 removed, gets an error that says so',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --no-format',
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toBe(
+        'error: Unknown option: --no-format. Version 18 removed it, because the output is always laid out. Run json2ts --help for the list of options.\n',
       )
     },
   )
@@ -1169,6 +1180,12 @@ suite('CLI', () => {
 
       expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
       expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
+      const amongSchemas = ['schemas', 'schemas/types.ts', '--bannerComment=// mine']
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      expect(json2ts(...amongSchemas, '--check')).toEqual(isFine)
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      writeFileSync(join(directory, 'schemas/types.ts'), '// mine')
+      expect(json2ts(...amongSchemas, '--check').stderr).toContain('types.ts" would be replaced')
       expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')
       expect(json2ts('schemas', 'types', '--check', '--watch').stderr).toContain(
         "--check can't be combined with --watch",

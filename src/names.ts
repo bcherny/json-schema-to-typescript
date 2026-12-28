@@ -1,8 +1,9 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
-import {Added, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
-import {hasTag, justName, toSafeString} from './utils'
+import {Added, NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
+import {decodePercent, splitRef} from './pointer'
 
 /*
  * Which name each exported type gets.
@@ -70,6 +71,55 @@ export function rootNameFromFile(fileName: string): string {
   return typeName(path.basename(fileName)) || NO_NAME
 }
 
+const SCHEMA_FILE = /\.(json|ya?ml)#?$/i
+const DOT_SCHEMA = /\.schema$/i
+
+/** Whether an `$id` says where the schema is, as most do, rather than what it is called */
+export function isAddress($id: unknown): $id is string {
+  return typeof $id === 'string' && (/^[a-z][a-z\d+.-]*:\/\//i.test($id) || SCHEMA_FILE.test($id))
+}
+
+/** What a file or URL may end in that says too little to be a name. (And `Date` is what `formatTypes` may have in the output) */
+const VAGUE = /^(date|schema|v?[\d._-]*)$/i
+
+/**
+ * The name for a schema with this `$id`. For an address, that is its last part: `https://example.com/v1/order.schema.json`
+ * is an `Order`. If that is vague, all of it is the name.
+ */
+function nameFromId($id: unknown): string {
+  return (isAddress($id) && nameFromEnd($id)) || typeName($id)
+}
+
+/** Empty if there is no name in it, or a vague one */
+function nameFromEnd(address: string): string {
+  const [url, fragment] = splitRef(address)
+  const location = url.split('?')[0].replace(/^[^:/]+:\/\/[^/]*/, '')
+  const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
+  const name = stripSchemaExtension(decodePercent(last)).replace(DOT_SCHEMA, '')
+  return VAGUE.test(name) ? '' : typeName(name)
+}
+
+/**
+ * Has a schema that is a whole file go by the name of that `file` (without extension), which says more than an address in its
+ * `$id` does, such as `https://example.com/v1/schema`. Unless it is the file that is called `schema.json`.
+ *
+ * @param isChosen whether the name isn't that of a file, but what the caller wants
+ */
+export function nameAfterFile(schema: unknown, file: string, isChosen = false): void {
+  const value = rootNameFromFile(file)
+  if (!isPlainObject(schema) || value === NO_NAME) {
+    return
+  }
+  const {$id, id} = schema as LinkedJSONSchema
+  const address = $id ?? id
+  if (
+    isAddress(address) &&
+    (isChosen || !VAGUE.test(path.basename(file).replace(DOT_SCHEMA, '')) || !nameFromEnd(address))
+  ) {
+    Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
+  }
+}
+
 /** The name that a schema asks for, if any, and where it is from */
 export function nameOf(
   schema: LinkedJSONSchema,
@@ -80,7 +130,7 @@ export function nameOf(
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = schema[Added] ? undefined : options.customName?.(schema, definitionKey)
-  let name = typeName(custom)
+  let name = custom !== undefined && custom === $id ? nameFromId($id) : typeName(custom)
   if (name) {
     // It may well return one of the others, which then is no more than that
     // (but a title that it returns is to be a name, also for a `string`)
@@ -89,7 +139,7 @@ export function nameOf(
   if ((name = typeName(title))) {
     return {name, source: 'title'}
   }
-  if ((name = typeName($id))) {
+  if ((name = ($id && schema[NameForId]) || nameFromId($id))) {
     return {name, source: sourceOfId}
   }
   if ((name = typeName(definitionKey))) {

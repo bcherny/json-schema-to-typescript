@@ -51,7 +51,7 @@ exports[`realWorld.fhir.ts 1`] = `
 /**
  * see http://hl7.org/fhir/json.html#schema for information about the FHIR Json Schemas
  */
-export type HttpHl7OrgFhirJsonSchema40 =
+export type RealWorldFhir =
   | Account
   | ActivityDefinition
   | AdverseEvent
@@ -50252,7 +50252,7 @@ export type HTTPSecurityScheme = {
 /**
  * Validation schema for OpenAPI Specification 3.0.X.
  */
-export interface HttpsSpecOpenapisOrgOas30Schema20190402 {
+export interface RealWorldOpenapi {
   openapi: string;
   info: Info;
   externalDocs?: ExternalDocumentation;
@@ -50695,7 +50695,6 @@ export type JSONSchemaForNPMPackageJsonFiles = (
        * Array of package names that will be bundled when publishing the package.
        */
       bundledDependencies: string[] | false;
-      [k: string]: unknown;
     }
   | {
       bundledDependencies?: never;
@@ -50703,7 +50702,6 @@ export type JSONSchemaForNPMPackageJsonFiles = (
        * DEPRECATED: This field is honored, but "bundledDependencies" is the correct field name.
        */
       bundleDependencies: string[] | false;
-      [k: string]: unknown;
     }
 ) & {
   /**
@@ -273046,7 +273044,7 @@ export type HTTPSecurityScheme = {
 /**
  * Validation schema for OpenAPI Specification 3.0.X.
  */
-export interface HttpsSpecOpenapisOrgOas30Schema20190402 {
+export interface Intersection3 {
   openapi: string;
   info: Info;
   externalDocs?: ExternalDocumentation;
@@ -284743,12 +284741,10 @@ export interface AnyForUnimplementedApplicators {
     | {
         b?: never;
         a: string;
-        [k: string]: unknown;
       }
     | {
         a?: never;
         b: number;
-        [k: string]: unknown;
       }
   ) & {
     a?: string;
@@ -285480,7 +285476,7 @@ export interface UntypedBase {
 export type Held = HeldBase & {
   a?: string;
 };
-export type Closed = ClosedBase & {};
+export type Closed = ClosedBase;
 export interface ClosedBase {
   [k: string]: never;
 }
@@ -285696,6 +285692,9 @@ export type Node =
       children?: Node[];
     };
 export type Anything = unknown;
+export type Nullable = {
+  c?: unknown;
+} | null;
 
 export interface Extending {
   untitled?: Base & {
@@ -285722,6 +285721,8 @@ export interface Extending {
         a?: string;
       })
     | number;
+  memberless?: Base;
+  memberlessOfNullable?: Nullable & {};
 }
 export interface Base {
   b?: string;
@@ -287418,7 +287419,7 @@ exports[`JSONSchema.ts 1`] = `
 /**
  * Core schema meta-schema
  */
-export type HttpJsonSchemaOrgDraft04Schema = (
+export type JSONSchema = (
   | {
       exclusiveMaximum?: never;
     }
@@ -287447,38 +287448,38 @@ export type HttpJsonSchemaOrgDraft04Schema = (
     maxLength?: PositiveInteger;
     minLength?: PositiveIntegerDefault0;
     pattern?: string;
-    additionalItems?: boolean | HttpJsonSchemaOrgDraft04Schema;
-    items?: HttpJsonSchemaOrgDraft04Schema | SchemaArray;
+    additionalItems?: boolean | JSONSchema;
+    items?: JSONSchema | SchemaArray;
     maxItems?: PositiveInteger;
     minItems?: PositiveIntegerDefault0;
     uniqueItems?: boolean;
     maxProperties?: PositiveInteger;
     minProperties?: PositiveIntegerDefault0;
     required?: StringArray;
-    additionalProperties?: boolean | HttpJsonSchemaOrgDraft04Schema;
+    additionalProperties?: boolean | JSONSchema;
     definitions?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+      [k: string]: JSONSchema;
     };
     properties?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+      [k: string]: JSONSchema;
     };
     patternProperties?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema;
+      [k: string]: JSONSchema;
     };
     dependencies?: {
-      [k: string]: HttpJsonSchemaOrgDraft04Schema | StringArray;
+      [k: string]: JSONSchema | StringArray;
     };
     enum?: [unknown, ...unknown[]];
     type?: SimpleTypes | [SimpleTypes, ...SimpleTypes[]];
     allOf?: SchemaArray;
     anyOf?: SchemaArray;
     oneOf?: SchemaArray;
-    not?: HttpJsonSchemaOrgDraft04Schema;
+    not?: JSONSchema;
     [k: string]: unknown;
   };
 export type PositiveInteger = number;
 export type PositiveIntegerDefault0 = PositiveInteger;
-export type SchemaArray = [HttpJsonSchemaOrgDraft04Schema, ...HttpJsonSchemaOrgDraft04Schema[]];
+export type SchemaArray = [JSONSchema, ...JSONSchema[]];
 export type StringArray = [string, ...string[]];
 export type SimpleTypes = "array" | "boolean" | "integer" | "null" | "number" | "object" | "string";
 "

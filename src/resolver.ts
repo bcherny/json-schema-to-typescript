@@ -18,8 +18,9 @@ import {
   markShared,
 } from './types/JSONSchema'
 import {memoize} from './memoize'
+import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, UserReferenceError} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, stripExtension, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -155,6 +156,9 @@ export async function dereference(
   const names = withoutCommonFolder(others.map(_ => fileKey(_.location)))
   origins.mark(schema)
   others.forEach((_, i) => origins.mark(_.root, names[i]))
+  // (what is at a URL may well be a `schema` or `v1`)
+  const local = others.filter(_ => !isUrl(fileKey(_.location)))
+  local.forEach(_ => nameAfterFile(_.root, stripExtension(fileKey(_.location))))
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }

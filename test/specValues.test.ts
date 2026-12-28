@@ -111,16 +111,54 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {removeOptionalIfDefaultExists: true},
   ],
   [
-    'oneOf in a member of another list, where the whole can be null',
+    'closed objects in an anyOf that is a member of a oneOf',
     {
-      type: ['object', 'null'],
+      type: 'object',
       oneOf: [
         {anyOf: [closed({foo: text}, ['foo']), {properties: {bar: text}, additionalProperties: false}]},
         {type: 'object', required: ['baz']},
       ],
     },
-    [null, {foo: 'a'}, {bar: 'b'}, {baz: 1}],
+    [{foo: 'a'}, {bar: 'b'}, {baz: 1}],
     [{foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf of required properties, whose types a schema that can be null has',
+    {
+      type: ['object', 'null'],
+      properties: {foo: text, bar: text},
+      oneOf: [
+        {type: 'object', required: ['foo']},
+        {type: 'object', required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}],
+    [{foo: 1}, {foo: 'a', bar: 'b'}, {}],
+  ],
+  [
+    'oneOf of required properties of an object closed by unevaluatedProperties',
+    {
+      type: 'object',
+      properties: {foo: text, bar: text},
+      unevaluatedProperties: false,
+      oneOf: [{required: ['foo']}, {required: ['bar']}],
+    },
+    [{foo: 'a'}, {bar: 'b'}],
+    [
+      {foo: 'a', bar: 'b'},
+      {foo: 'a', other: 1},
+    ],
+  ],
+  [
+    'oneOf of closed objects that have all their properties by minProperties',
+    {
+      oneOf: [
+        {type: 'object', properties: {foo: text}, minProperties: 1, additionalProperties: false},
+        {type: 'object', properties: {bar: text}, minProperties: 1, additionalProperties: false},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}],
+    [{}, {foo: 'a', bar: 'b'}],
   ],
   [
     'oneOf with a member that allows anything in a union of its own',
@@ -1202,6 +1240,14 @@ suite('if, then and else', () => {
     })
     expect(types).toContain('a?: Pet;')
     expect(types.match(/^export (type|interface)/gm)).toHaveLength(2)
+  })
+
+  test('a oneOf rules nothing out next to an `any` or other properties with a type', async () => {
+    const other = {type: 'object', required: ['b']}
+    const any = {type: 'object', properties: {a: {tsType: 'any'}}, required: ['a']}
+    const typed = {type: 'object', properties: {a: text}, required: ['a'], additionalProperties: text}
+    expect(await compileWith({oneOf: [any, other]})).not.toContain('b?: never')
+    expect(await compileWith({oneOf: [typed, other]})).not.toContain('undefined')
   })
 
   test('unions of dependentRequired count for the limit', async () => {

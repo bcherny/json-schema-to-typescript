@@ -19,6 +19,8 @@ import {
   Intersection,
   Shared,
   Source,
+  copyNameForId,
+  NameForId,
   NamedByKey,
   Origin,
   Referenced,
@@ -714,7 +716,14 @@ function parseMember(
     return {
       comment: member.description,
       deprecated: member.deprecated,
-      ...interfaceOf(requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed))),
+      ...interfaceOf([
+        ...Object.keys(member.properties ?? {}).map(key => ({
+          ...onlyKeyParam(key),
+          ast: parse(member.properties![key], options, key, processed),
+          isRequired: false,
+        })),
+        ...requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed)),
+      ]),
     }
   }
   // a member inlined here and only here hands `scope` on to members of its own (see `Scope`)
@@ -946,14 +955,7 @@ function requireKeys(keys: string[], typeOf: (key: string) => KeyType | undefine
   new Set(keys).forEach(key => {
     const type = typeOf(key)
     if (type !== undefined) {
-      params.push({
-        ...type,
-        isIndexSignature: false,
-        isPatternProperty: false,
-        isRequired: true,
-        isUnreachableDefinition: false,
-        keyName: key,
-      })
+      params.push({...type, ...onlyKeyParam(key), isRequired: true})
     }
   })
   return params
@@ -965,6 +967,10 @@ function requireKeys(keys: string[], typeOf: (key: string) => KeyType | undefine
  */
 function declaredType(declaration: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
   return {ast: parse(declaration, options, key, processed), isReadOnly: isReadOnly(declaration)}
+}
+
+function onlyKeyParam(keyName: string) {
+  return {isIndexSignature: false, isPatternProperty: false, isUnreachableDefinition: false, keyName}
 }
 
 function interfaceOf(params: TInterfaceParam[]): TInterface {
@@ -1040,9 +1046,15 @@ function valueType(
   return {ast: options.unknownAny ? T_UNKNOWN : T_ANY}
 }
 
+/** Whether all `properties` are `false`, and none is required anyway */
+function hasOnlyExcluded({properties, required}: NormalizedJSONSchema): boolean {
+  const all = Object.entries(properties ?? {})
+  return all.length > 0 && all.every(([key, _]) => (_ as unknown) === false && !(required as string[]).includes(key))
+}
+
 /**
- * True for a schema that says nothing but which keys are `required` (draft 4+ style) -- give or
- * take annotations, and the `type: 'object'` that is implied anyway (along with the boolean
+ * True for a schema that says nothing but which keys are `required` (draft 4+ style), and which can't
+ * be there (`{a: false}`) -- give or take annotations, and the `type: 'object'` that is implied anyway (along with the boolean
  * `additionalProperties` the normalizer defaults next to it).
  */
 function isRequiredOnly(schema: NormalizedJSONSchema): boolean {
@@ -1054,6 +1066,7 @@ function isRequiredOnly(schema: NormalizedJSONSchema): boolean {
         key === 'required' ||
         (key === 'type' && schema.type === 'object') ||
         (key === 'additionalProperties' && typeof schema.additionalProperties === 'boolean') ||
+        (key === 'properties' && hasOnlyExcluded(schema)) ||
         ANNOTATION_KEYWORDS.has(key),
     )
   )
@@ -1252,6 +1265,7 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
     return [member]
   }
   const copy: LinkedJSONSchema = {...member, type: narrowed}
+  copyNameForId(member, copy)
   perTypeCopies.add(copy)
   for (const key of ['anyOf', 'oneOf'] as const) {
     if (member[key]) {
@@ -1317,6 +1331,7 @@ function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
   return {
     ...schema,
     ...given,
+    [NameForId]: schema[NameForId],
     [NamedByKey]: schema[NamedByKey],
     [Origin]: schema[Origin],
     [Referenced]: schema[Referenced],
