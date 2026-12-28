@@ -44,17 +44,23 @@ Try your own schema in the [playground](https://bcherny.github.io/json-schema-to
 
 ## Installation
 
+Try it on a schema of yours, without installing anything:
+
 ```sh
-npm install json-schema-to-typescript
+npx json-schema-to-typescript person.json
+```
+
+To keep it in your project:
+
+```sh
+npm install --save-dev json-schema-to-typescript
 ```
 
 Requires Node.js 22.19 or later. On Node.js 16–20, install `json-schema-to-typescript@16`.
 
 ## Usage
 
-Install the package first: without it, `npx json2ts` downloads an unrelated package.
-
-From the [command line](docs/cli.md), with JSON or YAML files:
+From the [command line](docs/cli.md), with JSON or YAML files. `json2ts` is the installed package's command (without it, `npx json2ts` downloads an unrelated package):
 
 ```sh
 npx json2ts -i person.json -o person.d.ts   # one file

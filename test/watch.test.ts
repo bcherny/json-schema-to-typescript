@@ -133,8 +133,22 @@ suite('--watch', () => {
     expect(p.output.match(/Error parsing/g)).toHaveLength(1)
     await p.prints('Updated types/a.d.ts (', () => p.write('schemas/a.json', schema('number')))
     await p.prints('errors in schemas/a.json', () => p.write('schemas/a.json', '{"minItems": 2, "maxItems": 1}'))
-    expect(p.output).toContain('maxItems >= minItems')
+    expect(p.output).toContain('maxItems must not be less than minItems')
     expect(p.read('types/a.d.ts')).toContain('number')
+  })
+
+  test('shows the place of each mistake, also behind a $ref', async () => {
+    const p = project({
+      'schemas/a.json': '{"$ref": "b.json#/definitions/Bee"}',
+      'schemas/b.json': '{"definitions": {"Bee": {}}}',
+    })
+    await p.start('-i', 'schemas', '-o', 'types')
+    await p.prints('Did you mean "Been"?', () => p.write('schemas/b.json', '{"definitions": {"Been": {}}}'))
+    expect(p.output).toContain('schemas/a.json:1:10\n')
+    await p.prints('b.json:1:34\n', () => p.write('schemas/b.json', '{"definitions": {"Bee": {"type": "strng"}}}'))
+    await p.prints('Updated', () =>
+      p.write('schemas/b.json', schema('number').replace('{', '{"definitions": {"Bee": {}}, ')),
+    )
   })
 
   test('sees a file that an editor replaces, and not the copies that it makes', async () => {

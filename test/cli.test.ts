@@ -608,8 +608,8 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toStartWith('error: ')
-      expect(stderr).toContain('When minItems exists, minItems >= 0')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('minItems must not be negative')
+      expect(stderr.match(/^error: /gm)).toHaveLength(1)
       expect(stderr).not.toMatch(/^\s+at /m)
     },
     '{"type": "array", "minItems": -1}',
@@ -644,11 +644,20 @@ suite('CLI', () => {
 
   // ...but a pointer into the schema itself is not suffixed with its directory
   cliFailTest(
-    'a $ref to a missing pointer in the schema itself is the message alone',
+    'a $ref to a missing pointer in the schema itself says where the $ref is',
     'node dist/src/cli.js',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr).toBe('error: Missing $ref pointer "#/definitions/nope". Token "definitions" does not exist.\n')
+      expect(stderr).toBe(
+        [
+          'error: $ref "#/definitions/nope" leads nowhere: there is no "definitions" in the schema.',
+          '',
+          '  <stdin>:1:31',
+          '  1 | {"properties": {"x": {"$ref": "#/definitions/nope"}}}',
+          '    |                               ^^^^^^^^^^^^^^^^^^^^',
+          '',
+        ].join('\n'),
+      )
     },
     '{"properties": {"x": {"$ref": "#/definitions/nope"}}}',
   )
@@ -660,10 +669,11 @@ suite('CLI', () => {
     'node dist/src/cli.js',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr).toStartWith('error: Missing $ref pointer "#/definitions/nope"')
-      // the resolver reports the path with forward slashes on every OS, so match the file name, not resolve()
-      expect(stderr).toMatch(/ \(in \S*test\/resources\/ReferencedType\.json\)\n$/)
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      const file = './test/resources/ReferencedType.json'
+      expect(stderr).toStartWith(
+        `error: $ref "${file}#/definitions/nope" leads nowhere: there is no "definitions" in "${file}".\n`,
+      )
+      expect(stderr.match(/^error: /gm)).toHaveLength(1)
     },
     '{"properties": {"x": {"$ref": "./test/resources/ReferencedType.json#/definitions/nope"}}}',
   )
@@ -674,9 +684,8 @@ suite('CLI', () => {
     'node dist/src/cli.js -i ./test/resources/BrokenRefs',
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr.replace(/\\/g, '/')).toBe(
-        'error: Missing $ref pointer "#/definitions/nope". Token "definitions" does not exist. (in test/resources/BrokenRefs/Broken.json)\n',
-      )
+      expect(stderr).toStartWith('error: $ref "#/definitions/nope" leads nowhere')
+      expect(stderr.replace(/\\/g, '/')).toContain('\n  test/resources/BrokenRefs/Broken.json:1:50\n')
     },
   )
 
@@ -930,7 +939,7 @@ suite('CLI', () => {
             name: 'a $ref that ends like the path of its file is said to be in its file',
             files: {'a.json': '{"$ref": "data.json"}', 'data.json': S},
             args: ". out '--$refOptions.resolve.external=false'",
-            error: '(in a.json)',
+            error: '  a.json:1:10',
           },
           {
             name: 'an escaped glob below a directory with braces',
@@ -970,9 +979,8 @@ suite('CLI', () => {
           }
         } else {
           expect(result.error?.code).toBe(1)
-          expect(stderr).toStartWith('error: ')
           expect(stderr).toContain(error)
-          expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+          expect(stderr.match(/^error: /gm)).toHaveLength(1)
           expect(readdirSync(dir)).toEqual(before)
           for (const path in files) {
             expect(readFileSync(join(dir, path), 'utf-8')).toBe(files[path])
@@ -1088,7 +1096,7 @@ suite('CLI', () => {
       expect(stdout).toBe('')
       expect(stderr).toStartWith('error: Error parsing JSON from standard input: ')
       expect(stderr).toContain('is not valid JSON')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('\n  <stdin>:1:10\n')
       expect(stderr).not.toMatch(/^\s+at /m)
     },
     '{"type": nope',
@@ -1101,7 +1109,7 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: Error parsing JSON from standard input: ')
       expect(stderr).toContain('line 1 column 19')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('\n  <stdin>:1:19\n')
     },
     '{"type": "string",}',
   )
@@ -1113,7 +1121,7 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: Error parsing JSON in file "./test/resources/Malformed.json": ')
       expect(stderr).toContain('is not valid JSON')
-      expect(stderr.trimEnd().split('\n')).toHaveLength(1)
+      expect(stderr).toContain('Malformed.json:1:')
       expect(stderr).not.toMatch(/^\s+at /m)
     },
   )

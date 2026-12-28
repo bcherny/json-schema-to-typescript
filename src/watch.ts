@@ -14,6 +14,7 @@ import {
 import {basename, dirname, join, relative, resolve, sep} from 'path'
 import {glob} from 'tinyglobby'
 import {fileURLToPath} from 'url'
+import {OnlyListens} from './files'
 import type {Options} from './index'
 
 /*
@@ -316,7 +317,10 @@ export class Watcher {
         // (`false` switches all of them off)
         $refOptions:
           typeof resolvers === 'object'
-            ? {...$refOptions, resolve: {...resolvers, watch: {order: -1, canRead: listener, read: ''}}}
+            ? {
+                ...$refOptions,
+                resolve: {...resolvers, watch: {order: -1, canRead: listener, read: '', [OnlyListens]: true}},
+              }
             : $refOptions,
       })
     } catch (error) {
