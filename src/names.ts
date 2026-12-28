@@ -1,7 +1,7 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
 import {NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
-import {keepSharedDefaults} from './defaults'
+import {Compared, keepSharedDefaults} from './defaults'
 import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
 import {decodePercent, splitRef} from './pointer'
@@ -622,6 +622,7 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
   // (what is deprecated where no comment can say so has a declaration for that)
   const sameAs = (ast: AST) => `${ast.deprecated && uncommentable.has(ast) ? ast.deprecated : ''}\0${compared(ast)}`
   const replacements = new Map<AST, AST>()
+  const comparedDefaults: Compared = new Map()
   const comments = new Map<AST, Pick<AST, 'comment' | 'deprecated'>>()
   for (const group of groups) {
     // A definition that nothing refers to stays one of its own if the same type in use won't get the name
@@ -651,7 +652,7 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       for (const ast of all.filter(_ => _ !== kept)) {
         replacements.set(ast, kept)
-        keepSharedDefaults(kept, ast)
+        keepSharedDefaults(kept, ast, comparedDefaults)
       }
       // Each may describe the property it is in, rather than the type
       if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {

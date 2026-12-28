@@ -79,8 +79,12 @@ export function generate(
   return generateDeclarations(unique, options)
 }
 
-export function generateDeclarations({enums, interfaces, types}: Declarations, options: Options): string[] {
-  return withDefaults(true, () => [
+export function generateDeclarations(
+  {enums, interfaces, types}: Declarations,
+  options: Options,
+  areDefaultsShown = true,
+): string[] {
+  return withDefaults(areDefaultsShown, () => [
     types.map(_ => generateStandaloneType(_, options)),
     interfaces.map(_ => generateStandaloneInterface(_, options)),
     ...enums.map(group => group.map(_ => generateStandaloneEnum(_, options))),
@@ -582,6 +586,7 @@ function generateIndexSignatureType(
   const isOfOpenUnion = isOpen(indexSignature.ast)
   const seen = new Set<string>()
   const members: TypeText[] = []
+  const differing = findDifferingDefaults(memberASTs, options)
   for (const memberAST of memberASTs) {
     const type = generateType(memberAST, options)
     // a named alias of a leaf type (e.g. `type Foo = string`) also covers its
@@ -603,7 +608,11 @@ function generateIndexSignatureType(
     // a described object's comment has never been printed here; one a member renders below (an
     // anonymous set operation of one, an array of one) goes where the union puts member comments
     members.push(
-      memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options, isOfOpenUnion),
+      withDefaults(showsDefaults && !differing.has(type), () =>
+        memberAST.type === 'INTERFACE'
+          ? typeText(memberAST, options)
+          : generateMember(memberAST, options, isOfOpenUnion),
+      ),
     )
   }
 
@@ -611,6 +620,23 @@ function generateIndexSignatureType(
     members.push(syntax.keyword('undefined'))
   }
   return members.length === 1 ? members[0] : syntax.union(members)
+}
+
+/** The types that several of `asts` have which differ in their defaults: one stands for them all, so it can't say any */
+function findDifferingDefaults(asts: AST[], options: Options): ReadonlySet<string> {
+  const texts = new Map<string, string>()
+  const differing = new Set<string>()
+  if (showsDefaults) {
+    for (const ast of asts) {
+      const type = generateType(ast, options)
+      const text = flatten(typeText(ast, options).doc)
+      if ((texts.get(type) ?? text) !== text) {
+        differing.add(type)
+      }
+      texts.set(type, text)
+    }
+  }
+  return differing
 }
 
 /** (The others are in the AST for their types alone, which are declared by themselves) */

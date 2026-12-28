@@ -1028,6 +1028,8 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
   return (
     typeof name === 'string' &&
     toSafeString(name) === toSafeString(String(root.title ?? title ?? root.$id ?? root.id ?? name)) &&
+    // (which others that refer to the target don't have)
+    (!hasOwn(root, 'default') || repeats(root.default, (target as JSONSchema).default)) &&
     Object.keys(root).every(
       _ => !TYPE_RELEVANT_KEYWORDS.has(_) || _ === '$id' || _ === 'id' || repeats(root[_], (target as JSONSchema)[_]),
     )
