@@ -12,7 +12,7 @@ A release candidate: 18.0.0 for you to try before it is final. Please [report](h
 npm install json-schema-to-typescript@18.0.0-rc.4
 ```
 
-If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993) and [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994) and [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 
@@ -132,7 +132,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
-- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343)):
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
 
   ```ts
   // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
