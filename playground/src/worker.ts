@@ -1,4 +1,3 @@
-import './process'
 import {compile} from '../../dist/src/index.js'
 import {parseFileAsJSONSchema, parseYAML} from '../../dist/src/utils.js'
 import {isYAML} from './language'

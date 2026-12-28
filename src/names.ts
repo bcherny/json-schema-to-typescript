@@ -2,7 +2,7 @@ import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
 import {LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
 import {hasTag, justName, toSafeString} from './utils'
-import {basename} from 'path'
+import {path} from './node'
 
 /*
  * Which name each exported type gets.
@@ -67,7 +67,7 @@ export function typeName(text: unknown): string {
  * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
  */
 export function rootNameFromFile(fileName: string): string {
-  return typeName(basename(fileName)) || NO_NAME
+  return typeName(path.basename(fileName)) || NO_NAME
 }
 
 /** The name that a schema asks for, if any, and where it is from */

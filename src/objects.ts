@@ -18,8 +18,7 @@ export function isObjectLike(value: unknown): boolean {
 }
 
 /**
- * Whether two values hold the same. (Not Node's `isDeepStrictEqual`, which bundlers' stand-ins for `util` in browsers
- * don't have)
+ * Whether two values hold the same. (Not Node's `isDeepStrictEqual`, which browsers don't have)
  */
 export function isDeepEqual(a: unknown, b: unknown, comparing = new Map<unknown, Set<unknown>>()): boolean {
   if (Object.is(a, b)) {

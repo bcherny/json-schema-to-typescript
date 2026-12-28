@@ -14,27 +14,80 @@ interface Node {
   members?: Map<string, {key?: Range; value: Node}>
 }
 
-/**
- * Where the value at `path` is, or the key of one that spans lines. If that isn't there (YAML can merge it in from
- * elsewhere), then the closest thing around it. `text` is JSON, which YAML's parser reads as well, or YAML.
- */
-export function locate(text: string, path: readonly string[]): Range | undefined {
-  let node: Node | undefined
-  try {
-    node = parseNodes(text)
-  } catch {
-    return undefined
-  }
-  let range = node?.range
-  for (const key of path) {
-    const member = node?.members?.get(key)
-    if (!member) {
-      break
+const MAX_WIDTH = 100
+
+/** The text of a file, JSON (which YAML's parser reads as well) or YAML */
+export class SourceText {
+  private readonly lines: string[]
+  /** The offset of each line */
+  private readonly starts: number[] = []
+  private root?: Node
+
+  constructor(readonly text: string) {
+    let start = 0
+    this.lines = text.split('\n')
+    for (const line of this.lines) {
+      this.starts.push(start)
+      start += line.length + 1
     }
-    node = member.value
-    range = node.members ? (member.key ?? node.range) : node.range
   }
-  return range
+
+  /**
+   * Where the value at `path` is, or the key of one that spans lines. If that isn't there (YAML can merge it in from
+   * elsewhere), then the closest thing around it.
+   */
+  locate(path: readonly string[]): Range | undefined {
+    try {
+      this.root ??= parseNodes(this.text)
+    } catch {
+      return undefined
+    }
+    let node = this.root
+    let range = node?.range
+    for (const key of path) {
+      const member = node?.members?.get(key)
+      if (!member) {
+        break
+      }
+      node = member.value
+      range = node.members ? (member.key ?? node.range) : node.range
+    }
+    return range
+  }
+
+  /**
+   * The place in the file as terminals and editors link it, and its line, with the one before it:
+   *
+   *   person.json:4:19
+   *   3 |   "properties": {
+   *   4 |     "age": {"type": "int"}
+   *     |                     ^^^^^
+   */
+  show(file: string, [start, end]: Range): string {
+    let index = 0
+    for (let after = this.starts.length; after - index > 1;) {
+      const middle = (index + after) >> 1
+      if (this.starts[middle] <= start) {
+        index = middle
+      } else {
+        after = middle
+      }
+    }
+    const column = start - this.starts[index]
+    const line = this.lines[index].replace(/\r$/, '')
+    // A schema can be on one long line: show the part around it
+    const from = line.length > MAX_WIDTH ? Math.max(0, column - MAX_WIDTH / 2) : 0
+    const shown = (_: string) => _.slice(from, from + MAX_WIDTH).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    const width = String(index + 1).length
+    const row = (label: number | string, source: string) => `  ${String(label).padStart(width)} | ${source}`.trimEnd()
+    const length = Math.min(Math.max(1, end - start), Math.max(1, shown(line).length - (column - from)))
+    return [
+      `  ${file}:${index + 1}:${column + 1}`,
+      ...(index > 0 ? [row(index, shown(this.lines[index - 1]))] : []),
+      row(index + 1, shown(line)),
+      row('', ' '.repeat(column - from) + '^'.repeat(length)),
+    ].join('\n')
+  }
 }
 
 function parseNodes(text: string): Node | undefined {
@@ -83,7 +136,7 @@ function rangeOf(event: Event): Range {
 }
 
 const JSON_TOKEN =
-  /[ \t\r\n]*(?:([{}[\],:])|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-f]{4}))*")|(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?![\w.+-]))/iy
+  /[ \t\r\n]*(?:([{}[\],:])|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*")|(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)(?![\w.+-]))/y
 
 /** Where text stops being JSON. V8 only says so in some of its messages */
 export function findJSONError(text: string): Range {
@@ -123,33 +176,4 @@ export function findJSONError(text: string): Range {
     }
     start = end
   }
-}
-
-const MAX_WIDTH = 100
-
-/**
- * The place in the file as terminals and editors link it, and its line, with the one before it:
- *
- *   person.json:4:19
- *   3 |   "properties": {
- *   4 |     "age": {"type": "int"}
- *     |                     ^^^^^
- */
-export function showPlace(file: string, text: string, [start, end]: Range): string {
-  const lines = text.slice(0, start).split('\n')
-  const line = lines.length
-  const column = lines[line - 1].length
-  const all = text.split('\n', line).map(_ => _.replace(/\r$/, ''))
-  // A schema can be on one long line: show the part around it
-  const from = Math.max(0, column - (all[line - 1].length > MAX_WIDTH ? MAX_WIDTH / 2 : column))
-  const shown = (source: string) => source.slice(from, from + MAX_WIDTH).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-  const width = String(line).length
-  const row = (label: number | string, source: string) => `  ${String(label).padStart(width)} | ${source}`.trimEnd()
-  const length = Math.min(Math.max(1, end - start), Math.max(1, shown(all[line - 1]).length - (column - from)))
-  return [
-    `  ${file}:${line}:${column + 1}`,
-    ...(line > 1 ? [row(line - 1, shown(all[line - 2]))] : []),
-    row(line, shown(all[line - 1])),
-    row('', ' '.repeat(column - from) + '^'.repeat(length)),
-  ].join('\n')
 }

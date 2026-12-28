@@ -1121,7 +1121,7 @@ suite('CLI', () => {
       expect(code).toBe(1)
       expect(stderr).toStartWith('error: Error parsing JSON in file "./test/resources/Malformed.json": ')
       expect(stderr).toContain('is not valid JSON')
-      expect(stderr).toContain('\n  ./test/resources/Malformed.json:')
+      expect(stderr).toContain('Malformed.json:1:')
       expect(stderr).not.toMatch(/^\s+at /m)
     },
   )

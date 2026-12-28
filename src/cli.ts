@@ -18,12 +18,12 @@ import {
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
 import {compileFiles, compileText, DEFAULT_OPTIONS, Options, readSchemaFile, ValidationError} from './index'
-import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf} from './mistakes'
+import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
+import {pathTransform} from './outputPath'
 import {styleFor} from './prettierConfig'
 import {
-  pathTransform,
   error,
   isStackOverflow,
   isUserError,
@@ -397,7 +397,7 @@ async function processFiles(
         async ([file, out]) =>
           [
             // (of one schema, the user knows which it is)
-            await processFile(file, out, argv).catch(e => throwNamed(e, file)),
+            await processFile(file, out, argv).catch(e => throwInFile(e, file)),
             out,
           ] as const,
       ),

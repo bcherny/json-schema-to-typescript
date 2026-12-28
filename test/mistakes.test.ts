@@ -4,11 +4,13 @@ import {mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
 import {compileFiles, compileFromFile, Options, UserError} from '../src'
-import {findJSONError, locate, showPlace} from '../src/locate'
+import {findJSONError, SourceText} from '../src/locate'
 import {didYouMean} from '../src/mistakes'
-import {hasOnly} from './e2eCases'
+import {E2E_DIR, getTestCases, hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
+
+const COMPILED = 'It compiled'
 
 async function withFiles<T>(files: Record<string, string>, run: (dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'json2ts-'))
@@ -24,7 +26,7 @@ async function withFiles<T>(files: Record<string, string>, run: (dir: string) =>
 function mistakesIn(files: Record<string, string>, options: Partial<Options> = {}) {
   return withFiles(files, async dir => {
     const e: Error = await compileFromFile(join(dir, Object.keys(files)[0]), options).then(
-      () => new Error('It compiled'),
+      () => new Error(COMPILED),
       _ => _,
     )
     const message = e.message.split(dir).join('').replace(/\\/g, '/')
@@ -105,7 +107,7 @@ suite('mistakes', () => {
 
   test('a definition that nothing uses is checked with unreachableDefinitions', async () => {
     const files = {'a.json': '{"type": "object",\n"definitions": {"Unused": {"type": "nope"}}}'}
-    expect((await mistakesIn(files)).message).toBe('It compiled')
+    expect((await mistakesIn(files)).message).toBe(COMPILED)
     expect((await mistakesIn(files, {unreachableDefinitions: true})).places).toEqual(['a.json:2:36'])
   })
 
@@ -119,11 +121,85 @@ suite('mistakes', () => {
     expect((await mistakesIn(files, {$refOptions: {resolve: {external: false}}})).places).toContain('a.json:1:31')
   })
 
+  // Whatever compiles by itself is no mistake, so all there is to report is the one that is added
+  test('blames nothing that compiles', async () => {
+    const wrong = {
+      ...Object.fromEntries(getTestCases().map(([name, {input}]) => [name, input])),
+      'an enum by $ref': {properties: {a: {enum: {$ref: '#/x-colors'}}}, 'x-colors': ['a']},
+      'properties by $ref': {
+        properties: {a: {properties: {$ref: '#/definitions/A/properties'}}},
+        definitions: {A: {properties: {description: {type: 'string'}, enum: {type: 'string'}}}},
+      },
+      'a slash that is not escaped': {properties: {a: {$ref: '#/definitions/a/b'}}, definitions: {'a/b': {}}},
+      'the whole document': {properties: {a: {$ref: '#/'}}},
+    }
+    let count = 0
+    for (const [name, schema] of Object.entries(wrong)) {
+      if (typeof schema === 'boolean' || JSON.stringify(schema).includes('"http')) {
+        continue
+      }
+      const text = JSON.stringify({allOf: [{type: 'wrong'}, schema], ...schema}, null, 1)
+      const {message, places} = await mistakesIn({'a.json': text}, {cwd: E2E_DIR})
+      if (places.length && message.startsWith('"wrong" is not a type')) {
+        count++
+      }
+      if (
+        places.length &&
+        (await mistakesIn({'a.json': JSON.stringify(schema)}, {cwd: E2E_DIR})).message === COMPILED
+      ) {
+        expect([name, message.split('\n\n').filter(_ => !_.startsWith(' '))]).toEqual([
+          name,
+          ['"wrong" is not a type. The types are any, array, boolean, integer, null, number, object, string.'],
+        ])
+      }
+    }
+    expect(count).toBeGreaterThan(200)
+  })
+
+  test('reads no file that the options refuse', async () => {
+    const files = {
+      'a.json': '{"properties": {"a": {"$ref": "secret.env"}, "b": {"$ref": "secret.env"}, "c": {"type": "x"}}}',
+      'secret.env': 'PASSWORD=hunter2',
+    }
+    for (const resolve of [{external: false}, {file: false}]) {
+      const {message} = await mistakesIn(files, {$refOptions: {resolve}})
+      expect(message).not.toContain('hunter2')
+      expect(message).toContain('secret.env')
+    }
+  })
+
+  test('a URL as cwd is no folder', async () => {
+    const files = {'a.json': '{"$ref": "other.json"}'}
+    expect((await mistakesIn(files, {cwd: 'http://127.0.0.1:1/x/'})).message).not.toContain('there is no file')
+  })
+
+  test('schemas that refer to each other give each mistake once', async () => {
+    const files = {'a.json': '{"properties": {"b": {"$ref": "b.json"}}}', 'b.json': '{"type": "b"}'}
+    await withFiles(files, async cwd => {
+      const set = Object.keys(files).map(filename => ({filename, outputPath: `${filename}.d.ts`}))
+      const e: Error = await compileFiles(set, {cwd}).then(
+        () => new Error(COMPILED),
+        _ => _,
+      )
+      expect(e.message.match(/is not a type/g)).toHaveLength(1)
+    })
+  })
+
+  test('is fast with many mistakes, and with many aliases', async () => {
+    const start = Date.now()
+    const lines = Array.from({length: 4000}, (_, i) => `"p${i}": {"type": "file"}`)
+    expect((await mistakesIn({'a.json': properties(...lines)})).places).toHaveLength(4000)
+    const levels = Array.from({length: 12}, (_, i) => `x${i + 1}: &x${i + 1} [${`*x${i}, `.repeat(7)}]`)
+    const yaml = `x0: &x0 {}\n${levels.join('\n')}\nproperties: &p\n  a: {type: strng}\n  b: {properties: *p}\n`
+    expect((await mistakesIn({'a.yaml': yaml})).places).toEqual(['a.yaml:15:13'])
+    expect(Date.now() - start).toBeLessThan(4000)
+  })
+
   test('compileFiles gives the mistakes in every file', async () => {
     const files = {'a.json': '{"type": "a"}', 'b.json': '{"type": "b"}', 'c.json': '{"type": '}
     await withFiles(files, async cwd => {
       const set = Object.keys(files).map(filename => ({filename, outputPath: `${filename}.d.ts`}))
-      await expect(compileFiles(set, {cwd})).rejects.toThrow(/ a\.json:1:10\n[^]* b\.json:1:10\n[^]* c\.json:1:10\n/)
+      await expect(compileFiles(set, {cwd})).rejects.toThrow(/a\.json:1:10\n[^]*b\.json:1:10\n[^]*c\.json:1:10\n/)
     })
   })
 
@@ -140,6 +216,7 @@ suite('mistakes', () => {
       ['[}', 1],
       ['{"a": [1, {"b": }]}', 16],
       ['{"a": "b\\x"}', 6],
+      ['{"a": True, "b": 1}', 6],
       ['{"a": 1', 7],
       ['', 0],
     ]
@@ -151,7 +228,7 @@ suite('mistakes', () => {
 
   test('finds values by their path', () => {
     const at = (text: string, ...path: string[]) => {
-      const range = locate(text, path)
+      const range = new SourceText(text).locate(path)
       return range && text.slice(...range)
     }
     expect(at('{"a/b": [1, {"c\\u0064": "x"}]}', 'a/b', '1', 'cd')).toBe('"x"')
@@ -164,7 +241,7 @@ suite('mistakes', () => {
 
   test('shows a part of a long line', () => {
     const text = `{${'"x": 1, '.repeat(100)}"y": 2}`
-    const [place, line, mark] = showPlace('a.json', text, [804, 805]).split('\n')
+    const [place, line, mark] = new SourceText(text).show('a.json', [804, 805]).split('\n')
     expect(place).toBe('  a.json:1:805')
     expect(line.length).toBeLessThan(110)
     expect(line[mark.indexOf('^')]).toBe(text[804])

@@ -1,13 +1,21 @@
-import {readdirSync, readFileSync} from 'fs'
-import {basename, dirname, relative, resolve} from 'path'
 import type {Options} from './'
-import {KEYWORDS, SCHEMA_HOLDING_KEYWORDS} from './keywords'
-import {findJSONError, locate, Range, showPlace} from './locate'
+import {KEYWORDS, SchemaHolds, SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {findJSONError, Range, SourceText} from './locate'
+import {fs, path as paths} from './node'
 import {isPlainObject} from './objects'
 import {decodeSegment, splitRef} from './pointer'
 import {describeValue} from './resolver'
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
-import {hasOwn, isUserError, parseFileAsJSONSchema, RefError, SyntaxMistake, TYPE_NAMES, ValidationError} from './utils'
+import {
+  hasOwn,
+  isUserError,
+  parseFileAsJSONSchema,
+  RefError,
+  SyntaxMistake,
+  throwNamed,
+  TYPE_NAMES,
+  ValidationError,
+} from './utils'
 import {brokenRules, checkKeywords, MalformedKeywordError} from './validator'
 
 /*
@@ -18,9 +26,9 @@ import {brokenRules, checkKeywords, MalformedKeywordError} from './validator'
 interface File {
   /** Absolute; empty for standard input */
   path: string
-  /** As the user calls it */
+  /** Relative to the working directory if it is in there. The same whichever schema leads to it */
   name: string
-  text: string
+  source: SourceText
   schema: unknown
   /** What its `$ref`s are relative to */
   directory: string
@@ -32,6 +40,9 @@ interface File {
 interface Mistake {
   message: string
   file: File
+  /** Where in the schema */
+  path: string[]
+  /** Where in the text, if that isn't known by its `path` */
   range?: Range
   /** Whether this is what the compiler stopped at */
   isCauseOf(e: unknown): boolean
@@ -60,6 +71,14 @@ export async function allOrMistakes<T>(promises: Promise<T>[]): Promise<T[]> {
   return settled.map(_ => (_ as PromiseFulfilledResult<T>).value)
 }
 
+/** Throws `e`, and says which of several files it is about if it doesn't already */
+export function throwInFile(e: unknown, file: string): never {
+  if (e instanceof Error && mistakes.has(e)) {
+    throw e
+  }
+  throwNamed(e, file)
+}
+
 function withMistakes(e: Error, messages: string[]): Error {
   const distinct = [...new Set(messages)]
   mistakes.set(e, distinct)
@@ -71,7 +90,7 @@ function withMistakes(e: Error, messages: string[]): Error {
  * Rewrites the message of `e` to say where in the file each mistake is. Leaves it as it is if it finds none that
  * explains `e`.
  *
- * @param path the file that didn't compile, as the user gave it; null for standard input
+ * @param path the file that didn't compile, as an absolute path; null for standard input
  */
 export function explain(e: unknown, path: string | null, text: string, options: Partial<Options> = {}): unknown {
   if (!(e instanceof Error) || mistakes.has(e)) {
@@ -85,31 +104,43 @@ export function explain(e: unknown, path: string | null, text: string, options: 
   }
 }
 
-function toMessage({message, file, range}: Mistake): string {
+function toMessage(mistake: Mistake): string {
+  const {message, file} = mistake
+  const range = rangeOf(mistake)
   if (range) {
-    return `${message}\n\n${showPlace(file.name, file.text, range)}`
+    return `${message}\n\n${file.source.show(file.name, range)}`
   }
-  return message.includes(file.name) ? message : `${message} (in ${file.name})`
+  return message.includes(paths.basename(file.path)) ? message : `${message} (in ${file.name})`
 }
 
-function findMistakes(e: Error, path: string | null, text: string, options: Partial<Options>): Mistake[] {
-  const absolute = path === null ? '' : resolve(path)
-  const main: File = {
-    path: absolute,
-    name: path ?? '<stdin>',
-    text,
+function rangeOf({file, path, range}: Mistake): Range | undefined {
+  return range ?? (path.length ? file.source.locate(path) : undefined)
+}
+
+function toFile(path: string, text: string, directory = paths.dirname(path)): File {
+  const name = paths.relative('', path)
+  return {
+    path,
+    name: path === '' ? '<stdin>' : name.startsWith('..') ? path : name,
+    source: new SourceText(text.replace(/^\uFEFF/, '')),
     schema: undefined,
-    directory: resolve(options.cwd ?? dirname(absolute)),
+    directory,
     hasIds: false,
     hasInnerIds: false,
   }
+}
+
+function findMistakes(e: Error, path: string | null, text: string, options: Partial<Options>): Mistake[] {
+  const {cwd, $refOptions = {}} = options
+  const main = toFile(path ?? '', text, cwd)
   if (e instanceof SyntaxMistake) {
     return [syntaxMistake(e, main)]
   }
   setSchema(main, parseFileAsJSONSchema(path, text))
 
-  const {resolve: resolvers, dereference} = options.$refOptions ?? {}
-  const finder = new Finder(main, !resolvers && dereference?.externalReferenceResolution !== 'root')
+  // Any option here can say that a `$ref` is something else than a path, or that files are not to be read
+  const isDefault = !$refOptions.resolve && !$refOptions.parse && !$refOptions.dereference?.externalReferenceResolution
+  const finder = new Finder(main, isDefault && !/^[a-z][a-z\d+.-]+:/i.test(cwd ?? ''))
   finder.visit(main.schema, [], main)
   const used = finder.found.splice(0)
   finder.visitDefinitions(main)
@@ -117,36 +148,49 @@ function findMistakes(e: Error, path: string | null, text: string, options: Part
   const causes = all.filter(_ => _.isCauseOf(e))
   if (causes.length) {
     // (not all that is wrong with a definition that nothing uses is an error)
-    const isError = (_: Mistake) => used.includes(_) || _.isRule || options.unreachableDefinitions === true
-    return all.filter(_ => causes.includes(_) || (_.isSure && isError(_))).sort(inReadingOrder(main))
+    const wereUsed = new Set(used)
+    const isError = (_: Mistake) => wereUsed.has(_) || _.isRule || options.unreachableDefinitions === true
+    return inReadingOrder(
+      all.filter(_ => _.isCauseOf(e) || (_.isSure && isError(_))),
+      main,
+    )
   }
   // An error about a `$ref` that is none of the usual ones
   const [, $ref] = /\$ref "((?:[^"\\]|\\.)*)"/.exec(e.message) ?? []
   const ref = finder.refs.find(_ => _.$ref === $ref)
-  return ref ? [mistakeAt(ref.file, [...ref.path, '$ref'], e.message, () => true)] : []
+  return ref
+    ? [{file: ref.file, path: [...ref.path, '$ref'], message: e.message, isCauseOf: () => true, isSure: true}]
+    : []
 }
 
 /** Those in the file being compiled first, each file from top to bottom */
-function inReadingOrder(main: File) {
-  return (a: Mistake, b: Mistake) =>
-    Number(b.file === main) - Number(a.file === main) ||
-    (a.file === b.file ? (a.range?.[0] ?? 0) - (b.range?.[0] ?? 0) : a.file.path < b.file.path ? -1 : 1)
-}
-
-function mistakeAt(
-  file: File,
-  path: string[],
-  message: string,
-  isCauseOf: Mistake['isCauseOf'],
-  isSure = true,
-): Mistake {
-  return {file, message, range: locate(file.text, path), isCauseOf, isSure}
+function inReadingOrder(mistakes: Mistake[], main: File): Mistake[] {
+  return mistakes
+    .map(mistake => ({mistake, file: mistake.file, start: rangeOf(mistake)?.[0] ?? 0}))
+    .sort(
+      (a, b) =>
+        Number(b.file === main) - Number(a.file === main) ||
+        (a.file === b.file ? a.start - b.start : a.file.path < b.file.path ? -1 : 1),
+    )
+    .map(_ => _.mistake)
 }
 
 function syntaxMistake(e: SyntaxMistake, file: File): Mistake {
   // (js-yaml's message says where it is itself)
-  const range = e.language === 'JSON' ? findJSONError(file.text) : undefined
-  return {file, range, message: e.message, isCauseOf: () => true, isSure: true}
+  const range = e.language === 'JSON' ? findJSONError(file.source.text) : undefined
+  return {file, path: [], range, message: e.message, isCauseOf: () => true, isSure: true}
+}
+
+/** Where a `$ref` leads */
+interface Target {
+  node: unknown
+  path: string[]
+  file: File
+}
+
+/** Whether a `$ref` stands in for a value */
+function isRef(value: unknown): value is {$ref: string} {
+  return isPlainObject(value) && typeof (value as JSONSchema).$ref === 'string'
 }
 
 /** Goes through the schemas in a file, and those that `$ref`s lead to, as they were written */
@@ -156,7 +200,7 @@ class Finder {
   private readonly visited = new Set<object>()
   private readonly files = new Map<string, File | undefined>()
 
-  /** @param readsPaths whether the options leave it at that a `$ref` to another file is its path */
+  /** @param readsPaths whether a `$ref` to another file is its path, and that file may be read */
   constructor(
     main: File,
     private readonly readsPaths: boolean,
@@ -172,37 +216,46 @@ class Finder {
     const node = schema as JSONSchema & Record<string, unknown>
     this.checkRules(node, path, file)
     this.checkKeywords(node, path, file, isUnused)
-    if (typeof node.$ref === 'string') {
-      this.refs.push({$ref: node.$ref, file, path})
-      this.follow(node.$ref, path, file)
+    if (isString(node.$ref)) {
+      const target = this.follow(node.$ref, path, file)
+      if (target) {
+        this.visit(target.node, target.path, target.file, isUnused)
+      }
     }
     if (node.tsType) {
       return // whatever else it says
     }
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
-      const value = node[keyword]
-      if (value === undefined || keyword === 'definitions' || keyword === '$defs') {
-        continue
+      if (node[keyword] !== undefined && keyword !== 'definitions' && keyword !== '$defs') {
+        this.visitHeld(keyword, holds, {node: node[keyword], path: [...path, keyword], file}, isUnused)
       }
-      const at = [...path, keyword]
-      const isRef = isPlainObject(value) && typeof (value as JSONSchema).$ref === 'string'
-      if (holds === 'schemaArray' && !Array.isArray(value) && !isRef) {
-        this.found.push(
-          mistakeAt(
-            file,
-            at,
-            `${keyword} must be a list of schemas, but it is ${describeValue(value)}`,
-            e => e instanceof Error && e.message.startsWith(`${keyword} at `) && /must be a list/.test(e.message),
-          ),
-        )
-      } else if (Array.isArray(value)) {
-        value.forEach((_, i) => this.visit(_, [...at, String(i)], file, isUnused))
-      } else if (holds === 'schemaMap' && isPlainObject(value) && !isRef) {
-        const map = value as Record<string, unknown>
-        Object.keys(map).forEach(key => this.visit(map[key], [...at, key], file, isUnused))
-      } else {
-        this.visit(value, at, file, isUnused)
+    }
+  }
+
+  /** Visits the schemas in what a keyword holds */
+  private visitHeld(keyword: string, holds: SchemaHolds, {node, path, file}: Target, isUnused: boolean): void {
+    if (isRef(node) && (holds === 'schemaMap' || holds === 'schemaArray')) {
+      // It stands in for the whole map or list. (One that leads to another such `$ref` is left at that)
+      const target = this.follow(node.$ref, path, file)
+      if (target && !isRef(target.node) && (holds === 'schemaMap' || Array.isArray(target.node))) {
+        this.visitHeld(keyword, holds, target, isUnused)
       }
+    } else if (holds === 'schemaArray' && !Array.isArray(node)) {
+      this.found.push({
+        file,
+        path,
+        message: `${keyword} must be a list of schemas, but it is ${describeValue(node)}`,
+        isCauseOf: e =>
+          e instanceof Error && e.message.startsWith(`${keyword} at `) && /must be a list/.test(e.message),
+        isSure: true,
+      })
+    } else if (Array.isArray(node)) {
+      node.forEach((_, i) => this.visit(_, [...path, String(i)], file, isUnused))
+    } else if (holds === 'schemaMap' && isPlainObject(node)) {
+      const map = node as Record<string, unknown>
+      Object.keys(map).forEach(key => this.visit(map[key], [...path, key], file, isUnused))
+    } else {
+      this.visit(node, path, file, isUnused)
     }
   }
 
@@ -219,97 +272,115 @@ class Finder {
 
   private checkRules(schema: JSONSchema, path: string[], file: File): void {
     for (const {rule, keyword} of brokenRules(schema)) {
-      const isCauseOf = (e: unknown) => e instanceof Error && e.message.includes(rule)
-      this.found.push({...mistakeAt(file, [...path, keyword], rule, isCauseOf), isRule: true})
+      const isCauseOf = (e: unknown) => e instanceof ValidationError && e.message.includes(rule)
+      this.found.push({file, path: [...path, keyword], message: rule, isCauseOf, isSure: true, isRule: true})
     }
   }
 
   private checkKeywords(schema: JSONSchema, path: string[], file: File, isUnused: boolean): void {
+    // (the compiler checks what a `$ref` in place of an `enum`, say, leads to)
+    const written: JSONSchema = {}
+    for (const keyword of Object.keys(schema)) {
+      if (hasOwn(KEYWORDS, keyword) && !isRef(schema[keyword])) {
+        written[keyword] = schema[keyword]
+      }
+    }
     try {
-      checkKeywords(schema as LinkedJSONSchema, undefined, isUnused)
+      checkKeywords(written as LinkedJSONSchema, undefined, isUnused)
     } catch (e) {
       if (!(e instanceof MalformedKeywordError)) {
         throw e
       }
       const {problem, keyword, index} = e
-      const at = [...path, keyword, ...(index === undefined ? [] : [String(index)])]
       const value: unknown = index === undefined ? schema[keyword] : (schema[keyword] as unknown[])[index]
       const names = [...TYPE_NAMES].filter(isString)
-      const message =
-        keyword === 'type' && isString(value)
-          ? `${JSON.stringify(value)} is not a type.${didYouMean(value, names) || ` The types are ${names.join(', ')}.`}`
-          : problem
-      this.found.push(mistakeAt(file, at, message, e => e instanceof MalformedKeywordError && e.problem === problem))
+      this.found.push({
+        file,
+        path: [...path, keyword, ...(index === undefined ? [] : [String(index)])],
+        message:
+          keyword === 'type' && isString(value)
+            ? `${JSON.stringify(value)} is not a type.${didYouMean(value, names) || ` The types are ${names.join(', ')}.`}`
+            : problem,
+        isCauseOf: e => e instanceof MalformedKeywordError && e.problem === problem,
+        isSure: true,
+      })
     }
   }
 
-  private follow($ref: string, path: string[], from: File): void {
+  /** @param path of the schema that has the `$ref` */
+  private follow($ref: string, path: string[], from: File): Target | undefined {
+    this.refs.push({$ref, file: from, path})
     const [target, fragment] = splitRef($ref)
     const at = [...path, '$ref']
     let file: File | undefined = from
     if (target) {
-      if (/^[a-z][a-z\d+.-]*:/i.test(target) || target.startsWith('//') || target.includes('?')) {
-        return // (a URL)
+      const isPath = !/^[a-z][a-z\d+.-]*:/i.test(target) && !target.startsWith('//') && !target.includes('?')
+      if (!isPath || !this.readsPaths) {
+        return undefined
       }
-      const location = resolve(from.directory, decodeURIComponent(target))
-      file = this.read(location, $ref, at, from)
+      file = this.read(paths.resolve(from.directory, decodeURIComponent(target)), $ref, at, from)
     }
     if (!file || (fragment && !fragment.startsWith('/'))) {
-      return
+      return undefined
+    }
+    if (fragment === '/' && !hasOwn(file.schema, '')) {
+      return {node: file.schema, path: [], file} // (as good as `#`)
     }
     const keys = fragment.split('/').slice(1).map(decodeSegment)
+    const found: string[] = []
     let node: unknown = file.schema
-    for (const [i, key] of keys.entries()) {
-      if (typeof node !== 'object' || node === null || !hasOwn(node, key)) {
-        if (isPlainObject(node) && typeof (node as JSONSchema).$ref === 'string') {
-          return // (it goes on where that one leads)
-        }
-        const hint = isPlainObject(node) ? didYouMean(key, Object.keys(node as object)) : ''
-        const place = i > 0 ? `"${keys[i - 1]}"` : target ? `"${target}"` : 'the schema'
-        this.found.push(
-          mistakeAt(
-            from,
-            at,
-            `$ref "${$ref}" leads nowhere: there is no "${key}" in ${place}.${hint}`,
-            e => e instanceof RefError && e.message.includes(`"#${fragment}"`),
-            target ? this.isPath(from) : !from.hasInnerIds,
-          ),
-        )
-        return
+    for (let i = 0; i < keys.length; i++) {
+      const isContainer = typeof node === 'object' && node !== null
+      // (a key with a `/` that isn't escaped takes several: `/paths//users/get`)
+      let end = keys.length
+      while (isContainer && end > i + 1 && !hasOwn(node, keys.slice(i, end).join('/'))) {
+        end--
       }
+      const key = isContainer && hasOwn(node, keys[i]) ? keys[i] : keys.slice(i, end).join('/')
+      if (!isContainer || !hasOwn(node, key)) {
+        if (!isRef(node)) {
+          const hint = isPlainObject(node) ? didYouMean(keys[i], Object.keys(node as object)) : ''
+          const place = found.length ? found[found.length - 1] : target
+          this.found.push({
+            file: from,
+            path: at,
+            message: `$ref "${$ref}" leads nowhere: there is no "${keys[i]}" in ${place ? `"${place}"` : 'the schema'}.${hint}`,
+            isCauseOf: e => e instanceof RefError && e.message.includes(`"#${fragment}"`),
+            isSure: target ? !from.hasIds : !from.hasInnerIds,
+          })
+        } // (else it goes on where that one leads)
+        return undefined
+      }
+      i += key === keys[i] ? 0 : end - i - 1
+      found.push(key)
       node = (node as Record<string, unknown>)[key]
     }
-    this.visit(node, keys, file)
-  }
-
-  /** Whether `$ref`s to other files in `file` can only be paths */
-  private isPath(file: File): boolean {
-    return this.readsPaths && !file.hasIds
+    return {node, path: found, file}
   }
 
   /** The file that a `$ref` leads to, unless it can't be read */
   private read(location: string, $ref: string, at: string[], from: File): File | undefined {
-    const isCauseOf = (e: unknown) => e instanceof RefError && e.file !== undefined && resolve(e.file) === location
+    const isCauseOf = (e: unknown) =>
+      e instanceof RefError && e.file !== undefined && paths.resolve(e.file) === location
     const known = this.files.get(location)
     if (known) {
       return known
     }
     let text: string
     try {
-      text = readFileSync(location, 'utf8').replace(/^\uFEFF/, '')
+      text = fs!.readFileSync(location, 'utf8')
     } catch (e) {
       const {code, message} = e as NodeJS.ErrnoException
       const reason = code === 'ENOENT' ? `there is no file "${location}".${similarFile($ref, location)}` : `${message}.`
-      this.found.push(mistakeAt(from, at, `Unable to read $ref "${$ref}": ${reason}`, isCauseOf, this.isPath(from)))
+      const isSure = !from.hasIds
+      this.found.push({file: from, path: at, message: `Unable to read $ref "${$ref}": ${reason}`, isCauseOf, isSure})
       return undefined
     }
-    const name = relative('', location)
-    const directory = dirname(location)
-    const file: File = {path: location, name, text, schema: undefined, directory, hasIds: false, hasInnerIds: false}
+    const file = toFile(location, text)
     const isFirst = !this.files.has(location)
     this.files.set(location, undefined)
     try {
-      setSchema(file, parseFileAsJSONSchema(name, text))
+      setSchema(file, parseFileAsJSONSchema(file.name, text))
     } catch (e) {
       if (e instanceof SyntaxMistake && isFirst) {
         // (not for certain: behind a `$ref`, JSON may have the liberties that YAML takes)
@@ -330,13 +401,15 @@ function setSchema(file: File, schema: unknown): void {
 
 /** (or what may be one: a property's `default` can have an `id` as well) */
 function hasIds(value: unknown): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    Object.entries(value).some(([key, value]) =>
-      typeof value === 'string' ? key === '$id' || key === 'id' : hasIds(value),
-    )
-  )
+  const seen = new Set<object>() // (YAML can have one object in many places, or in itself)
+  const has = (value: unknown): boolean => {
+    if (typeof value !== 'object' || value === null || seen.has(value)) {
+      return false
+    }
+    seen.add(value)
+    return Object.entries(value).some(([key, _]) => (isString(_) ? key === '$id' || key === 'id' : has(_)))
+  }
+  return has(value)
 }
 
 function isString(value: unknown): value is string {
@@ -345,9 +418,9 @@ function isString(value: unknown): value is string {
 
 function similarFile($ref: string, location: string): string {
   try {
-    const hint = didYouMean(basename(location), readdirSync(dirname(location)))
+    const hint = didYouMean(paths.basename(location), fs!.readdirSync(paths.dirname(location)))
     const file = splitRef($ref)[0]
-    return hint.replace(/"(.*)"/, (_, name) => `"${file.slice(0, file.length - basename(file).length)}${name}"`)
+    return hint.replace(/"(.*)"/, (_, name) => `"${file.slice(0, file.length - paths.basename(file).length)}${name}"`)
   } catch {
     return ''
   }

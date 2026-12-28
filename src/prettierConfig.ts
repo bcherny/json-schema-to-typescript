@@ -19,10 +19,18 @@ export async function styleFor(outputPath: string, argv: Partial<Options>): Prom
   return {...(await loadPrettier(path)?.resolveConfig(path)), ...argv.style}
 }
 
+/** Many schemas can have one output directory, and that can have many files. Prettier keeps what it finds as well */
+const known = new Map<string, boolean>()
+
 /** Whether there is a file in a directory, or one that it is in, that may hold a Prettier config */
 function mayHavePrettierConfig(directory: string): boolean {
-  const parent = dirname(directory)
-  return holdsPrettierConfig(directory) || (parent !== directory && mayHavePrettierConfig(parent))
+  let found = known.get(directory)
+  if (found === undefined) {
+    const parent = dirname(directory)
+    found = holdsPrettierConfig(directory) || (parent !== directory && mayHavePrettierConfig(parent))
+    known.set(directory, found)
+  }
+  return found
 }
 
 /** https://prettier.io/docs/configuration */
