@@ -971,6 +971,10 @@ export function inlineReferences(
       const result = resolve(node as JSONSchema, reference)
       if (merged.has(result)) {
         copySource(reference.target.node as JSONSchema, result as JSONSchema) // (which others may import it by)
+        if (node === root) {
+          // (about the whole document, and not about each property of this type)
+          copyDefault(reference.target.node as JSONSchema, result as JSONSchema)
+        }
         standIns.set(reference.target.node, result)
       }
     }
@@ -1028,6 +1032,13 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
       _ => !TYPE_RELEVANT_KEYWORDS.has(_) || _ === '$id' || _ === 'id' || repeats(root[_], (target as JSONSchema)[_]),
     )
   )
+}
+
+function copyDefault(from: JSONSchema, to: JSONSchema): void {
+  delete to.default
+  if (hasOwn(from, 'default')) {
+    define(to, 'default', from.default)
+  }
 }
 
 function missing({$ref, resource}: Reference): string {

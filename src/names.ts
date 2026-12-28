@@ -1,6 +1,7 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
 import {NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {keepSharedDefaults} from './defaults'
 import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
 import {decodePercent, splitRef} from './pointer'
@@ -648,7 +649,10 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
       }
       kept.mergedSources = sources
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
-      all.filter(_ => _ !== kept).forEach(_ => replacements.set(_, kept))
+      for (const ast of all.filter(_ => _ !== kept)) {
+        replacements.set(ast, kept)
+        keepSharedDefaults(kept, ast)
+      }
       // Each may describe the property it is in, rather than the type
       if (all.some(_ => _.comment !== kept.comment || _.deprecated !== kept.deprecated)) {
         const isDefined = kept === root || isDefinition(kept)

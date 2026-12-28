@@ -203,6 +203,8 @@ export interface TInterfaceParam {
   /** What to say about the property, where its type is declared with a comment of its own */
   comment?: string
   deprecated?: boolean | string
+  /** The `default` of the property, as it is printed */
+  defaultText?: string
   // For one of the schema's own `properties`: the patterns of its `patternProperties`. The schemas
   // folded into the index signature apply to this property only if it matches one of these.
   siblingPatterns?: string[]

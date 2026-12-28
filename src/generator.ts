@@ -80,11 +80,11 @@ export function generate(
 }
 
 export function generateDeclarations({enums, interfaces, types}: Declarations, options: Options): string[] {
-  return [
+  return withDefaults(true, () => [
     types.map(_ => generateStandaloneType(_, options)),
     interfaces.map(_ => generateStandaloneInterface(_, options)),
     ...enums.map(group => group.map(_ => generateStandaloneEnum(_, options))),
-  ]
+  ])
     .map(group => group.map(_ => print(_, styleOf(options))).join('\n'))
     .filter(_ => _ !== '')
 }
@@ -152,20 +152,40 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   return isDeclaredInOrigin(ast) || scope.linker?.imports(ast) === true
 }
 
-let typeText = memoize(generateTypeText)
+/** Whether the comments of properties are to say what their `default` is */
+let showsDefaults = false
 
-/** `ast`'s type as text on as few lines as possible: the same text means the same type (and comments) */
+function withDefaults<T>(value: boolean, generate: () => T): T {
+  const previous = showsDefaults
+  showsDefaults = value
+  try {
+    return generate()
+  } finally {
+    showsDefaults = previous
+  }
+}
+
+let typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
+
+function typeText(ast: AST, options: Options): TypeText {
+  return (showsDefaults ? typeTexts.withDefaults : typeTexts.plain)(ast, options)
+}
+
+/**
+ * `ast`'s type as text on as few lines as possible: the same text means the same type (and comments). It lacks the
+ * defaults, so that types which only differ in those are the same.
+ */
 export let generateType = memoize(generateRawType)
 
 /** For when the types have changed since: `generateType` remembers its results */
 export function forgetGeneratedTypes(): void {
-  typeText = memoize(generateTypeText)
+  typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
   generateType = memoize(generateRawType)
   contradictsBases = memoize(findContradiction)
 }
 
 function generateRawType(ast: AST, options: Options): string {
-  const {comment, doc} = typeText(ast, options)
+  const {comment, doc} = withDefaults(false, () => typeText(ast, options))
   return comment === undefined ? flatten(doc) : flatten([comment, '\n', doc])
 }
 
@@ -616,6 +636,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   }
 
   const members = params.map((param): MemberText => {
+    const defaultText = showsDefaults ? param.defaultText : undefined
     const {isRequired, isIndexSignature} = param
     const name = isIndexSignature ? syntax.indexSignature(param.keyTypes) : names.shift()!
     // (a named type has its comment where it is declared, and maybe more to say about this property)
@@ -624,7 +645,10 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
         ? {...param.ast, comment: param.comment, deprecated: param.deprecated}
         : withItemsComment(param.ast)
     return {
-      comment: hasComment(commented) ? generateComment(commented.comment, commented.deprecated) : undefined,
+      comment:
+        hasComment(commented) || defaultText !== undefined
+          ? generateComment(commented.comment, commented.deprecated, defaultText)
+          : undefined,
       head: [isReadonly(param.isReadOnly, options) ? 'readonly ' : '', name, isRequired ? '' : '?'],
       type: propertyType(param),
     }
@@ -683,7 +707,7 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
-function generateComment(comment?: string | null, deprecated?: boolean | string): Doc {
+function generateComment(comment?: string | null, deprecated?: boolean | string, defaultText?: string): Doc {
   const lines = comment == null ? [] : commentLines(comment)
   // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
   if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
@@ -693,6 +717,11 @@ function generateComment(comment?: string | null, deprecated?: boolean | string)
     const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
     const tag = typeof deprecated === 'string' ? commentLines(deprecation(deprecated)) : ['@deprecated']
     lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
+  }
+  // (not if the description says so itself)
+  if (defaultText !== undefined && !/(^|\s)@default(Value)?\b/.test(comment ?? '')) {
+    const isAfterTag = lines.length === 0 || /^\s*@\w/.test(lines[lines.length - 1])
+    lines.push(...(isAfterTag ? [] : ['']), `@default ${defaultText}`)
   }
   return syntax.blockComment(lines)
 }
