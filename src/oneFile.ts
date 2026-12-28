@@ -53,6 +53,7 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
     },
     [
       ...provided,
+      ...modules.flatMap(_ => _.reservedNames),
       ...names.values(),
       ...[...fileAliases.keys()].map(_ => _.standaloneName!),
       ...namesIn(bannerComment || ''),

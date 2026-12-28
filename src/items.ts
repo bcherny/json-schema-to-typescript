@@ -1,7 +1,7 @@
 import {Declarations, generateType} from './generator'
 import type {Options} from './index'
 import {groupBy, isPlain, isPrinted, partOfName} from './names'
-import {AST, hasStandaloneName, membersOf, TTuple} from './types/AST'
+import {AST, hasStandaloneName, matchesAnything, membersOf, TArray, TTuple} from './types/AST'
 
 /*
  * `maxItems: 20` is a union of 21 tuples, which has the items of the array 210 times. This declares them once, as
@@ -17,8 +17,10 @@ const MAX_COPIES = 2
 /** What is written in a declaration: a type without a name of its own, and what it would be called there */
 interface Written {
   ast: AST
-  /** `PersonFriends` */
+  /** `PersonFriendsItem` */
   name: string
+  /** Whether it is an item of a list, rather than what a property is, say */
+  isItem: boolean
 }
 
 /**
@@ -33,26 +35,26 @@ export function declareRepeatedItems(
 ): Declarations {
   const declared = [...types, ...interfaces]
   const taken = new Set([...others, ...[...declared, ...enums.flat()].map(_ => _.standaloneName)])
-  const items = new Map<AST, string>()
-  const seen = new Set<AST>()
-  // Level by level, so that a type that is in several places is named after the closest to a declaration
-  let level = declared.map((ast): Written => ({ast, name: ast.standaloneName}))
+  const repeated = new Set<AST>()
+  const names = new Map<AST, string>()
+  // Level by level, so that a type that is in several places is named after the closest to a declaration, and of two as
+  // close after the first by name: the order of properties and definitions makes no difference
+  let level = declared.map((ast): Written => ({ast, name: ast.standaloneName, isItem: false}))
   while (level.length) {
     const next: Written[] = []
-    for (const {ast, name} of level) {
-      if (seen.has(ast)) {
+    for (const {ast, name, isItem} of level.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (names.has(ast)) {
         continue
       }
-      seen.add(ast)
+      names.set(ast, isItem ? name : `${name}Item`)
       if (ast.type === 'CUSTOM_TYPE') {
         namesIn(ast.params).forEach(_ => taken.add(_))
       }
-      const itemName = `${name}Item`
-      const item = ast.type === 'TUPLE' ? repeatedItem(ast, itemName, options) : undefined
-      if (item && !items.has(item)) {
-        items.set(item, itemName)
+      const item = ast.type === 'TUPLE' ? repeatedItem(ast, name, options) : undefined
+      if (item) {
+        repeated.add(item)
       }
-      for (const member of writtenIn(ast, item ? itemName : name)) {
+      for (const member of writtenIn(ast, name, isItem)) {
         if (hasStandaloneName(member.ast)) {
           taken.add(member.ast.standaloneName)
         } else {
@@ -60,9 +62,11 @@ export function declareRepeatedItems(
         }
       }
     }
-    level = next.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    level = next
   }
-  for (const [name, namesakes] of groupBy([...items], _ => _[1])) {
+  // (in the order in which they were found, which `names` has)
+  const items = [...names].filter(([ast]) => repeated.has(ast))
+  for (const [name, namesakes] of groupBy(items, _ => _[1])) {
     // If several want a name, none gets it: code that imports it had better stop compiling than find another type there
     let number = namesakes.length > 1 ? 1 : 0
     for (const [ast] of namesakes) {
@@ -76,7 +80,7 @@ export function declareRepeatedItems(
       ast.isRepeatedItem = true
     }
   }
-  return {enums, interfaces, types: [...types, ...[...items.keys()].filter(hasStandaloneName)]}
+  return {enums, interfaces, types: [...types, ...items.map(([ast]) => ast).filter(hasStandaloneName)]}
 }
 
 /** Everything in a piece of TypeScript that may be the name of a type */
@@ -85,35 +89,56 @@ export function namesIn(text: string): string[] {
 }
 
 /** What the type that is called `name` is made of, without what is in its declaration only to be declared as well */
-function writtenIn(ast: AST, name: string): Written[] {
+function writtenIn(ast: AST, name: string, isItem: boolean): Written[] {
   switch (ast.type) {
-    case 'INTERFACE':
+    case 'INTERFACE': {
+      const params = ast.params.filter(isPrinted)
+      // (the index signature may then be `unknown` or `any` too: see `generateIndexSignatureType`)
+      const isWidened = ast.superTypes.length > 0 || params.some(_ => !_.isIndexSignature && isAnything(_.ast))
       return [
-        ...ast.params
-          .filter(isPrinted)
-          .map(_ => ({ast: _.ast, name: _.isIndexSignature ? name : name + partOfName(_.keyName)})),
-        ...ast.superTypes.map(_ => ({ast: _, name})),
+        ...params
+          .filter(_ => !(_.isIndexSignature && isWidened))
+          .map(_ => ({ast: _.ast, name: _.isIndexSignature ? name : name + partOfName(_.keyName), isItem: false})),
+        ...ast.superTypes.map(_ => ({ast: _, name, isItem})),
       ]
+    }
     case 'INTERSECTION':
     case 'UNION':
-      return ast.params.map(_ => ({ast: _, name}))
+      return ast.params.map(_ => ({ast: _, name, isItem}))
+    case 'ARRAY':
+    case 'TUPLE':
+      // (always, so that `maxItems` makes no difference to the names of what is within the items)
+      return itemsOf(ast).map(_ => ({ast: _, name: `${name}Item`, isItem: true}))
     default:
-      return membersOf(ast).map(_ => ({ast: _, name}))
+      return []
   }
 }
 
-/** The type of the items of a list, if it is to be called `name` */
+function isAnything(ast: AST): boolean {
+  return matchesAnything(ast) || (ast.type === 'CUSTOM_TYPE' && /^\s*(any|unknown)\s*$/.test(ast.params))
+}
+
+/** The types of the items, without one for items after the last that `maxItems` allows */
+function itemsOf(list: TArray | TTuple): AST[] {
+  return list.type === 'TUPLE' && list.maxItems !== undefined && list.params.length >= list.maxItems
+    ? list.params
+    : membersOf(list)
+}
+
+/** What is to have a name in the items of the list `name`, if anything */
 function repeatedItem(list: TTuple, name: string, options: Options): AST | undefined {
-  const members = new Set(membersOf(list))
+  const members = new Set(itemsOf(list))
   const copies = copiesOfItems(list)
   if (members.size !== 1 || copies <= MAX_COPIES) {
     return undefined
   }
   let [item] = members
+  let itemName = `${name}Item`
   // For `A[]` that is `A`, as for a union of nothing but `A`
   while (!hasStandaloneName(item)) {
     if (item.type === 'ARRAY') {
       item = item.params
+      itemName += 'Item'
     } else if ((item.type === 'UNION' || item.type === 'INTERSECTION') && item.params.length === 1) {
       item = item.params[0]
     } else {
@@ -128,9 +153,9 @@ function repeatedItem(list: TTuple, name: string, options: Options): AST | undef
   ) {
     return undefined
   }
-  const before = copies * generateType(item, options).length
-  const after = copies * name.length + `export type ${name} = ${generateType(item, options)}`.length
-  return after < before ? item : undefined
+  const text = generateType(item, options)
+  const after = copies * itemName.length + `export type ${itemName} = ${text}`.length
+  return after < copies * text.length ? item : undefined
 }
 
 /** How often the generator writes the items of a list that has one type for all of them */

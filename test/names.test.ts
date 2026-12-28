@@ -1310,6 +1310,32 @@ describe('names of items that would be written many times', () => {
     },
   )
 
+  test('a name that a definition has is left to that, used or not', async () => {
+    const definitions = {ConfigFriendsItem: item('a')}
+    expect(await namesOf({properties: {friends: list(item('name'))}, definitions})).toEqual([
+      'Config',
+      'ConfigFriendsItem1',
+    ])
+  })
+
+  test('the same in any order, and whether or not the items around it have a name', async () => {
+    const definitions = {A: list({enum: ['north', 'east', 'south', 'west']}), B: list({$ref: '#/definitions/A/items'})}
+    const [a, b] = [{$ref: '#/definitions/A'}, {$ref: '#/definitions/B'}]
+    expect(await namesOf({properties: {a, b}, definitions})).toEqual(['A', 'AItem', 'B', 'Config'])
+    expect(await namesOf({properties: {b, a}, definitions})).toEqual(['A', 'AItem', 'B', 'Config'])
+    const friends = list(item('name', {links: list(item('url'))}), {maxItems: 1})
+    expect(await namesOf({properties: {friends}})).toEqual(['Config', 'ConfigFriendsItemLinksItem'])
+  })
+
+  test('a property that the items refer to keeps its comment', async () => {
+    const best = {description: 'The best', deprecated: true, enum: ['north', 'east', 'south', 'west']}
+    const output = await compile(
+      {properties: {best, friends: list({$ref: '#/properties/best'})}} as JSONSchema,
+      'Config',
+    )
+    expect(output).toMatch(/\* The best\n[ *]*@deprecated\n[ *]*\/\n  best\?: ConfigBestItem;/)
+  })
+
   // (JavaScript callers, and `--no-bannerComment`)
   test('without a banner', async () => {
     const schema = {properties: {friends: list(item('name'))}}
@@ -1333,7 +1359,7 @@ describe('names of items that would be written many times', () => {
 
   test('the items of an array in the array', async () => {
     const types = await typesOf({properties: {rows: list(list(item('a'), {}))}})
-    expect(types.ConfigRowsItem).toContain('  a?: string;')
+    expect(types.ConfigRowsItemItem).toContain('  a?: string;')
   })
 
   test.each([
@@ -1354,6 +1380,10 @@ describe('names of items that would be written many times', () => {
   test('none for a list that is not printed', async () => {
     const patternProperties = {'^[a-z]{3}$': list(item('a'))}
     expect(await namesOf({properties: {b: {}}, patternProperties, additionalProperties: true})).toEqual(['Config'])
+    // `[k: string]: unknown`, as that is also for `b`
+    expect(await namesOf({properties: {b: {}}, additionalProperties: list(item('a'))})).toEqual(['Config'])
+    const b = {type: 'array', items: [string], maxItems: 1, additionalItems: list(item('a'))}
+    expect(await namesOf({properties: {b}})).toEqual(['Config'])
   })
 
   test('a long `enum`', async () => {

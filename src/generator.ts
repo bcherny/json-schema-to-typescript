@@ -56,8 +56,9 @@ export function generate(
   options = DEFAULT_OPTIONS,
   unreachableDefinitions: AST[] = [],
   linker?: ModuleLinker,
+  reservedNames: Iterable<string> = [],
 ): string[] {
-  const taken = new Set(namesIn(options.bannerComment || ''))
+  const taken = new Set([...reservedNames, ...namesIn(options.bannerComment || '')])
   const declarations = findDeclarations(
     ast,
     unreachableDefinitions,
@@ -597,9 +598,10 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
     const {isRequired, isIndexSignature} = param
     const name = isIndexSignature ? syntax.indexSignature(param.keyTypes) : names.shift()!
     // (a named type has its comment where it is declared, and maybe more to say about this property)
-    const commented = param.ast.standaloneName
-      ? {...param.ast, comment: param.comment, deprecated: param.deprecated}
-      : withItemsComment(param.ast)
+    const commented =
+      param.ast.standaloneName && !param.ast.isRepeatedItem
+        ? {...param.ast, comment: param.comment, deprecated: param.deprecated}
+        : withItemsComment(param.ast)
     return {
       comment: hasComment(commented) ? generateComment(commented.comment, commented.deprecated) : undefined,
       head: [isReadonly(param.isReadOnly, options) ? 'readonly ' : '', name, isRequired ? '' : '?'],
