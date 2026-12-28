@@ -51,12 +51,24 @@ const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
 class UsageError extends UserError {}
 
 // Every flag there is, and which of them take dotted keys of their own (`--style.semi`)
-const FLAGS = new Set([...Object.keys(DEFAULT_OPTIONS), 'help', 'imports', 'input', 'output', 'version', 'watch'])
+const FLAGS = new Set([
+  ...Object.keys(DEFAULT_OPTIONS),
+  'check',
+  'help',
+  'imports',
+  'input',
+  'output',
+  'version',
+  'watch',
+])
 const DOTTED_FLAGS = new Set(['$refOptions', 'formatTypes', 'style'])
 const unknownFlags = new Set<string>()
 
 /** Only with `--watch` */
 let watcher: Watcher | undefined
+
+/** `--check`: compare the types with the files that are there, and write nothing */
+let isCheck = false
 
 /** Those that `warn` has printed */
 const warnings = new Set<string>()
@@ -74,6 +86,7 @@ main(
     },
     boolean: [
       'additionalProperties',
+      'check',
       'declareExternallyReferenced',
       'enableConstEnums',
       'ignoreMinAndMaxItems',
@@ -222,6 +235,15 @@ async function main(argv: minimist.ParsedArgs) {
           "--cwd cannot be combined with --imports: each file's $refs are resolved against that file's own location.",
         )
       }
+    }
+    if (argv.check) {
+      if (argv.watch) {
+        throw new UsageError("--check can't be combined with --watch: it compares the types once, and changes nothing.")
+      }
+      if (!argOut) {
+        throw new UsageError('--check needs an output path (--output): the types to compare with.')
+      }
+      isCheck = true
     }
     // Nobody types a schema by hand: they want to know how to use this
     if (!argIn && process.stdin.isTTY) {
@@ -512,8 +534,29 @@ async function processFiles(
   )
 }
 
+/** Throws if a file doesn't have the types that would be written to it */
+function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
+  // (Git may give each line another ending where it checks a file out)
+  const normalize = (file: Buffer) => file.toString('utf-8').replace(/\r\n/g, '\n')
+  const stale = new Map<string, string>()
+  for (const [types, outputPath] of results) {
+    if (!statSync(outputPath!, {throwIfNoEntry: false})?.isFile()) {
+      stale.set(outputPath!, `${outputPath} (missing)`)
+    } else if (normalize(readFileSync(outputPath!)) !== normalize(Buffer.from(types))) {
+      stale.set(outputPath!, outputPath!)
+    }
+  }
+  if (stale.size) {
+    const files = [...stale.values()].map(_ => `  ${_}\n`).join('')
+    throw new UsageError(`These types are out of date:\n\n${files}\nTo update them, run the same without --check.`)
+  }
+}
+
 /** Writes nothing at all if one of them can't be written, or would replace a schema */
 function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
+  if (isCheck) {
+    return assertUpToDate(results)
+  }
   const schemas = new Set(inputs.filter(existsSync).map(idOf)) // (`--watch` goes on without one that is gone)
   const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
   const directories = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
@@ -758,6 +801,8 @@ Boolean values can be set to false using the 'no-' prefix.
 
   --additionalProperties
       Default value for additionalProperties, when it is not explicitly set
+  --check
+      Write nothing, and fail if OUT_FILE isn't up to date. For CI
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type

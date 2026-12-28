@@ -1136,6 +1136,48 @@ suite('CLI', () => {
     expect(stdout).toContain('property1999')
   })
 
+  test('--check fails if types are out of date, and writes nothing', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'json2ts-check-'))
+    const json2ts = (...args: string[]) => {
+      const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
+      return {status, stdout, stderr}
+    }
+    const isFine = {status: 0, stdout: '', stderr: ''}
+    try {
+      mkdirSync(join(directory, 'schemas'))
+      // (half of an emoji, which a file can't have)
+      writeFileSync(join(directory, 'schemas/a.json'), '{"const": 1, "description": "\\ud83d"}')
+      writeFileSync(join(directory, 'schemas/b.json'), '{"const": 2}')
+      expect(json2ts('schemas', 'types', '--check').stderr).toContain(`types/b.d.ts (missing)`)
+      expect(readdirSync(directory)).toEqual(['schemas'])
+
+      expect(json2ts('schemas', 'types')).toEqual(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+
+      // Git may have changed the line endings
+      const types = readFileSync(join(directory, 'types/a.d.ts'), 'utf-8')
+      writeFileSync(join(directory, 'types/a.d.ts'), types.replace(/\n/g, '\r\n'))
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+
+      writeFileSync(join(directory, 'schemas/b.json'), '{"const": 3}')
+      expect(json2ts('schemas', 'types', '--check')).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: `error: These types are out of date:\n\n  types/b.d.ts\n\nTo update them, run the same without --check.\n`,
+      })
+      expect(readFileSync(join(directory, 'types/b.d.ts'), 'utf-8')).toContain('2')
+
+      expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
+      expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
+      expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')
+      expect(json2ts('schemas', 'types', '--check', '--watch').stderr).toContain(
+        "--check can't be combined with --watch",
+      )
+    } finally {
+      rimraf.sync(directory)
+    }
+  })
+
   // js-yaml's message carries the reason, the line and column, and a caret under the line
   cliFailTest(
     'a malformed YAML file is one error naming the file, the reason and the position',
