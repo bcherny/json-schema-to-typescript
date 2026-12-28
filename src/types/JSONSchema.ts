@@ -61,30 +61,52 @@ export interface JSONSchema extends JSONSchema4 {
 
 /**
  * The type that TypeScript infers for a schema in a variable or a .json file. `JSONSchema4` and the others don't take
- * that, because its `type` is any `string`; `compile` reports one that isn't a type. It doesn't report a mistake like
- * `properties: {name: 'string'}`, so the keywords that hold schemas are listed here, for TypeScript to do it.
- *
- * (`undefined`, because TypeScript gives the objects in a list each other's keys: `[{a: 1}, {b: 1}]` is a list of
- * `{a: number; b?: undefined} | {a?: undefined; b: number}`)
+ * that, because its `type` is any `string`. `compile` reports one that isn't a type, but not in a `not` or in a
+ * definition that nothing uses. It lets most other mistakes through, such as `properties: {name: 'string'}`, so this
+ * has what the other keywords can hold, for TypeScript to report them.
  */
-export interface InferredSchema {
+export interface InferredSchema
+  extends
+    Keywords<'$comment' | '$id' | '$ref' | '$schema' | 'description' | 'format' | 'id' | 'pattern' | 'title', string>,
+    Keywords<'maxItems' | 'maxLength' | 'maxProperties' | 'maximum', number>,
+    Keywords<'minItems' | 'minLength' | 'minProperties' | 'minimum' | 'multipleOf', number>,
+    Keywords<'exclusiveMaximum' | 'exclusiveMinimum', boolean | number>,
+    Keywords<'readOnly' | 'uniqueItems' | 'writeOnly', boolean> {
   type?: string | readonly string[] | undefined
-  properties?: InferredSchemas | undefined
-  patternProperties?: InferredSchemas | undefined
-  additionalProperties?: InferredSchema | boolean | undefined
-  required?: boolean | readonly string[] | undefined
-  items?: InferredSchema | boolean | readonly (InferredSchema | boolean)[] | undefined
   enum?: readonly unknown[] | undefined
-  allOf?: readonly (InferredSchema | boolean)[] | undefined
-  anyOf?: readonly (InferredSchema | boolean)[] | undefined
-  oneOf?: readonly (InferredSchema | boolean)[] | undefined
+  required?: boolean | readonly string[] | undefined
+  tsEnumNames?: readonly string[] | undefined
+  tsType?: string | undefined
+
+  additionalItems?: InferredSchema | boolean | undefined
+  additionalProperties?: InferredSchema | boolean | undefined
+  contains?: InferredSchema | boolean | undefined
+  else?: InferredSchema | boolean | undefined
+  if?: InferredSchema | boolean | undefined
   not?: InferredSchema | boolean | undefined
-  definitions?: InferredSchemas | undefined
-  $defs?: InferredSchemas | undefined
+  propertyNames?: InferredSchema | boolean | undefined
+  then?: InferredSchema | boolean | undefined
+
+  allOf?: InferredSchemas | undefined
+  anyOf?: InferredSchemas | undefined
+  extends?: InferredSchema | string | readonly (InferredSchema | string)[] | undefined
+  items?: InferredSchema | boolean | InferredSchemas | undefined
+  oneOf?: InferredSchemas | undefined
+  prefixItems?: InferredSchemas | undefined
+
+  $defs?: InferredSchemaMap | undefined
+  definitions?: InferredSchemaMap | undefined
+  dependencies?: InferredSchemaMap<readonly string[]> | undefined
+  patternProperties?: InferredSchemaMap | undefined
+  properties?: InferredSchemaMap | undefined
+
   [keyword: string]: any
 }
-interface InferredSchemas {
-  readonly [name: string]: InferredSchema | boolean | undefined
+type Keywords<K extends string, T> = {[keyword in K]?: T | undefined}
+type InferredSchemas = readonly (InferredSchema | boolean)[]
+/** (`undefined`, because `[{a: 1}, {b: 1}]` is a list of `{a: number; b?: undefined} | {a?: undefined; b: number}`) */
+interface InferredSchemaMap<T = never> {
+  readonly [name: string]: InferredSchema | boolean | T | undefined
 }
 
 export const Shared = Symbol('Shared')

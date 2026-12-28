@@ -44,6 +44,10 @@ suite('published types', () => {
       'a string as a property': "const schema = {type: 'object', properties: {a: 'string'}}; compile(schema, 'A')",
       'a string as items': "compile({type: 'array', items: 'string'}, 'A')",
       'a string as required': "compile({anyOf: [{required: 'a'}]}, 'A')",
+      'a string as additionalItems': "compile({type: 'array', items: [], additionalItems: 'string'}, 'A')",
+      'a string as minItems': "compile({type: 'array', minItems: '2'}, 'A')",
+      'a string as a dependency': "compile({dependencies: {a: 'b'}}, 'A')",
+      'a number as a title': "compile({title: 5}, 'A')",
       'a number as a type': "compile({type: 5}, 'A')",
       'a schema as text': "compile('{}', 'A')",
     }
