@@ -428,8 +428,8 @@ function mergeSame(
       first.set(classes[i], declaration)
     }
   })
-  const sameTypes = new SameTypes()
-  links.forEach((target, copy) => sameTypes.add(target, copy))
+  const sameTypes = new SameTypes(links)
+  links.forEach((target, copy) => sameTypes.add(copy, target))
   all.forEach(({ast}, i) => sameTypes.add(first.get(classes[i])!.ast, ast))
   sameTypes.leaveOutOthers()
   return new Map(all.map(({ast}, i) => [ast, first.get(classes[i])!]))

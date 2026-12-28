@@ -28,6 +28,7 @@ suite('defaults', () => {
     const values = {
       endOfComment: '*/ export {}',
       tag: 'by @me',
+      invisible: 'by\u200b@me \u0085@deprecated',
       link: '{@link x}',
       lineBreaks: 'a\nb\r\n\u2028c',
       quotes: '"`\\',
@@ -330,6 +331,22 @@ export interface Named {
     const output = await compile({...depending, dependencies: {card: ['p']}, definitions} as JSONSchema, 'Root')
     expect(output).toContain('@default 2')
     expect(output).not.toContain('@default 8080')
+  })
+
+  test('of a part of an `allOf` stay on the type that it names', async () => {
+    const definitions = {B: {type: 'object', properties: {n: {type: 'integer', default: 3}}}}
+    const B = {$ref: '#/definitions/B'}
+    const again = {type: 'object', properties: {n: {type: 'integer'}}}
+    const schema = {properties: {x: {allOf: [B, again]}, y: B}, definitions}
+    expect(await compile(schema as JSONSchema, 'Root')).toContain('@default 3')
+  })
+
+  test('are not those of a property that is excluded', async () => {
+    const definitions = {P: {type: 'integer', default: 5}}
+    const schema = {type: 'object', properties: {a: {$ref: '#/definitions/P'}}, not: {required: ['a']}, definitions}
+    const output = await compile(schema as JSONSchema, 'Root')
+    expect(output).toContain('a?: never')
+    expect(output).not.toContain('@default')
   })
 
   test('make no other type of a long tuple, and are left out where it would repeat them too often', async () => {

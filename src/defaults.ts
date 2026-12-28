@@ -61,6 +61,9 @@ export function carryDefaults(to: object, ...from: object[]): void {
 
 /** The default of a property, as text for its comment */
 export function defaultTextOf(properties: Record<string, unknown>, key: string): string | undefined {
+  if (!isPlainObject(properties[key])) {
+    return undefined // (`false` for one that can't be there)
+  }
   const found = written.get(properties)
   return found?.has(key) ? found.get(key) : findDefault(properties[key])
 }
@@ -128,7 +131,7 @@ function textOfDefault(value: unknown): string | undefined {
     ? undefined
     : text
         .replace(/\*\//g, '*\\/')
-        .replace(/([\s{])@/g, '$1\\u0040')
+        .replace(/([\s\u0085\u200b{])@/g, '$1\\u0040')
         .replace(/[\u2028\u2029]/g, _ => `\\u${_.charCodeAt(0).toString(16)}`)
 }
 
@@ -169,6 +172,9 @@ export class SameTypes {
   /** Which properties are the same one */
   private readonly pairs: [TInterfaceParam, TInterfaceParam][] = []
 
+  /** @param links the declarations of types that are copies of one in another file */
+  constructor(private readonly links: ReadonlyMap<AST, AST> = new Map()) {}
+
   /** Tells that one of `one` and `other` stands for both */
   add(one: AST, other: AST): void {
     const pending: [AST | undefined, AST | undefined][] = [[one, other]]
@@ -180,7 +186,10 @@ export class SameTypes {
       }
     }
     while (pending.length) {
-      const [a, b] = pending.pop()!.map(_ => _ && withoutWrapper(_))
+      const [first, second] = pending.pop()!
+      const a = first && withoutWrapper(first)
+      // (each file has copies of all types that it leads to, so there are many pairs of those)
+      const b = second && withoutWrapper(this.links.get(second) ?? second)
       if (a === b) {
         continue
       }
@@ -200,7 +209,9 @@ export class SameTypes {
         for (const key of new Set([...params.keys(), ...otherParams.keys()])) {
           const [param, same] = [params.get(key), otherParams.get(key)]
           if (param && same) {
-            this.pairs.push([param, same])
+            if (param.defaultText !== undefined || same.defaultText !== undefined) {
+              this.pairs.push([param, same])
+            }
           } else {
             delete (param ?? same)!.defaultText
           }
@@ -237,7 +248,7 @@ export class SameTypes {
   }
 }
 
-/** Leaves out the defaults on which these types disagree, which are the same otherwise */
+/** Leaves out the defaults on which these types disagree, which are the same otherwise, and of which either may apply */
 export function keepSharedDefaults(one: AST, other: AST): void {
   const types = new SameTypes()
   types.add(one, other)
