@@ -30,12 +30,12 @@ For an [OpenAPI](https://www.openapis.org) document, use [openapi-typescript](ht
 import {readFileSync} from 'node:fs'
 import {compile} from 'json-schema-to-typescript'
 
-const {components} = JSON.parse(readFileSync('openapi.json', 'utf8'))
+const document = JSON.parse(readFileSync('openapi.json', 'utf8'))
 const definitions = {}
-for (const name of Object.keys(components.schemas)) {
+for (const name of Object.keys(document.components.schemas)) {
   definitions[name] = {$ref: `#/components/schemas/${name}`}
 }
-const ts = await compile({components, definitions}, 'Api', {unreachableDefinitions: true})
+const ts = await compile({...document, definitions}, 'Api', {unreachableDefinitions: true})
 ```
 
 The output also has `export type Api = unknown`, for the document itself. OpenAPI 2 (Swagger) needs no code: `json2ts -i swagger.json --unreachableDefinitions`.

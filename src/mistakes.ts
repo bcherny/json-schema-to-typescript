@@ -548,15 +548,22 @@ export function hasNoKeywords(schema: unknown): boolean {
   )
 }
 
-/** The major version of an OpenAPI document (version 2 is also called Swagger), or `undefined` for anything else */
-export function openAPIVersion(input: unknown): 2 | 3 | undefined {
+/**
+ * Whether an input is an OpenAPI document of which nothing is typed. OpenAPI 2 (Swagger) keeps its schemas in
+ * `definitions`, so the option `unreachableDefinitions` declares them.
+ */
+export function isUntypedOpenAPI(input: unknown, unreachableDefinitions = false): boolean {
   if (!isPlainObject(input)) {
-    return undefined
+    return false
   }
-  const {info, openapi, swagger} = input as Record<string, unknown>
+  const {definitions: _, ...rest} = input as Record<string, unknown>
+  const {info, openapi, swagger} = rest
   if (!isPlainObject(info)) {
-    return undefined
+    return false
+  }
+  if (typeof openapi === 'string') {
+    return hasNoKeywords(input)
   }
   // YAML reads an unquoted `swagger: 2.0` as a number
-  return typeof openapi === 'string' ? 3 : typeof swagger === 'string' || typeof swagger === 'number' ? 2 : undefined
+  return ['string', 'number'].includes(typeof swagger) && !unreachableDefinitions && hasNoKeywords(rest)
 }

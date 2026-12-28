@@ -361,6 +361,11 @@ suite('command line', () => {
     await withFiles({'a.yaml': 'swagger: 2.0\ninfo: {title: Pets}\ndefinitions: {}'}, async dir =>
       expect(run(['a.yaml'], dir).stderr).toContain(link),
     )
+    // a document that is typed, as it is a schema too
+    const typed = `"openapi": "3.1.0", ${document}, "components": {"schemas": {"Pet": {"type": "string"}}}`
+    expect(run([], '.', `{${typed}, "$ref": "#/components/schemas/Pet"}`).stderr).toBe('')
+    const listed = `{${typed}, "definitions": {"Pet": {"$ref": "#/components/schemas/Pet"}}}`
+    expect(run(['--unreachableDefinitions'], '.', listed).stderr).toBe('')
     // an ordinary schema for objects that have such a property
     expect(run([], '.', '{"type": "object", "properties": {"openapi": {}, "info": {}}}').stderr).toBe('')
   })

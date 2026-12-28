@@ -158,16 +158,21 @@ test('declares the schemas of an OpenAPI document that are listed as `definition
         },
       },
       Tag: {type: 'string', enum: ['a', 'b']},
+      Link: {$ref: '#/paths/~1pets/get/responses/200/content/application~1json/schema'},
       'Error.v1': {allOf: [{$ref: '#/components/schemas/Tag'}]},
     },
   }
+  const schema = {type: 'array', items: {$ref: '#/components/schemas/Pet'}}
+  const paths = {'/pets': {get: {responses: {200: {content: {'application/json': {schema}}}}}}}
+  const document = {openapi: '3.0.3', info: {title: 'Pets', version: '1'}, paths, components}
   const definitions = Object.fromEntries(
     Object.keys(components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
   )
   const options = {unreachableDefinitions: true, additionalProperties: false, bannerComment: ''}
-  expect(await compile({components, definitions} as any, 'Api', options)).toMatchInlineSnapshot(`
+  expect(await compile({...document, definitions} as any, 'Api', options)).toMatchInlineSnapshot(`
     "export type Api = unknown;
     export type Tag = "a" | "b";
+    export type Schema = Pet[];
     export type ErrorV1 = Tag;
 
     export interface Pet {
