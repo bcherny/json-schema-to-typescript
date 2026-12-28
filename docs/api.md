@@ -7,7 +7,7 @@ import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
 // compile a file
 writeFileSync('foo.d.ts', await compileFromFile('foo.json'))
 
-// compile an object; the name is used if the schema has no `title`
+// compile an object, or an imported .json file; the name is used if the schema has no `title`
 const schema = {type: 'object', properties: {age: {type: 'integer'}}}
 const ts = await compile(schema, 'Person', {additionalProperties: false})
 
@@ -21,6 +21,23 @@ const [address, person] = await compileFiles([
 Each function takes [options](options.md) as its last argument, and resolves to TypeScript source: a string, or for `compileFiles` one string per file, in order. None of them writes files: `outputPath` is only used to work out the import paths.
 
 For a complete program, see the [example](../example).
+
+## OpenAPI documents
+
+For an [OpenAPI](https://www.openapis.org) document, use [openapi-typescript](https://github.com/openapi-ts/openapi-typescript): it types the endpoints too. If you only need the schemas under `components.schemas`, list them as `definitions`:
+
+```js
+import {readFileSync} from 'node:fs'
+import {compile} from 'json-schema-to-typescript'
+
+const document = JSON.parse(readFileSync('openapi.json', 'utf8'))
+const definitions = Object.fromEntries(
+  Object.keys(document.components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
+)
+const ts = await compile({...document, definitions}, 'Api', {unreachableDefinitions: true})
+```
+
+The output also has `export type Api = unknown`, for the document itself. OpenAPI 2 (Swagger) needs no code: `json2ts -i swagger.json --unreachableDefinitions`.
 
 ## In a browser
 

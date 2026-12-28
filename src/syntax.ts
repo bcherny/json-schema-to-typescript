@@ -104,7 +104,7 @@ export function tuple(items: TypeText[], style: Style, isReadonly = false): Type
 
 /** `A | B`, or a line for each, behind a `|`, if they don't fit on one or have comments */
 export function union(types: TypeText[]): TypeText {
-  const members = types.map(_ => operand(_))
+  const members = types.map(_ => operand(commentBeforeUnion(_)))
   // The first one's comment goes before the union, which doesn't need lines of its own for it
   const [{comment}] = members
   const hasComments = members.some((_, i) => i > 0 && _.comment !== undefined)

@@ -1,6 +1,6 @@
 import {expect, test, describe} from 'bun:test'
 import {spawnSync} from 'child_process'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
 import {compileFiles, compileFromFile, Options, UserError} from '../src'
@@ -346,6 +346,41 @@ suite('command line', () => {
     expect(run([], '.', '{"name": "Bob", "age": 3}').stderr).toContain('Is it a schema?')
     expect(run([], '.', '{"$ref": "#/x/A", "x": {"A": {"type": "string"}}}').stderr).toBe('')
     expect(run([], '.', '{}').stderr).toBe('')
+  })
+
+  test('says where to look for the schemas in an OpenAPI document', async () => {
+    const link = 'docs/api.md#openapi-documents'
+    expect(readFileSync(join(__dirname, '../docs/api.md'), 'utf8')).toContain('\n## OpenAPI documents\n')
+    const document = '"info": {"title": "Pets", "version": "1"}, "paths": {}'
+    for (const version of ['"openapi": "3.0.3"', '"openapi": "3.1.0"', '"swagger": "2.0"']) {
+      const {status, stderr} = run([], '.', `{${version}, ${document}}`)
+      expect(status).toBe(0)
+      expect(stderr).toContain(link)
+      expect(stderr).not.toContain('Is it a schema?')
+    }
+    await withFiles({'a.yaml': 'swagger: 2.0\ninfo: {title: Pets}\ndefinitions: {}'}, async dir =>
+      expect(run(['a.yaml'], dir).stderr).toContain(link),
+    )
+    // a document that is typed, as it is a schema too
+    const typed = `"openapi": "3.1.0", ${document}, "components": {"schemas": {"Pet": {"type": "string"}}}`
+    expect(run([], '.', `{${typed}, "$ref": "#/components/schemas/Pet"}`).stderr).toBe('')
+    const listed = `{${typed}, "definitions": {"Pet": {"$ref": "#/components/schemas/Pet"}}}`
+    expect(run(['--unreachableDefinitions'], '.', listed).stderr).toBe('')
+    // an ordinary schema for objects that have such a property
+    expect(run([], '.', '{"type": "object", "properties": {"openapi": {}, "info": {}}}').stderr).toBe('')
+  })
+
+  test('--unreachableDefinitions declares the schemas in an OpenAPI 2 document, but not in version 3', async () => {
+    const pet = '{"Pet": {"type": "object", "properties": {"id": {"type": "integer"}}}}'
+    const v2 = run(['--unreachableDefinitions'], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
+    expect(v2.stderr).toBe('')
+    expect(v2.stdout).toContain('export interface Pet {')
+    const v3 = run(
+      ['--unreachableDefinitions'],
+      '.',
+      `{"openapi": "3.1.0", "info": {}, "components": {"schemas": ${pet}}}`,
+    )
+    expect(v3.stderr).toContain('is an OpenAPI document')
   })
 
   test('reads a Prettier config from a folder above the output', () =>

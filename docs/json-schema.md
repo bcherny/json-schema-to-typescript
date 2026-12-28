@@ -8,6 +8,7 @@
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#choose-the-type-yourself)) |
+| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, and editors suggest `"a"` |
 | `required` | a property without `?` |
 | `additionalProperties` | an index signature: `[k: string]: T` |
 | `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
@@ -38,14 +39,15 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
     "properties": {
       "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
       "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
-    }
+    },
+    "additionalProperties": false
   }
   ```
 
   ```ts
   export interface Config {
-    home?: HomeAddress
-    server?: ServerAddress
+    home?: HomeAddress;
+    server?: ServerAddress;
   }
   ```
 
