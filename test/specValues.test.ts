@@ -1139,6 +1139,43 @@ suite('if, then and else', () => {
     expect(types).toContain('"x-k50": unknown;')
   })
 
+  test('a schema with too many combinations gets the members that it has without the closed and narrower ones', async () => {
+    const kinds = seven.concat('p', 'q', 'r', 's', 't')
+    const ifs = (key: string) =>
+      kinds.slice(1).map(_ => ({
+        if: {properties: {[key]: {const: _}}},
+        then: {properties: {[`unit-${key}`]: {enum: ['kg', 'g']}}, required: [`unit-${key}`]},
+      }))
+    const properties = {a: {enum: kinds}, b: {enum: kinds}, 'unit-a': text, 'unit-b': text}
+    const schema = {type: 'object', properties, required: ['a', 'b'], allOf: [...ifs('a'), ...ifs('b')]}
+    expect(await compileWith(schema)).toContain('"unit-a": string;')
+  })
+
+  test('a definition keeps its union where a schema that uses it has too many', async () => {
+    const Step = {
+      title: 'Step',
+      type: 'object',
+      properties: {type: text},
+      required: ['type'],
+      if: {properties: {type: {const: 'run'}}},
+      then: numbered('y'),
+      else: numbered('z'),
+    }
+    const own = seven.map(_ => ({if: {properties: {[_]: {const: 1}}}, then: {required: [`x-${_}`]}}))
+    const properties = Object.fromEntries(seven.map(_ => [_, {enum: [1, 2]}]))
+    const many = {type: 'object', properties, required: seven, allOf: [{$ref: '#/definitions/Step'}, ...own]}
+    const s = {$ref: '#/definitions/Step'}
+    const types = await compileWith({type: 'object', properties: {s, many}, definitions: {Step}})
+    expect(types).toContain('type: "run";')
+  })
+
+  test('a declared property that a then mentions keeps the types in it', async () => {
+    const X = ifA({properties: {foo: text}, required: ['foo']})
+    const allOf = [{if: {properties: {k: {const: 1}}}, then: {properties: {x: {required: ['bar']}}}}]
+    const schema = {type: 'object', properties: {k: {enum: [1, 2]}, x: X}, allOf}
+    expect(await compileWith(schema)).toContain('foo: string;')
+  })
+
   test('a readOnly property stays readonly where a closed then lists it', async () => {
     const x = {type: 'string', readOnly: true}
     const ifM = {if: {properties: {m: {const: 'p'}}}, then: {properties: {kind: {}, m: {}, x}, ...CLOSED}}
