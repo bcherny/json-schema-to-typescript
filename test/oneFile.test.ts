@@ -4,7 +4,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import {compileFromFile, compileToOneFile, Options} from '../src'
-import {E2E_DIR, getTestCases, hasOnly} from './e2eCases'
+import {getTestCases, hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -193,7 +193,7 @@ export type SameYaml = number;
   })
 
   test('gives every e2e schema the types that it has alone, next to another one', async () => {
-    const cases = [...getTestCases(E2E_DIR)].filter(([, {error, input, options}]) => {
+    const cases = [...getTestCases()].filter(([, {error, input, options}]) => {
       const text = JSON.stringify(input)
       return !error && !options?.cwd && !options?.$refOptions && !/"\$ref":"(?!#)/.test(text)
     })
