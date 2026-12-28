@@ -57,6 +57,8 @@ interface Union {
   /** What to say of the property where it has to be there, if not one of its values */
   description?: Schema
   cases: Case[]
+  /** Whether it's for a property with any value, or only rules out and narrows what others say. It goes first if there are too many */
+  isExtra: boolean
 }
 
 /**
@@ -280,6 +282,8 @@ function findUnions(
   // (an interface of its own says whether there can be others, and no other schema in it does)
   const canClose =
     canHaveOthers &&
+    // (each member repeats properties, and one that others say is `readonly` has to be so there too)
+    (isAlone || !options.readonlyKeyword) &&
     hasOwnKeys(schema) &&
     ![...wholes].some(_ => (_ !== schema && hasOwnKeys(_)) || _.propertyNames !== undefined)
 
@@ -311,7 +315,9 @@ function findUnions(
   /** Whether a member can repeat what a `then` says of a property */
   const canDescribe = (key: string, one: Schema) =>
     isUnknown(key) || (isUntypedEverywhere && isNarrower(one, elsewhere(key), options, patterns))
-  const isKept = (key: string) => elsewhere(key).length > 0 && elsewhere(key).every(isReadOnly)
+  const withBranches = new Set(everywhere)
+  withBranches.forEach(_ => [...membersOf(_), ...listOf([_.then, _.else])].forEach(_ => withBranches.add(_)))
+  const isKept = (key: string) => declarationsOf(key, withBranches).some(isReadOnly)
 
   const typed = new Set<string>()
   const ids = new Map<Schema, number>()
@@ -394,7 +400,9 @@ function findUnions(
           if (isAllowed(name) && !listed.has(name) && !declared(name).length) {
             one.properties.push([
               name,
-              isUnknown(name) && options.unknownAny ? ({} as Schema) : {tsType: ANYTHING, readOnly: isKept(name)},
+              isUnknown(name) && options.unknownAny && !isKept(name)
+                ? ({} as Schema)
+                : {tsType: ANYTHING, readOnly: isKept(name)},
             ])
           }
         }
@@ -426,7 +434,16 @@ function findUnions(
       if (all.length === 1 && all[0].states.length === states.length) {
         all[0].states = [PRESENT, ABSENT] // (then it doesn't matter what the property is)
       }
-      unions.push({key, isReadOnly: own.every(isReadOnly), description: describe(key) || undefined, cases: all})
+      const saysMore = ({required, excluded, properties}: Case, implied: ReadonlySet<string>) =>
+        required.length > 0 || excluded.some(_ => !implied.has(_)) || properties.some(([name]) => isUnknown(name))
+      const isExtra = states.includes(OTHER) || ![...impliedOf].some(_ => saysMore(..._))
+      unions.push({
+        key,
+        isReadOnly: own.every(isReadOnly),
+        description: describe(key) || undefined,
+        cases: all,
+        isExtra,
+      })
     }
   }
   return unions
@@ -827,28 +844,32 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
     return factors.length > 1 && product(factors) > Math.max(max, 2 * product(factorsOf(schema, countOthers)))
   }
   for (const schema of schemas) {
+    /** Leaves some out until there are not too many. More at a time each time, as there can be thousands */
+    const leaveOut = <T>(some: T[], max: number, remove: (_: T) => void) => {
+      for (let from = 0, size = 1; from < some.length && isTooMany(schema, max); from += size, size *= 2) {
+        some.slice(from, from + size).forEach(remove)
+        count = counter(unions)
+      }
+    }
     if (!isTooMany(schema, MAX_COMBINATIONS)) {
       continue
     }
-    // (the largest first, as the others are of use without it)
-    for (let own = unions.get(schema) ?? []; own.length > 1 && isTooMany(schema, MAX_COMBINATIONS);) {
-      const most = Math.max(...own.map(_ => _.cases.length))
-      own = own.filter(_ => _ !== own.find(_ => _.cases.length === most))
-      unions.set(schema, own)
-      count = counter(unions)
-    }
     const together = [...everythingIn(schema)].filter(_ => unions.has(_))
+    // (first those that say less, the largest ones before the others)
+    const extra = together
+      .flatMap(one => unions.get(one)!.flatMap(union => (union.isExtra ? [{one, union}] : [])))
+      .sort((a, b) => b.union.cases.length - a.union.cases.length)
+    leaveOut(extra, MAX_COMBINATIONS, ({one, union}) => {
+      const others = unions.get(one)!.filter(_ => _ !== union)
+      unions[others.length ? 'set' : 'delete'](one, others)
+    })
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
     for (const [some, max] of [
       [together.filter(isOwn), MAX_COMBINATIONS],
       [together.filter(_ => !isOwn(_)), MAX_COMBINATIONS_OF_NAMED],
     ] as const) {
-      // (more at a time each time, as there can be thousands)
-      for (let from = 0, size = 1; from < some.length && isTooMany(schema, max); from += size, size *= 2) {
-        some.slice(from, from + size).forEach(_ => unions.delete(_))
-        count = counter(unions)
-      }
+      leaveOut(some, max, _ => unions.delete(_))
     }
   }
 }

@@ -1119,15 +1119,34 @@ suite('if, then and else', () => {
     }
   })
 
-  test('an if about many values leaves the small unions beside it', async () => {
-    const many = Array.from({length: 60}, (_, i) => ({
-      if: {properties: {name: {const: `n${i}`}}},
-      then: numbered(`y${i}`),
-    }))
-    const chain = many.reduceRight<object>((rest, one) => ({...one, else: rest}), numbered('z'))
-    const types = await compileWith(ifA({required: ['x']}, {name: text}, {allOf: [chain]}))
-    expect(types).toContain('kind: "a";')
-    expect(types).toContain('x: unknown;')
+  test('unions of listed values stay, if those for a plain string make too many combinations', async () => {
+    const chainOf = (length: number) =>
+      Array.from({length}, (_, i) => i).reduceRight<object>(
+        (rest, i) => ({if: {properties: {name: {const: `n${i}`}}}, then: numbered(`y${i}`), else: rest}),
+        numbered('z'),
+      )
+    const M = {type: 'object', properties: {name: text}, required: ['name'], ...chainOf(60)}
+    for (const allOf of [[chainOf(60)], [M], [{$ref: '#/definitions/M'}]]) {
+      const types = await compileWith(ifA({required: ['x']}, {name: text}, {allOf, definitions: {M}}))
+      expect(types).toContain('kind: "a";')
+      expect(types).toContain('x: unknown;')
+    }
+    const kinds = Array.from({length: 51}, (_, i) => `k${i}`)
+    const types = await compileWith({
+      ...{type: 'object', properties: {kind: {enum: kinds}, name: text}, required: ['kind', 'name']},
+      allOf: [...kinds.map(_ => ({if: {properties: {kind: {const: _}}}, then: {required: [`x-${_}`]}})), chainOf(1)],
+    })
+    expect(types).toContain('"x-k50": unknown;')
+  })
+
+  test('a readOnly property stays readonly where a closed then lists it', async () => {
+    const x = {type: 'string', readOnly: true}
+    const ifM = {if: {properties: {m: {const: 'p'}}}, then: {properties: {kind: {}, m: {}, x}, ...CLOSED}}
+    const schema = {...ifA({properties: {x}}, {m: {enum: ['p', 'q']}}, {required: ['kind', 'm']}), allOf: [ifM]}
+    const both = {allOf: [schema, {type: 'object', properties: {x}}]}
+    for (const one of [schema, both]) {
+      expect((await compileWith(one, {readonlyKeyword: true})).replace(/readonly x/g, '')).not.toMatch(/\bx\??:/)
+    }
   })
 
   test('a property that only a closed then lists is no any with unknownAny: false', async () => {
