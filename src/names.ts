@@ -1,7 +1,7 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
 import {NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
-import {hasTag, justName, stripSchemaExtension, toSafeString} from './utils'
+import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
 import {decodePercent, splitRef} from './pointer'
 
@@ -44,7 +44,7 @@ export interface Naming {
   isProperty?: boolean
 }
 
-export const NO_NAME = 'NoName'
+const NO_NAME = 'NoName'
 
 /** The names that definitions ask for, each with the `enum`s among them: see `describeEnum` */
 type ReservedNames = ReadonlyMap<string, ReadonlySet<string | undefined>>
@@ -87,10 +87,24 @@ function nameFromId($id: unknown): string {
     return typeName($id)
   }
   const [url, fragment] = splitRef($id)
-  const location = url.replace(/^[^:/]+:\/\/[^/?]*/, '').replace(/\?.*$/, '')
+  const location = url.split('?')[0].replace(/^[^:/]+:\/\/[^/]*/, '')
   const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
   const name = stripSchemaExtension(decodePercent(last)).replace(/\.schema$/i, '')
   return /^(schema|v?[\d._-]*)$/i.test(name) ? typeName($id) : typeName(name) || typeName($id)
+}
+
+/**
+ * Has a schema that is a whole file go by the name of that `file` (without extension), which says more than an address in its
+ * `$id` does, such as `https://example.com/v1/schema`
+ */
+export function nameAfterFile(schema: unknown, file: string): void {
+  const value = rootNameFromFile(file)
+  if (isPlainObject(schema) && value !== NO_NAME) {
+    const {$id, id} = schema as LinkedJSONSchema
+    if (isAddress($id ?? id)) {
+      Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
+    }
+  }
 }
 
 /** The name that a schema asks for, if any, and where it is from */
@@ -103,8 +117,7 @@ export function nameOf(
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)
-  const nameOfId = ($id && schema[NameForId]) || nameFromId($id)
-  let name = custom === $id ? nameOfId : typeName(custom)
+  let name = custom === $id ? nameFromId($id) : typeName(custom)
   if (name) {
     // It may well return one of the others, which then is no more than that
     // (but a title that it returns is to be a name, also for a `string`)
@@ -113,7 +126,7 @@ export function nameOf(
   if ((name = typeName(title))) {
     return {name, source: 'title'}
   }
-  if ((name = nameOfId)) {
+  if ((name = ($id && schema[NameForId]) || nameFromId($id))) {
     return {name, source: sourceOfId}
   }
   if ((name = typeName(definitionKey))) {

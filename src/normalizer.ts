@@ -1,8 +1,8 @@
-import {isAddress, nameOf, NO_NAME, rootNameFromFile, typeName} from './names'
+import {isAddress, nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
+  copyNameForId,
   DefinitionKey,
-  NameForId,
   NamedByKey,
   Origin,
   Referenced,
@@ -33,7 +33,6 @@ import {
   withParts,
 } from './utils'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
-import {path} from './node'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -228,6 +227,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = {...member, ...change}
+    copyNameForId(member, copy)
     if (schema[ExternalOrigin] !== undefined) {
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }
@@ -620,19 +620,8 @@ rules.set('Add an $id to anything that needs it', (schema, fileName, _o, _k, par
     return
   }
 
-  // An address names a whole file less well than the file does (`https://example.com/v1/schema`). A `$ref` with more
-  // beside it is a copy of its target, `$id` included, and has the same name.
-  const dereferencedName = dereferencedPaths.get(schema)
-  if (isAddress(schema.$id)) {
-    const isRoot = schema === rootSchema || schema.$id === rootSchema.$id
-    const file = isRoot ? fileName : dereferencedName?.includes('#') ? undefined : dereferencedName
-    const value = file && typeName(isRoot ? path.basename(file) : justName(file))
-    if (value && value !== NO_NAME) {
-      Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
-    }
-  }
-
   // Sub-schemas with references
+  const dereferencedName = dereferencedPaths.get(schema)
   if (dereferencedName === undefined) {
     return
   }
@@ -872,16 +861,17 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   // from, else the key it sits under (unless that is just an index into anyOf/items)
   const dereferencedName = dereferencedPaths.get(schema)
   const enumName = dereferencedName ? justName(dereferencedName) : key && isNaN(+key) ? key : undefined
-  const inner = normalizeNullable(schema, enumName)
+  // (the key `config.json` is no address)
+  const inner = normalizeNullable(schema, isAddress(enumName) ? typeName(enumName) : enumName)
   if (!inner) {
     return
   }
-  if (inner.$id !== undefined) {
-    // (the key `config.json` is no address)
-    Object.defineProperty(inner, NameForId, {enumerable: false, value: typeName(inner.$id)})
-    if (dereferencedName === undefined) {
-      Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
-    }
+  if (inner.$id !== undefined && dereferencedName === undefined) {
+    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
+  }
+  // (`Size | null` would take that name from the `enum`)
+  if ('tsEnumNames' in inner && schema !== rootSchema && isAddress(schema.$id)) {
+    delete schema.$id
   }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`

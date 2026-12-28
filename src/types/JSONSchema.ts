@@ -127,6 +127,14 @@ export const NamedByKey = Symbol('NamedByKey')
 /** On a schema whose `$id` is not what to name it after: the name to use instead, such as that of its file (see `nameOf`) */
 export const NameForId = Symbol('NameForId')
 
+/** For a copy that has the `$id` of the original */
+export function copyNameForId(from: LinkedJSONSchema, to: JSONSchema): void {
+  const value = from[NameForId]
+  if (value !== undefined) {
+    Object.defineProperty(to, NameForId, {configurable: true, enumerable: false, value})
+  }
+}
+
 /**
  * On what is there to be referred to: another file as a whole, or a schema in some `definitions`, `$defs` or the
  * like, by `key`. (Those at the top of the document being compiled have a `DefinitionKey` too.)

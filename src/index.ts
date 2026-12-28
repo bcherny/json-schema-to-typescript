@@ -5,7 +5,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import {Style, toFile} from './layout'
-import {assignNames} from './names'
+import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
@@ -457,6 +457,7 @@ async function parseDocument(
     _options.cwd += '/'
   }
 
+  nameAfterFile(schema, name)
   const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
     schema,
     _options,

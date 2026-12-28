@@ -572,13 +572,13 @@ describe('names', () => {
       expect(await namesOf({$id: url, properties})).toEqual(['Config'])
     })
 
-    test('`customName` gets the $id as it is, and returning that is the same as returning nothing', async () => {
+    test('`customName` gets the $id as it is, and that names a type like the $id of any other', async () => {
       const ids: unknown[] = []
       const customName: Options['customName'] = schema => {
         ids.push(schema.$id)
         return schema.$id
       }
-      expect(await first({$id: url, ...object('a')}, 'Person', {customName})).toBe('Person')
+      expect(await first({$id: url, ...object('a')}, 'Person', {customName})).toBe('Order')
       expect(new Set(ids)).toEqual(new Set([url, undefined]))
       expect(await first({$id: url, ...object('a')}, 'Person', {customName: _ => (_.$id ? 'Mine' : undefined)})).toBe(
         'Mine',
@@ -591,6 +591,49 @@ describe('names', () => {
         const names = await namesOf({properties: {'config.json': {...size, nullable}}})
         expect(names).toEqual(['Config', 'ConfigJson'])
       }
+    })
+
+    test('one beside a $ref counts, and that of the target only without', async () => {
+      const definitions = {x: {$id: url, ...object('a')}}
+      const own = {$id: 'https://example.com/employee.json', $ref: '#/definitions/x', additionalProperties: false}
+      expect(await namesOf({properties: {a: own, x: {$ref: '#/definitions/x'}}, definitions})).toEqual([
+        'Config',
+        'Employee',
+        'Order',
+      ])
+    })
+
+    test('a definition that is all there is to the root keeps its name', async () => {
+      const $defs = {
+        Order: {$id: url, ...object('a'), properties: {item: {$ref: '#/$defs/Item'}}},
+        Item: {type: 'object', properties: {order: {$ref: '#/$defs/Order'}}},
+      }
+      expect(await namesOf({$ref: '#/$defs/Order', $defs})).toEqual(['Item', 'Order'])
+    })
+
+    test('a nullable `enum` is what has the name, not that or null', async () => {
+      const size = {$id: 'https://example.com/size.json', enum: ['a', 'b'], tsEnumNames: ['A', 'B'], nullable: true}
+      const types = await typesOf({properties: {size}})
+      expect(Object.keys(types).sort()).toEqual(['Config', 'Size'])
+      expect(types.Config).toContain('  size?: Size | null;')
+    })
+
+    test('what is at a URL is not named after a version', async () => {
+      const read = ({url}: {url: string}) => ({$id: url, ...object(url.split('/')[3])})
+      const properties = {
+        a: {$ref: 'https://example.com/order/v1.json'},
+        b: {$ref: 'https://example.com/user/schema'},
+        c: {$ref: 'https://example.com/item.json'},
+      }
+      expect(
+        await namesOf({properties}, {$refOptions: {resolve: {mine: {order: 1, canRead: /^https:/, read}}}}),
+      ).toEqual(['Config', 'HttpsExampleComOrderV1Json', 'HttpsExampleComUserSchema', 'Item'])
+    })
+
+    test('a long one takes no time', async () => {
+      const start = Date.now()
+      await namesOf({properties: {a: {$id: `${url}${'?'.repeat(200_000)}\n`, ...object('a')}}})
+      expect(Date.now() - start).toBeLessThan(2_000)
     })
 
     test('a file has the same name wherever it is referred to', async () => {
@@ -621,6 +664,20 @@ describe('names', () => {
         const modules = await compileFiles(paths.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
         expect(modules.map(declared)).toEqual([['Order', 'Person'], ['User']])
         expect(modules[1]).toContain('import type {Person} from "./person.js"')
+
+        // Through a definition that is only a $ref, and with an $id that is copied from another file
+        const others = {
+          'alias.json': {definitions: {P: {$ref: 'person.json'}}, properties: {a: {$ref: '#/definitions/P'}}},
+          'copied.json': {
+            $id: files['person.json'].$id,
+            properties: {p: {$ref: 'person.json'}, self: {$ref: '#', description: 'Itself'}},
+          },
+        }
+        Object.entries(others).forEach(([name, schema]) => writeFileSync(join(dir, name), JSON.stringify(schema)))
+        expect(declared(await compileFromFile(join(dir, 'alias.json')))).toEqual(['Alias', 'Order', 'Person'])
+        const alone = await compileFromFile(join(dir, 'alias.json'), {declareExternallyReferenced: false})
+        expect(declared(alone)).toEqual(['Alias'])
+        expect(declared(await compileFromFile(join(dir, 'copied.json')))).toEqual(['Copied', 'Order', 'Person'])
       } finally {
         rmSync(dir, {recursive: true})
       }
