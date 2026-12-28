@@ -72,6 +72,7 @@ export function rootNameFromFile(fileName: string): string {
 }
 
 const SCHEMA_FILE = /\.(json|ya?ml)#?$/i
+const DOT_SCHEMA = /\.schema$/i
 
 /** Whether an `$id` says where the schema is, as most do, rather than what it is called */
 export function isAddress($id: unknown): $id is string {
@@ -94,7 +95,7 @@ function nameFromEnd(address: string): string {
   const [url, fragment] = splitRef(address)
   const location = url.split('?')[0].replace(/^[^:/]+:\/\/[^/]*/, '')
   const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
-  const name = stripSchemaExtension(decodePercent(last)).replace(/\.schema$/i, '')
+  const name = stripSchemaExtension(decodePercent(last)).replace(DOT_SCHEMA, '')
   return VAGUE.test(name) ? '' : typeName(name)
 }
 
@@ -111,7 +112,10 @@ export function nameAfterFile(schema: unknown, file: string, isChosen = false): 
   }
   const {$id, id} = schema as LinkedJSONSchema
   const address = $id ?? id
-  if (isAddress(address) && (isChosen || !VAGUE.test(path.basename(file)) || !nameFromEnd(address))) {
+  if (
+    isAddress(address) &&
+    (isChosen || !VAGUE.test(path.basename(file).replace(DOT_SCHEMA, '')) || !nameFromEnd(address))
+  ) {
     Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
   }
 }

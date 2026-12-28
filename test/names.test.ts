@@ -673,6 +673,10 @@ describe('names', () => {
         writeFileSync(join(dir, 'schema.json'), JSON.stringify({$id: url, ...object('a')}))
         writeFileSync(join(dir, 'uses.json'), JSON.stringify({properties: {a: {$ref: 'schema.json'}}}))
         expect(declared(await compileFromFile(join(dir, 'schema.json')))).toEqual(['Order'])
+        writeFileSync(join(dir, 'v1.schema.json'), JSON.stringify({$id: url, ...object('a')}))
+        expect(declared(await compileFromFile(join(dir, 'v1.schema.json')))).toEqual(['Order'])
+        writeFileSync(join(dir, 'user.schema.json'), JSON.stringify({$id: url, ...object('a')}))
+        expect(declared(await compileFromFile(join(dir, 'user.schema.json')))).toEqual(['UserSchema'])
         expect(declared(await compileFromFile(join(dir, 'uses.json')))).toEqual(['Order', 'Uses'])
         expect(await first({$id: url, ...object('a')}, 'Schema')).toBe('Schema')
 
