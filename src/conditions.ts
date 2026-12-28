@@ -2,6 +2,7 @@ import {DESCRIPTIVE_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from
 import {findParts, hasName, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
+import {matchesPattern} from './patterns'
 import {impliedTypes, namedTypes, saidTypes, typeOfValue} from './saidTypes'
 import {isCompound, LinkedJSONSchema} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
@@ -520,7 +521,7 @@ function not(result: boolean | undefined): boolean | undefined {
 
 function matches(value: string, pattern: unknown): boolean | undefined {
   try {
-    return new RegExp(pattern as string, 'u').test(value)
+    return typeof pattern === 'string' ? matchesPattern(pattern, value, 'u') : undefined
   } catch {
     return undefined
   }
