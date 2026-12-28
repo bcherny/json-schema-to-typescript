@@ -250,7 +250,7 @@ function findUnions(
     // (each member repeats properties, and one that others say is `readonly` has to be so there too)
     (isAlone || !options.readonlyKeyword) &&
     hasOwnKeys(schema) &&
-    ![...wholes].some(_ => (_ !== schema && hasOwnKeys(_)) || _.propertyNames !== undefined)
+    ![...wholes].some(_ => (_ !== schema && isPlainObject(_.properties)) || _.propertyNames !== undefined)
 
   const everywhere = everythingIn(schema)
   const isUntypedEverywhere = isAlone && [...everywhere].every(isUntyped)

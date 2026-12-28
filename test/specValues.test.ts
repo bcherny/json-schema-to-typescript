@@ -982,6 +982,17 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'c'}],
   ],
   [
+    'a closed then in a schema without properties of its own, next to an allOf that also allows null',
+    {
+      ...ifA({properties: {kind: {}, x: text}, ...CLOSED}),
+      properties: {},
+      required: [],
+      allOf: [{type: ['object', 'null'], properties: {kind: {enum: ['a', 'b']}}, required: ['kind']}],
+    },
+    [{kind: 'a'}, {kind: 'a', x: '1'}, {kind: 'b', y: 1}],
+    [{kind: 'c'}, {}],
+  ],
+  [
     'a closed then next to minProperties',
     {
       type: 'object',
