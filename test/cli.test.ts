@@ -1128,7 +1128,7 @@ suite('CLI', () => {
 
   test('errors are complete, also in a pipe that is read slowly', () => {
     const properties = Object.fromEntries(Array.from({length: 2000}, (_, i) => [`property${i}`, {type: 'wrong'}]))
-    const {stdout} = spawnSync('sh', ['-c', `node ${CLI} 2>&1 | (sleep 0.5; cat)`], {
+    const {stdout} = spawnSync('sh', ['-c', 'node "$0" 2>&1 | (sleep 0.5; cat)', CLI], {
       encoding: 'utf-8',
       input: JSON.stringify({properties}, null, 1),
     })
