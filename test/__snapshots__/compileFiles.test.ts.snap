@@ -86,7 +86,18 @@ import type {B} from "./b.js";
 
 export interface C {
   next?: A;
-  all?: (A | B | C)[];
+  all?: (
+    | (A & {
+        all?: never;
+      })
+    | (B & {
+        all?: never;
+        v?: never;
+      })
+    | (C & {
+        v?: never;
+      })
+  )[];
 }
 "
 `;

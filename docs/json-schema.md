@@ -19,7 +19,7 @@
 | `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
-| `anyOf`, `oneOf` | `A \| B` |
+| `anyOf`, `oneOf` | `A \| B`. A property that a member can't have is `never` in it: `{path: string; git?: never} \| {git: string; path?: never}` |
 | `$ref` | the referenced type, from the same file, another file or a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A` |
 | `description`, `deprecated` | JSDoc comment, `@deprecated` |
@@ -102,4 +102,4 @@ Ignored because a TypeScript type can't check them:
 - **Strings:** `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you use the [`formatTypes` option](options.md))
 - **Arrays:** `uniqueItems`, `contains`, `minContains`, `maxContains`
 - **Objects:** `maxProperties`, `writeOnly`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
-- **Combinations:** `disallow`, most uses of `not`, and the "exactly one" part of `oneOf`, which is treated like `anyOf`
+- **Combinations:** `disallow`, most uses of `not`, and the "exactly one" part of `oneOf` where it isn't about which properties there are

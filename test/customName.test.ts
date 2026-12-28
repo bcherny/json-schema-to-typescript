@@ -82,10 +82,7 @@ test('`customName` is not asked about members that the normalizer dropped or rep
 test('a type that is closed itself has closed members, whoever names it', async () => {
   const schema = (name: object) =>
     ({
-      oneOf: [
-        {...closed(a, b), ...name},
-        {type: 'object', properties: {c: text}, additionalProperties: false},
-      ],
+      oneOf: [{...closed(a, b), ...name}, {type: 'string'}],
     }) as JSONSchema4
   const types = await typesOf(schema({'x-name': 'Outer'}), _ => _['x-name'])
   expect(types).toBe(await typesOf(schema({title: 'Outer'}), undefined))

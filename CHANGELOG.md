@@ -132,6 +132,16 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343)):
+
+  ```ts
+  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
+  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
+  {path: string; git?: never} | {git: string; path?: never}    // after
+  ```
+
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`.
+
 - **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
 - **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
 - **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).

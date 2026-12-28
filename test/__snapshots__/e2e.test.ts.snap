@@ -49691,7 +49691,12 @@ exports[`oneOf.ts 1`] = `
  */
 
 export interface OneOf {
-  foo: Foo | Bar | Baz;
+  foo:
+    | (Foo & {
+        baz?: never;
+      })
+    | Bar
+    | Baz;
 }
 export interface Foo {
   a: string;
@@ -50031,7 +50036,15 @@ exports[`allOfWithOverlappingAnyOf.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AllOfWithOverlappingAnyOf = A & (A | B);
+export type AllOfWithOverlappingAnyOf = A &
+  (
+    | (A & {
+        y?: never;
+      })
+    | (B & {
+        x?: never;
+      })
+  );
 
 export interface A {
   x: string;
@@ -50122,6 +50135,8 @@ export type SchemaXORContent = (
         examples?: never;
       } & {
         content: unknown;
+      } & {
+        schema?: never;
       })
   );
 /**
@@ -51933,7 +51948,9 @@ exports[`deep.ts 1`] = `
 
 export interface Deep {
   foo:
-    | Foo
+    | (Foo & {
+        baz?: never;
+      })
     | Bar
     | {
         baz?: number;
@@ -52232,9 +52249,11 @@ export interface TypedMembersUnderParentType {
   } | null;
   requiredOnlyMembers?: (
     | {
+        e?: never;
         d: string;
       }
     | {
+        d?: never;
         e: string;
       }
   ) & {
@@ -52257,7 +52276,13 @@ exports[`oneOfRefsUnderNullableObjectType.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type OneOfRefsUnderNullableObjectType = A | B;
+export type OneOfRefsUnderNullableObjectType =
+  | (A & {
+      y?: never;
+    })
+  | (B & {
+      x?: never;
+    });
 
 export interface A {
   x: string;
@@ -52276,7 +52301,14 @@ exports[`anyOfRefsUnderNullableObjectTypeWithProperties.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AnyOfRefsUnderNullableObjectTypeWithProperties = (A | B) & {
+export type AnyOfRefsUnderNullableObjectTypeWithProperties = (
+  | (A & {
+      y?: never;
+    })
+  | (B & {
+      x?: never;
+    })
+) & {
   p?: string;
   [k: string]: unknown;
 };
@@ -52648,9 +52680,11 @@ export type Test = {
   prop1: string;
 } & (
   | {
+      prop3?: never;
       prop2: string;
     }
   | {
+      prop2?: never;
       prop3: string;
     }
 ) & {
@@ -52901,9 +52935,11 @@ exports[`oneOfWithRequiredAndProperties.ts 1`] = `
 export interface OneOfWithRequiredAndProperties {
   cardDataResponse: (
     | {
+        ctlessEmvAppData?: never;
         emvAppData: string;
       }
     | {
+        emvAppData?: never;
         ctlessEmvAppData: string;
       }
   ) & {
@@ -52925,7 +52961,13 @@ exports[`anyOf.ts 1`] = `
  */
 
 export interface AnyOf {
-  foo: Foo | Bar | Baz;
+  foo:
+    | (Foo & {
+        bam?: never;
+        baz?: never;
+      })
+    | Bar
+    | Baz;
 }
 export interface Foo {
   a: string;
@@ -272773,7 +272815,13 @@ exports[`intersection.4.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type Intersection4 = A | B;
+export type Intersection4 =
+  | (A & {
+      x?: never;
+    })
+  | (B & {
+      b?: never;
+    });
 export type A = Base & {
   b?: B;
 };
@@ -272881,6 +272929,8 @@ export type SchemaXORContent = (
         examples?: never;
       } & {
         content: unknown;
+      } & {
+        schema?: never;
       })
   );
 /**
@@ -278025,10 +278075,12 @@ export interface RefWithExtendingSiblings {
   eitherKey?: Base &
     (
       | {
+          y?: never;
           x: unknown;
           [k: string]: unknown;
         }
       | {
+          x?: never;
           y: unknown;
           [k: string]: unknown;
         }
@@ -278144,13 +278196,15 @@ export type RequiredOnlyMembers = (
      * Nothing to pick here
      */
     | {
+        b?: never;
         notDeclared: unknown;
-        [k: string]: unknown;
       }
-    | {
+    | ({
         b: B;
         [k: string]: unknown;
-      }
+      } & {
+        notDeclared?: never;
+      })
   );
 
 export interface B {
@@ -278170,9 +278224,11 @@ exports[`requiredOnlyMembersRecursive.ts 1`] = `
 
 export type Tree = (
   | {
+      children?: never;
       value: string;
     }
   | {
+      value?: never;
       children: Tree[];
     }
 ) & {
@@ -278212,10 +278268,12 @@ export interface RequiredOnlyMembersSharedHop {
   later?: {
     x?: (
       | {
+          b?: never;
           a: unknown;
           [k: string]: unknown;
         }
       | {
+          a?: never;
           b: unknown;
           [k: string]: unknown;
         }
@@ -278226,10 +278284,12 @@ export interface RequiredOnlyMembersSharedHop {
     };
     y?: (
       | {
+          b?: never;
           a: unknown;
           [k: string]: unknown;
         }
       | {
+          a?: never;
           b: unknown;
           [k: string]: unknown;
         }
@@ -278243,10 +278303,12 @@ export interface RequiredOnlyMembersSharedHop {
   earlier?: {
     x?: (
       | {
+          b?: never;
           a: unknown;
           [k: string]: unknown;
         }
       | {
+          a?: never;
           b: unknown;
           [k: string]: unknown;
         }
@@ -278257,10 +278319,12 @@ export interface RequiredOnlyMembersSharedHop {
     };
     y?: (
       | {
+          b?: never;
           a: unknown;
           [k: string]: unknown;
         }
       | {
+          a?: never;
           b: unknown;
           [k: string]: unknown;
         }
@@ -279556,7 +279620,12 @@ exports[`anyOfRoot.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type RootAnyOf = Foo | Bar | Baz;
+export type RootAnyOf =
+  | (Foo & {
+      baz?: never;
+    })
+  | Bar
+  | Baz;
 
 export interface Foo {
   a: string;
@@ -284672,10 +284741,14 @@ export interface AnyForUnimplementedApplicators {
    */
   besideRequiredOnlyMembers?: (
     | {
+        b?: never;
         a: string;
+        [k: string]: unknown;
       }
     | {
+        a?: never;
         b: number;
+        [k: string]: unknown;
       }
   ) & {
     a?: string;
@@ -286028,7 +286101,10 @@ export type Layout = {
       }
     | undefined;
   readonly commentedMembers?:
-    | Named
+    | (Named & {
+        readonly c?: never | undefined;
+        readonly d?: never | undefined;
+      })
     /**
      * An anonymous member
      */
@@ -286325,7 +286401,10 @@ export interface Layout {
         b?: boolean;
       };
   commentedMembers?:
-    | Named
+    | (Named & {
+        c?: never;
+        d?: never;
+      })
     /**
      * An anonymous member
      */

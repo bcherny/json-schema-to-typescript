@@ -28,9 +28,94 @@ const CLOSED = {additionalProperties: false}
 
 const text = {type: 'string'}
 const address = {definitions: {Base: {title: 'Base', type: 'object', properties: {card: text, address: text}}}}
+/** An object that has only these */
+const closed = (properties: object, required: string[]) => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+})
 const seven = [0, 1, 2, 3, 4, 5, 6].map(_ => `o${_}`)
 
 const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[], options?: Partial<Options>][] = [
+  [
+    `oneOf of required properties: ${CORE}#section-10.2.1.3`,
+    {type: 'object', properties: {foo: text, bar: text}, oneOf: [{required: ['foo']}, {required: ['bar']}]},
+    [{foo: 'a'}, {bar: 'b'}, {foo: 'a', other: 1}],
+    [{}, {foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf where an object with the properties of both is valid for one',
+    {
+      type: 'object',
+      oneOf: [
+        {properties: {foo: text}, required: ['foo']},
+        {properties: {bar: text}, required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}, {foo: 'a', bar: 1}, {foo: 1, bar: 'b'}],
+    [{}, {foo: 1}],
+  ],
+  [
+    'oneOf where a property has the same type around it',
+    {
+      type: 'object',
+      properties: {foo: text, bar: {enum: ['a', 'b']}},
+      oneOf: [{required: ['foo']}, {type: 'object', properties: {bar: text}, required: ['bar']}],
+    },
+    [{foo: 'a'}, {bar: 'b'}],
+    [{}, {foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf of closed objects',
+    {oneOf: [closed({path: text}, ['path']), closed({git: text, ref: text}, ['git'])]},
+    [{path: 'a'}, {git: 'b'}, {git: 'b', ref: 'c'}],
+    [{path: 'a', git: 'b'}, {path: 'a', ref: 'c'}, {ref: 'c'}],
+  ],
+  [
+    `anyOf of closed objects: ${CORE}#section-10.2.1.2`,
+    {anyOf: [closed({path: text}, ['path']), closed({git: text, ref: text}, ['git'])]},
+    [{path: 'a'}, {git: 'b'}, {git: 'b', ref: 'c'}],
+    [
+      {path: 'a', git: 'b'},
+      {path: 'a', ref: 'c'},
+    ],
+  ],
+  [
+    'anyOf of open objects',
+    {type: 'object', anyOf: [{required: ['foo']}, {required: ['bar']}]},
+    [{foo: 1}, {bar: 1}, {foo: 1, bar: 1}],
+    [{}],
+  ],
+  [
+    'anyOf of objects that only an option closes',
+    {
+      anyOf: [
+        {type: 'object', properties: {foo: text}},
+        {type: 'object', properties: {bar: text}},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}, {foo: 'a', bar: 'b'}],
+    [{other: 1}],
+    CLOSED,
+  ],
+  [
+    'oneOf with a default for a property of another member',
+    {
+      type: 'object',
+      properties: {foo: text, bar: {type: 'string', default: 'b'}},
+      oneOf: [{required: ['foo']}, {required: ['bar']}],
+    },
+    [{foo: 'a', bar: 'b'}],
+    [],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
+    'oneOf next to a type that can be null',
+    {type: ['object', 'null'], oneOf: [closed({path: text}, ['path']), closed({git: text}, ['git'])]},
+    [{path: 'a'}, {git: 'b'}],
+    [{path: 'a', git: 'b'}],
+  ],
   [
     `dependentRequired: ${VALIDATION}#section-6.5.4`,
     {type: 'object', properties: numbers, dependentRequired: {bar: ['foo']}},
@@ -1036,6 +1121,45 @@ suite('if, then and else', () => {
     const schema = ifA({required: ['x']}, {x: {type: 'object', properties: {deep: text}}})
     const types = await compileWith(schema)
     expect(types).toContain('x: {} | null;')
+  })
+
+  test('a member with a name keeps its own type, as others use that', async () => {
+    const types = await compileWith({
+      definitions: {Path: closed({path: text}, ['path']), Git: closed({git: text}, ['git'])},
+      type: 'object',
+      properties: {
+        from: {oneOf: [{$ref: '#/definitions/Path'}, {$ref: '#/definitions/Git'}]},
+        to: {$ref: '#/definitions/Path'},
+      },
+      additionalProperties: false,
+    })
+    expect(types).toContain('export interface Path {\n  path: string;\n}')
+    expect(types).toContain('(Path & {\n        git?: never;\n      })')
+    expect(types).toContain('to?: Path;')
+  })
+
+  test('members that a property tells apart stay as they are', async () => {
+    const of = (kind: string) => closed({kind: {const: kind}, [kind]: text}, ['kind'])
+    expect(await compileWith({oneOf: [of('a'), of('b')]})).not.toContain('never')
+  })
+
+  test('members that are the same stay as they are', async () => {
+    const member = {type: 'object', properties: {name: text}}
+    expect(await compileWith({oneOf: [member, {...member}]})).not.toContain('never')
+  })
+
+  test('large members of a oneOf only rule out what the others require', async () => {
+    const of = (name: string) => {
+      const others = Array.from({length: 40}, (_, i) => [`${name}${i}`, text])
+      return closed({[name]: text, ...Object.fromEntries(others)}, [name])
+    }
+    const types = await compileWith({oneOf: [of('a'), of('b')]})
+    expect(types.match(/\w+\?: never/g)).toEqual(['b?: never', 'a?: never'])
+  })
+
+  test('a long oneOf stays as it is', async () => {
+    const oneOf = Array.from({length: 60}, (_, i) => closed({[`p${i}`]: text}, [`p${i}`]))
+    expect(await compileWith({oneOf})).not.toContain('never')
   })
 
   test('a then that adds nothing leaves the interface as it is', async () => {
