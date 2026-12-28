@@ -23,11 +23,15 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
       continue
     }
     seen.add(next)
-    const {properties} = next as JSONSchema
+    let {properties} = next as JSONSchema
+    // (that may be a `$ref` too, unless it is a property with that name)
+    for (let hops = 0; hops < 10 && typeof properties?.$ref === 'string'; hops++) {
+      properties = targetOf(properties) as JSONSchema['properties']
+    }
     if (isPlainObject(properties)) {
       const found = new Map<string, string | undefined>()
       for (const [key, value] of Object.entries(properties!)) {
-        if (isPlainObject(value) && ('$ref' in value || 'allOf' in value)) {
+        if (isPlainObject(value) && ['$ref', 'allOf', 'anyOf'].some(_ => _ in value)) {
           found.set(key, findDefault(value, targetOf))
         }
       }
@@ -38,6 +42,20 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
     for (const key of Object.keys(next)) {
       pending.push((next as Record<string, unknown>)[key])
     }
+  }
+}
+
+/** For a map of properties made from others: each has what the first one of `from` that has the property says of it */
+export function carryDefaults(to: object, ...from: object[]): void {
+  const found = new Map<string, string | undefined>()
+  for (const key of Object.keys(to)) {
+    const known = written.get(from.find(_ => Object.prototype.hasOwnProperty.call(_, key)) ?? to)
+    if (known?.has(key)) {
+      found.set(key, known.get(key))
+    }
+  }
+  if (found.size) {
+    written.set(to, found)
   }
 }
 
@@ -75,7 +93,14 @@ function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): s
         level.push(anyOf[0])
       }
       if (targetOf && '$ref' in (next as JSONSchema)) {
-        targets.push(targetOf(next as JSONSchema))
+        let target = targetOf(next as JSONSchema)
+        // (one that is only another name leads on)
+        const passed = new Set<unknown>()
+        while (isPlainObject(target) && Object.keys(target as object).join() === '$ref' && !passed.has(target)) {
+          passed.add(target)
+          target = targetOf(target as JSONSchema)
+        }
+        targets.push(target)
       }
     }
     if (texts.size) {
@@ -161,7 +186,7 @@ export class SameTypes {
       }
       if (!a || !b || a.type !== b.type) {
         // (places that aren't found in the other one)
-        ;[a, b].forEach(_ => _ && leaveOutDefaults(_))
+        ;[a, b].forEach(_ => _ && !hasStandaloneName(_) && leaveOutDefaults(_))
         continue
       }
       const others = this.compared.get(a) ?? new Set()
@@ -245,9 +270,11 @@ function paramsByKey(ast: TInterface): Map<string, TInterfaceParam> {
   )
 }
 
-/** An unnamed set operation with one member is printed as that member */
+/** A set operation with one member is the same as that member, and `type A = B` as `B` */
 function withoutWrapper(ast: AST): AST {
-  while ((ast.type === 'UNION' || ast.type === 'INTERSECTION') && ast.params.length === 1 && !hasStandaloneName(ast)) {
+  const seen = new Set<AST>()
+  while ((ast.type === 'UNION' || ast.type === 'INTERSECTION') && ast.params.length === 1 && !seen.has(ast)) {
+    seen.add(ast)
     ast = ast.params[0]
   }
   return ast

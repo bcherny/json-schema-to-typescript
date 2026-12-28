@@ -180,6 +180,31 @@ export interface Named {
       }
     })
 
+    test('another name for a type', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
+      const [Contact, Address, User] = ['Contact', 'Address', 'User'].map(_ => ({$ref: `#/definitions/${_}`}))
+      const b = {
+        ...User,
+        definitions: {
+          User: {type: 'object', properties: {contact: Contact, home: Address}},
+          Contact: {description: 'Where to', ...Address},
+          Address: {type: 'object', properties: {country: {type: 'string', default: 'US'}}},
+        },
+      }
+      const a = {title: 'A', properties: {user: {$ref: 'b.json#/definitions/User'}}}
+      Object.entries({a, b}).forEach(([name, _]) => writeFileSync(join(cwd, `${name}.json`), JSON.stringify(_)))
+      const files = ['a', 'b'].map(_ => ({filename: join(cwd, `${_}.json`), outputPath: join(cwd, `${_}.d.ts`)}))
+      expect((await compileFiles(files))[1]).toContain('@default "US"')
+    })
+
+    test('a type from a file that is left out', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
+      const Retry = {title: 'Retry', type: 'object', properties: {max: {type: 'integer'}}, default: {max: 3}}
+      writeFileSync(join(cwd, 'retry.json'), JSON.stringify(Retry))
+      const schema = {properties: {retry: {$ref: 'retry.json'}}} as JSONSchema
+      expect(await compile(schema, 'Root', {cwd, declareExternallyReferenced: false})).toContain('@default {"max":3}\n')
+    })
+
     test('several files in one output', async () => {
       const file = (_: object) => ({properties: {p: {$ref: '#/definitions/Border'}}, definitions: {Border: _}})
       const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
@@ -283,6 +308,28 @@ export interface Named {
       overridden: 2,
       overriddenObject: {max: 1},
     })
+  })
+
+  test('are those of the outermost schema that has one, whatever becomes of it', async () => {
+    const definitions = {
+      Port: {title: 'Port', type: 'integer', default: 8080},
+      Mine: {allOf: [{$ref: '#/definitions/Port'}, {default: 2}]},
+      Alias: {$ref: '#/definitions/Mine'},
+      Props: {p: {$ref: '#/definitions/Mine'}},
+    }
+    const mine = {$ref: '#/definitions/Mine'}
+    const properties = {
+      a: mine,
+      b: {...mine, nullable: true},
+      c: {anyOf: [mine, {type: 'null'}]},
+      d: {allOf: [{$ref: '#/definitions/Port'}, {$ref: '#/definitions/Alias'}]},
+    }
+    expect(await readDefaults(properties, {definitions})).toEqual({a: 2, b: 2, c: 2})
+    expect(await readDefaults({}, {definitions, properties: {$ref: '#/definitions/Props'}})).toEqual({p: 2})
+    const depending = {type: ['object', 'string'], properties: {card: {type: 'string'}, p: mine}}
+    const output = await compile({...depending, dependencies: {card: ['p']}, definitions} as JSONSchema, 'Root')
+    expect(output).toContain('@default 2')
+    expect(output).not.toContain('@default 8080')
   })
 
   test('make no other type of a long tuple, and are left out where it would repeat them too often', async () => {

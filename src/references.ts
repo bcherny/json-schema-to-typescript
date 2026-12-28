@@ -7,7 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
-import {readDefaults} from './defaults'
+import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
@@ -921,6 +921,7 @@ export function inlineReferences(
         noteInlined(result, key)
       }
     }
+    carryDefaults(result, own, base)
     return result
   }
 
@@ -966,7 +967,6 @@ export function inlineReferences(
     parents.delete(node)
   }
 
-  readDefaults(roots, _ => linkOf(_)?.target?.node)
   for (const node of roots) {
     const reference = linkOf(node)
     if (reference?.target && isSameType(node as JSONSchema, reference.target.node)) {
