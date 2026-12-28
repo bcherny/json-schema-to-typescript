@@ -31,6 +31,8 @@ export const input = {
         {type: 'null'},
       ],
     },
+    both: {allOf: [{anyOf: [listed(), {type: 'string'}]}, {anyOf: [{enum: ['zsh']}, {type: 'string'}]}]},
+    bothWithName: {allOf: [{$ref: '#/definitions/OpenShell'}, {anyOf: [{enum: ['zsh']}, {type: 'string'}]}]},
     describedValues: {anyOf: [{type: 'null'}, {type: 'string', description: 'Any', anyOf: described()}]},
     mapOfDescribed: {type: 'object', additionalProperties: {type: 'string', anyOf: described()}},
     // these stay as they are

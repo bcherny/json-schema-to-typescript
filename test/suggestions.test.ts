@@ -44,6 +44,8 @@ suite('suggestions', () => {
     '{bothNamed: ""}': ['bash', 'pwsh'],
     '{namedUnion: ""}': ['bash', 'pwsh'],
     '{namedUnionBesideType: ""}': ['bash', 'pwsh'],
+    '{both: ""}': ['bash', 'pwsh', 'zsh'],
+    '{bothWithName: ""}': ['bash', 'pwsh', 'zsh'],
     '{onlyListed: ""}': ['bash', 'pwsh', 'zsh'],
     '{labels: {a: ""}}': [],
   })) {

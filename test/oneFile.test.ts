@@ -40,10 +40,14 @@ suite('one output for several files', () => {
     const shell = {type: 'string', anyOf: [{enum: ['a', 'b']}, {minLength: 5}]}
     const text = await compile({
       'common.json': {definitions: {Shell: shell}},
-      'one.json': object({shell: {$ref: 'common.json#/definitions/Shell'}}),
+      'one.json': object({
+        shell: {$ref: 'common.json#/definitions/Shell'},
+        either: {anyOf: [{$ref: 'common.json#/definitions/Shell'}, {type: 'number'}]},
+      }),
     })
     expect(text).toContain('export type Shell = "a" | "b" | (string & {});')
     expect(text).toContain('shell?: Shell;')
+    expect(text).toContain('either?: Shell | number;')
   })
 
   test('the items that a type would repeat get a name once all other types have theirs', async () => {

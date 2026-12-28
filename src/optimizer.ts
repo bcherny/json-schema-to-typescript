@@ -71,18 +71,6 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         !hasStandaloneName(_) &&
         !(hasComment(_) && isLiteralUnion(_)) &&
         _ !== optimizedAST
-      // (what `("a" | string) & string` has become, below, is as good as a union)
-      if (optimizedAST.type === 'UNION') {
-        optimizedAST.params = optimizedAST.params.map(_ =>
-          _.type === 'INTERSECTION' &&
-          _.params.length === 1 &&
-          !hasStandaloneName(_) &&
-          !hasComment(_) &&
-          isOpenEnum(_.params[0])
-            ? _.params[0]
-            : _,
-        )
-      }
       if (optimizedAST.params.some(nested)) {
         log('cyan', 'optimizer', '[A | (B | C)] -> [A | B | C]', optimizedAST)
         drop(optimizedAST, ...optimizedAST.params.filter(nested).flatMap(_ => _.dropped ?? []))
@@ -102,6 +90,15 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         if (constrained.length > 0 && constrained.length < optimizedAST.params.length) {
           log('cyan', 'optimizer', '[A & B & Unknown] -> [A & B]', optimizedAST)
           optimizedAST.params = constrained
+        }
+
+        // [("a" | string) & ("b" | string)] -> ["a" | "b" | string]. TypeScript would combine each value of one with each
+        // of the other, and gives up if the lists are long
+        const open = optimizedAST.params.filter(isOpenEnum)
+        if (open.length > 1) {
+          log('cyan', 'optimizer', '[("a" | string) & ("b" | string)] -> ["a" | "b" | string]', optimizedAST)
+          const union = optimize({params: open, type: 'UNION'}, options, processed)
+          optimizedAST.params = [union, ...optimizedAST.params.filter(_ => !open.includes(_))]
         }
 
         // [("a" | string) & string] -> ["a" | string], for editors to suggest "a": see `generateMember`

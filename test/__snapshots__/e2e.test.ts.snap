@@ -288356,7 +288356,7 @@ export interface OpenEnum {
   withPattern?: "bash" | "pwsh" | (string & {});
   nullable?: "bash" | "pwsh" | (string & {}) | null;
   besideType?: "bash" | "pwsh" | (string & {});
-  nullableBesideType?: "bash" | "pwsh" | (string & {}) | null;
+  nullableBesideType?: ("bash" | "pwsh" | (string & {})) | null;
   list?: ("bash" | "pwsh" | (string & {}))[];
   map?: {
     [k: string]: "bash" | "pwsh" | (string & {});
@@ -288372,6 +288372,8 @@ export interface OpenEnum {
      * @deprecated
      */
     (("bash" | "pwsh" | (string & {})) & string) | null;
+  both?: "bash" | "pwsh" | (string & {}) | "zsh";
+  bothWithName?: OpenShell | "zsh" | (string & {});
   describedValues?:
     | null
     /**
@@ -288415,6 +288417,8 @@ exports[`openEnum.extends.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type OpenShell = "bash" | (string & {});
+
 export interface OpenEnumExtends {
   Text?: WithText;
   Other?: WithOther;
@@ -288422,6 +288426,8 @@ export interface OpenEnumExtends {
   AllOf?: WithAllOf;
   Nested?: WithNested;
   Map?: WithMap;
+  Recursive?: WithRecursive;
+  Described?: WithDescribed;
   Pattern?: WithPattern;
   Same?: WithSame;
   Closed?: WithClosed;
@@ -288494,6 +288500,39 @@ export interface TextMap {
     name: string;
     [k: string]: string;
   };
+  [k: string]: unknown;
+}
+export type WithRecursive = WithAAndB & {
+  children?: (WithRecursive | Text)[];
+  [k: string]: unknown;
+};
+export type WithAAndB = A &
+  B & {
+    [k: string]: unknown;
+  };
+export interface A {
+  id?: "auto" | (string & {}) | number;
+  [k: string]: unknown;
+}
+export interface B {
+  id?: string | number;
+  [k: string]: unknown;
+}
+export interface WithDescribed extends Described, AlsoDescribed {
+  [k: string]: unknown;
+}
+export interface Described {
+  /**
+   * Of one
+   */
+  shell: OpenShell;
+  [k: string]: unknown;
+}
+export interface AlsoDescribed {
+  /**
+   * Of the other
+   */
+  shell: OpenShell;
   [k: string]: unknown;
 }
 export type WithPattern = Open &

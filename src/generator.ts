@@ -161,6 +161,7 @@ export let generateType = memoize(generateRawType)
 export function forgetGeneratedTypes(): void {
   typeText = memoize(generateTypeText)
   generateType = memoize(generateRawType)
+  contradictsBases = memoize(findContradiction)
 }
 
 function generateRawType(ast: AST, options: Options): string {
@@ -799,7 +800,7 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
  *   `"a" | (string & {})`
  */
-const contradictsBases = memoize((ast: TInterface): boolean => {
+function findContradiction(ast: TInterface): boolean {
   const membersOf = (_: TInterface) => _.params.filter(isPrinted)
   const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
@@ -825,7 +826,9 @@ const contradictsBases = memoize((ast: TInterface): boolean => {
         sources.some((others, j) => i !== j && others.some(_ => _ !== signature && contradicts(signature, _))),
       ),
   )
-})
+}
+
+let contradictsBases = memoize(findContradiction)
 
 /**
  * Whether two bases of `ast` each have their own type for a property that `ast` doesn't have itself, and one of these is
@@ -841,7 +844,10 @@ function disagreeOnEnum(ast: TInterface): boolean {
     [...propertiesOf(base)].some(([key, type]) => {
       const other = found.get(key) ?? type
       found.set(key, other)
-      return other !== type && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
+      // (a `$ref` with a description of its own is another node, but the same type)
+      const [a, b] = [setOperationMember(type), setOperationMember(other)]
+      const isSame = a === b || (hasStandaloneName(a) && a.standaloneName === b.standaloneName)
+      return !isSame && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
     }),
   )
 }
