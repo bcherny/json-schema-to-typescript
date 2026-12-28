@@ -13,6 +13,7 @@ import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {isUrl} from './references'
 import {
   cloneDeepPlain,
   error,
@@ -457,7 +458,10 @@ async function parseDocument(
     _options.cwd += '/'
   }
 
-  nameAfterFile(schema, name)
+  // (the resolver doesn't name what is at a URL after that either)
+  if (!isUrl(set?.externalKey ?? '')) {
+    nameAfterFile(schema, name, !compiledFiles.areKnown)
+  }
   const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
     schema,
     _options,

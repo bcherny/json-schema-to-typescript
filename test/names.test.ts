@@ -553,6 +553,7 @@ describe('names', () => {
         '../order.yaml': 'Order',
         // These say too little
         'https://example.com/order/schema#': 'HttpsExampleComOrderSchema',
+        'https://example.com/date.json': 'HttpsExampleComDateJson',
         'https://example.com/order/v1.json': 'HttpsExampleComOrderV1Json',
         'https://example.com/order/2019-04-02': 'HttpsExampleComOrder20190402',
         'https://example.com': 'HttpsExampleCom',
@@ -613,9 +614,10 @@ describe('names', () => {
 
     test('a nullable `enum` is what has the name, not that or null', async () => {
       const size = {$id: 'https://example.com/size.json', enum: ['a', 'b'], tsEnumNames: ['A', 'B'], nullable: true}
-      const types = await typesOf({properties: {size}})
+      const types = await typesOf({properties: {dimension: size, list: {type: 'array', items: size}}})
       expect(Object.keys(types).sort()).toEqual(['Config', 'Size'])
-      expect(types.Config).toContain('  size?: Size | null;')
+      expect(types.Config).toContain('  dimension?: Size | null;')
+      expect(types.Config).toContain('  list?: (Size | null)[];')
     })
 
     test('what is at a URL is not named after a version', async () => {
@@ -628,6 +630,8 @@ describe('names', () => {
       expect(
         await namesOf({properties}, {$refOptions: {resolve: {mine: {order: 1, canRead: /^https:/, read}}}}),
       ).toEqual(['Config', 'HttpsExampleComOrderV1Json', 'HttpsExampleComUserSchema', 'Item'])
+      const $refOptions: Options['$refOptions'] = {resolve: {mine: {order: 1, canRead: /^https:/, read}}}
+      expect(await namesOf({properties}, {$refOptions, declareExternallyReferenced: false})).toEqual(['Config'])
     })
 
     test('a long one takes no time', async () => {
@@ -664,6 +668,13 @@ describe('names', () => {
         const modules = await compileFiles(paths.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
         expect(modules.map(declared)).toEqual([['Order', 'Person'], ['User']])
         expect(modules[1]).toContain('import type {Person} from "./person.js"')
+
+        // A file called schema.json says less than its $id
+        writeFileSync(join(dir, 'schema.json'), JSON.stringify({$id: url, ...object('a')}))
+        writeFileSync(join(dir, 'uses.json'), JSON.stringify({properties: {a: {$ref: 'schema.json'}}}))
+        expect(declared(await compileFromFile(join(dir, 'schema.json')))).toEqual(['Order'])
+        expect(declared(await compileFromFile(join(dir, 'uses.json')))).toEqual(['Order', 'Uses'])
+        expect(await first({$id: url, ...object('a')}, 'Schema')).toBe('Schema')
 
         // Through a definition that is only a $ref, and with an $id that is copied from another file
         const others = {

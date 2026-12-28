@@ -866,12 +866,15 @@ rules.set('Transform `nullable` to anyOf with null', (schema, _, _options, key, 
   if (!inner) {
     return
   }
-  if (inner.$id !== undefined && dereferencedName === undefined) {
-    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
-  }
-  // (`Size | null` would take that name from the `enum`)
+  // An address names the `enum`, not `Size | null`, which would take the name from it
   if ('tsEnumNames' in inner && schema !== rootSchema && isAddress(schema.$id)) {
+    if (!typeName(inner.title)) {
+      inner.$id = schema.$id
+      copyNameForId(schema, inner)
+    }
     delete schema.$id
+  } else if (inner.$id !== undefined && dereferencedName === undefined) {
+    Object.defineProperty(inner, NamedByKey, {enumerable: false, value: true})
   }
   // A nullable enum that is itself a definition keeps the definition's name (and so its
   // `enum` declaration); references to it become `Name | null`

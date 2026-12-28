@@ -78,32 +78,41 @@ export function isAddress($id: unknown): $id is string {
   return typeof $id === 'string' && (/^[a-z][a-z\d+.-]*:\/\//i.test($id) || SCHEMA_FILE.test($id))
 }
 
+/** What a file or URL may end in that says too little to be a name. (And `Date` is what `formatTypes` may have in the output) */
+const VAGUE = /^(date|schema|v?[\d._-]*)$/i
+
 /**
  * The name for a schema with this `$id`. For an address, that is its last part: `https://example.com/v1/order.schema.json`
- * is an `Order`. One that ends in a version, or in `schema`, says too little there, so all of it is the name.
+ * is an `Order`. If that is vague, all of it is the name.
  */
 function nameFromId($id: unknown): string {
-  if (!isAddress($id)) {
-    return typeName($id)
-  }
-  const [url, fragment] = splitRef($id)
+  return (isAddress($id) && nameFromEnd($id)) || typeName($id)
+}
+
+/** Empty if there is no name in it, or a vague one */
+function nameFromEnd(address: string): string {
+  const [url, fragment] = splitRef(address)
   const location = url.split('?')[0].replace(/^[^:/]+:\/\/[^/]*/, '')
   const last = (fragment || location).split('/').filter(Boolean).pop() ?? ''
   const name = stripSchemaExtension(decodePercent(last)).replace(/\.schema$/i, '')
-  return /^(schema|v?[\d._-]*)$/i.test(name) ? typeName($id) : typeName(name) || typeName($id)
+  return VAGUE.test(name) ? '' : typeName(name)
 }
 
 /**
  * Has a schema that is a whole file go by the name of that `file` (without extension), which says more than an address in its
- * `$id` does, such as `https://example.com/v1/schema`
+ * `$id` does, such as `https://example.com/v1/schema`. Unless it is the file that is called `schema.json`.
+ *
+ * @param isChosen whether the name isn't that of a file, but what the caller wants
  */
-export function nameAfterFile(schema: unknown, file: string): void {
+export function nameAfterFile(schema: unknown, file: string, isChosen = false): void {
   const value = rootNameFromFile(file)
-  if (isPlainObject(schema) && value !== NO_NAME) {
-    const {$id, id} = schema as LinkedJSONSchema
-    if (isAddress($id ?? id)) {
-      Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
-    }
+  if (!isPlainObject(schema) || value === NO_NAME) {
+    return
+  }
+  const {$id, id} = schema as LinkedJSONSchema
+  const address = $id ?? id
+  if (isAddress(address) && (isChosen || !VAGUE.test(path.basename(file)) || !nameFromEnd(address))) {
+    Object.defineProperty(schema, NameForId, {configurable: true, enumerable: false, value})
   }
 }
 
