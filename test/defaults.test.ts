@@ -3,14 +3,14 @@ import {mkdtempSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
 import ts from 'typescript'
-import {compile, compileToOneFile, JSONSchema} from '../src'
+import {compile, compileFiles, compileToOneFile, JSONSchema} from '../src'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
 
 /** What TypeScript, and so an editor, reads as the default of each property */
-async function readDefaults(properties: Record<string, object>): Promise<Record<string, unknown>> {
-  const source = await compile({type: 'object', properties} as JSONSchema, 'Root')
+async function readDefaults(properties: Record<string, object>, rest = {}): Promise<Record<string, unknown>> {
+  const source = await compile({type: 'object', properties, ...rest} as JSONSchema, 'Root')
   const defaults: Record<string, unknown> = {}
   const visit = (node: ts.Node): void => {
     if (ts.isPropertySignature(node)) {
@@ -102,6 +102,17 @@ export interface Named {
       'other places': [{anyOf: [pair(on(true), on(true)), pair(yes, no)]}, 1],
       'two index signatures': [{anyOf: [patterns(on(true), on(true)), patterns(no, yes)]}, 1],
       'an unnamed base': [{anyOf: [base(yes), base(no)]}, 0],
+      'a property and a pattern with the same text': [
+        {
+          anyOf: [yes, no].map(_ => ({
+            type: 'object',
+            properties: {'a.b': _.properties.on},
+            patternProperties: {'a.b': {type: 'boolean'}},
+            additionalProperties: true,
+          })),
+        },
+        0,
+      ],
       'a tuple and its rest': [
         {
           anyOf: [
@@ -147,6 +158,28 @@ export interface Named {
       expect(output).not.toContain('@default')
       expect(await compiled(on(true))).toContain('@default true')
     })
+
+    test('a type that another file declares', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'defaults-'))
+      const compiled = async (mine: object) => {
+        const a = {title: 'A', properties: {mine: {...mine, title: 'Border'}, theirs: {$ref: 'b.json'}}}
+        const files = Object.entries({a, b: {...yes, title: 'Border'}}).map(([name, _]) => {
+          writeFileSync(join(cwd, `${name}.json`), JSON.stringify(_))
+          return join(cwd, `${name}.json`)
+        })
+        const outputs = await compileFiles(files.map(_ => ({filename: _, outputPath: _.replace('.json', '.d.ts')})))
+        return [await compileToOneFile(files), outputs.join('\n')].map(_ => _.match(/@default|interface \w+/g))
+      }
+      const [A, Border] = ['interface A', 'interface Border']
+      expect(await compiled(yes)).toEqual([
+        [A, Border, '@default'],
+        [A, Border, '@default'],
+      ])
+      expect(await compiled(no)).toEqual([
+        [A, Border],
+        [A, Border],
+      ])
+    })
   })
 
   test('are left out if JSON has no word for them', async () => {
@@ -164,5 +197,50 @@ export interface Named {
     const Flag = {title: 'Flag', description: 'x'}
     const flag = {$ref: '#/definitions/Flag', title: 'Flag', default: true, definitions: {Flag}}
     expect(await compile(flag as JSONSchema, 'Root')).toContain('export type Flag = boolean')
+    const chain = {Foo: {$id: 'Foo', $ref: '#/definitions/Bar'}, Bar: {default: true}}
+    const output2 = await compile({$ref: '#/definitions/Foo', definitions: chain} as JSONSchema, 'Root')
+    expect(output2).toContain('export type Foo = boolean')
+  })
+
+  test('that are deep or shared many times take no time', async () => {
+    let value: unknown[] = []
+    for (let i = 0; i < 60; i++) {
+      value = Array(10).fill(value)
+    }
+    expect(await readDefaults({p: {description: 'a', default: value}})).toEqual({})
+  })
+
+  test('are found where another keyword is beside them', async () => {
+    const definitions = {Port: {title: 'Port', type: 'integer', default: 8080}}
+    const port = {$ref: '#/definitions/Port'}
+    const properties = {
+      plain: port,
+      described: {...port, description: 'Where to listen'},
+      own: {...port, description: 'Where to listen', default: 1},
+      nullable: {type: 'integer', nullable: true, default: 5},
+      nullableRef: {...port, nullable: true},
+      written: {anyOf: [{type: 'string', default: 'a'}, {type: 'null'}]},
+      disagreeing: {
+        allOf: [
+          {type: 'integer', default: 1},
+          {type: 'integer', default: 2},
+        ],
+      },
+      eitherOf: {anyOf: [{type: 'string', default: 'a'}, {type: 'number'}]},
+    }
+    expect(await readDefaults(properties, {definitions})).toEqual({
+      plain: 8080,
+      described: 8080,
+      own: 1,
+      nullable: 5,
+      nullableRef: 8080,
+      written: 'a',
+    })
+  })
+
+  test('count for how long a tuple gets', async () => {
+    const item = {type: 'object', properties: {a: {type: 'string', default: 'x'.repeat(90)}}}
+    const output = await compile({type: 'array', items: Array(100).fill(item)}, 'Root')
+    expect(output.length).toBeLessThan(50_000)
   })
 })

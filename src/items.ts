@@ -1,4 +1,4 @@
-import {Declarations, generateType} from './generator'
+import {Declarations, printedType} from './generator'
 import type {Options} from './index'
 import {compareText, groupBy, isPlain, isPrinted, partOfName} from './names'
 import {AST, hasStandaloneName, matchesAnything, membersOf, TArray, TInterface, TTuple} from './types/AST'
@@ -192,7 +192,7 @@ function repeatedItem(list: TTuple, name: string, options: Options): AST | undef
   ) {
     return undefined
   }
-  const text = generateType(item, options)
+  const text = printedType(item, options)
   const after = copies * itemName.length + `export type ${itemName} = ${text}`.length
   return after < copies * text.length ? item : undefined
 }

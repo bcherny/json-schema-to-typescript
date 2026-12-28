@@ -185,11 +185,23 @@ export let generateType = memoize(generateRawType)
 export function forgetGeneratedTypes(): void {
   typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
   generateType = memoize(generateRawType)
+  printedType = memoize(generatePrintedType)
   contradictsBases = memoize(findContradiction)
 }
 
+/** The same with the defaults, for how long it gets */
+export let printedType = memoize(generatePrintedType)
+
+function generatePrintedType(ast: AST, options: Options): string {
+  return generateFlatType(ast, options, true)
+}
+
 function generateRawType(ast: AST, options: Options): string {
-  const {comment, doc} = withDefaults(false, () => typeText(ast, options))
+  return generateFlatType(ast, options, false)
+}
+
+function generateFlatType(ast: AST, options: Options, areDefaultsShown: boolean): string {
+  const {comment, doc} = withDefaults(areDefaultsShown, () => typeText(ast, options))
   return comment === undefined ? flatten(doc) : flatten([comment, '\n', doc])
 }
 
@@ -264,7 +276,7 @@ function generateTypeText(ast: AST, options: Options): TypeText {
         */
           const repetition = items.reduce(
             (total, _, i) =>
-              total + generateType(astParams[i], options).length * (items.length - 1 - Math.max(i, minItems - 1)),
+              total + printedType(astParams[i], options).length * (items.length - 1 - Math.max(i, minItems - 1)),
             0,
           )
           if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {

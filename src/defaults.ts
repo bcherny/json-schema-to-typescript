@@ -1,15 +1,43 @@
 import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
-import {isPlainObject} from './utils'
+import {LinkedJSONSchema} from './types/JSONSchema'
+import {isDeepEqual, isPlainObject} from './objects'
 
 /** A longer `default` says more than fits in a comment */
 const MAX_DEFAULT_LENGTH = 100
 
 /**
+ * The default of a property with this schema, as text for its comment. If the schema has none of its own, that is what its
+ * `allOf` says, such as a `$ref` with a `description` beside it, or the schema that it lets be `null`.
+ */
+export function defaultTextOf(schema: LinkedJSONSchema | boolean): string | undefined {
+  const texts = new Set<string | undefined>()
+  // (a set, as an `allOf` may contain itself)
+  const schemas = new Set([schema])
+  for (const next of schemas) {
+    if (typeof next === 'boolean' || !isPlainObject(next)) {
+      continue // (the parser reports what is no schema)
+    }
+    if ('default' in next) {
+      texts.add(textOfDefault(next.default))
+      continue
+    }
+    const {allOf, anyOf} = next
+    if (Array.isArray(allOf)) {
+      allOf.forEach(_ => schemas.add(_))
+    }
+    if (anyOf?.length === 2 && isPlainObject(anyOf[1]) && isDeepEqual({...anyOf[1]}, {type: 'null'})) {
+      schemas.add(anyOf[0])
+    }
+  }
+  return texts.size === 1 ? [...texts][0] : undefined
+}
+
+/**
  * `value` as JSON, for a comment: it neither ends the comment nor starts another tag or a link. The escapes mean the same
  * in JSON.
  */
-export function textOfDefault(value: unknown): string | undefined {
-  if (value === undefined || !isExactJSON(value)) {
+function textOfDefault(value: unknown): string | undefined {
+  if (!isShortJSON(value)) {
     return undefined
   }
   const text = JSON.stringify(value)
@@ -22,18 +50,31 @@ export function textOfDefault(value: unknown): string | undefined {
 }
 
 /**
- * Whether JSON can say what `value` is. Not so for a date in YAML, for `.inf`, or for an integer so large that it was
- * rounded when the file was read.
+ * Whether JSON can say what `value` is, in text that may be short enough. Not so for a date in YAML, for `.inf`, or for an
+ * integer so large that it was rounded when the file was read.
  */
-function isExactJSON(value: unknown, depth = 0): boolean {
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? Number.isSafeInteger(value) : Number.isFinite(value)
+function isShortJSON(value: unknown): boolean {
+  const values = [value]
+  // (each takes a character or more, and there may be no end to them)
+  for (let i = 0; i < values.length; i++) {
+    const next = values[i]
+    if (i > MAX_DEFAULT_LENGTH) {
+      return false
+    } else if (Array.isArray(next) || isPlainObject(next)) {
+      const own = Object.values(next as object)
+      if (own.length > MAX_DEFAULT_LENGTH) {
+        return false
+      }
+      values.push(...own)
+    } else if (typeof next === 'number') {
+      if (!(Number.isInteger(next) ? Number.isSafeInteger(next) : Number.isFinite(next))) {
+        return false
+      }
+    } else if (next !== null && typeof next !== 'string' && typeof next !== 'boolean') {
+      return false
+    }
   }
-  if (Array.isArray(value) || isPlainObject(value)) {
-    // (more levels than that don't fit anyway, and there is no end to them in an object that contains itself)
-    return depth < MAX_DEFAULT_LENGTH / 2 && Object.values(value as object).every(_ => isExactJSON(_, depth + 1))
-  }
-  return value === null || typeof value === 'string' || typeof value === 'boolean'
+  return true
 }
 
 /** Which types were compared with which, so that it is done once */
@@ -111,6 +152,8 @@ function paramsByKey(ast: TInterface): Map<string, TInterfaceParam> {
   return new Map(
     ast.params
       .filter(_ => !_.isUnreachableDefinition)
+      // (a pattern is no property with that name, and isn't printed)
+      .filter(_ => !_.isPatternProperty)
       .map(_ => [_.isIndexSignature ? `[${JSON.stringify(_.keyTypes)}]` : `.${_.keyName}`, _]),
   )
 }

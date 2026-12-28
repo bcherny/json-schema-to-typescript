@@ -1,4 +1,4 @@
-import {textOfDefault} from './defaults'
+import {defaultTextOf} from './defaults'
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
@@ -1501,7 +1501,7 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
-    defaultText: isBoolean(value) ? undefined : textOfDefault(value.default),
+    defaultText: defaultTextOf(value),
     siblingPatterns,
     isReference: isReference(value, schema.properties!, key),
     keyName: key,

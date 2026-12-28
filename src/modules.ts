@@ -1,4 +1,5 @@
 import type * as nodePath from 'path'
+import {Compared, keepSharedDefaults} from './defaults'
 import {findDeclarations, generate, ModuleLinker} from './generator'
 import type {Options} from './index'
 import {path} from './node'
@@ -32,6 +33,18 @@ export interface Module {
  */
 export function generateModules(modules: Module[]): string[] {
   const findOwner = declarationFinder(modules)
+  const compared: Compared = new Map()
+  for (const module of modules) {
+    findDeclarations(module.ast, module.unreachableDefinitions, {
+      imports(ast) {
+        const owner = findOwner(ast, module)
+        if (owner) {
+          keepSharedDefaults(owner.ast, ast, compared)
+        }
+        return owner !== undefined
+      },
+    })
+  }
   return modules.map(module => {
     const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
     const linker: ModuleLinker = {

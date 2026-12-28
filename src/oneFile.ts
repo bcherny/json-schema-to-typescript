@@ -239,6 +239,8 @@ function collect(modules: Module[], withUnused: boolean): Collected {
       }
     }
   }
+  const compared: Compared = new Map()
+  links.forEach((target, copy) => keepSharedDefaults(target, copy, compared))
   return {declarations, all, links, mentions, fileAliases, sameName, provided}
 }
 
@@ -306,7 +308,6 @@ function prepare(module: Module, findOwner: ReturnType<typeof declarationFinder>
     if (!hasStandaloneName(ast)) {
       const owner = findOwner(ast, module)?.ast
       if (owner && generateType(ast, module.options) === generateType(omitStandaloneName(owner), module.options)) {
-        keepSharedDefaults(owner, ast)
         ast.standaloneName = owner.standaloneName
       }
     } else {
