@@ -14,7 +14,22 @@ npx json2ts -i schemas/ -o types/
 npx json2ts -i 'schemas/**/*.json' -o types/
 ```
 
-To run it without installing, use `npx --package=json-schema-to-typescript json2ts`.
+To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
+
+## Mistakes in a schema
+
+You get all of them at once, in every file, each with its place. Nothing is written until they are fixed.
+
+```
+error: "strng" is not a type. Did you mean "string"?
+
+  schemas/person.json:4:22
+  3 |   "properties": {
+  4 |     "name": {"type": "strng"}
+    |                      ^^^^^^^
+```
+
+In code, the message of the error that [`compileFromFile` and `compileFiles`](api.md) throw says the same.
 
 ## Options
 

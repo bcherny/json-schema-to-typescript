@@ -4,6 +4,26 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+These come with the next version.
+
+- **Errors show the place in the file.** All mistakes in all files are listed at once, with the line and, for a misspelled type, definition, file or flag, what you may have meant:
+
+  ```
+  error: "strng" is not a type. Did you mean "string"?
+
+    person.json:4:22
+    3 |   "properties": {
+    4 |     "name": {"type": "strng"}
+      |                      ^^^^^^^
+  ```
+
+  The errors that `compileFromFile()` and `compileFiles()` throw say the same in their `message`. For a schema that breaks a rule, such as `minItems` above `maxItems`, they no longer print it to the console as well.
+- **`json2ts` takes half the time to start.** A small schema takes 60 ms instead of 110 ms. It only loads Prettier if there is a Prettier config, and [keeps its compiled code](https://nodejs.org/api/module.html#module-compile-cache) in the system's folder for temporary files. To turn that off, set `NODE_DISABLE_COMPILE_CACHE=1`.
+- **`json2ts --version`** prints the version, and `json2ts` alone in a terminal prints the help instead of waiting for input.
+- **A warning for input that is no schema,** such as sample data, whose type would just be `unknown`.
+
 ## 18.0.0-rc.3
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

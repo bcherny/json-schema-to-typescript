@@ -781,7 +781,7 @@ suite('found in review', () => {
       const set = (...names: string[]) => names.map(_ => ({filename: `${_}.json`, outputPath: `${_}.d.ts`}))
       const [one] = await compileFiles(set('one', 'two'), {cwd, $refOptions: {resolve: {external: false}}})
       expect(one).toContain('  n?: One;')
-      await expect(compileFiles(set('two', 'bad'), {cwd})).rejects.toThrow(/Nope.*bad\.json\)/)
+      await expect(compileFiles(set('two', 'bad'), {cwd})).rejects.toThrow(/Nope[^]*bad\.json:1:44/)
     })
   })
 

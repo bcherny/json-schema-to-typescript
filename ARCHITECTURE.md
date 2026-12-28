@@ -21,6 +21,7 @@ VERBOSE=true node dist/src/cli.js schema.json
 ## Good to know
 
 - **Keywords:** [src/keywords.ts](src/keywords.ts) lists the JSON Schema keywords that the phases need to tell apart, and what each one holds. Start there to add a keyword.
+- **Errors:** a phase stops at the first mistake in a schema. For a file, [src/mistakes.ts](src/mistakes.ts) then looks for all of them in the schema as it was written, and [src/locate.ts](src/locate.ts) finds their lines. It costs nothing when there is no mistake.
 - **Shared schemas:** after dereferencing, one object can sit in several places in the schema. The dereferencer marks these as `Shared`. Copy a shared object before you change it for one place only.
 
 ## How `$ref`s are replaced
