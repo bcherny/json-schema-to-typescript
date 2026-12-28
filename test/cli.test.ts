@@ -719,7 +719,7 @@ suite('CLI', () => {
       const {error, stderr} = await compile()
       expect(error).toBeNull()
       expect(stderr.replace(/\\/g, '/')).toBe(
-        'warning: skipped "schemas/old.d.ts", which is a TypeScript declaration file and not a JSON Schema\n',
+        'warning: skipped "schemas/old.d.ts", which is a TypeScript file and not a JSON Schema\n',
       )
       expect(readdirSync(join(dir, 'schemas')).sort()).toEqual(['odd.d.d.ts', 'odd.d.ts', 'old.d.ts', 'v2'])
 
@@ -1125,6 +1125,16 @@ suite('CLI', () => {
       expect(stderr).not.toMatch(/^\s+at /m)
     },
   )
+
+  test('errors are complete, also in a pipe that is read slowly', () => {
+    const properties = Object.fromEntries(Array.from({length: 2000}, (_, i) => [`property${i}`, {type: 'wrong'}]))
+    const {stdout} = spawnSync('sh', ['-c', 'node "$0" 2>&1 | (sleep 0.5; cat)', CLI], {
+      encoding: 'utf-8',
+      input: JSON.stringify({properties}, null, 1),
+    })
+    expect(stdout.length).toBeGreaterThan(100_000)
+    expect(stdout).toContain('property1999')
+  })
 
   // js-yaml's message carries the reason, the line and column, and a caret under the line
   cliFailTest(

@@ -56,7 +56,10 @@ export function generate(
   unreachableDefinitions: AST[] = [],
   linker?: ModuleLinker,
 ): string[] {
-  const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions, linker)
+  return generateDeclarations(findDeclarations(ast, unreachableDefinitions, linker), options)
+}
+
+export function generateDeclarations({enums, interfaces, types}: Declarations, options: Options): string[] {
   return [
     types.map(_ => generateStandaloneType(_, options)),
     interfaces.map(_ => generateStandaloneInterface(_, options)),
@@ -71,7 +74,7 @@ function styleOf(options: Options): Style {
   return options.style as Style
 }
 
-type Declarations = {enums: TEnum[][]; interfaces: TNamedInterface[]; types: ASTWithStandaloneName[]}
+export type Declarations = {enums: TEnum[][]; interfaces: TNamedInterface[]; types: ASTWithStandaloneName[]}
 
 /** One walk over the ASTs that finds every named type to declare, by kind, and tells the linker (if any) */
 export function findDeclarations(ast: AST, unreachableDefinitions: AST[], linker?: ModuleLinker): Declarations {

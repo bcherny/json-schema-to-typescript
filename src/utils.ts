@@ -679,12 +679,24 @@ export function parseYAML(text: string): unknown {
   }
 }
 
+/** Longer than any with a few lines of 80 characters */
+const MAX_YAML_MESSAGE = 1000
+
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
+    const load = (text: string) => loadYaml(text, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
     try {
-      return loadYaml(contents, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
+      return load(contents)
     } catch (e) {
+      // js-yaml shows a part of a long line, but all of a last one that has no line break
+      if (messageOf(e).length > MAX_YAML_MESSAGE) {
+        try {
+          load(contents + '\n')
+        } catch (withLineBreak) {
+          e = withLineBreak
+        }
+      }
       // js-yaml's message carries the reason, the position and a caret under the offending line
       throw new SyntaxMistake(`Error parsing YAML in file "${filename}": ${messageOf(e)}`, 'YAML')
     }

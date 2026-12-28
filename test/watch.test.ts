@@ -151,6 +151,26 @@ suite('--watch', () => {
     )
   })
 
+  test('keeps one output for all schemas up to date', async () => {
+    const p = project({'schemas/a.json': schema('string'), 'schemas/b.json': '{"title": "B", "$ref": "a.json"}'})
+    await p.start('-i', 'schemas', '-o', 'types.d.ts')
+    expect(p.output).toContain('Compiled 2 schemas (')
+    p.write('schemas/a.json', schema('number'))
+    await p.types('types.d.ts', 'number')
+    p.write('schemas/c.json', '{"title": "Sea", "type": "boolean"}')
+    await p.types('types.d.ts', 'type Sea = boolean')
+    await p.prints('c.json:1:26\n', () => p.write('schemas/c.json', '{"title": "Sea", "type": "bolean"}'))
+    expect(p.read('types.d.ts')).toContain('type Sea = boolean')
+    await p.prints('Updated types.d.ts', () => rmSync(p.path('schemas/c.json')))
+    expect(p.read('types.d.ts')).not.toContain('Sea')
+    // One schema left, and then none
+    rmSync(p.path('schemas/b.json'))
+    p.write('schemas/a.json', schema('boolean'))
+    await p.types('types.d.ts', 'boolean')
+    rmSync(p.path('schemas/a.json'))
+    await p.until(() => !existsSync(p.path('types.d.ts')))
+  })
+
   test('sees a file that an editor replaces, and not the copies that it makes', async () => {
     const p = project({'schemas/a.json': schema('string')})
     await p.start('-i', 'schemas/a.json', '-o', 'a.d.ts')

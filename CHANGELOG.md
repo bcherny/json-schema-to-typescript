@@ -12,7 +12,7 @@ A release candidate: 18.0.0 for you to try before it is final. Please [report](h
 npm install json-schema-to-typescript@18.0.0-rc.4
 ```
 
-If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990) and [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.3, what is new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991) and [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 12 MB smaller.
 
@@ -39,6 +39,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 ### The command line
 
 - **A glob keeps your folders.** With `-i 'schemas/**/*.json' -o out`, `schemas/v2/address.json` now goes to `out/v2/address.d.ts`, not `out/address.d.ts`. Update imports of the files that moved ([#360](https://github.com/bcherny/json-schema-to-typescript/issues/360), [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
+- **Several schemas without an output path are printed as one file.** `json2ts -i schemas/ > types.d.ts` gave the types of one after another, with some declared twice, which doesn't compile. Now each is there once ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
 - **An unknown flag is an error.** Before, a misspelled one was ignored. `json2ts --help` lists them all ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
 - **`json2ts` never replaces a JSON or YAML file with types.** `json2ts a.json b.json`, which an unquoted `*.json` can turn into, used to overwrite `b.json`. It is now an error ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
 - **A folder or glob without any schemas is an error,** and so is an empty path, such as `json2ts a.json "$OUT"` with `OUT` unset. Leave the path out to print the types ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
@@ -153,6 +154,7 @@ If you use these options:
 
 ### Not breaking
 
+- **Many schemas can go into one file.** With `json2ts -i schemas/ -o types.d.ts`, a type that several schemas use is declared once, and different types with the same name are named after their files, such as `PersonKind` and `CompanyKind` ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
 - **Errors show the place in the file.** All mistakes in all files are listed at once, with the line and, for a misspelled type, definition, file or flag, what you may have meant:
 
   ```

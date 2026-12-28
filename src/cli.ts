@@ -17,7 +17,15 @@ import {
 } from 'fs'
 import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
-import {compileFiles, compileText, DEFAULT_OPTIONS, Options, readSchemaFile, ValidationError} from './index'
+import {
+  compileFiles,
+  compileText,
+  compileToOneFile,
+  DEFAULT_OPTIONS,
+  Options,
+  readSchemaFile,
+  ValidationError,
+} from './index'
 import {allOrMistakes, didYouMean, hasNoKeywords, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
@@ -197,11 +205,6 @@ async function main(argv: minimist.ParsedArgs) {
         `Unexpected extra argument(s): ${argv._.join(', ')}. json-schema-to-typescript accepts at most one input path and one output path. If you passed a glob to --input, quote it (e.g. -i "schemas/**/*.json") so your shell doesn't expand it first.`,
       )
     }
-    if ((ISGLOB || ISDIR) && argOut && /\.d\.ts[\\/]*$/.test(argOut)) {
-      throw new UsageError(
-        `You have specified a single file ${argOut} output for a multi file input ${argIn}. This feature is not yet supported, refer to issue #272 (https://github.com/bcherny/json-schema-to-typescript/issues/272)`,
-      )
-    }
 
     if (argv.imports) {
       if (!ISGLOB && !ISDIR) {
@@ -209,7 +212,7 @@ async function main(argv: minimist.ParsedArgs) {
           `--imports compiles a directory or glob of schemas together, importing shared types between the output files; ${argIn ? `"${argIn}" is not a directory, and ` : ''}a single input file has no other file to import from.`,
         )
       }
-      if (!argOut) {
+      if (!argOut || isOneFile(argOut)) {
         throw new UsageError(
           '--imports needs an output directory (--output): import paths are computed between the output files.',
         )
@@ -240,7 +243,8 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
   } catch (e) {
     printError(e)
-    process.exit(1)
+    // (once it is all written: `process.exit` drops what a pipe hasn't taken yet)
+    process.stderr.write('', () => process.exit(1))
   }
 }
 
@@ -347,9 +351,12 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
   await processFiles(
     files.map(file => [
       file,
-      argOut && join(argOut, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
+      isOneFile(argOut)
+        ? argOut
+        : join(argOut!, relative(base, dirname(file)), `${stripExtension(basename(file))}.d.ts`),
     ]),
     base,
+    argOut,
     argv,
   )
 }
@@ -373,16 +380,21 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
   watcher?.watchTree(argIn)
   const files = getPaths(argIn).map((file): [string, string | undefined] => [
     file,
-    argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
+    isOneFile(argOut) ? argOut : `${pathTransform(argOut!, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
   ])
-  await processFiles(files, argIn, argv, schemas => assertInside(argOut, argIn, schemas))
+  await processFiles(files, argIn, argOut, argv, schemas => assertInside(argOut, argIn, schemas))
+}
+
+/** Whether several schemas go into one output: standard output, or a TypeScript file */
+function isOneFile(argOut: string | undefined): boolean {
+  return !argOut || (/\.[cm]?ts$/i.test(argOut) && !isDir(argOut))
 }
 
 /** Next to the schemas (`-i schemas -o schemas`), a linked directory leads the types out of there */
 function assertInside(argOut: string | undefined, argIn: string, files: [string, string | undefined][]): void {
   for (const [file, out] of files) {
     const isLinked = !isWithin(realpathSync(argIn), realpathSync(dirname(file)))
-    if (out && isLinked && !isWithin(realPathOf(argOut!), realPathOf(dirname(out)))) {
+    if (out && isLinked && !isOneFile(argOut) && !isWithin(realPathOf(argOut!), realPathOf(dirname(out)))) {
       throw new UsageError(
         `"${out}" is outside "${argOut}", because of a link. Choose an --output without links, or compile "${dirname(file)}" by itself.`,
       )
@@ -391,13 +403,14 @@ function assertInside(argOut: string | undefined, argIn: string, files: [string,
 }
 
 /**
- * Compiles each file to its output path (or stdout) -- one file at a time, or, with
- * `--imports`, as one set of modules that import shared types from each other. All are below
- * the directory `base`. `assertAllowed` gets those that are schemas.
+ * Compiles each file to its output path -- one file at a time, or, with
+ * `--imports`, as one set of modules that import shared types from each other. All go into one
+ * output if `argOut` is a file, or if there is none and they go to stdout. All are below the directory `base`. `assertAllowed` gets those that are schemas.
  */
 async function processFiles(
   files: [string, string | undefined][],
   base: string,
+  argOut: string | undefined,
   argv: Partial<Options> & {imports?: boolean; input?: string; _?: string[]},
   assertAllowed?: (files: [string, string | undefined][]) => void,
 ) {
@@ -405,18 +418,24 @@ async function processFiles(
     files = files.filter(([file]) => !isEditorFile(file))
     files.forEach(([file]) => watcher!.watchPath(file))
   }
-  const declarations = new Set(files.map(([file]) => file).filter(isDeclarationFile))
+  const declarations = new Set(files.map(([file]) => file).filter(isTypeScriptFile))
   if (files.length && declarations.size === files.length && !watcher?.isStarted) {
-    throw new UsageError(
-      'The input has no schemas, only TypeScript declaration files. Are the input and output swapped?',
-    )
+    throw new UsageError('The input has no schemas, only TypeScript files. Are the input and output swapped?')
   }
   files = files.filter(([file]) => !declarations.has(file) && isSchemaFile(file))
   if (!files.length && !watcher?.isStarted) {
     throw new UsageError(`There are no schemas in "${argv.input || argv._?.[0]}"`)
   }
   assertAllowed?.(files)
-  files = withoutLinkedDuplicates(files, base)
+  // (in one output they are the same type anyway, and then a `$ref` to either is to one of the files)
+  if (!isOneFile(argOut) || argv.declareExternallyReferenced !== false) {
+    files = withoutLinkedDuplicates(files, base)
+  }
+  if (files.length > 1 && isOneFile(argOut) && argv.cwd !== undefined) {
+    throw new UsageError(
+      "--cwd can't be used for several schemas with one output: each file's $refs are resolved against that file's own location.",
+    )
+  }
   // (links can lead two paths to one file)
   const realOutputs = files.map(([, out]) => out && realPathOf(out))
   /** (`undefined` is one that failed, which only `--watch` goes on after) */
@@ -437,6 +456,16 @@ async function processFiles(
       )
     const compiled = await (watcher ? watcher.compile(files as [string, string][], argv, compileAll) : compileAll(argv))
     results = files.map(([, out], i) => [compiled?.[i], out] as const)
+  } else if (files.length > 1 && isOneFile(argOut)) {
+    const schemas = files.map(([file]) => file)
+    const compileAll = async (argv: Partial<Options>) => {
+      const configPath = argOut || join(base, 'stdin.d.ts')
+      const result = await compileToOneFile(schemas, {...argv, style: await styleFor(configPath, argv)})
+      schemas.forEach(_ => warnIfNoSchema(_, readSchemaFile(_), argv))
+      return result
+    }
+    const compiled = await (watcher ? watcher.compile(files as [string, string][], argv, compileAll) : compileAll(argv))
+    results = [[compiled, argOut]]
   } else {
     // we can do this concurrently for perf
     results = await allOrMistakes(
@@ -475,7 +504,7 @@ async function processFiles(
         `"${file}" would be replaced, and it lacks the default --bannerComment, so it may be somebody's work. Delete or rename it, or choose another --output.`,
       )
     }
-    warn(`skipped "${file}", which is a TypeScript declaration file and not a JSON Schema`)
+    warn(`skipped "${file}", which is a TypeScript file and not a JSON Schema`)
   }
   writeResults(
     results.filter((_): _ is [string, string | undefined] => _[0] !== undefined),
@@ -571,7 +600,7 @@ function withoutLinkedDuplicates(files: [string, string | undefined][], base: st
   const kept = new Map<string, [string, string | undefined]>()
   const isOwnPath = (file: string) => realPathOf(file) === join(realpathSync(base), relative(base, file))
   for (const [file, outputPath] of files) {
-    const key = JSON.stringify(outputPath ? [realPathOf(outputPath), realPathOf(file)] : [file])
+    const key = JSON.stringify([outputPath && realPathOf(outputPath), realPathOf(file)])
     const other = kept.get(key)
     if (!other || (isOwnPath(file) && !isOwnPath(other[0]))) {
       kept.set(key, [file, outputPath])
@@ -585,8 +614,8 @@ function sameOutputError(file: string, otherFile: string, outputPath: string): U
 }
 
 /** Such as this tool's own output, when a directory is both input and output. (A schema can have any name) */
-function isDeclarationFile(file: string): boolean {
-  return /\.d\.[cm]?ts$/i.test(file) && !/^\uFEFF?\s*[{[]/.test(readFileSync(file, 'utf-8'))
+function isTypeScriptFile(file: string): boolean {
+  return /\.[cm]?ts$/i.test(file) && !/^\uFEFF?\s*[{[]/.test(readFileSync(file, 'utf-8'))
 }
 
 /**
@@ -647,12 +676,16 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   const result = await compileText(text, argIn || null, options).catch(e =>
     argIn && isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e),
   )
-  // For somebody who passes sample data, or an OpenAPI document: all they get is `unknown`
+  warnIfNoSchema(argIn, text, options)
+  return result
+}
+
+/** For somebody who passes sample data, or an OpenAPI document: all they get is `unknown` */
+function warnIfNoSchema(argIn: string | undefined, text: string, options: Partial<Options>): void {
   if (!options.unreachableDefinitions && hasNoKeywords(parseFileAsJSONSchema(argIn || null, text))) {
     const input = argIn ? `"${argIn}"` : 'the input'
     console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
-  return result
 }
 
 /**
@@ -716,7 +749,7 @@ With no OUT_FILE, write to standard output.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
 with --output DIR, one .d.ts file per schema is written under DIR, in the same
 folders as the schemas (below the part of the glob before its first wildcard);
-without --output, every result is written to standard output, one after another.
+with --output FILE.d.ts, or without --output, all types go into one output.
 
 --version, -v prints the version.
 

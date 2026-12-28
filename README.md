@@ -65,6 +65,7 @@ From the [command line](docs/cli.md), with JSON or YAML files. `json2ts` is the 
 ```sh
 npx json2ts -i person.json -o person.d.ts   # one file
 npx json2ts -i schemas/ -o types/           # a directory
+npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
 ```
 
 From [code](docs/api.md):

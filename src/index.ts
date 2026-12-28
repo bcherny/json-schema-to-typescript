@@ -33,6 +33,7 @@ import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './ex
 import {isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
+import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 
 // These are all interfaces, so re-export them as types -- transpilers that
@@ -228,29 +229,62 @@ export async function compileFiles(
   assertDistinct(members, 'file', 'are the same schema file')
   assertDistinct(members, 'outputPath', 'would both be written to the same file')
 
+  // A file's definitions are what the others import from it, so they are always declared
+  return generateModules(await compileSet(members, {...options, unreachableDefinitions: true}))
+}
+
+/**
+ * Compiles schema files into the text of one: each type is there once, whichever files refer to it, and different
+ * types with the same name get names of their own (see `generateOneFile`).
+ *
+ * @param filenames relative to the working directory, if not absolute
+ * @internal
+ */
+export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
+  validateOptions(options)
+  const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
+  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
+}
+
+/**
+ * Every phase up to the generator, for files that are compiled together
+ *
+ * @param isOneFile whether they are for one output. Another file may refer to a definition that its own file doesn't
+ * use, so all of those are looked at then, but one that nothing refers to may be malformed.
+ */
+function compileSet(
+  members: {name: string; file: string; outputPath: string}[],
+  options: Partial<Options>,
+  isOneFile = false,
+): Promise<Module[]> {
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
-  const modules = await allOrMistakes(
+  const compiledFiles = {paths: [...contents.keys()], areKnown: true}
+  return allOrMistakes(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
       const text = contents.get(file)!
-      const set: SchemaSet = {file, files: contents}
-      const allOptions = {...options, cwd: path.dirname(file), unreachableDefinitions: true}
-      // A file's definitions are what the others import from it, so they are always declared
-      const {
-        ast,
-        unreachableDefinitions,
-        options: full,
-      } = await (async () =>
-        compileToAST(
-          parseFileAsJSONSchema(file, text),
-          stripExtension(name),
-          allOptions,
-          {paths: [...contents.keys()], areKnown: true},
-          set,
-        ))().catch(e => throwInFile(explain(e, file, text, allOptions), name))
+      const set: SchemaSet = {file, files: contents, isOneFile}
+      const compileWith = async (options: Partial<Options>) => {
+        const allOptions = {...options, cwd: path.dirname(file)}
+        try {
+          return await compileToAST(
+            parseFileAsJSONSchema(file, text),
+            stripExtension(name),
+            allOptions,
+            compiledFiles,
+            set,
+          )
+        } catch (e) {
+          return throwInFile(explain(e, file, text, allOptions), name)
+        }
+      }
+      const compiled =
+        isOneFile && !options.unreachableDefinitions
+          ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
+          : compileWith(options)
+      const {ast, unreachableDefinitions, options: full} = await compiled
       return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )
-  return generateModules(modules)
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -480,7 +514,7 @@ async function nameTypes(
     parsed,
     parsedDefinitions,
     reservedNames,
-    set !== undefined && set.externalKey === undefined,
+    set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
