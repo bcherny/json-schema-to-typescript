@@ -351,7 +351,7 @@ function globBase(pattern: string): string {
 }
 
 async function processDir(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
-  watcher?.watchPath(argIn)
+  watcher?.watchTree(argIn)
   const files = getPaths(argIn).map((file): [string, string | undefined] => [
     file,
     argOut && `${pathTransform(argOut, argIn, file)}/${stripExtension(basename(file))}.d.ts`,
@@ -464,7 +464,7 @@ async function processFiles(
 
 /** Writes nothing at all if one of them can't be written, or would replace a schema */
 function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
-  const schemas = new Set(inputs.map(idOf))
+  const schemas = new Set(inputs.filter(existsSync).map(idOf)) // (`--watch` goes on without one that is gone)
   const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
   const directories = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
   for (const [, outputPath] of results) {
@@ -548,9 +548,9 @@ function holdsSchema(path: string): boolean {
  */
 function withoutLinkedDuplicates(files: [string, string | undefined][], base: string): [string, string | undefined][] {
   const kept = new Map<string, [string, string | undefined]>()
-  const isOwnPath = (file: string) => realpathSync(file) === join(realpathSync(base), relative(base, file))
+  const isOwnPath = (file: string) => realPathOf(file) === join(realpathSync(base), relative(base, file))
   for (const [file, outputPath] of files) {
-    const key = JSON.stringify(outputPath ? [realPathOf(outputPath), realpathSync(file)] : [file])
+    const key = JSON.stringify(outputPath ? [realPathOf(outputPath), realPathOf(file)] : [file])
     const other = kept.get(key)
     if (!other || (isOwnPath(file) && !isOwnPath(other[0]))) {
       kept.set(key, [file, outputPath])

@@ -1,5 +1,16 @@
 import {createHash} from 'crypto'
-import {existsSync, FSWatcher, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync} from 'fs'
+import {
+  FSWatcher,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'fs'
 import {basename, dirname, join, relative, resolve, sep} from 'path'
 import {glob} from 'tinyglobby'
 import {fileURLToPath} from 'url'
@@ -12,12 +23,24 @@ import type {Options} from './index'
  * A file or directory is always watched before it is read: a change is either in what was read, or starts another run.
  */
 
+/** As many links in a row as Linux follows */
+const MAX_LINKS = 40
+
 /** Editors and `git` change files in a few steps. A run waits until there has been no change for this long */
 const QUIET_MS = 20
 /** ... but no longer than this, if something keeps on writing */
 const MAX_WAIT_MS = 200
 /** An error is only told if nothing changes for this long, as a file may have been half written */
 const ERROR_WAIT_MS = 50
+
+/**
+ * Whether the system can watch a directory with all that is below it. (Windows then lets people move the directories in
+ * there, which it doesn't if each is watched.) Node can do it on Linux too, but only by watching each file by itself
+ */
+const CAN_WATCH_TREES = process.platform === 'win32' || process.platform === 'darwin'
+
+/** Limits of the system. After any other error there is just nothing to watch, and reading the file says why */
+const FATAL_CODES = ['EMFILE', 'ENFILE', 'ENOSPC', 'ENOSYS', 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM']
 
 /** The schemas that are compiled together (one, without `--imports`), and the paths for their types */
 type Files = readonly (readonly [schema: string, output: string])[]
@@ -29,6 +52,8 @@ interface Compiled {
   error?: unknown
   /** What was in the files that it read, or tried to: `fingerprint`, by absolute path */
   read: Map<string, string>
+  /** Whether it also needed a URL. Then the same files can give something else the next time */
+  isOnline: boolean
   isErrorTold: boolean
 }
 
@@ -41,7 +66,10 @@ export class Watcher {
   /** The types that are there because of this process, by real path */
   private outputs = new Map<string, string>()
 
+  /** By the real path of a directory */
   private readonly watchers = new Map<string, FSWatcher>()
+  /** Which of those are for all that is below them too */
+  private readonly trees = new Set<string>()
   private wanted = new Map<string, Names>()
   /** What the run before wanted, until this one is done */
   private wantedBefore = new Map<string, Names>()
@@ -55,6 +83,7 @@ export class Watcher {
 
   // Of the current run
   private fingerprints = new Map<string, string>()
+  private realPaths = new Map<string, string | undefined>()
   private used = new Map<string, Compiled>()
   private current = new Set<string>()
 
@@ -62,7 +91,8 @@ export class Watcher {
   private isAnyDifferent = false
   private readonly updated = new Set<string>()
   private readonly removed = new Set<string>()
-  private failure: string | undefined
+  /** Whether the run before did */
+  private hasThrown = false
 
   constructor(private readonly printError: (error: unknown) => void) {}
 
@@ -76,6 +106,7 @@ export class Watcher {
     for (;;) {
       this.firstChange = undefined
       this.fingerprints = new Map()
+      this.realPaths = new Map()
       this.used = new Map()
       this.current = new Set()
       this.wantedBefore = this.wanted
@@ -121,25 +152,62 @@ export class Watcher {
 
   /** Watches all that is in a directory, but not in those below it */
   watchDirectory(directory: string): void {
-    this.watch(resolve(directory), 'all')
+    const real = this.watchPath(directory)
+    if (real !== undefined) {
+      this.watch(real, 'all')
+    }
   }
 
-  /** Watches a file or directory itself, also if it isn't there yet */
-  watchPath(path: string): void {
-    const absolute = resolve(path)
-    this.watch(dirname(absolute), new Set([fold(basename(absolute))]))
-    const real = realPath(absolute)
-    if (real !== undefined && real !== absolute) {
-      this.watch(dirname(real), new Set([fold(basename(real))]))
+  /** Watches the directory that all schemas are below. `watchDirectory` has to be called for each one in it too */
+  watchTree(directory: string): void {
+    const real = this.watchPath(directory)
+    if (real !== undefined) {
+      this.watch(real, 'all', CAN_WATCH_TREES)
+    }
+  }
+
+  /**
+   * Watches each step of the way to a file or directory, through links too: any can be moved, or not be there yet.
+   * Returns where it leads, if anywhere.
+   */
+  watchPath(path: string, links = 0): string | undefined {
+    path = resolve(path)
+    const parent = dirname(path)
+    if (parent === path) {
+      return path
+    }
+    if (!this.realPaths.has(path)) {
+      this.realPaths.set(path, undefined) // (links can go round in circles)
+      const realParent = this.watchPath(parent, links)
+      this.realPaths.set(path, realParent && this.watchStep(realParent, basename(path), links))
+    }
+    return this.realPaths.get(path)
+  }
+
+  private watchStep(parent: string, name: string, links: number): string | undefined {
+    const path = join(parent, name)
+    // What the working directory is in can't be replaced without it. (And those are busy, as is the root)
+    if (dirname(parent) !== parent && !isBelow(path, process.cwd())) {
+      this.watch(parent, new Set([fold(name)]))
+    }
+    try {
+      if (!lstatSync(path).isSymbolicLink()) {
+        return path
+      }
+      return links < MAX_LINKS ? this.watchPath(resolve(parent, readlinkSync(path)), links + 1) : undefined
+    } catch {
+      return undefined
     }
   }
 
   /** Watches each directory that files matching a glob can be in. `base` is where the glob starts from */
   async watchGlob(pattern: string, base: string): Promise<void> {
-    this.watchPath(base)
-    this.watchDirectory(base)
+    this.watchTree(base)
     // `a/*/b/*.json` is in `a`, `a/*` and `a/*/b`. If a slash is part of a choice, it could be anywhere
-    const segments = pattern.split('/').slice(0, -1)
+    const segments = pattern.split('/')
+    if (!segments[segments.length - 1].includes('**')) {
+      segments.pop()
+    }
     const isSimple = !pattern.startsWith('!') && !/[{(][^})]*\//.test(pattern)
     const options = {absolute: true, expandDirectories: false, onlyDirectories: true}
     const list = () =>
@@ -147,13 +215,29 @@ export class Watcher {
         ? glob(segments.map((_, i) => segments.slice(0, i + 1).join('/')).filter(Boolean), options)
         : glob('**', {...options, cwd: base})
     // (again if there is a new one, as something may have been made in it before it was watched)
-    for (let count = -1; count !== this.wanted.size;) {
-      count = this.wanted.size
+    const seen = new Set<string>()
+    for (let count = -1; count !== seen.size;) {
+      count = seen.size
       for (const directory of await list()) {
-        const path = resolve(directory)
-        if (isBelow(resolve(base), path)) {
-          this.watchDirectory(path)
+        if (isBelow(resolve(base), resolve(directory))) {
+          this.watchWithLinks(directory, seen)
         }
+      }
+    }
+  }
+
+  /** A glob goes through links to directories, but doesn't list them. (Watching one too many does no harm) */
+  private watchWithLinks(directory: string, seen: Set<string>): void {
+    const real = this.watchPath(directory)
+    if (real === undefined || seen.has(real)) {
+      return
+    }
+    seen.add(real)
+    this.watch(real, 'all')
+    for (const entry of readdirSync(real, {withFileTypes: true})) {
+      const path = join(real, entry.name)
+      if (entry.isSymbolicLink() && statSync(path, {throwIfNoEntry: false})?.isDirectory()) {
+        this.watchWithLinks(path, seen)
       }
     }
   }
@@ -168,29 +252,16 @@ export class Watcher {
     compile: (options: Partial<Options>) => Promise<T>,
   ): Promise<T | undefined> {
     const key = JSON.stringify(files)
-    let compiled = this.compiled.get(key)
-    if (!compiled || ![...compiled.read].every(([file, before]) => this.fingerprint(file) === before)) {
-      this.isAnyDifferent = true
-      const read = new Map<string, string>()
-      const onRead = (file: string) => {
-        if (!read.has(file)) {
-          read.set(file, this.fingerprint(file))
-        }
-      }
-      files.forEach(([schema]) => onRead(resolve(schema)))
-      const {$refOptions} = options
-      const resolvers = $refOptions?.resolve ?? {}
-      compiled = await compile({
-        ...options,
-        // (`false` switches all of them off)
-        $refOptions:
-          typeof resolvers === 'object'
-            ? {...$refOptions, resolve: {...resolvers, watch: {order: -1, canRead: new ReadListener(onRead), read: ''}}}
-            : $refOptions,
-      }).then(
-        result => ({files, result, read, isErrorTold: false}),
-        (error: unknown) => ({files, error: error ?? new Error('Unknown error'), read, isErrorTold: false}),
-      )
+    const before = this.compiled.get(key)
+    const isSame =
+      before !== undefined &&
+      !(before.isOnline && before.error !== undefined) &&
+      [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
+    const compiled = isSame ? before : await this.compileAgain(files, options, compile)
+    if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
+      compiled.isErrorTold = true // it was only tried again
+    } else {
+      this.isAnyDifferent ||= !isSame
     }
     this.used.set(key, compiled)
     if (compiled.error !== undefined) {
@@ -198,6 +269,36 @@ export class Watcher {
       files.forEach(([, output]) => this.current.add(realPath(output) ?? resolve(output)))
     }
     return compiled.result as T | undefined
+  }
+
+  private async compileAgain(
+    files: Files,
+    options: Partial<Options>,
+    compile: (options: Partial<Options>) => Promise<unknown>,
+  ): Promise<Compiled> {
+    const compiled: Compiled = {files, read: new Map(), isOnline: false, isErrorTold: false}
+    const onRead = (file: string) => {
+      if (!compiled.read.has(file)) {
+        compiled.read.set(file, this.fingerprint(file))
+      }
+    }
+    files.forEach(([schema]) => onRead(resolve(schema)))
+    const listener = new ReadListener(onRead, () => (compiled.isOnline = true))
+    const {$refOptions} = options
+    const resolvers = $refOptions?.resolve ?? {}
+    try {
+      compiled.result = await compile({
+        ...options,
+        // (`false` switches all of them off)
+        $refOptions:
+          typeof resolvers === 'object'
+            ? {...$refOptions, resolve: {...resolvers, watch: {order: -1, canRead: listener, read: ''}}}
+            : $refOptions,
+      })
+    } catch (error) {
+      compiled.error = error
+    }
+    return compiled
   }
 
   /** Writes types, unless they are there already, so that what watches those sees no change */
@@ -236,12 +337,11 @@ export class Watcher {
     const errors = new Map(failed.filter(_ => !_.isErrorTold).map(_ => [String(_.error), _.error]))
     errors.forEach(_ => this.printError(_))
     failed.forEach(_ => (_.isErrorTold = true))
-    const failure = thrown && String(thrown.error)
-    const isNews = this.isAnyDifferent || this.updated.size > 0 || this.removed.size > 0 || failure !== this.failure
-    if (thrown && isNews) {
+    if (thrown) {
       this.printError(thrown.error)
     }
-    this.failure = failure
+    const isNews = this.isAnyDifferent || this.updated.size > 0 || this.removed.size > 0 || !!thrown || this.hasThrown
+    this.hasThrown = !!thrown
     if (isNews) {
       const schemas = [...this.used.values()].reduce((sum, _) => sum + (_.error === undefined ? _.files.length : 0), 0)
       const changes = [
@@ -289,24 +389,23 @@ export class Watcher {
     this.wake?.()
   }
 
-  private onEvent(directory: string, type: string, name: string | null): void {
-    if (name !== null) {
-      const isWanted = [this.wanted, this.wantedBefore].some(_ => {
-        const names = _.get(directory)
-        return names === 'all' || names?.has(fold(name))
-      })
-      // (it gets its own name when it is moved or deleted)
-      const isItself = name === basename(directory)
-      if (isEditorFile(name) || !(isWanted || isItself)) {
-        return
-      }
-      if (type === 'rename') {
-        // What was watched may be elsewhere now, with another directory in its place
-        const paths = [join(directory, name), ...(isItself ? [directory] : [])]
-        for (const watched of this.watchers.keys()) {
-          if (paths.some(_ => isBelow(_, watched))) {
-            this.unwatch(watched)
-          }
+  /** Something happened to `name` in `directory`, says the watcher for `watched` */
+  private onEvent(directory: string, type: string, name: string, watched: string): void {
+    const isWanted = [this.wanted, this.wantedBefore].some(_ => {
+      const names = _.get(directory)
+      return names === 'all' || names?.has(fold(name))
+    })
+    // (a directory that is moved or deleted gets an event with its own name)
+    const isItself = directory === watched && name === basename(watched)
+    if (isEditorFile(name) || !(isWanted || isItself)) {
+      return
+    }
+    if (type === 'rename') {
+      // What was watched may be elsewhere now, with another directory in its place
+      const paths = [join(directory, name), ...(isItself ? [watched] : [])]
+      for (const other of this.watchers.keys()) {
+        if (paths.some(_ => isBelow(_, other))) {
+          this.unwatch(other)
         }
       }
     }
@@ -318,44 +417,45 @@ export class Watcher {
     this.wanted.set(directory, names === 'all' || others === 'all' ? 'all' : new Set([...names, ...(others ?? [])]))
   }
 
-  /** Watches `directory`, or as long as there is none, the closest one above it for the next step towards it */
-  private watch(directory: string, names: Names): void {
+  /** `directory` is a real path */
+  private watch(directory: string, names: Names, isTree = false): void {
     this.want(directory, names)
-    while (!this.watchers.has(directory)) {
-      try {
-        const watcher = watch(directory, (type, name) => this.onEvent(directory, type, name))
-        this.watchers.set(directory, watcher)
-        watcher.on('error', (error: NodeJS.ErrnoException) => {
-          // (Windows says EPERM when the directory is deleted)
-          if (existsSync(directory) && error.code !== 'EPERM') {
-            this.fatal ??= error
-          }
-          if (this.watchers.get(directory) === watcher) {
-            this.unwatch(directory)
-          }
-          this.onChange()
-        })
-      } catch (error) {
-        const {code = ''} = error as NodeJS.ErrnoException
-        const parent = dirname(directory)
-        if (!['ENOENT', 'ENOTDIR'].includes(code) || parent === directory) {
-          // One that can't be opened can't have schemas that change either, as far as we can tell
-          if (!['EACCES', 'EPERM', 'ELOOP'].includes(code)) {
-            this.fatal ??= error as Error
-          }
-          return
-        }
-        this.watch(parent, new Set([fold(basename(directory))]))
-        if (!existsSync(directory)) {
-          return
-        }
+    if (this.watchers.has(directory) || [...this.trees].some(_ => isBelow(_, directory))) {
+      return
+    }
+    try {
+      const watcher = watch(directory, {recursive: isTree}, (type, path) =>
+        path === null
+          ? this.onChange()
+          : this.onEvent(resolve(directory, dirname(path)), type, basename(path), directory),
+      )
+      this.watchers.set(directory, watcher)
+      if (isTree) {
+        this.trees.add(directory)
       }
+      // (as on Windows, when the directory is deleted)
+      watcher.on('error', (error: NodeJS.ErrnoException) => {
+        this.setFatal(error)
+        if (this.watchers.get(directory) === watcher) {
+          this.unwatch(directory)
+        }
+        this.onChange()
+      })
+    } catch (error) {
+      this.setFatal(error as NodeJS.ErrnoException)
+    }
+  }
+
+  private setFatal(error: NodeJS.ErrnoException): void {
+    if (FATAL_CODES.includes(error.code ?? '')) {
+      this.fatal ??= error
     }
   }
 
   private unwatch(directory: string): void {
     this.watchers.get(directory)?.close()
     this.watchers.delete(directory)
+    this.trees.delete(directory)
   }
 
   /** Tells whether a file has changed. (By its contents: times are too coarse for two changes in a row) */
@@ -380,7 +480,10 @@ export class Watcher {
  * library doesn't reuse work between files if its options have one, since it can't compare those)
  */
 class ReadListener extends RegExp {
-  constructor(private readonly onRead: (file: string) => void) {
+  constructor(
+    private readonly onRead: (file: string) => void,
+    private readonly onURL: () => void,
+  ) {
     super('')
   }
   [Symbol.search](url: string): number {
@@ -390,6 +493,8 @@ class ReadListener extends RegExp {
       } catch {
         // (no path that a file can have)
       }
+    } else {
+      this.onURL()
     }
     return -1
   }

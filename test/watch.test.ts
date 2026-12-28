@@ -190,15 +190,99 @@ suite('--watch', () => {
     await p.types('types/a.d.ts', 'boolean')
   })
 
-  test.skipIf(process.platform === 'win32')('follows links to files and folders', async () => {
-    const p = project({'real/a.json': schema('string'), 'far/b.json': schema('string'), 'schemas/c.json': 'true'})
-    symlinkSync(p.path('real/a.json'), p.path('schemas/a.json'))
-    symlinkSync(p.path('far'), p.path('schemas/linked'))
+  test('follows a $ref through folders that are replaced', async () => {
+    const p = project({
+      'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../shared/more/b.json"}}}',
+      'shared/more/b.json': '{"enum": [1]}',
+      'next/more/b.json': '{"enum": [2]}',
+    })
     await p.start('-i', 'schemas', '-o', 'types')
-    p.write('real/a.json', schema('number'))
+    // (Windows doesn't let anyone move a folder with a file below it that is watched)
+    if (process.platform === 'win32') {
+      rmSync(p.path('shared'), {recursive: true})
+    } else {
+      renameSync(p.path('shared'), p.path('old'))
+    }
+    renameSync(p.path('next'), p.path('shared'))
+    await p.types('types/a.d.ts', 'b?: 2')
+    p.write('shared/more/b.json', '{"enum": [3]}')
+    await p.types('types/a.d.ts', 'b?: 3')
+  })
+
+  // (making links takes a permission on Windows)
+  describe.skipIf(process.platform === 'win32')('with links', () => {
+    test('follows those to files and folders', async () => {
+      const p = project({'real/a.json': schema('string'), 'far/b.json': schema('string'), 'schemas/c.json': 'true'})
+      symlinkSync('../real/a.json', p.path('schemas/a.json'))
+      symlinkSync('../far', p.path('schemas/linked'))
+      await p.start('-i', 'schemas', '-o', 'types')
+      p.write('real/a.json', schema('number'))
+      await p.types('types/a.d.ts', 'number')
+      p.write('far/b.json', schema('number'))
+      await p.types('types/linked/b.d.ts', 'number')
+
+      // What it leads to can be gone for a while, and the others go on
+      await p.prints('errors in schemas/a.json', () => rmSync(p.path('real/a.json')))
+      await p.prints('Updated types/c.d.ts', () => p.write('schemas/c.json', schema('number')))
+      await Bun.sleep(100)
+      p.write('real/a.json', schema('boolean'))
+      await p.types('types/a.d.ts', 'boolean')
+    })
+
+    test('sees where a link on the way to a $ref leads now', async () => {
+      const p = project({
+        'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../current/b.json"}}}',
+        'v1/b.json': '{"enum": [1]}',
+        'v2/b.json': '{"enum": [2]}',
+      })
+      symlinkSync('v1', p.path('current'))
+      await p.start('-i', 'schemas', '-o', 'types')
+      symlinkSync('v2', p.path('new'))
+      renameSync(p.path('new'), p.path('current'))
+      await p.types('types/a.d.ts', 'b?: 2')
+      p.write('v2/b.json', '{"enum": [3]}')
+      await p.types('types/a.d.ts', 'b?: 3')
+    })
+
+    test('finds new files in linked folders with a glob', async () => {
+      const p = project({'far/b.json': schema('string'), 'schemas/sub/a.json': schema('string')})
+      symlinkSync('../far', p.path('schemas/linked'))
+      await p.start('-i', 'schemas/**', '-o', 'types')
+      p.write('far/n.json', schema('number'))
+      await p.types('types/linked/n.d.ts', 'number')
+      p.write('schemas/sub/n.json', schema('number'))
+      await p.types('types/sub/n.d.ts', 'number')
+    })
+  })
+
+  test('goes on after a $ref that no file can have', async () => {
+    const p = project({'schemas/a.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    for (const $ref of [`${'a'.repeat(300)}/x.json`, 'x%00y/x.json']) {
+      await p.prints('errors in schemas/a.json', () => p.write('schemas/a.json', JSON.stringify({$ref})))
+    }
+    p.write('schemas/a.json', schema('number'))
     await p.types('types/a.d.ts', 'number')
-    p.write('far/b.json', schema('number'))
-    await p.types('types/linked/b.d.ts', 'number')
+  })
+
+  test('tries a URL again at the next change', async () => {
+    let isUp = false
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => (isUp ? new Response(schema('string', 'Far')) : new Response('', {status: 500})),
+    })
+    try {
+      const a = JSON.stringify({title: 'A', properties: {b: {$ref: `http://127.0.0.1:${server.port}/b.json`}}})
+      const p = project({'schemas/a.json': a})
+      await p.start('-i', 'schemas', '-o', 'types', '--$refOptions.resolve.http.safeUrlResolver=false')
+      expect(p.output).toContain('errors in schemas/a.json')
+      isUp = true
+      p.write('schemas/a.json', a)
+      await p.types('types/a.d.ts', 'b?: Far')
+    } finally {
+      server.stop(true)
+    }
   })
 
   test('says what it needs', () => {
