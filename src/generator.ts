@@ -492,7 +492,8 @@ function generateIndexSignatureType(
     // flatten anonymous unions so their members participate in deduplication
     if (ast.type === 'UNION' && !hasStandaloneName(ast)) {
       // (a value with a description of its own keeps it)
-      const isUnit = (_: AST) => ast === indexSignature.ast && hasComment(_) && isLiteralUnion(_)
+      const isUnit = (_: AST) =>
+        ast === indexSignature.ast && !ast.isOfPatterns && !_.ownComment && hasComment(_) && isLiteralUnion(_)
       ast.params.forEach(_ => (isUnit(_) ? memberASTs.push(_) : addMember(_)))
       return
     }

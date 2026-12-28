@@ -92,15 +92,6 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
           optimizedAST.params = constrained
         }
 
-        // [("a" | string) & ("b" | string)] -> ["a" | "b" | string]. TypeScript would combine each value of one with each
-        // of the other, and gives up if the lists are long
-        const open = optimizedAST.params.filter(isOpenEnum)
-        if (open.length > 1) {
-          log('cyan', 'optimizer', '[("a" | string) & ("b" | string)] -> ["a" | "b" | string]', optimizedAST)
-          const union = optimize({params: open, type: 'UNION'}, options, processed)
-          optimizedAST.params = [union, ...optimizedAST.params.filter(_ => !open.includes(_))]
-        }
-
         // [("a" | string) & string] -> ["a" | string], for editors to suggest "a": see `generateMember`
         const isString = (_: AST) => _.type === 'STRING' && !hasStandaloneName(_)
         // (a deprecated one says so where a union has it as a member: see `memberComment`)

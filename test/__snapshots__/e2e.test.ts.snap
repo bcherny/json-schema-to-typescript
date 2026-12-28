@@ -288372,8 +288372,6 @@ export interface OpenEnum {
      * @deprecated
      */
     (("bash" | "pwsh" | (string & {})) & string) | null;
-  both?: "bash" | "pwsh" | (string & {}) | "zsh";
-  bothWithName?: OpenShell | "zsh" | (string & {});
   describedValues?:
     | null
     /**
