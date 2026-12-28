@@ -14,7 +14,7 @@
     "timeout": 0,
     "valid instances rejected": 5,
     "valid instances": 2649,
-    "invalid instances accepted": 486,
+    "invalid instances accepted": 488,
     "invalid instances": 1890
   },
   "groups": {
@@ -801,7 +801,7 @@
     "schemastore/popxf-corr-1.0": [0,2,0,0],
     "schemastore/postcssrc": [0,7,0,0],
     "schemastore/powerpages-web-template-manifest": [0,4,0,0],
-    "schemastore/powerpages.config": [0,8,4,10],
+    "schemastore/powerpages.config": [0,8,6,10],
     "schemastore/pre-commit-config": [0,4,3,6],
     "schemastore/pre-commit-hooks": [0,1,0,1],
     "schemastore/prek": [0,1,0,0],

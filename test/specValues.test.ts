@@ -28,6 +28,8 @@ const CLOSED = {additionalProperties: false}
 
 const text = {type: 'string'}
 const address = {definitions: {Base: {title: 'Base', type: 'object', properties: {card: text, address: text}}}}
+/** An object with one property, a number */
+const numbered = (key: string) => ({type: 'object', properties: {[key]: {type: 'number'}}, required: [key]})
 const seven = [0, 1, 2, 3, 4, 5, 6].map(_ => `o${_}`)
 
 const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[], options?: Partial<Options>][] = [
@@ -1016,10 +1018,87 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     ],
     [
       {kind: 'a', x: '3'},
-      {kind: 'a', y: {deep: 2}},
-      {kind: 'a', y: {}},
       {kind: 'b', y: {deep: 1, more: 1}},
     ],
+  ],
+  [
+    'a then about an object that others leave open, or that only a member of a oneOf has',
+    ifA(
+      {
+        properties: {
+          x: {type: 'object', properties: {deep: {type: 'object', properties: {foo: text}}}},
+          y: {type: 'object', properties: {foo: {const: 1}}},
+        },
+      },
+      {x: {type: 'object', properties: {deep: {description: 'Options'}}}},
+      {oneOf: [{properties: {on: {const: true}, y: {type: 'object', properties: numbers}}}, {required: ['z']}]},
+    ),
+    [
+      {kind: 'a', z: 1, x: {deep: {foo: '1', other: 1}}},
+      {kind: 'a', z: 1, y: {foo: 1, other: 1}},
+    ],
+    [{kind: 'c', z: 1}],
+  ],
+  [
+    'a closed then next to minProperties',
+    {
+      type: 'object',
+      minProperties: 1,
+      properties: {kind: {enum: ['a', 'b']}},
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {kind: {}, x: text}, ...CLOSED},
+    },
+    [{other: 1}, {kind: 'a'}, {kind: 'a', x: '1'}, {kind: 'b', other: 1}],
+    [{kind: 'a', x: 1}, {kind: 'c'}],
+  ],
+  [
+    'a closed then next to propertyNames',
+    {
+      type: 'object',
+      propertyNames: {enum: ['kind', 'x', 'y']},
+      properties: {kind: {enum: ['a', 'b']}},
+      if: {properties: {kind: {const: 'a'}}, required: ['kind']},
+      then: {properties: {kind: {}, x: text}, ...CLOSED},
+    },
+    [{y: 1}, {kind: 'a'}, {kind: 'b', x: 1}],
+    [{other: 1}, {kind: 'b', other: 1}, {kind: 'c'}],
+  ],
+  [
+    'many closed thens that also rule out a property themselves',
+    ((kinds: string[]) => ({
+      type: 'object',
+      properties: {kind: {enum: kinds}, ...Object.fromEntries(kinds.map(_ => [`p_${_}`, text]))},
+      required: ['kind'],
+      allOf: kinds.map((_, i) => ({
+        if: {properties: {kind: {const: _}}},
+        then: {properties: {kind: {}, [`p_${_}`]: text, [`p_k${i + 1}`]: false}, ...CLOSED},
+      })),
+    }))(Array.from({length: 30}, (_, i) => `k${i}`)),
+    [{kind: 'k0', p_k0: '1'}],
+    [{kind: 'k0', p_k0: '1', p_k1: '1'}],
+  ],
+  [
+    'a choice next to a required property, if one of the two is a union',
+    {
+      ...{type: 'object', required: ['id'], if: {required: ['$ref']}},
+      then: {type: 'object', properties: {$ref: text}},
+      else: {anyOf: ['cat', 'dog'].map(_ => ({type: 'object', properties: {[_]: text}, required: [_]}))},
+    },
+    [
+      {id: 1, $ref: '1'},
+      {id: 1, cat: '1'},
+    ],
+    [{cat: '1'}],
+  ],
+  [
+    'a choice whose properties have a default, with removeOptionalIfDefaultExists',
+    {
+      ...{type: 'object', if: {required: ['x']}, then: {type: 'object', required: ['kind']}},
+      else: {type: 'object', properties: {kind: text, z: {default: {a: '1'}}}},
+    },
+    [{}, {x: 1, kind: 1}],
+    [1],
+    {removeOptionalIfDefaultExists: true},
   ],
   [
     "a then that says more of a property, but with a type that TypeScript can't put together with the other",
@@ -1064,6 +1143,33 @@ suite('if, then and else', () => {
     for (const schema of all) {
       expect((await compileWith(schema, options)).replace(/readonly x/g, '')).not.toMatch(/\bx\??:/)
     }
+  })
+
+  test('a string with a type from formatTypes keeps it, whatever an if says', async () => {
+    const date = {type: 'string', format: 'date'}
+    const choice = {if: {pattern: '^2'}, then: text, else: {type: 'string', enum: ['none']}}
+    const options = {formatTypes: {date: 'Date'}}
+    expect(await compileWith({type: 'object', properties: {x: {...date, ...choice}}}, options)).toContain('x?: Date;')
+    const both = [choice, date].map(x => ({type: 'object', properties: {x}}))
+    expect(await compileWith({allOf: both}, options)).toContain('x?: unknown;')
+  })
+
+  test('a choice has the same type wherever it is used', async () => {
+    const Bee = {title: 'Bee', type: 'object', if: {required: ['a']}, then: numbered('a'), else: numbered('b')}
+    const uses = {p: {$ref: '#/definitions/Bee'}, q: {allOf: [{$ref: '#/definitions/Bee'}, numbered('z')]}}
+    for (const properties of [uses, {p: uses.p}]) {
+      const types = await compileWith({type: 'object', properties, definitions: {Bee}})
+      expect(types).toContain('export type Bee =\n')
+    }
+  })
+
+  test('a then that narrows a property in the same way for some values makes one member', async () => {
+    const kinds = {enum: ['a', 'b', 'c']}
+    const schema = {
+      ...{type: 'object', properties: {kind: {enum: ['a', 'b', 'c', 'd']}, x: text}, required: ['kind']},
+      ...{if: {properties: {kind: kinds}}, then: {properties: {x: {const: '1'}}}},
+    }
+    expect((await compileWith(schema)).match(/x\?: "1"/g)).toHaveLength(1)
   })
 
   test('nested objects are written once', async () => {
