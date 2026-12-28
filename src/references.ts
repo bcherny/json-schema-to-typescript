@@ -9,7 +9,7 @@ import {
 } from './keywords'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
-import {JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
+import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
 /*
@@ -891,6 +891,8 @@ export function inlineReferences(
       }
     }
     copySource(node, result)
+    // (a name that stands for an `$id` goes with that)
+    copyNameForId((node.$id ?? node.id) === undefined ? base : node, result)
     results.set(node, result)
     merged.set(result, {node, base})
     return result

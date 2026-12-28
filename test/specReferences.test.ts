@@ -151,7 +151,7 @@ suite('id, draft 4', () => {
       .toBe(`export type Schema1 = number;
 export type Schema2 = Schema1[];
 
-export interface HttpMySiteMyschema {
+export interface Root {
   a?: Schema2;
   [k: string]: unknown;
 }

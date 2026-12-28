@@ -33,6 +33,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | What you see | Since | Why, and what to do |
 |-|-|-|
 | No type `Address1` | 17, 18 | A `$ref` with a description no longer copies the type: use `Address`. Different types that want the same name are now called after their place, such as `HomeAddress`. |
+| No type `HttpsExampleComOrderJson` | 18 | A type is no longer named after a whole URL in `$id`, but after its file or the end of the URL: use `Order`. To keep a name, set it as the schema's `title`. |
 | No type `FamilyName` | 18 | The title of a plain type, such as `string`, is now a comment. Use `string`, or move the schema to `definitions` to keep the name. |
 | `Cannot find module './types/address'` | 18 | With a glob, the output keeps your folders: look in `types/v2/address`. |
 | No type `User`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |

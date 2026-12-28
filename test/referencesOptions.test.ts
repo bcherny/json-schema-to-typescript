@@ -57,7 +57,7 @@ suite('a $ref by name declares the types that one by path does', () => {
     const root = {$id: 'https://e.com/order-list', description: 'All orders', $defs: {list}}
     const output = await compiled({...root, $ref: 'https://e.com/list'})
     expect(output).toBe(await compiled({...root, $ref: '#/$defs/list'}))
-    expect(output).toContain('/**\n * All orders\n */\nexport interface HttpsEComOrderList')
+    expect(output).toContain('/**\n * All orders\n */\nexport interface Root')
   })
 
   test('a definition that adjusts what the root is', async () => {
@@ -358,9 +358,9 @@ suite('a root that is a $ref to one of its definitions', () => {
 
   test('leaves the definition its own name', async () => {
     const schema = {$id: 'https://e.com/x', $ref: '#/definitions/Foo', definitions: {Foo: foo()}}
-    expect(await declared(schema)).toEqual(['HttpsEComX', 'Foo'])
+    expect(await declared(schema)).toEqual(['Root', 'Foo'])
     const Foo = {$anchor: 'Foo', ...object({n: {$ref: '#Foo'}})}
-    expect(await declared({$id: 'https://e.com/x', $ref: '#Foo', $defs: {Foo}})).toEqual(['HttpsEComX', 'Foo'])
+    expect(await declared({$id: 'https://e.com/x', $ref: '#Foo', $defs: {Foo}})).toEqual(['Root', 'Foo'])
   })
 
   test('is what other files import, and so is the definition', () => {
@@ -384,8 +384,8 @@ suite('a root that is a $ref to one of its definitions', () => {
       const outputs = await compileFiles(set, {cwd, bannerComment: ''})
       const [path, name, same, user] = outputs.map(_ => [..._.matchAll(/^export interface (\w+)/gm)].map(_ => _[1]))
       expect({path, name, same, user}).toEqual({
-        path: ['HttpsEComPathJson', 'Foo'],
-        name: ['HttpsEComNameJson', 'Foo'],
+        path: ['Path', 'Foo'],
+        name: ['Name', 'Foo'],
         same: ['Same'],
         user: ['User'],
       })
