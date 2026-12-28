@@ -988,8 +988,16 @@ function requiredKeyType(
     : declaredType(declaration, key, options, processed)
 }
 
-function matchingPatterns(schema: NormalizedJSONSchema, key: string): [string, NormalizedJSONSchema][] {
-  return Object.entries(schema.patternProperties ?? {}).filter(([pattern]) => testPattern(pattern, key))
+/** The schemas in `patternProperties` that are for `key`, or may be: some patterns take too long to test */
+function matchingPatterns(
+  schema: NormalizedJSONSchema,
+  key: string,
+  options: Options,
+): {schema: NormalizedJSONSchema; isSure: boolean}[] {
+  return Object.entries(schema.patternProperties ?? {}).flatMap(([pattern, schema]) => {
+    const isMatch = testPattern(pattern, key, options)
+    return isMatch === false ? [] : [{schema, isSure: isMatch === true}]
+  })
 }
 
 /**
@@ -1000,10 +1008,16 @@ function matchingPatterns(schema: NormalizedJSONSchema, key: string): [string, N
  * member, which would make the whole object type unusable, is a worse way to render one than
  * `unknown`.
  */
-function valueType(schema: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
-  const matching = matchingPatterns(schema, key)
-  if (matching.length) {
-    const params = matching.map(([, patternSchema]) => {
+function valueType(
+  schema: NormalizedJSONSchema,
+  key: string,
+  options: Options,
+  processed: Processed,
+  matching = matchingPatterns(schema, key, options),
+): KeyType {
+  const sure = matching.filter(_ => _.isSure)
+  if (sure.length) {
+    const params = sure.map(({schema: patternSchema}) => {
       const ast = parse(patternSchema, options, key, processed)
       // the index signature had it parsed already, and a comment naming the pattern appended
       // (see `parseSchema`) that the member does better without. (One that is still being parsed, for
@@ -1013,10 +1027,11 @@ function valueType(schema: NormalizedJSONSchema, key: string, options: Options, 
     return {
       ast: params.length === 1 ? params[0] : {params, type: 'INTERSECTION'},
       // as for the index signature: readonly only if nothing writable applies to the key
-      isReadOnly: matching.every(([, patternSchema]) => isReadOnly(patternSchema)),
+      isReadOnly: matching.every(_ => isReadOnly(_.schema)),
     }
   }
-  if (isPlainObject(schema.additionalProperties)) {
+  // (if one of the patterns may match, `additionalProperties` may not be for this key)
+  if (!matching.length && isPlainObject(schema.additionalProperties)) {
     return {
       ast: parse(schema.additionalProperties, options, key, processed),
       isReadOnly: isReadOnly(schema.additionalProperties),
@@ -1532,11 +1547,12 @@ function parseSchema(
   if (names) {
     const others = names.filter(_ => !hasProperty(schema, _) && !undeclared.includes(_))
     asts.push(
-      ...requireKeys(others, key =>
-        schema.additionalProperties !== false || matchingPatterns(schema, key).length
-          ? valueType(schema, key, options, processed)
-          : undefined,
-      ).map(_ => ({..._, isListed: true, isRequired: false})),
+      ...requireKeys(others, key => {
+        const matching = matchingPatterns(schema, key, options)
+        return schema.additionalProperties !== false || matching.length
+          ? valueType(schema, key, options, processed, matching)
+          : undefined
+      }).map(_ => ({..._, isListed: true, isRequired: false})),
     )
     return {params: asts.concat(unreachableDefinitions)}
   }

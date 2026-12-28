@@ -485,7 +485,7 @@ function generateIndexSignatureType(
         params.includes(sibling) &&
         (indexSignature.ast.type === 'NEVER' ||
           (sibling.siblingPatterns !== undefined &&
-            !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName))))
+            !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName, options))))
       continue
     }
     if (!sibling.isRequired) {

@@ -243,7 +243,8 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
   } catch (e) {
     printError(e)
-    process.exit(1)
+    // (once it is all written: `process.exit` drops what a pipe hasn't taken yet)
+    process.stderr.write('', () => process.exit(1))
   }
 }
 

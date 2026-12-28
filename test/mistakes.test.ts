@@ -121,6 +121,12 @@ suite('mistakes', () => {
     expect((await mistakesIn(files, {$refOptions: {resolve: {external: false}}})).places).toContain('a.json:1:31')
   })
 
+  test('shows a part of a long line of YAML', async () => {
+    const {message} = await mistakesIn({'a.yaml': `{type: object, a: [}${' '.repeat(5000)}`})
+    expect(message).toContain('Error parsing YAML')
+    expect(message.length).toBeLessThan(500)
+  })
+
   // Whatever compiles by itself is no mistake, so all there is to report is the one that is added
   test('blames nothing that compiles', async () => {
     const wrong = {

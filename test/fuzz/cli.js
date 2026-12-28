@@ -333,7 +333,13 @@ async function runHere(args, cwd, stdin) {
     throw EXIT
   }
   stdout.write = text => Boolean((current.stdout += text))
-  stderr.write = text => Boolean((current.stderr += text))
+  stderr.write = (text, onWritten) => {
+    current.stderr += text
+    if (typeof onWritten === 'function') {
+      setImmediate(onWritten)
+    }
+    return true
+  }
   Object.defineProperty(process, 'stdin', {value: Readable.from([Buffer.from(stdin ?? '')]), configurable: true})
   try {
     delete require.cache[CLI]
