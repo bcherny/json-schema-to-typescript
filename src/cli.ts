@@ -537,12 +537,12 @@ async function processFiles(
 /** Throws if a file doesn't have the types that would be written to it */
 function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
   // (Git may give each line another ending where it checks a file out)
-  const withoutReturns = (text: string) => text.replace(/\r\n/g, '\n')
+  const normalize = (file: Buffer) => file.toString('utf-8').replace(/\r\n/g, '\n')
   const stale = new Map<string, string>()
   for (const [types, outputPath] of results) {
     if (!statSync(outputPath!, {throwIfNoEntry: false})?.isFile()) {
       stale.set(outputPath!, `${outputPath} (missing)`)
-    } else if (withoutReturns(readFileSync(outputPath!, 'utf-8')) !== withoutReturns(types)) {
+    } else if (normalize(readFileSync(outputPath!)) !== normalize(Buffer.from(types))) {
       stale.set(outputPath!, outputPath!)
     }
   }

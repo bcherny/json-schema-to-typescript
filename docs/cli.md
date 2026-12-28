@@ -83,6 +83,8 @@ error: These types are out of date:
 To update them, run the same without --check.
 ```
 
+It doesn't notice types that are left over from a schema you deleted. Delete those yourself, or let `--watch` do it.
+
 ## Many schemas, one output
 
 If the output is a `.ts` file, all of the types go into it. A type that several schemas use is there once:

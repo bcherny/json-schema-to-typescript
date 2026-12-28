@@ -1145,9 +1145,10 @@ suite('CLI', () => {
     const isFine = {status: 0, stdout: '', stderr: ''}
     try {
       mkdirSync(join(directory, 'schemas'))
-      writeFileSync(join(directory, 'schemas/a.json'), '{"const": 1}')
+      // (half of an emoji, which a file can't have)
+      writeFileSync(join(directory, 'schemas/a.json'), '{"const": 1, "description": "\\ud83d"}')
       writeFileSync(join(directory, 'schemas/b.json'), '{"const": 2}')
-      expect(json2ts('schemas', 'types', '--check').stderr).toContain(`${join('types', 'b.d.ts')} (missing)`)
+      expect(json2ts('schemas', 'types', '--check').stderr).toContain(`types/b.d.ts (missing)`)
       expect(readdirSync(directory)).toEqual(['schemas'])
 
       expect(json2ts('schemas', 'types')).toEqual(isFine)
@@ -1162,7 +1163,7 @@ suite('CLI', () => {
       expect(json2ts('schemas', 'types', '--check')).toEqual({
         status: 1,
         stdout: '',
-        stderr: `error: These types are out of date:\n\n  ${join('types', 'b.d.ts')}\n\nTo update them, run the same without --check.\n`,
+        stderr: `error: These types are out of date:\n\n  types/b.d.ts\n\nTo update them, run the same without --check.\n`,
       })
       expect(readFileSync(join(directory, 'types/b.d.ts'), 'utf-8')).toContain('2')
 
