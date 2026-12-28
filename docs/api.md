@@ -22,6 +22,24 @@ Each function takes [options](options.md) as its last argument, and resolves to 
 
 For a complete program, see the [example](../example).
 
+## OpenAPI documents
+
+For an [OpenAPI](https://www.openapis.org) document, use [openapi-typescript](https://github.com/openapi-ts/openapi-typescript): it types the endpoints too. If you only need the schemas under `components.schemas`, list them as `definitions`:
+
+```js
+import {readFileSync} from 'node:fs'
+import {compile} from 'json-schema-to-typescript'
+
+const document = JSON.parse(readFileSync('openapi.json', 'utf8'))
+const definitions = {}
+for (const name of Object.keys(document.components.schemas)) {
+  definitions[name] = {$ref: `#/components/schemas/${name}`}
+}
+const ts = await compile({...document, definitions}, 'Api', {unreachableDefinitions: true})
+```
+
+The output also has `export type Api = unknown`, for the document itself. OpenAPI 2 (Swagger) needs no code: `json2ts -i swagger.json --unreachableDefinitions`.
+
 ## In a browser
 
 `compile` works in browsers as it is. Bundlers such as esbuild, Vite and webpack need no plugins or settings for it:
