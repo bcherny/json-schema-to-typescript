@@ -3,7 +3,7 @@ import * as fc from 'fast-check'
 import type {JSONSchema7} from 'json-schema'
 import {compile} from '../src'
 import {keysOfPattern} from '../src/keyPatterns'
-import {PatternMatcher, Patterns} from '../src/patterns'
+import {PatternReader, Patterns} from '../src/patterns'
 
 const FLAGS = ['u', ''] as const
 
@@ -17,11 +17,11 @@ function compare(pattern: string, texts: string[]) {
     } catch {
       continue
     }
-    // (`Patterns` leaves simple ones to `RegExp`)
+    // (`Patterns` leaves those that can't be slow to `RegExp`)
     const patterns = new Patterns()
-    const matcher = new PatternMatcher(pattern, flags)
+    const reader = new PatternReader(pattern, flags)
     for (const text of texts) {
-      const found = [matcher.test(text, 1e6).isMatch, patterns.test(pattern, text, flags)]
+      const found = [reader.follow(text, 1e6).isMatch, patterns.test(pattern, text, flags)]
       const isMatch = regExp.test(text)
       expect({pattern, flags, text, found}).toEqual({pattern, flags, text, found: [isMatch, isMatch]})
     }
@@ -93,8 +93,8 @@ test.each(['(a)\\1', '(?<n>a)\\k<n>', '\\012', '^(.*)-\\1$'])('%s is left to `Re
   }
 })
 
-test.each(['^(a)\\1(b+)+$', '^(?<n>a)\\k<n>(b+)+$', '^(a+)+\\012$'])('%s is undecided', pattern => {
-  expect(matchesPattern(pattern, 'aa', '')).toBeUndefined()
+test.each(['()\\1{1000000}b', '^(a)\\1(b+)+$', '^(?<n>a)\\k<n>(b+)+$', '^(a+)+\\012$'])('%s is undecided', pattern => {
+  expect(matchesPattern(pattern, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '')).toBeUndefined()
 })
 
 test('many slow tests take no more than seconds together, and then ordinary ones are undecided too', () => {
@@ -103,18 +103,24 @@ test('many slow tests take no more than seconds together, and then ordinary ones
   for (let i = 0; i < 20_000; i++) {
     patterns.test('^(?:(?:(?:(?:a?){99}){99}){99}){99}0$', 'a'.repeat(20) + i, 'u')
   }
-  expect(performance.now() - start).toBeLessThan(30_000)
+  expect(performance.now() - start).toBeLessThan(30_000) // (about 2 seconds)
   expect(patterns.test('^a', 'a', 'u')).toBeUndefined()
   expect(new Patterns().test('^a', 'a', 'u')).toBe(true)
 })
 
-test('a long list of names is only read once', () => {
-  const names = Array.from({length: 4000}, (_, i) => `icon-${i}`)
-  const patterns = new Patterns()
-  const start = performance.now()
-  const isMatch = names.slice(0, 1000).map(_ => patterns.test(`^(?:${names.join('|')})$`, _, 'u'))
-  expect(isMatch).toEqual(Array(1000).fill(true))
-  expect(performance.now() - start).toBeLessThan(5000)
+test('ordinary patterns are decided, however many there are', () => {
+  const names = Array.from({length: 3000}, (_, i) => `some-property-name-${i}`)
+  const list = new Patterns()
+  expect(names.every(_ => list.test(`^(${names.join('|')})$`, _, 'u') === true)).toBe(true)
+  expect(list.test(names.join('|'), 'some-other-name', 'u')).toBe(false)
+  const many = new Patterns()
+  for (let i = 0; i < 200; i++) {
+    const isMatch = names.slice(0, 1000).map(_ => many.test(`^prefix-${i}-[a-zA-Z0-9_-]+$`, _, 'u'))
+    expect(isMatch.every(_ => _ === false)).toBe(true)
+  }
+  const isRepeated = (_: string) => new Patterns().test('^([a-z]+)_\\1_(id|name|type)$', _, 'u')
+  expect(isRepeated('widget_widget_name')).toBe(true)
+  expect(isRepeated('some_long_property_name')).toBe(false)
 })
 
 const LONG = 'a'.repeat(1000)
@@ -178,7 +184,7 @@ test('a property that may match an undecided pattern can be anything', async () 
   const schema: JSONSchema7 = {
     type: 'object',
     required: ['aa'],
-    patternProperties: {'^(a)\\1(b*)*$': {type: 'number'}},
+    patternProperties: {'^()\\1{10000000}aa$': {type: 'number'}},
     additionalProperties: {type: 'string'},
   }
   expect(await compile({...schema}, 'Undecided', options)).toContain('aa: unknown;')
