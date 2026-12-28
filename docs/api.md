@@ -24,7 +24,7 @@ For a complete program, see the [example](../example).
 
 ## In a browser
 
-`compile` works in browsers as it is. Bundlers such as esbuild, Vite, webpack and Rollup need no plugins or settings for it:
+`compile` works in browsers as it is. Bundlers such as esbuild, Vite and webpack need no plugins or settings for it:
 
 ```js
 import {compile} from 'json-schema-to-typescript'

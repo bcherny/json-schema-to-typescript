@@ -88,12 +88,13 @@ test('formatting changes only the layout', () => {
 })
 
 describe('the worker', () => {
-  // As the page gets it
+  // As the page gets it, and without Bun's `process`, as browsers have none
   let script: string
   beforeAll(async () => {
     const entrypoints = [join(import.meta.dir, 'src/worker.ts')]
     const {outputs} = await Bun.build({entrypoints, target: 'browser'})
-    script = URL.createObjectURL(new Blob([await outputs[0]!.text()], {type: 'text/javascript'}))
+    const text = `globalThis.process = undefined\n${await outputs[0]!.text()}`
+    script = URL.createObjectURL(new Blob([text], {type: 'text/javascript'}))
   })
 
   async function ask(text: string, {options = {}, hosts = []}: Partial<Request> = {}): Promise<Response> {
