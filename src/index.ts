@@ -243,37 +243,45 @@ export async function compileFiles(
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
-  // Another file may refer to a definition that its own file doesn't use, so all are looked at. Those that nothing
-  // refers to may be malformed
-  const modules = await compileSet(members, {...options, unreachableDefinitions: true}).catch(e => {
-    if (options.unreachableDefinitions) {
-      throw e
-    }
-    return compileSet(members, options)
-  })
-  return generateOneFile(modules, options.unreachableDefinitions === true)
+  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
 }
 
-/** Every phase up to the generator, for files that are compiled together */
+/**
+ * Every phase up to the generator, for files that are compiled together
+ *
+ * @param isOneFile whether they are for one output. Another file may refer to a definition that its own file doesn't
+ * use, so all of those are looked at then, but one that nothing refers to may be malformed.
+ */
 function compileSet(
   members: {name: string; file: string; outputPath: string}[],
   options: Partial<Options>,
+  isOneFile = false,
 ): Promise<Module[]> {
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
   return allOrMistakes(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
       const text = contents.get(file)!
-      const set: SchemaSet = {file, files: contents}
-      const allOptions = {...options, cwd: path.dirname(file)}
-      const {
-        ast,
-        unreachableDefinitions,
-        options: full,
-      } = await (async () =>
-        compileToAST(parseFileAsJSONSchema(file, text), stripExtension(name), allOptions, compiledFiles, set))().catch(
-        e => throwInFile(explain(e, file, text, allOptions), name),
-      )
+      const set: SchemaSet = {file, files: contents, isOneFile}
+      const compileWith = async (options: Partial<Options>) => {
+        const allOptions = {...options, cwd: path.dirname(file)}
+        try {
+          return await compileToAST(
+            parseFileAsJSONSchema(file, text),
+            stripExtension(name),
+            allOptions,
+            compiledFiles,
+            set,
+          )
+        } catch (e) {
+          return throwInFile(explain(e, file, text, allOptions), name)
+        }
+      }
+      const compiled =
+        isOneFile && !options.unreachableDefinitions
+          ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
+          : compileWith(options)
+      const {ast, unreachableDefinitions, options: full} = await compiled
       return {file, outputPath, ast, unreachableDefinitions, options: full}
     }),
   )

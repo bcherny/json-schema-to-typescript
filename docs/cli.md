@@ -106,7 +106,7 @@ export interface Person {
 }
 ```
 
-- Different types that ask for the same name [get names of their own](json-schema.md#type-names), such as `PersonKind` and `CompanyKind`.
+- Different types with the same name are named after their files: `PersonKind` and `CompanyKind` for the `Kind` in `person.json` and `company.json`.
 - Without `-o`, the same is printed.
 - It can't be combined with `--cwd`.
 

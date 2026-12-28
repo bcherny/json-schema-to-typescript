@@ -36,6 +36,8 @@ export interface SchemaSet {
   externalKey?: string
   /** What `dereference` found as `documentsById`, for that */
   documentsById?: ReadonlyMap<string, string[]>
+  /** Whether each file is to get the types that it has alone, also where a `$dynamicRef` makes them its own */
+  isOneFile?: boolean
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
@@ -129,7 +131,7 @@ export async function dereference(
     read,
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
-    set && locationsOf(set.files),
+    set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
       idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
       onFound(id, {root, location}) {
@@ -141,6 +143,9 @@ export async function dereference(
       },
     },
   )
+  if (set?.isOneFile) {
+    documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
+  }
   const externalTags = new ExternalTags(pointerOf)
   for (const {root} of documents) {
     prenormalizeDocument(root)
@@ -638,6 +643,22 @@ function stampSource<T>(document: T, file: string): T {
   }
   go(document, '')
   return document
+}
+
+/** Marks what is in `document` as something else than what its file declares */
+function disownSource(document: unknown): void {
+  const seen = new Set<unknown>()
+  const go = (node: unknown) => {
+    if (typeof node === 'object' && node !== null && !seen.has(node)) {
+      seen.add(node)
+      const source = (node as LinkedJSONSchema)[Source]
+      if (source) {
+        source.file = ''
+      }
+      Object.values(node).forEach(go)
+    }
+  }
+  go(document)
 }
 
 const DEFAULT_MAX_DEPTH = 500

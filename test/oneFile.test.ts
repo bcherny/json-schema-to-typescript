@@ -4,7 +4,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import {compileFromFile, compileToOneFile, Options} from '../src'
-import {hasOnly} from './e2eCases'
+import {E2E_DIR, getTestCases, hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -192,6 +192,25 @@ export type SameYaml = number;
     }
   })
 
+  test('gives every e2e schema the types that it has alone, next to another one', async () => {
+    const cases = [...getTestCases(E2E_DIR)].filter(([, {error, input, options}]) => {
+      const text = JSON.stringify(input)
+      return !error && !options?.cwd && !options?.$refOptions && !/"\$ref":"(?!#)/.test(text)
+    })
+    expect(cases.length).toBeGreaterThan(200)
+    const lines = (text: string) => text.split('\n').filter(Boolean).sort().join('\n')
+    await withFiles({'another-one.json': {const: 1}}, async dir => {
+      for (const [name, {input, options}] of cases) {
+        const file = join(dir, `${name.replace(/\.ts$/, '')}.json`)
+        writeFileSync(file, JSON.stringify(input))
+        const alone = await compileFromFile(file, options)
+        const other = await compileFromFile(join(dir, 'another-one.json'), {...options, bannerComment: ''})
+        const together = await compileToOneFile([file, join(dir, 'another-one.json')], options)
+        expect(`${name}\n${lines(together)}`).toBe(`${name}\n${lines(alone + other)}`)
+      }
+    })
+  })
+
   test('declares a file once whose name can not be that of a type, or that is there twice', async () => {
     const files = {
       '404.json': {enum: ['a']},
@@ -236,6 +255,92 @@ export type SameYaml = number;
     expect(types).not.toContain('interface Other')
   })
 
+  test('follows a file that is a `$ref` to one that is a `$ref`', async () => {
+    const files = {
+      'a.json': {$ref: 'kind.json'},
+      'kind.json': {$ref: '#/definitions/Kind', definitions: {Kind: {$ref: 'zed.json#/definitions/Id'}}},
+      'zed.json': object({}, {definitions: {Id: {type: 'number'}}}),
+    }
+    for (const unreachableDefinitions of [true, false]) {
+      const types = await compile(files, {unreachableDefinitions})
+      const names = [...types.matchAll(/^export \w+ (\w+)/gm)].map(_ => _[1])
+      expect(names.sort()).toEqual(['A', 'Id', 'Kind', 'Zed'])
+    }
+  })
+
+  test('renames what an interface prints of its base, and what a `tsType` mentions', async () => {
+    const definitions = (city: number) => ({definitions: {Address: object({city: {const: city}})}})
+    const types = await compile({
+      'base.json': object({addr: {$ref: '#/definitions/Address'}}, definitions(1)),
+      'ext.json': {type: 'object', extends: {$ref: 'base.json'}, additionalProperties: {type: 'string'}},
+      'other.json': object(
+        {
+          list: {tsType: "ReadonlyArray<Address> | {Address: 'Address'} | x.Address"},
+          addr: {$ref: '#/definitions/Address'},
+        },
+        definitions(2),
+      ),
+    })
+    expect(types).toContain('[k: string]: string | BaseAddress | undefined;')
+    expect(types).toContain("list?: ReadonlyArray<OtherAddress> | {Address: 'Address'} | x.Address;")
+    expect(types).not.toMatch(/interface Address/)
+  })
+
+  test('has a type for each folder with the same file', async () => {
+    const order = (type: string) => object({id: {type}})
+    const same = {
+      'v1/order.json': order('string'),
+      'v2/order.json': {$ref: '../v1/order.json'},
+      'v4/order.json': order('string'),
+    }
+    expect(await compile(same)).toBe('export interface Order {\n  id?: string;\n}\n')
+    expect(await compile({...same, 'v3/order.json': order('number')})).toBe(`export type V2Order = V1Order;
+export type V4Order = V1Order;
+
+export interface V1Order {
+  id?: string;
+}
+export interface V3Order {
+  id?: number;
+}
+`)
+  })
+
+  test('a `$dynamicRef` leads where it does in each file alone', async () => {
+    const list = (id: string, type: string) => ({
+      $id: id,
+      $ref: 'list.json',
+      $defs: {item: {$dynamicAnchor: 'item', type}},
+    })
+    const files = {
+      'list.json': {type: 'array', items: {$dynamicRef: '#item'}, $defs: {item: {$dynamicAnchor: 'item'}}},
+      'numbers.json': {...list('numbers.json', 'number'), title: 'Numbers'},
+      'strings.json': {...list('strings.json', 'string'), title: 'Strings'},
+    }
+    const types = await compile(files)
+    expect(types).toBe(`export type ListItem = unknown;
+export type List = ListItem[];
+export type NumbersItem = number;
+export type Numbers = NumbersItem[];
+export type StringsItem = string;
+export type Strings = StringsItem[];
+`)
+  })
+
+  test('says so if two files outside have different types with one name', async () => {
+    const foo = (type: string) => object({x: {type}})
+    const files = {
+      'a.json': object({k: {$ref: 'e1/foo.json'}}),
+      'b.json': object({k: {$ref: 'e2/foo.json'}}),
+      'e1/foo.json': foo('string'),
+      'e2/foo.json': foo('number'),
+    }
+    const compiled = withFiles(files, dir =>
+      compileToOneFile([join(dir, 'a.json'), join(dir, 'b.json')], {declareExternallyReferenced: false}),
+    )
+    expect(compiled).rejects.toThrow('both have a type "Foo"')
+  })
+
   test('`declareExternallyReferenced: false` keeps what is the type of a whole file', async () => {
     const types = await withFiles(
       {'a.json': object({}), 'b.json': {$ref: 'ext.json'}, 'ext.json': object({}, {title: 'Ext'})},
@@ -249,6 +354,17 @@ export type SameYaml = number;
     const files = {'a.json': object({a: {$ref: '#/definitions/Good'}}, {definitions}), 'b.json': {const: 2}}
     expect(await compile(files)).toContain('Good')
     expect(compile(files, {unreachableDefinitions: true})).rejects.toThrow('"strng" is not a type')
+    // (which says nothing about the definitions of other files)
+    const common = {definitions: {Color: {enum: [1], tsEnumNames: ['Red']}}}
+    const color = {$ref: 'common.json#/definitions/Color'}
+    const types = await compile({
+      ...files,
+      'common.json': common,
+      'car.json': object({paint: color}),
+      'wall.json': object({coat: color}),
+    })
+    expect(types).toContain('paint?: Color;')
+    expect(types).toContain('coat?: Color;')
   })
 
   test('says what is wrong with each file, and where', async () => {

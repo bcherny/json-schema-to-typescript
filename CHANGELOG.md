@@ -154,7 +154,7 @@ If you use these options:
 
 ### Not breaking
 
-- **Many schemas can go into one file.** With `json2ts -i schemas/ -o types.d.ts`, a type that several schemas use is declared once, and different types with the same name get [names of their own](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#type-names) ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
+- **Many schemas can go into one file.** With `json2ts -i schemas/ -o types.d.ts`, a type that several schemas use is declared once, and different types with the same name are named after their files, such as `PersonKind` and `CompanyKind` ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
 - **Errors show the place in the file.** All mistakes in all files are listed at once, with the line and, for a misspelled type, definition, file or flag, what you may have meant:
 
   ```
