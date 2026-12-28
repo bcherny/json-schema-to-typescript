@@ -32,6 +32,8 @@ const QUIET_MS = 20
 const MAX_WAIT_MS = 200
 /** An error is only told if nothing changes for this long, as a file may have been half written */
 const ERROR_WAIT_MS = 50
+/** ... unless something has kept on changing for this long */
+const MAX_SILENCE_MS = 1000
 
 /**
  * Whether the system can watch a directory with all that is below it. (Windows then lets people move the directories in
@@ -81,6 +83,17 @@ export class Watcher {
   private lastChange = 0
   private wake: (() => void) | undefined
 
+  /** The real paths that changed since the last run began, and before that. `undefined` if the system didn't say */
+  private changed = new Set<string | undefined>()
+  private changedBefore = new Set<string | undefined>()
+
+  /** Directories that the system doesn't let us watch */
+  private readonly unwatchable = new Set<string>()
+  private readonly warned = new Set<string>()
+
+  /** Whether the first run is over. From then on, it's fine if there are no schemas */
+  isStarted = false
+
   // Of the current run
   private fingerprints = new Map<string, string>()
   private realPaths = new Map<string, string | undefined>()
@@ -102,9 +115,10 @@ export class Watcher {
    */
   async start(run: () => Promise<void>): Promise<never> {
     let since = performance.now()
-    let isFirst = true
     for (;;) {
       this.firstChange = undefined
+      this.changedBefore = this.changed
+      this.changed = new Set()
       this.fingerprints = new Map()
       this.realPaths = new Map()
       this.used = new Map()
@@ -119,7 +133,7 @@ export class Watcher {
         this.compiled = this.used
         this.removeOldOutputs()
       } catch (error) {
-        if (isFirst) {
+        if (!this.isStarted) {
           throw error
         }
         thrown = {error}
@@ -137,12 +151,15 @@ export class Watcher {
       if (thrown || [...this.used.values()].some(_ => _.error !== undefined && !_.isErrorTold)) {
         await sleep(ERROR_WAIT_MS)
       }
+      if (!this.watchers.size) {
+        this.fatal ??= new Error('The system does not let json2ts watch any of the folders that the schemas are in.')
+      }
       if (this.fatal) {
         throw this.fatal
       }
-      if (this.firstChange === undefined || isFirst) {
-        this.tell(thrown, duration, isFirst)
-        isFirst = false
+      if (this.firstChange === undefined || !this.isStarted || performance.now() - since > MAX_SILENCE_MS) {
+        this.tell(thrown, duration)
+        this.isStarted = true
         await this.nextChange()
         since = this.firstChange!
       }
@@ -187,7 +204,8 @@ export class Watcher {
   private watchStep(parent: string, name: string, links: number): string | undefined {
     const path = join(parent, name)
     // What the working directory is in can't be replaced without it. (And those are busy, as is the root)
-    if (dirname(parent) !== parent && !isBelow(path, process.cwd())) {
+    const isRoot = dirname(parent) === parent
+    if (!isBelow(path, process.cwd()) && !(isRoot && isDirectory(path))) {
       this.watch(parent, new Set([fold(name)]))
     }
     try {
@@ -208,12 +226,12 @@ export class Watcher {
     if (!segments[segments.length - 1].includes('**')) {
       segments.pop()
     }
-    const isSimple = !pattern.startsWith('!') && !/[{(][^})]*\//.test(pattern)
+    const isSimple = !pattern.startsWith('!') && segments.every(_ => _.split(/[{(]/).length === _.split(/[})]/).length)
     const options = {absolute: true, expandDirectories: false, onlyDirectories: true}
     const list = () =>
       isSimple
         ? glob(segments.map((_, i) => segments.slice(0, i + 1).join('/')).filter(Boolean), options)
-        : glob('**', {...options, cwd: base})
+        : glob('**', {...options, cwd: base, dot: true})
     // (again if there is a new one, as something may have been made in it before it was watched)
     const seen = new Set<string>()
     for (let count = -1; count !== seen.size;) {
@@ -234,11 +252,12 @@ export class Watcher {
     }
     seen.add(real)
     this.watch(real, 'all')
-    for (const entry of readdirSync(real, {withFileTypes: true})) {
-      const path = join(real, entry.name)
-      if (entry.isSymbolicLink() && statSync(path, {throwIfNoEntry: false})?.isDirectory()) {
-        this.watchWithLinks(path, seen)
-      }
+    try {
+      readdirSync(real, {withFileTypes: true})
+        .filter(_ => _.isSymbolicLink() && isDirectory(join(real, _.name)))
+        .forEach(_ => this.watchWithLinks(join(real, _.name), seen))
+    } catch {
+      // (the glob passes over a directory that it can't read, too)
     }
   }
 
@@ -255,7 +274,7 @@ export class Watcher {
     const before = this.compiled.get(key)
     const isSame =
       before !== undefined &&
-      !(before.isOnline && before.error !== undefined) &&
+      !(before.isOnline && before.error !== undefined && this.hasChanged(before)) &&
       [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
     const compiled = isSame ? before : await this.compileAgain(files, options, compile)
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
@@ -269,6 +288,11 @@ export class Watcher {
       files.forEach(([, output]) => this.current.add(realPath(output) ?? resolve(output)))
     }
     return compiled.result as T | undefined
+  }
+
+  /** Whether a file that was read for it was saved, even if that made no difference */
+  private hasChanged({read}: Compiled): boolean {
+    return this.changedBefore.has(undefined) || [...read.keys()].some(_ => this.changedBefore.has(this.watchPath(_)))
   }
 
   private async compileAgain(
@@ -312,10 +336,10 @@ export class Watcher {
     this.current.add(real)
   }
 
-  /** Whether the types at `path` were written by this process */
+  /** Whether this process wrote the types at `path`. (Not by their path, as they may have been moved with a folder) */
   hasWritten(path: string): boolean {
-    const types = this.outputs.get(realPath(path) ?? '')
-    return types !== undefined && types === textOf(path)
+    const types = textOf(path)
+    return [...this.outputs.values()].some(_ => _ === types)
   }
 
   /** Those of schemas that are gone. Not if somebody else changed them, though */
@@ -331,7 +355,7 @@ export class Watcher {
     }
   }
 
-  private tell(thrown: {error: unknown} | undefined, duration: number, isFirst: boolean): void {
+  private tell(thrown: {error: unknown} | undefined, duration: number): void {
     const failed = [...this.used.values()].filter(_ => _.error !== undefined)
     // (a file that many schemas refer to gives each of them the same error)
     const errors = new Map(failed.filter(_ => !_.isErrorTold).map(_ => [String(_.error), _.error]))
@@ -348,7 +372,7 @@ export class Watcher {
         this.updated.size && `updated ${nameOrCount(this.updated, 'files')}`,
         this.removed.size && `removed ${nameOrCount(this.removed, 'files')}`,
       ].filter(Boolean)
-      const done = isFirst ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
+      const done = !this.isStarted ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
       // (compiled together, none of them get types if one is wrong)
       const because =
         failed.length &&
@@ -358,7 +382,7 @@ export class Watcher {
       const line = [done, because].filter(Boolean).join(', ')
       console.log(
         `${new Date().toTimeString().slice(0, 8)} ${line[0].toUpperCase()}${line.slice(1)} (${Math.round(duration)} ms)` +
-          (isFirst ? '. Watching for changes.' : ''),
+          (this.isStarted ? '' : '. Watching for changes.'),
       )
     }
     this.isAnyDifferent = false
@@ -383,7 +407,8 @@ export class Watcher {
     }
   }
 
-  private onChange(): void {
+  private onChange(path: string | undefined): void {
+    this.changed.add(path)
     this.lastChange = performance.now()
     this.firstChange ??= this.lastChange
     this.wake?.()
@@ -409,7 +434,7 @@ export class Watcher {
         }
       }
     }
-    this.onChange()
+    this.onChange(join(directory, name))
   }
 
   private want(directory: string, names: Names): void {
@@ -426,7 +451,7 @@ export class Watcher {
     try {
       const watcher = watch(directory, {recursive: isTree}, (type, path) =>
         path === null
-          ? this.onChange()
+          ? this.onChange(undefined)
           : this.onEvent(resolve(directory, dirname(path)), type, basename(path), directory),
       )
       this.watchers.set(directory, watcher)
@@ -439,10 +464,21 @@ export class Watcher {
         if (this.watchers.get(directory) === watcher) {
           this.unwatch(directory)
         }
-        this.onChange()
+        this.onChange(undefined)
       })
     } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EACCES') {
+        this.unwatchable.add(directory)
+      }
       this.setFatal(error as NodeJS.ErrnoException)
+    }
+  }
+
+  /** (one that can be entered, but not listed) */
+  private warnIfUnwatchable(directory: string): void {
+    if (this.unwatchable.has(directory) && !this.warned.has(directory)) {
+      this.warned.add(directory)
+      console.error(`warning: changes in "${directory}" go unnoticed, as you don't have the permission to list it`)
     }
   }
 
@@ -460,7 +496,10 @@ export class Watcher {
 
   /** Tells whether a file has changed. (By its contents: times are too coarse for two changes in a row) */
   private fingerprint(file: string): string {
-    this.watchPath(file)
+    const real = this.watchPath(file)
+    if (real !== undefined) {
+      this.warnIfUnwatchable(dirname(real))
+    }
     let fingerprint = this.fingerprints.get(file)
     if (fingerprint === undefined) {
       try {
@@ -512,6 +551,14 @@ function fold(name: string): string {
 
 function isBelow(directory: string, path: string): boolean {
   return path === directory || path.startsWith(directory.endsWith(sep) ? directory : directory + sep)
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 function realPath(path: string): string | undefined {

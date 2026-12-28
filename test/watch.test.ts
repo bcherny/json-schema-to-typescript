@@ -96,6 +96,14 @@ suite('--watch', () => {
     p.write('types/b.d.ts', 'mine')
     await p.prints('No types changed', () => rmSync(p.path('schemas/b.json')))
     expect(p.read('types/b.d.ts')).toBe('mine')
+
+    // The last one is no exception
+    rmSync(p.path('schemas/v2'), {recursive: true})
+    rmSync(p.path('schemas/a.json'))
+    await p.until(() => !existsSync(p.path('types/a.d.ts')) && !existsSync(p.path('types/v2/deep/c.d.ts')))
+    expect(p.output).not.toContain('error')
+    p.write('schemas/new.json', schema('string'))
+    await p.types('types/new.d.ts', 'string')
   })
 
   test('follows files that a $ref leads to, also if they are missing', async () => {
@@ -154,6 +162,16 @@ suite('--watch', () => {
     await p.types('schemas/a.d.ts', 'boolean')
     await Bun.sleep(300)
     expect(p.output.trim().split('\n')).toHaveLength(3)
+
+    // The types move with their schemas, and are still ours
+    p.write('schemas/v1/b.json', schema('string'))
+    await p.types('schemas/v1/b.d.ts', 'string')
+    renameSync(p.path('schemas/v1'), p.path('schemas/v2'))
+    p.write('schemas/a.json', schema('number'))
+    await p.types('schemas/a.d.ts', 'number')
+    p.write('schemas/v2/b.json', schema('number'))
+    await p.types('schemas/v2/b.d.ts', 'number')
+    expect(p.output).not.toContain('error')
   })
 
   test('takes a glob, and follows folders that are new', async () => {
@@ -164,6 +182,16 @@ suite('--watch', () => {
     await p.types('types/b/schemas/b.d.ts', 'number')
     p.write('packages/b/schemas/b.json', schema('boolean'))
     await p.types('types/b/schemas/b.d.ts', 'boolean')
+  })
+
+  test('takes a glob with slashes in its choices', async () => {
+    const p = project({'p/a/a.json': schema('string'), 'p/.b/x/b.json': schema('string')})
+    mkdirSync(p.path('p/c'))
+    await p.start('-i', 'p/{a,{.b,c}/x}/*.json', '-o', 'types')
+    p.write('p/.b/x/new.json', schema('number'))
+    await p.types('types/.b/x/new.d.ts', 'number')
+    p.write('p/c/x/new.json', schema('number'))
+    await p.types('types/c/x/new.d.ts', 'number')
   })
 
   test('works with --imports', async () => {
@@ -245,13 +273,21 @@ suite('--watch', () => {
     })
 
     test('finds new files in linked folders with a glob', async () => {
-      const p = project({'far/b.json': schema('string'), 'schemas/sub/a.json': schema('string')})
+      const p = project({
+        'far/b.json': schema('string'),
+        'schemas/sub/a.json': schema('string'),
+        'list.json': '["a list"]',
+      })
       symlinkSync('../far', p.path('schemas/linked'))
+      symlinkSync('loop', p.path('schemas/loop'))
+      symlinkSync('../list.json', p.path('schemas/list.json'))
       await p.start('-i', 'schemas/**', '-o', 'types')
       p.write('far/n.json', schema('number'))
       await p.types('types/linked/n.d.ts', 'number')
       p.write('schemas/sub/n.json', schema('number'))
       await p.types('types/sub/n.d.ts', 'number')
+      p.write('list.json', schema('number'))
+      await p.types('types/list.d.ts', 'number')
     })
   })
 
@@ -265,7 +301,18 @@ suite('--watch', () => {
     await p.types('types/a.d.ts', 'number')
   })
 
-  test('tries a URL again at the next change', async () => {
+  test('tells about an error even if something never stops writing', async () => {
+    const p = project({'schemas/a.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    const writer = setInterval(() => p.write('schemas/log.json', schema('string', `T${Date.now()}`)), 10)
+    try {
+      await p.prints('errors in schemas/a.json', () => p.write('schemas/a.json', '{'))
+    } finally {
+      clearInterval(writer)
+    }
+  })
+
+  test('tries a URL again when the schema is saved', async () => {
     let isUp = false
     const server = Bun.serve({
       port: 0,

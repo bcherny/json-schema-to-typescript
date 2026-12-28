@@ -318,7 +318,7 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
   // Sorted, as they come in any order: that is the one they are printed in without --output
   const files = (await glob(argIn, {expandDirectories: false})).sort()
 
-  if (files.length === 0) {
+  if (files.length === 0 && !watcher?.isStarted) {
     throw new UsageError(
       `You passed a glob pattern "${argIn}", but there are no files that match that pattern in ${process.cwd()}`,
     )
@@ -384,15 +384,16 @@ async function processFiles(
 ) {
   if (watcher) {
     files = files.filter(([file]) => !isEditorFile(file))
+    files.forEach(([file]) => watcher!.watchPath(file))
   }
   const declarations = new Set(files.map(([file]) => file).filter(isDeclarationFile))
-  if (files.length && declarations.size === files.length) {
+  if (files.length && declarations.size === files.length && !watcher?.isStarted) {
     throw new UsageError(
       'The input has no schemas, only TypeScript declaration files. Are the input and output swapped?',
     )
   }
   files = files.filter(([file]) => !declarations.has(file) && isSchemaFile(file))
-  if (!files.length) {
+  if (!files.length && !watcher?.isStarted) {
     throw new UsageError(`There are no schemas in "${argv.input || argv._?.[0]}"`)
   }
   assertAllowed?.(files)
