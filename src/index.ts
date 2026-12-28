@@ -282,8 +282,8 @@ function compileSet(
         isOneFile && !options.unreachableDefinitions
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
-      const {ast, unreachableDefinitions, options: full} = await compiled
-      return {file, outputPath, ast, unreachableDefinitions, options: full}
+      const {ast, unreachableDefinitions, options: full, reservedNames} = await compiled
+      return {file, outputPath, ast, unreachableDefinitions, options: full, reservedNames: [...reservedNames.keys()]}
     }),
   )
 }
@@ -359,8 +359,11 @@ async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, time}) => {
-    const generated = toFile([options.bannerComment, ...generate(ast, options, unreachableDefinitions)], options.style)
+  ).then(({ast, unreachableDefinitions, options, reservedNames, time}) => {
+    const generated = toFile(
+      [options.bannerComment, ...generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())],
+      options.style,
+    )
     log('magenta', 'generator', time(), '✅ Result:', generated)
     return generated
   })
@@ -402,6 +405,8 @@ interface Compiled {
   ast: AST
   unreachableDefinitions: AST[]
   options: Options
+  /** The names of all definitions, used or not */
+  reservedNames: ReturnType<typeof definitionNames>
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
   externalDocuments?: ExternalDocuments
   time(): string
@@ -427,7 +432,6 @@ function compileToAST(
 
 /** What `parseDocument` made of a schema: types that have yet to get their names */
 interface Parsed extends Compiled {
-  reservedNames: ReturnType<typeof definitionNames>
   documentsById: SchemaSet['documentsById']
 }
 
@@ -541,7 +545,7 @@ async function nameTypes(
     )
   }
 
-  return {...rest, ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions}
+  return {...rest, reservedNames, ast: optimized, unreachableDefinitions: optimizedUnreachableDefinitions}
 }
 
 /** Compiles the other files that named types are from, to find out under which names they declare those */

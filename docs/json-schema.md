@@ -28,9 +28,9 @@
 
 A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`, else its file. To choose names yourself, use [`customName`](options.md).
 
-- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`.
+- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if another type wants that name.
 - **Same title, same type:** schemas that are identical share one type.
-- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name.
+- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name if anything uses it as it is.
 
   ```json
   {
@@ -49,6 +49,7 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
   }
   ```
 
+- **Items without a name** get one if an array with `maxItems` or `minItems` would repeat them so often that it makes the output shorter: `PersonFriendsItem` for the property `friends` of `Person`. To choose the name, give the items a `title`.
 - **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Choose the type yourself
@@ -73,6 +74,8 @@ export const enum Level {
   High = 2
 }
 ```
+
+Write such types to a `.ts` file (`-o level.ts`), not a `.d.ts` file. An enum is also a value, and a `.d.ts` file has none, so bundlers such as esbuild can't build code that uses `Level.High`.
 
 Give one distinct name per value. A name that looks like a number gets a leading underscore (`_1`). If the `enum` holds anything besides strings and numbers, it becomes a union and the names are not used.
 
