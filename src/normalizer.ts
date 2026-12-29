@@ -33,7 +33,7 @@ import {
   unwrapType,
   withParts,
 } from './utils'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -223,6 +223,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   if ((typeof type !== 'string' && !Array.isArray(type)) || !(schema.anyOf || schema.oneOf)) {
     return
   }
+  // Nothing but one list of members gives the type, so a member that says nothing would make it `unknown`
+  const isOnlyMembers = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_)).length === 1
   // The copies and lists this rule makes. Whatever one of them ends up holding that was not made
   // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
   const made = new Set<object>()
@@ -269,9 +271,11 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       // anchors, programmatic callers) is not retyped everywhere else it appears.
       const dereferenced = dereferencedPaths.has(member)
       if (member.type === undefined) {
-        // An untyped member already parses as an open object, so an `object` parent has
+        // An untyped member with a shape already parses as an open object, so an `object` parent has
         // nothing to add (and its required-only members are the parser's to narrow).
-        if (typeof type === 'string' && type !== 'object' && !hasOwnType(member) && !dereferenced) {
+        const isBounded =
+          (typeof type === 'string' && type !== 'object') || (isOnlyMembers && owner === schema && isShapeless(member))
+        if (isBounded && !hasOwnType(member) && !dereferenced) {
           changed = true
           return [copyOf(member, {type})]
         }
