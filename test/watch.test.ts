@@ -106,6 +106,16 @@ suite('--watch', () => {
     await p.types('types/new.d.ts', 'string')
   })
 
+  test('leaves types that somebody formats alone, until their schema changes', async () => {
+    const p = project({'schemas/a.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    p.write('types/a.d.ts', 'formatted')
+    await Bun.sleep(400)
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    p.write('schemas/a.json', schema('number'))
+    await p.types('types/a.d.ts', 'number')
+  })
+
   test('follows files that a $ref leads to, also if they are missing', async () => {
     const p = project({
       'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../shared/b c.json"}}}',
@@ -195,7 +205,12 @@ suite('--watch', () => {
     p.write('schemas/a.json', schema('boolean'))
     await p.types('schemas/a.d.ts', 'boolean')
     await Bun.sleep(300)
-    expect(p.output.trim().split('\n')).toHaveLength(3)
+    const lines = p.output.trim().split('\n')
+    expect(lines.map(_ => _.replace(/^\S+ | \(.*/g, ''))).toEqual([
+      'Compiled 1 schema',
+      'Updated schemas/a.d.ts',
+      'Updated schemas/a.d.ts',
+    ])
 
     // The types move with their schemas, and are still ours
     p.write('schemas/v1/b.json', schema('string'))
@@ -304,6 +319,28 @@ suite('--watch', () => {
       await p.types('types/a.d.ts', 'b?: 2')
       p.write('v2/b.json', '{"enum": [3]}')
       await p.types('types/a.d.ts', 'b?: 3')
+    })
+
+    test('misses nothing that is saved while it starts or stops watching folders', async () => {
+      const p = project({
+        'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../current/b.json"}}}',
+        'schemas/c.json': schema('string'),
+        'v0/b.json': '{"enum": [0]}',
+        'v1/b.json': '{"enum": [1]}',
+      })
+      symlinkSync('v0', p.path('current'))
+      await p.start('-i', 'schemas', '-o', 'types')
+      // (macOS lost some of those, depending on how many milliseconds were in between)
+      for (let i = 1; i <= 24; i++) {
+        symlinkSync(`v${i % 2}`, p.path('new'))
+        renameSync(p.path('new'), p.path('current'))
+        await Bun.sleep(i * 2)
+        p.write('schemas/c.json', `{"title": "C", "enum": [${i}]}`)
+        await p.types('types/c.d.ts', `C = ${i};`)
+        p.write(`v${i % 2}/b.json`, `{"enum": [${i}]}`)
+        await p.types('types/a.d.ts', `b?: ${i};`)
+      }
+      expect(p.output).not.toContain('error')
     })
 
     test('finds new files in linked folders with a glob', async () => {

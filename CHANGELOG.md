@@ -149,7 +149,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {path: string; git?: never} | {git: string; path?: never}    // after
   ```
 
-  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false`, nothing changes.
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false` or `removeOptionalIfDefaultExists`, nothing changes.
 
 - **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
 
