@@ -1353,6 +1353,25 @@ describe('names of items that would be written many times', () => {
     expect(await namesOf(schema, {bannerComment: false as unknown as string})).toEqual(['Config', 'ConfigFriendsItem'])
   })
 
+  test.each([
+    ['an object', {type: 'object', properties: {friends: list(item('name'))}}, ['Config', 'ConfigFriendsItem']],
+    ['an array', list(item('name')), ['Config', 'ConfigItem']],
+    [
+      'an object that refers to another',
+      {
+        type: 'object',
+        properties: {friends: list(item('name')), pet: {$ref: '#/definitions/Pet'}},
+        definitions: {Pet: {type: 'object', properties: {toys: list(item('name'))}}},
+      },
+      ['Config', 'Pet', 'ConfigFriendsItem', 'PetToysItem'],
+    ],
+  ])(
+    'declared after the types that use them, so that the type of the schema stays first: %s',
+    async (_, schema, names) => {
+      expect(Object.keys(await typesOf(schema))).toEqual(names)
+    },
+  )
+
   test('none of several items that want one name gets it', async () => {
     const properties = {
       'foo-bar': list(item('a')),
