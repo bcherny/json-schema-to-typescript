@@ -114,6 +114,7 @@ class Generator {
     if (this.chance(0.05)) schema.minProperties = 1 + this.upTo(2)
     if (this.chance(0.05)) schema.not = {required: this.some(KEYS, 1)}
     if (this.chance(0.12)) Object.assign(schema, this.condition(schema, depth))
+    if (this.chance(0.1)) schema.dependentSchemas = {[this.pick(KEYS)]: this.branch(depth)}
     if (this.chance(0.1)) schema[this.pick(['allOf', 'anyOf', 'oneOf'])] = this.list(1 + this.upTo(3), () => this.object(depth + 2))
     return schema
   }
@@ -121,12 +122,15 @@ class Generator {
   condition(schema, depth) {
     const key = this.pick(KEYS)
     if (this.chance(0.7)) schema.properties = {...schema.properties, [key]: {enum: STRINGS}}
-    const branch = () => (this.chance(0.4) ? {required: this.some(KEYS, 1)} : this.object(depth + 2))
     const condition = {if: {properties: {[key]: this.chance(0.7) ? {const: this.pick(STRINGS)} : {enum: this.some(STRINGS, 1)}}}}
     if (this.chance(0.6)) condition.if.required = [key]
-    if (this.chance(0.8)) condition.then = branch()
-    if (this.chance(0.5)) condition.else = branch()
+    if (this.chance(0.8)) condition.then = this.branch(depth)
+    if (this.chance(0.5)) condition.else = this.branch(depth)
     return condition
+  }
+
+  branch(depth) {
+    return this.chance(0.4) ? {required: this.some(KEYS, 1)} : this.object(depth + 2)
   }
 
   array(depth) {
@@ -180,11 +184,14 @@ class Generator {
       const {$ref, ...rest} = schema
       return this.merge([$ref === ROOT ? this.root : this.definitions[$ref.split('/').pop()], rest], depth)
     }
-    const {allOf, anyOf, oneOf, if: _if, then, else: otherwise, ...own} = schema
+    const {allOf, anyOf, oneOf, if: _if, then, else: otherwise, dependentSchemas, ...own} = schema
     const parts = [...(allOf ?? [])]
     if (anyOf) parts.push(this.pick(anyOf))
     if (oneOf) parts.push(this.pick(oneOf))
     if (_if) parts.push(...(this.chance(0.5) ? [_if, then] : [otherwise]).filter(Boolean))
+    for (const [key, one] of Object.entries(dependentSchemas ?? {})) {
+      if (this.chance(0.5)) parts.push({type: 'object', required: [key]}, one)
+    }
     if (parts.length) return this.merge([...parts, own], depth)
     if ('const' in schema) return schema.const
     if (schema.enum) return this.pick(schema.enum)
@@ -249,12 +256,13 @@ function toDraft7(schema) {
   const convert = node => {
     if (Array.isArray(node)) return node.map(convert)
     if (node === null || typeof node !== 'object') return node
-    const {$defs, prefixItems, items, dependentRequired, unevaluatedItems, unevaluatedProperties, ...rest} = node
+    const {$defs, prefixItems, items, unevaluatedItems, unevaluatedProperties, ...others} = node
+    const {dependentRequired, dependentSchemas, ...rest} = others
     if (prefixItems) {
       rest.items = prefixItems
       if (items !== undefined) rest.additionalItems = items
     } else if (items !== undefined) rest.items = items
-    if (dependentRequired) rest.dependencies = dependentRequired
+    if (dependentRequired || dependentSchemas) rest.dependencies = {...dependentRequired, ...dependentSchemas}
     if ($defs) rest.definitions = $defs
     if (rest.$ref) rest.$ref = rest.$ref.replace('$defs', 'definitions')
     return Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, convert(value)]))
@@ -275,12 +283,13 @@ function isFair(node, isCondition = false) {
   if (isMissingType || isOpen) return false
   return Object.entries(node).every(([key, value]) => {
     if (key === 'const' || key === 'enum') return true
-    if (MAPS.includes(key)) return Object.values(value).every(one => isFair(one))
+    if (MAPS.includes(key)) return Object.values(value).every(one => isFair(one, DEPENDENTS.includes(key)))
     return isFair(value, ['if', 'then', 'else', 'not'].includes(key))
   })
 }
 
-const MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentRequired', 'dependencies']
+const DEPENDENTS = ['dependentSchemas', 'dependencies']
+const MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentRequired', ...DEPENDENTS]
 const TYPED_KEYWORDS = [
   ...['properties', 'required', 'additionalProperties', 'patternProperties', 'propertyNames', 'dependentRequired'],
   ...['dependencies', 'minProperties', 'unevaluatedProperties'],
