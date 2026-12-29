@@ -9,6 +9,7 @@ import {join} from 'path'
 import {brotliCompressSync, deflateSync, gzipSync} from 'zlib'
 import {compile, compileFiles, JSONSchema, RefOptions} from '../src'
 import {download} from '../src/download'
+import {readDocument} from '../src/files'
 import {hasOnly} from './e2eCases'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -116,6 +117,23 @@ suite('download', () => {
       expect(await download(url, local)).toHaveLength(10 ** 6)
       await expect(download(url, {...local, maxContentLength: 10 ** 5})).rejects.toThrow('larger than 100000 bytes')
     }
+  })
+
+  test('there is a limit to how many files a schema downloads', async () => {
+    let requests = 0
+    const url = await serve((_, response) => {
+      requests++
+      response.end('{}')
+    })
+    const downloads = {left: 2}
+    const mine = {order: 300, canRead: true, read: () => '{}'}
+    const read = (name: string, resolve: RefOptions['resolve']) => readDocument(`${url}/${name}`, {resolve}, downloads)
+
+    await read('own', {mine, http: false})
+    const results = await Promise.allSettled(['a', 'b', 'c'].map(_ => read(_, {mine, http: local})))
+    expect(results.map(_ => _.status)).toEqual(['fulfilled', 'fulfilled', 'rejected'])
+    expect(String((results[2] as PromiseRejectedResult).reason)).toContain('the schema needs more than 10000 downloads')
+    expect(requests).toBe(2)
   })
 
   test('a schema from elsewhere cannot lead to local files', async () => {

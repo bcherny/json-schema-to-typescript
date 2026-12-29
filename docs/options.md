@@ -4,7 +4,7 @@ All options are optional. Pass them as the last argument in [code](api.md), or a
 
 | key | type | default | description |
 |-|-|-|-|
-| additionalProperties | boolean | `true` | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown` |
+| additionalProperties | boolean | `true` | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown`. When `false`, only objects that say nothing about their keys do, such as a plain `{"type": "object"}` |
 | bannerComment | string | a note that the file is generated, and `/* eslint-disable */` | Comment at the top of each file |
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the type name for a schema, or `undefined` to use the default. `keyNameFromDefinition` is the schema's key under `definitions` (for a TypeScript enum elsewhere, its property name). It can be missing, so fall back to `schema.$id` or `schema.title` |
 | cwd | string | `process.cwd()`, or the input file's directory | Directory that relative [`$ref`](https://json-schema.org/understanding-json-schema/structuring)s resolve from. For `compileFiles`: the directory that `filename` and `outputPath` are relative to |
@@ -52,7 +52,7 @@ await compileFromFile('order.json', {
 | Key | Description |
 |-|-|
 | resolve.external | `false` refuses all `$ref`s to other files and URLs |
-| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers` (sent to every site that a `$ref` or the `$id` around it names, so a token belongs in a resolver of your own), `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#refs-to-localhost) |
+| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers` (sent to every site that a `$ref` or the `$id` around it names, so a token belongs in a resolver of your own), `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#refs-to-localhost). A schema can download up to 10,000 files |
 | resolve.&lt;name> | Your own way to read files. `canRead` is a function, a pattern for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise, and `undefined` if there is no such file. The lowest `order` goes first (`file` has 100, `http` 200), and the next one if it throws |
 | parse.&lt;name> | Your own way to parse files, with `canParse` and `parse({url, extension, data})`. `json` has the order 100, `yaml` 200, `text` 300 |
 | dereference.circular | `false` refuses schemas that refer back to themselves |
