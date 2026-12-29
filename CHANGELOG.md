@@ -149,14 +149,6 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {name?: string; extra?: {[k: string]: unknown}} // after
   ```
 
-  It also no longer rejects every value for an object with an empty `properties` beside `allOf`, `anyOf` or `oneOf` ([#1019](https://github.com/bcherny/json-schema-to-typescript/pull/1019)):
-
-  ```ts
-  // {"properties": {}, "allOf": [{"$ref": "#/definitions/Person"}]}
-  Person & {[k: string]: never}   // before
-  Person & {[k: string]: unknown} // after
-  ```
-
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
   ```ts

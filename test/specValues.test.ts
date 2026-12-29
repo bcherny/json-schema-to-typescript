@@ -119,13 +119,6 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {additionalProperties: false},
   ],
   [
-    'an object with an empty list of properties beside allOf, closed by the option',
-    {type: 'object', properties: {}, allOf: [{type: 'object', properties: {a: {type: 'string'}}, required: ['a']}]},
-    [{a: 'x'}],
-    [{}, {a: 1}, 'x'],
-    {additionalProperties: false},
-  ],
-  [
     'dependentRequired of a property that its default makes required',
     {
       type: 'object',

@@ -459,10 +459,6 @@ const KEY_NAMING_KEYWORDS = [
   ...['dependencies', 'dependentRequired', 'dependentSchemas', '$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
 ] as const
 
-function hasMembers(schema: LinkedJSONSchema): boolean {
-  return [schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.some(_ => _ !== schema))
-}
-
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
     return
@@ -480,8 +476,7 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     !isEmptyObject ||
     schema.maxProperties === 0 ||
     allowedNames(schema) !== undefined ||
-    // (an empty `properties` doesn't close an object that gets its keys from the members of an `allOf` beside it)
-    (KEY_NAMING_KEYWORDS.some(_ => _ in schema) && !(isPlainObject(schema.properties) && hasMembers(schema)))
+    KEY_NAMING_KEYWORDS.some(_ => _ in schema)
   if (options.additionalProperties === false && !namesKeys) {
     schema.additionalProperties = true
     return
