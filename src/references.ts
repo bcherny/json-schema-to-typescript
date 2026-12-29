@@ -127,7 +127,6 @@ const HOLDS = new Map<string, Kind>([
   ...SCHEMA_HOLDING_KEYWORDS.map(([key, holds]) => [key, holds === 'schemaMap' ? 'map' : 'schema'] as const),
   ['contains', 'schema'],
   ['contentSchema', 'schema'],
-  ['dependentSchemas', 'map'],
 ])
 
 interface Draft {

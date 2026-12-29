@@ -96,17 +96,18 @@ Versions of JSON Schema are called drafts. The table above covers draft 4 and th
 | `$ref` next to other keywords | 2019-09 | Keywords that add to the target, such as `properties` or `required`, give `Foo & {…}`. Keywords that adjust it, such as `type`, `enum` or `additionalProperties`, give a changed copy, which may get a name of its own |
 | `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`, but the type stays open where another keyword may allow more |
 | `dependentRequired` | 2019-09 | A union: `{card?: never} \| {address: string}` if a `card` needs an `address`. With more than five in a schema, they are ignored. Lists in draft 4's `dependencies` work the same way |
+| `dependentSchemas` | 2019-09 | `{card: {…}}` is read as `if: {required: ['card']}, then: {…}`, and the same parts of it count (see below). The `card` has to be in the `properties`. Schemas in draft 4's `dependencies` work the same way |
 | `if`, `then`, `else` | draft 7 | A union with a member for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list the values, as in an `enum`; otherwise, only whether the property is there counts. A member says which properties are required or not allowed, and gives a type to those that have none outside the `then` or `else`. The rest is ignored |
 | `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching anchor in the schema you compile, or else the only one there is. `unknown` if several match |
 
 ## Not supported
 
-Ignored for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
+Ignored for now: [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
 
 Ignored because a TypeScript type can't check them:
 
 - **Numbers:** `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
 - **Strings:** `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you use the [`formatTypes` option](options.md))
 - **Arrays:** `uniqueItems`, `contains`, `minContains`, `maxContains`
-- **Objects:** `maxProperties`, `writeOnly`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
+- **Objects:** `maxProperties`, `writeOnly`, and `minProperties` (unless it makes every property required)
 - **Combinations:** `disallow`, most uses of `not`, and the "exactly one" part of `oneOf`, which is treated like `anyOf`
