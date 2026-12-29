@@ -1,4 +1,4 @@
-import {carryDefaults} from './defaults'
+import {carryDefaults, noteDropped} from './defaults'
 import {isAddress, nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
@@ -949,6 +949,7 @@ rules.set(
     if (kept.length === members.length) {
       return
     }
+    noteDropped(kept.length === 0 ? schema : members, members.filter(_ => !kept.includes(_)))
     if (kept.length === 0) {
       delete schema.allOf
     } else {

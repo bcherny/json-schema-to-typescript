@@ -133,7 +133,7 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
           const [named, unnamed] = [true, false].map(is =>
             optimizedAST.params.filter(_ => (_.standaloneName !== undefined) === is),
           )
-          // (in an intersection both apply, so what one says holds)
+          // (in an intersection, the name is of a type that says its own)
           if (optimizedAST.type === 'UNION') {
             named.forEach(kept => unnamed.forEach(_ => keepSharedDefaults(kept, _)))
           }
@@ -147,8 +147,8 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         const type = generateType(_, options)
         const same = types.get(type)
         if (same) {
-          if (optimizedAST.type === 'UNION') {
-            keepSharedDefaults(same, _)
+          if (optimizedAST.type === 'UNION' || !hasStandaloneName(same)) {
+            keepSharedDefaults(same, _, optimizedAST.type === 'INTERSECTION')
           }
           return false
         }

@@ -341,6 +341,46 @@ export interface Named {
     expect(await compile(schema as JSONSchema, 'Root')).toContain('@default 3')
   })
 
+  test('are found in a `then`, and in what is beside a `$ref`', async () => {
+    const definitions = {
+      Port: {type: 'integer', default: 8080},
+      Map: {
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          properties: {
+            a: {allOf: [{$ref: '#/definitions/Port'}, {default: 2}]},
+            b: {type: 'object', default: {max: 3, wait: 10}},
+            default: {type: 'object', properties: {x: {type: 'string'}}},
+          },
+        },
+      },
+    }
+    const port = {allOf: [{$ref: '#/definitions/Port'}, {default: 2}]}
+    const conditional = {
+      properties: {mode: {enum: ['a', 'b']}, port: {}},
+      required: ['mode'],
+      if: {properties: {mode: {const: 'a'}}},
+      then: {properties: {port}},
+    }
+    const output = await compile({...conditional, definitions} as JSONSchema, 'Root')
+    expect(output).toContain('@default 2\n')
+    expect(output).not.toContain('@default 8080')
+
+    const beside = {a: {description: 'd'}, b: {default: {max: 1}}, default: {properties: {y: {type: 'string'}}}}
+    const map = {$ref: '#/definitions/Map', additionalProperties: {properties: beside}}
+    const combined = await compile({properties: {map}, definitions} as JSONSchema, 'Root')
+    expect(combined.match(/@default .*/g)).toEqual(['@default 2', '@default {"max":1}'])
+    expect(combined).toMatch(/default\?: {\s+x\?: string;\s+y\?: string;/)
+  })
+
+  test('are left out if two parts of an `allOf` disagree', async () => {
+    const part = (rest: object) => ({type: 'object', properties: {n: {type: 'integer', ...rest}}})
+    const compiled = (...parts: object[]) => compile({properties: {x: {allOf: parts}}} as JSONSchema, 'Root')
+    expect(await compiled(part({default: 1}), part({default: 3}))).not.toContain('@default')
+    expect(await compiled(part({default: 1}), part({}))).toContain('@default 1')
+  })
+
   test('are not those of a property that is excluded', async () => {
     const definitions = {P: {type: 'integer', default: 5}}
     const schema = {type: 'object', properties: {a: {$ref: '#/definitions/P'}}, not: {required: ['a']}, definitions}

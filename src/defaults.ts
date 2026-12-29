@@ -45,17 +45,31 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
   }
 }
 
-/** For a map of properties made from others: each has what the first one of `from` that has the property says of it */
+/** For a map of properties made from others: each has the default that the first one of `from` that has any says */
 export function carryDefaults(to: object, ...from: object[]): void {
   const found = new Map<string, string | undefined>()
   for (const key of Object.keys(to)) {
-    const known = written.get(from.find(_ => Object.prototype.hasOwnProperty.call(_, key)) ?? to)
-    if (known?.has(key)) {
-      found.set(key, known.get(key))
+    const having = from.filter(_ => Object.prototype.hasOwnProperty.call(_, key))
+    if (having.some(_ => written.get(_)?.has(key))) {
+      const texts = having.map(_ => defaultTextOf(_ as Record<string, unknown>, key))
+      found.set(
+        key,
+        texts.find(_ => _ !== undefined),
+      )
     }
   }
   if (found.size) {
     written.set(to, found)
+  }
+}
+
+/** For an `allOf` that members were dropped from (or a schema that lost all of it): what those say, as `{default: 2}` */
+const dropped = new WeakMap<object, unknown[]>()
+
+export function noteDropped(holder: object, members: unknown[]): void {
+  const withDefault = members.filter(_ => isPlainObject(_) && 'default' in (_ as JSONSchema))
+  if (withDefault.length) {
+    dropped.set(holder, [...(dropped.get(holder) ?? []), ...withDefault])
   }
 }
 
@@ -87,6 +101,12 @@ function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): s
       const {allOf, anyOf} = next as JSONSchema
       if ('default' in (next as JSONSchema)) {
         texts.add(textOfDefault((next as JSONSchema).default))
+        continue
+      }
+      // (what only says a default is there to replace that of the others)
+      const said = dropped.get(next as object) ?? (allOf && dropped.get(allOf))
+      if (said) {
+        level.push(...said)
         continue
       }
       if (Array.isArray(allOf)) {
@@ -234,12 +254,17 @@ export class SameTypes {
     }
   }
 
-  /** Leaves out the defaults on which types that are the same disagree. Those may be the same as others, and so on */
-  leaveOutOthers(): void {
+  /**
+   * Leaves out the defaults on which types that are the same disagree. Those may be the same as others, and so on
+   *
+   * @param areAllOf whether a value has all of the types, so that what just one says holds
+   */
+  leaveOutOthers(areAllOf = false): void {
     for (let before = -1, count = 0; count > before;) {
       before = count
       for (const pair of this.pairs) {
-        if (pair[0].defaultText !== pair[1].defaultText) {
+        const [one, other] = pair.map(_ => _.defaultText)
+        if (one !== other && !(areAllOf && (one ?? other) === (other ?? one))) {
           pair.forEach(_ => delete _.defaultText)
           count++
         }
@@ -248,11 +273,11 @@ export class SameTypes {
   }
 }
 
-/** Leaves out the defaults on which these types disagree, which are the same otherwise, and of which either may apply */
-export function keepSharedDefaults(one: AST, other: AST): void {
+/** Leaves out the defaults on which these types disagree, which are the same otherwise */
+export function keepSharedDefaults(one: AST, other: AST, areAllOf = false): void {
   const types = new SameTypes()
   types.add(one, other)
-  types.leaveOutOthers()
+  types.leaveOutOthers(areAllOf)
 }
 
 function leaveOutDefaults(ast: AST): void {
