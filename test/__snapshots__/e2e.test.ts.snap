@@ -288650,6 +288650,24 @@ exports[`arrayMaxItemsUnnamedItems.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export interface Person {
+  /**
+   * The closest ones
+   */
+  friends?:
+    | []
+    | [PersonFriendsItem]
+    | [PersonFriendsItem, PersonFriendsItem]
+    | [PersonFriendsItem, PersonFriendsItem, PersonFriendsItem]
+    | [PersonFriendsItem, PersonFriendsItem, PersonFriendsItem, PersonFriendsItem];
+  languages?:
+    | []
+    | [PersonLanguagesItem]
+    | [PersonLanguagesItem, PersonLanguagesItem]
+    | [PersonLanguagesItem, PersonLanguagesItem, PersonLanguagesItem];
+  nicknames?: [] | [string] | [string, string] | [string, string, string];
+}
+
 /**
  * Someone else
  */
@@ -288671,24 +288689,6 @@ export type PersonFriendsItem = {
   ];
 };
 export type PersonLanguagesItem = "Dutch" | "English" | "French" | "Spanish";
-
-export interface Person {
-  /**
-   * The closest ones
-   */
-  friends?:
-    | []
-    | [PersonFriendsItem]
-    | [PersonFriendsItem, PersonFriendsItem]
-    | [PersonFriendsItem, PersonFriendsItem, PersonFriendsItem]
-    | [PersonFriendsItem, PersonFriendsItem, PersonFriendsItem, PersonFriendsItem];
-  languages?:
-    | []
-    | [PersonLanguagesItem]
-    | [PersonLanguagesItem, PersonLanguagesItem]
-    | [PersonLanguagesItem, PersonLanguagesItem, PersonLanguagesItem];
-  nicknames?: [] | [string] | [string, string] | [string, string, string];
-}
 "
 `;
 
@@ -288706,11 +288706,6 @@ export type NameOrPerson =
       name?: string;
       [k: string]: unknown;
     };
-export type SubFriendsItem = {
-  name?: string;
-  address?: string;
-  language?: string;
-};
 
 export interface Root {
   sub?: Sub;
@@ -288763,6 +288758,12 @@ export interface Base {
   }[];
   [k: string]: unknown;
 }
+
+export type SubFriendsItem = {
+  name?: string;
+  address?: string;
+  language?: string;
+};
 "
 `;
 

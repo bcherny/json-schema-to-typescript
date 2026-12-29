@@ -52,7 +52,7 @@ await compileFromFile('order.json', {
 | Key | Description |
 |-|-|
 | resolve.external | `false` refuses all `$ref`s to other files and URLs |
-| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers` (sent to every site that a `$ref` or the `$id` around it names, so a token belongs in a resolver of your own), `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#refs-to-localhost) |
+| resolve.file, resolve.http | `false` refuses files or URLs. `http` also takes `headers` (sent to every site that a `$ref` or the `$id` around it names, so a token belongs in a resolver of your own), `timeout` (60,000 ms), `redirects` (5), `maxContentLength` (50 MB) and [`safeUrlResolver`](#refs-to-localhost). A schema can download up to 10,000 files |
 | resolve.&lt;name> | Your own way to read files. `canRead` is a function, a pattern for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise, and `undefined` if there is no such file. The lowest `order` goes first (`file` has 100, `http` 200), and the next one if it throws |
 | parse.&lt;name> | Your own way to parse files, with `canParse` and `parse({url, extension, data})`. `json` has the order 100, `yaml` 200, `text` 300 |
 | dereference.circular | `false` refuses schemas that refer back to themselves |

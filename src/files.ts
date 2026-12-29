@@ -145,10 +145,17 @@ function parseText(data: unknown, parse: (text: string) => unknown): unknown {
   return typeof text !== 'string' ? text : text.trim() ? parse(text.replace(/^\uFEFF/, '')) : undefined
 }
 
-/** @param location a URL */
+/** For one schema. A server could answer each URL with a schema that leads to the next one, forever. (Azure's needs 2,800) */
+export const MAX_DOWNLOADS = 10_000
+
+/**
+ * @param location a URL
+ * @param downloads how many more there can be for the schema
+ */
 export async function readDocument(
   location: string,
   {resolve, parse}: RefOptions,
+  downloads = {left: MAX_DOWNLOADS},
 ): Promise<{url: string; data: unknown; document: unknown}> {
   // (on Windows, `C:/x` or `//server/x`)
   const url = location.replace(/^file:(?:\/\/\/(?=[a-z]:)|\/\/(?=\/))?/i, '')
@@ -164,6 +171,10 @@ export async function readDocument(
   const data = await firstOf(
     resolvers,
     async _ => {
+      const isDownload = _.read === RESOLVERS.http.read
+      if (isDownload && downloads.left-- <= 0) {
+        throw new TooManyDownloads(`the schema needs more than ${MAX_DOWNLOADS} downloads`)
+      }
       const data = await call(_, _.read, file)
       if (data === undefined) {
         throw new NoSuchFile('there is nothing')
@@ -230,10 +241,16 @@ async function firstOf<T>(
       return await run(plugin)
     } catch (error) {
       failures.push(error)
+      if (error instanceof TooManyDownloads) {
+        break
+      }
     }
   }
   throw failures.length ? failures[failures.length - 1] : new Error('nothing can')
 }
+
+/** (another resolver can't help) */
+class TooManyDownloads extends Error {}
 
 class NoSuchFile extends Error {
   readonly code = 'ENOENT'
