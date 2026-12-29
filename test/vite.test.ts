@@ -64,6 +64,33 @@ suite('the Vite plugin', () => {
     expect(failed.output).not.toContain('vite.js:')
   }, 60_000)
 
+  test('keeps types in the directory that Vite empties, and makes them again for each build', async () => {
+    project({
+      'json2ts.config.ts': "export default {input: 'schemas', output: 'dist/types'}",
+      'build.js': `
+        import {existsSync, readFileSync, writeFileSync} from 'node:fs'
+        import {build} from 'vite'
+        import {vitePlugin} from 'json-schema-to-typescript'
+        const plugins = [vitePlugin()]
+        const run = async type => {
+          writeFileSync('schemas/name.json', JSON.stringify({title: 'Name', type}))
+          await build({configFile: false, plugins}).catch(_ => console.log('Failed'))
+          console.log(existsSync('dist/types/name.d.ts') && readFileSync('dist/types/name.d.ts', 'utf-8').trim().split('\\n').at(-1))
+        }
+        await run('string')
+        await run('strng')
+        await run('number')`,
+    })
+    const {code, output} = await run('build.js')
+    expect(code).toBe(0)
+    expect(output.match(/^(export type.*|Failed)$/gm)).toEqual([
+      'export type Name = string;',
+      'Failed',
+      'export type Name = string;',
+      'export type Name = number;',
+    ])
+  }, 60_000)
+
   test('finds the config beside the root, and says so if there is none', async () => {
     project({'src/index.html': ''})
     expect((await run(VITE, 'build', 'src', '--config', 'vite.config.ts')).code).toBe(0)
@@ -78,6 +105,7 @@ suite('the Vite plugin', () => {
       'json2ts.config.ts': 'export default {', // broken from the start
       'dev.js': `
         import {readFileSync, writeFileSync} from 'node:fs'
+        import {vitePlugin} from 'json-schema-to-typescript'
         import {createServer} from 'vite'
         const until = async isDone => {
           for (const start = Date.now(); !isDone(); await new Promise(_ => setTimeout(_, 5))) {
@@ -85,8 +113,10 @@ suite('the Vite plugin', () => {
           }
         }
         const types = () => { try { return readFileSync('types/name.d.ts', 'utf-8') } catch { return '' } }
-        const server = await createServer({server: {port: 0}})
+        // (the plugin object stays the same in a restart)
+        const server = await createServer({configFile: false, plugins: [vitePlugin()], server: {port: 0}})
         await server.listen()
+        await server.restart()
         const {port} = server.httpServer.address()
         const page = new WebSocket('ws://localhost:' + port + '/?token=' + server.config.webSocketToken, 'vite-hmr')
         const messages = []
@@ -100,6 +130,20 @@ suite('the Vite plugin', () => {
         await until(() => last().err?.message.startsWith('"strng" is not a type'))
         writeFileSync('schemas/name.json', '{"title": "Name", "type": "number"}')
         await until(() => types().includes('Name = number') && last().type === 'update')
+
+        // One of two mistakes is fixed
+        writeFileSync('schemas/a.json', '{"type": "strng"}')
+        writeFileSync('schemas/b.json', '{"type": "nmber"}')
+        await until(() => last().err?.message.includes('strng') && last().err.message.includes('nmber'))
+        writeFileSync('schemas/a.json', '{"type": "string"}')
+        await until(() => last().err?.message.startsWith('"nmber"'))
+        writeFileSync('schemas/name.json', '{"title": "Name", "type": "boolean"}')
+        await until(() => types().includes('Name = boolean'))
+        await new Promise(_ => setTimeout(_, 200))
+        if (last().type !== 'error') throw new Error('It went away')
+
+        writeFileSync('schemas/b.json', '{"type": "number"}')
+        await until(() => last().type === 'update')
         page.close()
         await server.close()
         console.log('All of it happened')`, // (and nothing keeps the process alive)
@@ -110,10 +154,11 @@ suite('the Vite plugin', () => {
 
   test('ends with Vite, however that ends', async () => {
     project({
+      // (what it prints doesn't count as done)
+      'json2ts.config.ts': `console.log('Hello'); await new Promise(_ => setTimeout(_, 200)); ${CONFIG}`,
       'dev.js': `
         import {createServer} from 'vite'
         await createServer()
-        console.log('Ready')
         process.kill(process.pid, 'SIGKILL')`,
     })
     // The other process has the same output, so this waits for it too
@@ -123,5 +168,16 @@ suite('the Vite plugin', () => {
     await Bun.sleep(300)
     expect(read('types/name.d.ts')).toContain('Name = string')
     expect(read('types/other.d.ts')).toBe('')
+
+    // Also when it is in the middle of a build
+    writeFileSync(
+      join(top, 'json2ts.config.ts'),
+      "export default {input: () => new Promise(_ => setTimeout(_, 1000, {type: 'string'})), output: 'late.d.ts'}",
+    )
+    const build = spawn('node', [VITE, 'build'], {cwd: top})
+    await Bun.sleep(700)
+    build.kill('SIGKILL')
+    await Bun.sleep(1200)
+    expect(read('late.d.ts')).toBe('')
   }, 60_000)
 })

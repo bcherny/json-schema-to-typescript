@@ -112,10 +112,14 @@ export class Watcher {
   /** Whether the run before did */
   private hasThrown = false
 
-  /** @param goesOn whether it goes on after an error in the first run, as `run` watches all that can be wrong */
+  /**
+   * @param goesOn whether it goes on after an error in the first run, as `run` watches all that can be wrong
+   * @param onRun gets all that is wrong after a run, whether or not it was printed before
+   */
   constructor(
     private readonly printError: (error: unknown) => void,
     private readonly goesOn = false,
+    private readonly onRun: (errors: unknown[]) => void = () => undefined,
   ) {}
 
   /**
@@ -393,7 +397,8 @@ export class Watcher {
         this.updated.size && `updated ${nameOrCount(this.updated, 'files')}`,
         this.removed.size && `removed ${nameOrCount(this.removed, 'files')}`,
       ].filter(Boolean)
-      const done = !this.isStarted ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
+      const done =
+        !this.isStarted && !thrown ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
       // (compiled together, none of them get types if one is wrong)
       const because =
         failed.length &&
@@ -406,6 +411,8 @@ export class Watcher {
           (this.isStarted ? '' : '. Watching for changes.'),
       )
     }
+    const all = new Map(failed.map(_ => [String(_.error), _.error]))
+    this.onRun([...all.values(), ...(thrown ? [thrown.error] : [])])
     this.isAnyDifferent = false
     this.updated.clear()
     this.removed.clear()

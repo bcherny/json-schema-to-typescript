@@ -1,4 +1,5 @@
 import type {ChildProcess} from 'child_process'
+import type {Message} from './cli'
 import {CONFIG_NAMES} from './defineConfig'
 import {builtin} from './node'
 import {UserError} from './utils'
@@ -25,7 +26,8 @@ interface ResolvedConfig {
 }
 
 interface DevServer {
-  config: {logger: Logger; server: {watch?: object | null}}
+  config: {logger: Logger; root: string; server: {watch?: object | null}}
+  watcher: {close(): Promise<void>}
   ws: {
     clients: {size: number}
     on(event: 'connection', listener: () => void): void
@@ -38,7 +40,7 @@ export interface VitePlugin {
   configResolved(config: ResolvedConfig): void
   configureServer(server: DevServer): Promise<void>
   buildStart(): Promise<void>
-  buildEnd(): void
+  writeBundle(): Promise<void>
   closeWatcher(): void
 }
 
@@ -46,138 +48,171 @@ const NAME = 'json-schema-to-typescript'
 
 /** For the `plugins` of a Vite config: generates what `json2ts.config.ts` lists before a build, and as you develop */
 export function vitePlugin(): VitePlugin {
+  // Of a build. (A dev server has its own, as Vite starts a new one before it closes the old one)
   let config: ResolvedConfig
-  let child: ChildProcess | undefined
-  /** (Vite calls `buildStart` for each environment, such as the client and the server) */
+  let build: Json2ts | undefined
+  /** (Vite calls the hooks for each environment, such as the client and the server) */
   let started: Promise<void> | undefined
 
-  const stop = () => {
-    child?.kill()
-    child = undefined
-    started = undefined
+  const start = () => {
+    build?.stop()
+    build = new Json2ts(config)
+    const current = config.build.watch ? build.watch() : build.generate()
+    current.catch(() => (started = started === current ? undefined : started)) // (the next one tries again)
+    return (started = current)
   }
-
-  /** Until the types are there. Tells `onRun` the mistakes, if any, after each time that it generates them */
-  const watch = (onRun: (mistakes: string | undefined) => void = () => undefined) =>
-    new Promise<void>(done => {
-      const {logger} = config
-      const watcher = run(config.root, ['--watch'])
-      child = watcher
-      let errors = ''
-      onLines(watcher.stderr!, text => {
-        errors += `${text}\n`
-      })
-      // After each run it prints one line that says how it went, and before that any mistakes
-      onLines(watcher.stdout!, text => {
-        const messages = errors.trim()
-        const isError = /^error:/m.test(messages)
-        errors = ''
-        if (messages) {
-          logger[isError ? 'error' : 'warn'](`[${NAME}] ${messages}`)
-        }
-        onRun(isError ? messages.replace(/^error: /gm, '') : undefined)
-        logger.info(`[${NAME}] ${text.replace(/^[\d:]+ /, '')}`)
-        done()
-      })
-      watcher.once('error', error => (errors += error.message))
-      watcher.once('close', (_, signal) => {
-        const isExpected = child !== watcher || signal === 'SIGINT' || signal === 'SIGTERM' // (such as Ctrl+C)
-        child = child === watcher ? undefined : child
-        if (!isExpected) {
-          logger.error(`[${NAME}] ${errors.trim() || 'json2ts ended.'} The types are no longer kept up to date.`)
-        }
-        done()
-      })
-    })
-
-  const generate = () =>
-    new Promise<void>((done, fail) => {
-      const {logger} = config
-      const once = run(config.root, [])
-      let output = ''
-      let errors = ''
-      once.stdout!.on('data', data => (output += String(data)))
-      once.stderr!.on('data', data => (errors += String(data)))
-      once.once('error', fail)
-      once.once('close', code => {
-        if (code !== 0) {
-          const error = new UserError(errors.trim().replace(/^error: /gm, '') || 'json2ts failed.')
-          error.stack = error.message // (where in here it was thrown says nothing)
-          return fail(error)
-        }
-        if (errors) {
-          logger.warn(`[${NAME}] ${errors.trim()}`)
-        }
-        logger.info(`[${NAME}] ${output.trim()}`)
-        done()
-      })
-    })
 
   return {
     name: NAME,
     configResolved(resolved) {
       config = resolved
+      started = undefined
     },
     async configureServer(server) {
+      const json2ts = new Json2ts(server.config)
       // (`vitest run` watches nothing)
       if (server.config.server.watch === null) {
-        return generate()
+        return json2ts.generate()
       }
-      let mistakes: string | undefined
+      // (no hook of Vite says which server is closed)
+      const {watcher} = server
+      const close = watcher.close
+      watcher.close = function () {
+        json2ts.stop()
+        return close.call(this)
+      }
+      let mistakes = ''
       const show = () => {
-        if (mistakes !== undefined) {
+        if (mistakes) {
           server.ws.send({type: 'error', err: {message: mistakes, stack: ''}})
         }
       }
       // (Vite would keep one for the first page to open, even if it is fixed by then)
       server.ws.on('connection', show)
-      await watch(message => {
-        const hadMistakes = mistakes !== undefined
-        mistakes = message
-        if (!server.ws.clients.size) {
+      await json2ts.watch(now => {
+        const before = mistakes
+        mistakes = now.join('\n\n')
+        if (!server.ws.clients.size || mistakes === before) {
           return
         }
-        if (message !== undefined) {
+        if (mistakes) {
           show()
-        } else if (hadMistakes) {
+        } else {
           server.ws.send({type: 'update', updates: []}) // (takes the message off the page)
         }
       })
     },
     async buildStart() {
       if (config.command === 'build') {
-        await (started ??= config.build.watch ? watch() : generate())
+        await (started ?? start())
       }
     },
-    buildEnd() {
-      if (config.command === 'serve') {
-        stop()
+    // Vite empties the directory of the build late, and the types can be in there
+    async writeBundle() {
+      await started
+      if (build?.isAnyMissing()) {
+        await start()
       }
     },
-    closeWatcher: stop,
+    closeWatcher() {
+      build?.stop()
+      started = undefined
+    },
   }
 }
 
-function run(root: string, args: string[]): ChildProcess {
-  const {existsSync} = builtin!('fs')
-  const {join} = builtin!('path')
-  // (the root can be a directory such as `src`, in the project)
-  const cwd = [root, process.cwd()].find(directory => CONFIG_NAMES.some(_ => existsSync(join(directory, _))))
-  if (cwd === undefined) {
-    throw new UserError(`There is no ${CONFIG_NAMES[0]} in "${root}". To write one, run npx json2ts init`)
-  }
-  // The channel closes when this process ends, however that happens. Then so does the other
-  return builtin!('child_process').spawn(process.execPath, [join(__dirname, 'cli.js'), ...args], {
-    cwd,
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  })
-}
+/** The command line in another process, for one build or dev server */
+class Json2ts {
+  private child: ChildProcess | undefined
+  /** The absolute paths of the types that it made */
+  private outputs: string[] = []
 
-function onLines(stream: NodeJS.ReadableStream, onLine: (line: string) => void): void {
-  let rest = ''
-  stream.on('data', data => {
-    const lines = (rest + String(data)).split('\n')
-    rest = lines.pop()!
-    lines.forEach(onLine)
-  })
+  constructor(private readonly config: {logger: Logger; root: string}) {}
+
+  stop(): void {
+    this.child?.kill()
+    this.child = undefined
+  }
+
+  isAnyMissing(): boolean {
+    const {existsSync} = builtin!('fs')
+    return this.outputs.some(_ => !existsSync(_))
+  }
+
+  /** Goes on until `stop`. Resolves once the types are there. `onRun` gets all mistakes after each change */
+  async watch(onRun: (mistakes: string[]) => void = () => undefined): Promise<void> {
+    const {logger} = this.config
+    const child = this.run('--watch')
+    child.stdout!.on('data', data => {
+      logger.info(
+        `[${NAME}] ${String(data)
+          .trim()
+          .replace(/^\d\d:\d\d:\d\d /gm, '')}`,
+      ) // (Vite adds the time)
+    })
+    child.stderr!.on('data', data => {
+      const text = String(data).trim()
+      logger[text.startsWith('warning:') ? 'warn' : 'error'](`[${NAME}] ${text}`)
+    })
+    await new Promise<void>((done, fail) => {
+      child.on('message', ({json2ts}: {json2ts?: Message}) => {
+        if (json2ts && 'mistakes' in json2ts && this.child === child) {
+          onRun(json2ts.mistakes)
+          done()
+        }
+      })
+      child.once('error', fail)
+      child.once('close', (_, signal) => {
+        // (Ctrl+C goes to both processes)
+        if (this.child === child && signal !== 'SIGINT' && signal !== 'SIGTERM') {
+          logger.error(`[${NAME}] json2ts ended. The types are no longer kept up to date.`)
+        }
+        done()
+      })
+    })
+  }
+
+  async generate(): Promise<void> {
+    const {logger} = this.config
+    const child = this.run()
+    let output = ''
+    let errors = ''
+    child.stdout!.on('data', data => (output += String(data)))
+    child.stderr!.on('data', data => (errors += String(data)))
+    const [code] = await Promise.all([
+      new Promise<number | null>((done, fail) => child.once('error', fail).once('close', done)),
+      new Promise(_ => child.once('disconnect', _)), // (all messages are there)
+    ])
+    if (code !== 0) {
+      const error = new UserError(errors.trim().replace(/^error: /gm, '') || 'json2ts failed.')
+      error.stack = error.message // (where in here it was thrown says nothing)
+      throw error
+    }
+    if (errors) {
+      logger.warn(`[${NAME}] ${errors.trim()}`)
+    }
+    logger.info(`[${NAME}] ${output.trim()}`)
+  }
+
+  private run(...args: string[]): ChildProcess {
+    const {existsSync} = builtin!('fs')
+    const {join} = builtin!('path')
+    const {root} = this.config
+    // (the root can be a directory such as `src`, in the project)
+    const cwd = [root, process.cwd()].find(directory => CONFIG_NAMES.some(_ => existsSync(join(directory, _))))
+    if (cwd === undefined) {
+      throw new UserError(`There is no ${CONFIG_NAMES[0]} in "${root}". To write one, run npx json2ts init`)
+    }
+    // The channel closes when this process ends, however that happens. Then so does the other
+    const child = builtin!('child_process').spawn(process.execPath, [join(__dirname, 'cli.js'), ...args], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    })
+    child.on('message', ({json2ts}: {json2ts?: Message}) => {
+      if (json2ts && 'outputs' in json2ts) {
+        this.outputs = json2ts.outputs
+      }
+    })
+    return (this.child = child)
+  }
 }
