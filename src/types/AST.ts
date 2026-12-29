@@ -208,6 +208,8 @@ export interface TInterfaceParam {
   // For one of the schema's own `properties`: the patterns of its `patternProperties`. The schemas
   // folded into the index signature apply to this property only if it matches one of these.
   siblingPatterns?: string[]
+  /** It has no schema in `properties`: `patternProperties` or `propertyNames` list its key */
+  isListed?: boolean
   // Its schema is written elsewhere, and this property has a `$ref` to it
   isReference?: boolean
 }

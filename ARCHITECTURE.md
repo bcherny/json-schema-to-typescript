@@ -9,7 +9,7 @@
 | 3. [Normalizer](src/normalizer.ts) | Rewrites the different ways to say the same thing into one, so that the parser has fewer cases. |
 | 4. [Parser](src/parser.ts) | Turns the schema into a [syntax tree](src/types/AST.ts) of the types to generate. |
 | 5. [Optimizer](src/optimizer.ts) | Simplifies the tree. For example, it removes duplicates from unions. |
-| 6. [Generator](src/generator.ts) | Turns the tree into TypeScript, with [src/syntax.ts](src/syntax.ts). First, [src/items.ts](src/items.ts) names array items that would be repeated many times. |
+| 6. [Generator](src/generator.ts) | Turns the tree into TypeScript, with [src/syntax.ts](src/syntax.ts). [src/comparison.ts](src/comparison.ts) says which objects can be an `interface … extends`. First, [src/items.ts](src/items.ts) names array items that would be repeated many times. |
 | 7. [Layout](src/layout.ts) | Decides where lines break, as [Prettier](https://prettier.io) would. See [below](#how-the-output-is-laid-out). |
 
 To see what each phase does to a schema, build with `bun run build:server`, then run:

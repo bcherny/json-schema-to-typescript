@@ -1560,7 +1560,7 @@ function parseSchema(
         return schema.additionalProperties !== false || matching.length
           ? valueType(schema, key, options, processed, matching)
           : undefined
-      }).map(_ => ({..._, isRequired: false})),
+      }).map(_ => ({..._, isListed: true, isRequired: false})),
     )
     return {params: asts.concat(unreachableDefinitions)}
   }
@@ -1696,6 +1696,7 @@ function parsePatterns(
           isReadOnly: other.isReadOnly && param.isReadOnly,
           isReference: false,
         }),
+        isListed: true,
         isPatternProperty: false,
         isRequired: false,
         keyName,
