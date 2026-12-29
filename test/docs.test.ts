@@ -29,19 +29,25 @@ function examplesIn(file: string): Example[] {
   }))
 }
 
-// They are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
-suite('the JavaScript in the docs has no type errors', () => {
+/** Whether it is code to copy, and not types that we generate, which import nothing but types */
+const isProgram = ({language, code}: Example) =>
+  language === 'js' || (language === 'ts' && /^import (?!type )/m.test(code))
+
+// What `./types/person.js` is in the examples. (The test below checks that we generate it.)
+const PERSON = examples.get('README.md')!.find(_ => _.language === 'ts')!.code
+
+// Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
+suite('the code in the docs has no type errors', () => {
   // For an example that shows a call alone
   const PRELUDE = `import {compileFromFile} from 'json-schema-to-typescript'
 declare function loadSchema(url: string): Promise<string>
 `
-  const scripts = [...examples.values()].flat().filter(_ => _.language === 'js')
-  const sources = new Map(
-    scripts.map(({place, code}) => [
-      resolve(`${place.replace(/\W/g, '-')}.mts`),
-      code.includes('import ') ? code : PRELUDE + code,
-    ]),
-  )
+  const scripts = [...examples.values()].flat().filter(isProgram)
+  const files = scripts.map(({place}) => resolve(`${place.replace(/\W/g, '-')}.mts`))
+  const sources = new Map([
+    ...scripts.map(({code}, i) => [files[i], code.includes('import ') ? code : PRELUDE + code] as const),
+    [resolve('types/person.d.ts'), PERSON],
+  ])
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
     noEmit: true,
@@ -52,11 +58,12 @@ declare function loadSchema(url: string): Promise<string>
   }
   const host = ts.createCompilerHost(options)
   const {fileExists, readFile} = host
+  host.directoryExists = undefined // or it would not look in types/, which doesn't exist
   host.fileExists = _ => sources.has(resolve(_)) || fileExists(_)
   host.readFile = _ => sources.get(resolve(_)) ?? readFile(_)
   const program = ts.createProgram([...sources.keys()], options, host)
 
-  test.each(scripts.map((_, i) => [_.place, [...sources.keys()][i]]))('%s', (_, file) => {
+  test.each(scripts.map((_, i) => [_.place, files[i]]))('%s', (_, file) => {
     const errors = ts.getPreEmitDiagnostics(program, program.getSourceFile(file))
     expect(errors.map(_ => ts.flattenDiagnosticMessageText(_.messageText, '\n'))).toEqual([])
   })
@@ -66,8 +73,9 @@ declare function loadSchema(url: string): Promise<string>
 // command that makes it is the last one above it.
 suite('the TypeScript in the docs is what the JSON above it gives', () => {
   for (const all of examples.values()) {
-    all.forEach(({place, language, code}, i) => {
-      if (language !== 'ts') {
+    all.forEach((example, i) => {
+      const {place, language, code} = example
+      if (language !== 'ts' || isProgram(example)) {
         return
       }
       const above = (language: string) =>

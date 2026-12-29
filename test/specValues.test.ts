@@ -106,6 +106,20 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {additionalProperties: false},
   ],
   [
+    'an object that names no keys, with the option that closes the others',
+    {type: 'object', properties: {a: {type: 'object'}, b: {type: ['object', 'null'], minProperties: 1}}},
+    [{}, {a: {}}, {a: {x: 1}, b: {y: 'z'}}, {b: null}],
+    [{a: 1}, {b: 'x'}, {c: 1}],
+    {additionalProperties: false},
+  ],
+  [
+    'an object that names no keys, in allOf with one that does',
+    {allOf: [{type: 'object'}, {type: 'object', properties: {a: {type: 'string'}}}]},
+    [{}, {a: 'x'}],
+    [{a: 1}],
+    {additionalProperties: false},
+  ],
+  [
     'dependentRequired of a property that its default makes required',
     {
       type: 'object',

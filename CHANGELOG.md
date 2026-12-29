@@ -4,27 +4,15 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## 18.0.1
-
-- **A schema that `extends` others compiles where they disagree,** for example on whether a property is required. Its type is then `A & B`, because TypeScript doesn't let an `interface` extend both. This is about the `extends` keyword of JSON Schema draft 3, not `allOf` ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)):
-
-  ```ts
-  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
-  export interface C extends A, B {}  // before: error TS2320
-  export type C = A & B               // after
-  ```
-
-  The same goes for a property that `C` gives another type than `A` does. With `skipLibCheck`, TypeScript hid that error and used the type in `C`. Now a value has to fit both, as the schema says.
-
-## 18.0.0-rc.5
+## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
 
 ```sh
-npm install json-schema-to-typescript@18.0.0-rc.5
+npm install json-schema-to-typescript@18.0.0-rc.6
 ```
 
-If you tried 18.0.0-rc.4, what is new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.5, what is new is in the entries that link to [#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012), [#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015) and [#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016). If you tried 18.0.0-rc.4, what is also new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
@@ -153,6 +141,14 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
+- **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
+
+  ```ts
+  // {"properties": {"name": {"type": "string"}, "extra": {"type": "object"}}}
+  {name?: string; extra?: {[k: string]: never}}   // before
+  {name?: string; extra?: {[k: string]: unknown}} // after
+  ```
+
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
   ```ts
@@ -170,6 +166,14 @@ Below is the complete list, to look things up in. All of it is breaking, except 
 - **`const` values keep their exact type.** Keys in them such as `$ref` or `extends` were read as part of the schema ([#873](https://github.com/bcherny/json-schema-to-typescript/issues/873) by @lprnmns, [#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
 - **A tuple that would take more than about 100,000 characters has optional items:** `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
 - **[`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) in a type without a name is no longer lost.** With a single schema (`"extends": {…}`), `minItems`, `maxItems` and `"additionalProperties": false` in it now count too ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934), [#935](https://github.com/bcherny/json-schema-to-typescript/issues/935), [#937](https://github.com/bcherny/json-schema-to-typescript/issues/937), [#940](https://github.com/bcherny/json-schema-to-typescript/issues/940)).
+- **A schema that `extends` others compiles where they disagree,** for example on whether a property is required ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)). TypeScript doesn't let an `interface` extend both. So a value now has to fit all of them, as the schema says, also with `skipLibCheck`, which hid that error. If you add to such an `interface`, write `type Mine = C & {…}` instead:
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
 - **Schemas under other keys, as in OpenAPI's `components.schemas`, get no made-up `required` and `additionalProperties`** ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
 
 If you use these options:
@@ -196,7 +200,7 @@ If you use these options:
   ```
 
   The errors that `compileFromFile()` and `compileFiles()` throw say the same in their `message`. For a schema that breaks a rule, such as `minItems` above `maxItems`, they no longer print it to the console as well ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
-- **Types for arrays with a `maxItems` can be far smaller.** `maxItems: 20` gives a union of 21 tuples, which had the array's items 210 times. If a name for them makes the output shorter, they are now declared once. One schema's types went from 435 KB to 36 KB. The name comes from the type and property that they are in, unless you give the items a `title` ([#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006)):
+- **Types for arrays with a `maxItems` can be far smaller.** `maxItems: 20` gives a union of 21 tuples, which had the array's items 210 times. If a name for them makes the output shorter, they are now declared once. One schema's types went from 435 KB to 36 KB. The name comes from the type and property that they are in, unless you give the items a `title` ([#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006)). These types come after the ones that use them, so if your code takes the first type in the output for the type of the whole schema, they don't change that ([#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015)):
 
   ```ts
   // "maxItems": 3 for the property "friends" of "Person"
