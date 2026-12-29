@@ -105,10 +105,19 @@ if (isPerson(data)) {
 }
 ```
 
+Where the type and the check can differ:
+
 - TypeScript can't tell whether the type belongs to the schema, so keep the two lines together.
-- For draft 2019-09 or 2020-12, Ajv has [other classes](https://ajv.js.org/json-schema.html).
-- Ajv rejects what it doesn't know. For a `format`, such as `date`, add [ajv-formats](https://github.com/ajv-validator/ajv-formats). For our own keywords, use `new Ajv({keywords: ['tsType', 'tsEnumNames']})`.
-- It loads no other files. If a schema has a `$ref` to one, [add that schema](https://ajv.js.org/guide/combining-schemas.html) first.
+- Say `"type": "object"` in the schema. Without it, `null` and strings pass the check too.
+- Ajv doesn't convert data. If [`tsType`](json-schema.md) or [`formatTypes`](options.md) makes a date a `Date`, it is still a string.
+- With `removeOptionalIfDefaultExists`, use `new Ajv({useDefaults: true})`, which fills in the defaults.
+
+What Ajv needs for some schemas:
+
+- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html).
+- For a `format`, such as `date`, [ajv-formats](https://github.com/ajv-validator/ajv-formats).
+- For our own keywords, `new Ajv({keywords: ['tsType', 'tsEnumNames']})`.
+- For a `$ref` to another file, [that schema too](https://ajv.js.org/guide/combining-schemas.html).
 
 ## Many schemas, one output
 
