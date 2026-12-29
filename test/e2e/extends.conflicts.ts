@@ -7,6 +7,8 @@ const object = (properties: object, rest: object = {}) => ({type: 'object', prop
 const inherit = (names: string[], properties: object = {}, rest: object = {}) =>
   object(properties, {extends: names.map(ref), ...rest})
 
+const pair = {type: 'array', items: [string, number], minItems: 2, maxItems: 2}
+
 const conflicts = {
   Required: inherit(['Optional', 'Needed']),
   Type: inherit(['Optional', 'Letters']),
@@ -14,13 +16,16 @@ const conflicts = {
   OwnIsWider: inherit(['Letters'], {a: string}),
   OwnMayBeNull: inherit(['Optional'], {a: {type: ['string', 'null']}}),
   OwnItemsAreWider: inherit(['List'], {list: {type: 'array', items: string}}),
+  OwnRefersToItself: inherit(['Recursive'], {a: ref('NestedLetters')}),
   RestOfBase: inherit(['Strings'], {n: number}, {required: ['n']}),
   RestOfTwoBases: inherit(['Strings', 'Numbers']),
-  Itself: inherit(['Circular']),
+  Itself: inherit(['Circular', 'Letters'], {b: string}, {required: ['b']}),
 }
 const interfaces = {
   Same: inherit(['Optional', 'AlsoOptional']),
   OwnSettlesIt: inherit(['Optional', 'Needed'], {a: letters}, {required: ['a']}),
+  OwnIsTheSame: inherit(['Inline'], {a: object({b: string}), pair}),
+  OwnIsVerbatim: inherit(['Verbatim'], {a: {type: 'string', tsType: "'x' | 'y'"}}),
   OwnIsNarrower: inherit(['Optional'], {a: letters}),
   OwnItemsAreNarrower: inherit(['List'], {list: {type: 'array', items: {enum: ['a']}, minItems: 1}}),
   OwnExtendsIt: inherit(['Nested'], {nested: ref('Child')}),
@@ -44,7 +49,12 @@ export const input = {
     AnyObject: object({nested: {type: 'object'}}),
     Child: inherit(['Optional'], {b: string}),
     OtherChild: inherit(['Optional'], {c: string}),
-    Circular: inherit(['Itself']),
+    Circular: inherit(['Itself'], {c: string}, {required: ['c']}),
+    Json: {anyOf: [string, {type: 'array', items: ref('Json')}]},
+    NestedLetters: {anyOf: [letters, {type: 'array', items: ref('NestedLetters')}]},
+    Recursive: object({a: ref('Json')}),
+    Inline: object({a: object({b: string}), pair}),
+    Verbatim: object({a: string}),
     ...conflicts,
     ...interfaces,
   },

@@ -14,6 +14,8 @@ This lists the changes that matter to users. For everything, see the [commit log
   export type C = A & B               // after
   ```
 
+  The same goes for a property that `C` gives another type than `A` does. With `skipLibCheck`, TypeScript hid that error and used the type in `C`. Now a value has to fit both, as the schema says.
+
 ## 18.0.0-rc.5
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

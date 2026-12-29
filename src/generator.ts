@@ -802,19 +802,23 @@ function generateStandaloneEnum(ast: TEnum, options: Options): Doc {
 
 /** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
 function intersectWithBases(ast: TInterface, body: TypeText, options: Options): TypeText {
-  const bases = ast.superTypes.filter(
+  // (types that extend each other are the same type, which has the properties of all)
+  const sameTypes = [...withBases(ast)].filter(_ => _ !== ast && withBases(_).has(ast))
+  const bases = [...new Set([ast, ...sameTypes].flatMap(_ => _.superTypes))].filter(
     _ =>
+      !sameTypes.includes(_) &&
       !matchesAnything(_) &&
       !isMadeOf(_, ast, options) &&
       // (`never` for all other properties is to close the base, not what extends it)
       (hasStandaloneName(ast) || !(_.type === 'INTERFACE' && isClosedEmptyObject(_))),
   )
-  if (!bases.length) {
-    return body
-  }
   // (`A & {}` is `A` if that is an object. If `A` may be `null`, the `{}` rules that out)
   const isBodyNeeded = ast.params.some(isPrinted) || !bases.some(_ => _.type === 'INTERFACE')
-  const members = [...bases.map(_ => typeText(_, options)), ...(isBodyNeeded ? [body] : [])]
+  const members = [
+    ...bases.map(_ => typeText(_, options)),
+    ...(isBodyNeeded ? [body] : []),
+    ...sameTypes.filter(_ => _.params.some(isPrinted)).map(_ => generateInterface(_, options)),
+  ]
   return members.length === 1 ? members[0] : syntax.intersection(members)
 }
 
@@ -929,6 +933,15 @@ function isSameProperty(a: TInterfaceParam, b: TInterfaceParam): boolean {
   return a.isRequired === b.isRequired && !a.isReadOnly === !b.isReadOnly && isSameType(a.ast, b.ast)
 }
 
+function isSameMember(a: TInterfaceParam, b: TInterfaceParam): boolean {
+  return (
+    a.keyName === b.keyName &&
+    a.isIndexSignature === b.isIndexSignature &&
+    JSON.stringify(a.keyTypes) === JSON.stringify(b.keyTypes) &&
+    isSameProperty(a, b)
+  )
+}
+
 /** (`signature` is one that has to hold for `other` too, if that is for some of its keys) */
 function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolean {
   const {keyTypes} = signature
@@ -948,16 +961,34 @@ function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolea
   return !acceptsAnything && keyTypes.some(a => other.keyTypes!.some(b => mayOverlap(a, b)))
 }
 
-/** Whether a value of type `ast` is one of type `other` for TypeScript. If that is hard to tell, it says no */
-function fits(ast: AST, other: AST): boolean {
+type Comparisons = Map<AST, Map<AST, boolean>>
+
+/**
+ * Whether a value of type `ast` is one of type `other` for TypeScript. If that is hard to tell, it says no, as for two
+ * types that refer to themselves. A `tsType` is up to who wrote it.
+ */
+function fits(ast: AST, other: AST, compared: Comparisons = new Map()): boolean {
   if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || isSameType(ast, other)) {
     return true
   }
+  const results = compared.get(ast) ?? new Map<AST, boolean>()
+  compared.set(ast, results)
+  if (!results.has(other)) {
+    results.set(other, false) // (for when it gets here again before it is done)
+    results.set(other, hasFittingParts(ast, other, compared))
+  }
+  return results.get(other)!
+}
+
+function hasFittingParts(ast: AST, other: AST, compared: Comparisons): boolean {
   if (ast.type === 'UNION') {
-    return ast.params.every(_ => fits(_, other))
+    return ast.params.every(_ => fits(_, other, compared))
   }
   if (other.type === 'UNION') {
-    return other.params.some(_ => fits(ast, _))
+    return other.params.some(_ => fits(ast, _, compared))
+  }
+  if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE') {
+    return true
   }
   switch (ast.type) {
     case 'ARRAY':
@@ -967,10 +998,10 @@ function fits(ast: AST, other: AST): boolean {
         !(ast.isReadOnly && !other.isReadOnly) &&
         // (such a tuple is printed with `...unknown[]`)
         !(ast.type === 'TUPLE' && !ast.spreadParam && ast.minItems > ast.params.length) &&
-        membersOf(ast).every(_ => fits(_, other.params))
+        membersOf(ast).every(_ => fits(_, other.params, compared))
       )
     case 'ENUM':
-      return (other.type === 'NUMBER' || other.type === 'STRING') && ast.params.every(_ => fits(_.ast, other))
+      return (other.type === 'NUMBER' || other.type === 'STRING') && ast.params.every(_ => fits(_.ast, other, compared))
     case 'INTERFACE':
       return isMoreOf(ast, other)
     case 'LITERAL':
@@ -1012,10 +1043,28 @@ function isSameType(a: AST, b: AST): boolean {
     case 'CUSTOM_TYPE':
     case 'LITERAL':
       return b.type === a.type && a.params === b.params
-    case 'INTERFACE':
+    case 'INTERFACE': {
+      if (b.type !== 'INTERFACE') {
+        return false
+      }
+      const [params, others] = [a, b].map(_ => _.params.filter(isPrinted))
+      return (
+        params.length === others.length &&
+        params.every(_ => others.some(other => isSameMember(_, other))) &&
+        areSameTypes(a.superTypes, b.superTypes)
+      )
+    }
     case 'INTERSECTION':
+      return b.type === 'INTERSECTION' && areSameTypes(a.params, b.params)
     case 'TUPLE':
-      return false
+      return (
+        b.type === 'TUPLE' &&
+        !a.isReadOnly === !b.isReadOnly &&
+        a.minItems === b.minItems &&
+        a.maxItems === b.maxItems &&
+        !a.spreadParam === !b.spreadParam &&
+        areSameTypes(membersOf(a), membersOf(b))
+      )
     case 'UNION': {
       const haveSame = (some: AST, others: AST) =>
         membersOf(some).every(_ => membersOf(others).some(other => isSameType(_, other)))
@@ -1024,6 +1073,10 @@ function isSameType(a: AST, b: AST): boolean {
     default:
       return a.type === b.type
   }
+}
+
+function areSameTypes(some: AST[], others: AST[]): boolean {
+  return some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {
