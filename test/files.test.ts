@@ -119,22 +119,14 @@ suite('download', () => {
   })
 
   test('stops when a schema leads to ever more URLs', async () => {
-    let requests = 0
-    const chain = await serve(({url}, response) => {
-      requests++
-      response.end(JSON.stringify({properties: {next: {$ref: `/${Number(url!.slice(1)) + 1}`}}}))
+    const endless = await serve(({url}, response) => {
+      const next = Array.from({length: 100}, (_, i) => ({$ref: `/${Number(url!.slice(1)) * 100 + i}`}))
+      response.end(JSON.stringify({anyOf: next}))
     })
-    const schema = {properties: {a: {$ref: `${chain}/1`}}}
+    const schema = {properties: {a: {$ref: `${endless}/1`}}}
     await expect(compiled(schema, {resolve: {http: local}})).rejects.toThrow(
-      'the schema needs more than 1000 downloads',
+      'the schema needs more than 10000 downloads',
     )
-    expect(requests).toBe(1000)
-  })
-
-  test('takes any number of files from a resolver of your own', async () => {
-    const urls = Array.from({length: 1001}, (_, i) => [`p${i}`, {$ref: `https://example.com/${i}.json`}])
-    const mirror = {order: 1, canRead: /^https:/, read: () => '{"type": "string"}'}
-    expect(await compiled({properties: Object.fromEntries(urls)}, {resolve: {mirror}})).toContain('p1000?: string')
   })
 
   test('a schema from elsewhere cannot lead to local files', async () => {

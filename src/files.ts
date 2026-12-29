@@ -145,8 +145,8 @@ function parseText(data: unknown, parse: (text: string) => unknown): unknown {
   return typeof text !== 'string' ? text : text.trim() ? parse(text.replace(/^\uFEFF/, '')) : undefined
 }
 
-/** For one schema. A server could answer each URL with a schema that leads to the next one, forever */
-const MAX_DOWNLOADS = 1000
+/** For one schema. A server could answer each URL with a schema that leads to the next one, forever. (Azure's need 2,800) */
+const MAX_DOWNLOADS = 10_000
 
 /**
  * @param location a URL
@@ -171,10 +171,10 @@ export async function readDocument(
   const data = await firstOf(
     resolvers,
     async _ => {
+      const data = await call(_, _.read, file)
       if (_.read === RESOLVERS.http.read && ++downloads.count > MAX_DOWNLOADS) {
         throw new Error(`the schema needs more than ${MAX_DOWNLOADS} downloads`)
       }
-      const data = await call(_, _.read, file)
       if (data === undefined) {
         throw new NoSuchFile('there is nothing')
       }
