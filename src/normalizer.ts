@@ -949,7 +949,10 @@ rules.set(
     if (kept.length === members.length) {
       return
     }
-    noteDropped(kept.length === 0 ? schema : members, members.filter(_ => !kept.includes(_)))
+    noteDropped(
+      kept.length === 0 ? schema : members,
+      members.filter(_ => !kept.includes(_)),
+    )
     if (kept.length === 0) {
       delete schema.allOf
     } else {

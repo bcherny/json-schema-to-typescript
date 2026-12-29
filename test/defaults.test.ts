@@ -351,6 +351,7 @@ export interface Named {
           properties: {
             a: {allOf: [{$ref: '#/definitions/Port'}, {default: 2}]},
             b: {type: 'object', default: {max: 3, wait: 10}},
+            c: {$ref: '#/definitions/Port'},
             default: {type: 'object', properties: {x: {type: 'string'}}},
           },
         },
@@ -367,7 +368,13 @@ export interface Named {
     expect(output).toContain('@default 2\n')
     expect(output).not.toContain('@default 8080')
 
-    const beside = {a: {description: 'd'}, b: {default: {max: 1}}, default: {properties: {y: {type: 'string'}}}}
+    const long = {type: 'string', default: 'x'.repeat(200)}
+    const beside = {
+      a: {description: 'd'},
+      c: long,
+      b: {default: {max: 1}},
+      default: {properties: {y: {type: 'string'}}},
+    }
     const map = {$ref: '#/definitions/Map', additionalProperties: {properties: beside}}
     const combined = await compile({properties: {map}, definitions} as JSONSchema, 'Root')
     expect(combined.match(/@default .*/g)).toEqual(['@default 2', '@default {"max":1}'])

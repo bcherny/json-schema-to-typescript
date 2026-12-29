@@ -5,8 +5,11 @@ import {isDeepEqual, isPlainObject} from './objects'
 /** A longer `default` says more than fits in a comment */
 const MAX_DEFAULT_LENGTH = 100
 
+/** As text. `null` for one that can't be printed or isn't clear, and `undefined` if there is none */
+type Default = string | null | undefined
+
 /** For the `properties` of a schema: the default of each one that a `$ref` or an `allOf` may have a say in */
-const written = new WeakMap<object, Map<string, string | undefined>>()
+const written = new WeakMap<object, Map<string, Default>>()
 
 /**
  * Finds the default of each property while its schema is as it was written: once a `$ref` is replaced and the schema is
@@ -29,7 +32,7 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
       properties = targetOf(properties) as JSONSchema['properties']
     }
     if (isPlainObject(properties)) {
-      const found = new Map<string, string | undefined>()
+      const found = new Map<string, Default>()
       for (const [key, value] of Object.entries(properties!)) {
         if (isPlainObject(value) && ['$ref', 'allOf', 'anyOf'].some(_ => _ in value)) {
           found.set(key, findDefault(value, targetOf))
@@ -47,11 +50,11 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
 
 /** For a map of properties made from others: each has the default that the first one of `from` that has any says */
 export function carryDefaults(to: object, ...from: object[]): void {
-  const found = new Map<string, string | undefined>()
+  const found = new Map<string, Default>()
   for (const key of Object.keys(to)) {
     const having = from.filter(_ => Object.prototype.hasOwnProperty.call(_, key))
     if (having.some(_ => written.get(_)?.has(key))) {
-      const texts = having.map(_ => defaultTextOf(_ as Record<string, unknown>, key))
+      const texts = having.map(_ => defaultOf(_ as Record<string, unknown>, key))
       found.set(
         key,
         texts.find(_ => _ !== undefined),
@@ -75,6 +78,10 @@ export function noteDropped(holder: object, members: unknown[]): void {
 
 /** The default of a property, as text for its comment */
 export function defaultTextOf(properties: Record<string, unknown>, key: string): string | undefined {
+  return defaultOf(properties, key) ?? undefined
+}
+
+function defaultOf(properties: Record<string, unknown>, key: string): Default {
   if (!isPlainObject(properties[key])) {
     return undefined // (`false` for one that can't be there)
   }
@@ -86,11 +93,11 @@ export function defaultTextOf(properties: Record<string, unknown>, key: string):
  * The default that `schema` says itself, also in an `allOf` or beside `null`, or else the one of what its `$ref`s lead to.
  * None if there are several.
  */
-function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): string | undefined {
+function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): Default {
   const seen = new Set<unknown>()
   let level = [schema]
   while (level.length) {
-    const texts = new Set<string | undefined>()
+    const texts = new Set<Default>()
     const targets: unknown[] = []
     // (`level` grows meanwhile)
     for (const next of level) {
@@ -100,7 +107,7 @@ function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): s
       seen.add(next)
       const {allOf, anyOf} = next as JSONSchema
       if ('default' in (next as JSONSchema)) {
-        texts.add(textOfDefault((next as JSONSchema).default))
+        texts.add(textOfDefault((next as JSONSchema).default) ?? null)
         continue
       }
       // (what only says a default is there to replace that of the others)
@@ -127,7 +134,7 @@ function findDefault(schema: unknown, targetOf?: (schema: object) => unknown): s
       }
     }
     if (texts.size) {
-      return texts.size === 1 ? [...texts][0] : undefined
+      return texts.size === 1 ? [...texts][0] : null
     }
     level = targets
   }
