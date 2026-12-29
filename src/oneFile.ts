@@ -1,3 +1,4 @@
+import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
 import {declareRepeatedItems, namesIn} from './items'
 import {declarationFinder, Declared, Module} from './modules'
@@ -389,7 +390,7 @@ function membersWithin(ast: AST, mentions?: Mentions): {named: ASTWithStandalone
   return {named: [...named], unnamed: [...unnamed]}
 }
 
-/** The declaration of `ast`, by which types are compared */
+/** The declaration of `ast`, by which types are compared (their defaults don't count) */
 function textOf(ast: ASTWithStandaloneName, options: Options): string {
   const type = ast.ownComment ? {...ast, comment: ast.ownComment.comment} : ast
   const only = {enums: [], interfaces: [], types: []}
@@ -399,7 +400,7 @@ function textOf(ast: ASTWithStandaloneName, options: Options): string {
       : type.type === 'INTERFACE'
         ? {...only, interfaces: [type]}
         : {...only, types: [type]}
-  return generateDeclarations(declaration, options).join('\n')
+  return generateDeclarations(declaration, options, false).join('\n')
 }
 
 /** For each declaration, the one that stands for all that are the same: in name, text, and what they refer to */
@@ -427,6 +428,10 @@ function mergeSame(
       first.set(classes[i], declaration)
     }
   })
+  const sameTypes = new SameTypes(links)
+  links.forEach((target, copy) => sameTypes.add(copy, target))
+  all.forEach(({ast}, i) => sameTypes.add(first.get(classes[i])!.ast, ast))
+  sameTypes.leaveOutOthers()
   return new Map(all.map(({ast}, i) => [ast, first.get(classes[i])!]))
 }
 

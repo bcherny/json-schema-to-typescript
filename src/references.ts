@@ -7,6 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
+import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
@@ -904,22 +905,30 @@ export function inlineReferences(
     inlined.set(node, (inlined.get(node) ?? new Set()).add(key))
   }
 
-  /** `own`, and what `holder[key]` has beyond that */
-  function combine(own: unknown, holder: JSONSchema, key: string): unknown {
+  /**
+   * `own`, and what `holder[key]` has beyond that
+   * @param isMap whether `holder` has names for keys (`properties`), not keywords
+   */
+  function combine(own: unknown, holder: JSONSchema, key: string, isMap = false): unknown {
+    if (key === 'default' && !isMap) {
+      return own // (data, and not a schema)
+    }
     const base = holder[key] as JSONSchema
     if (!isObject(own) || !isObject(base) || linkOf(own) || linkOf(base) || inlined.get(holder)?.has(key)) {
       return own
     }
     const result: Record<string, unknown> = {}
+    const isMapOfOwn = !isMap && NAME_MAPS.has(key)
     // (definitions of one name in two schemas have nothing to do with each other)
     const isShallow = key === 'definitions' || key === '$defs'
     for (const key of new Set([...Object.keys(base), ...Object.keys(own)])) {
       const isInBoth = hasOwn(own, key) && hasOwn(base, key) && !isShallow
-      define(result, key, isInBoth ? combine(own[key], base, key) : hasOwn(own, key) ? own[key] : base[key])
+      define(result, key, isInBoth ? combine(own[key], base, key, isMapOfOwn) : hasOwn(own, key) ? own[key] : base[key])
       if (!hasOwn(own, key) && inlined.get(base)?.has(key)) {
         noteInlined(result, key)
       }
     }
+    carryDefaults(result, own, base)
     return result
   }
 
@@ -1087,6 +1096,9 @@ function isObject(value: unknown): value is JSONSchema {
 function repeats(value: unknown, other: unknown): boolean {
   return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepEqual(value, other))
 }
+
+/** Keywords whose value has schemas by names of the user's own */
+const NAME_MAPS = new Set(['properties', 'patternProperties', 'definitions', '$defs', 'dependentSchemas'])
 
 /** `name`, as opposed to nothing or `/a/pointer` */
 function isName(fragment: string): boolean {
