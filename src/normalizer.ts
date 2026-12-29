@@ -459,6 +459,10 @@ const KEY_NAMING_KEYWORDS = [
   ...['dependencies', 'dependentRequired', 'dependentSchemas', '$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
 ] as const
 
+function hasMembers(schema: LinkedJSONSchema): boolean {
+  return [schema.allOf, schema.anyOf, schema.oneOf].some(_ => _?.some(_ => _ !== schema))
+}
+
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
     return
@@ -472,15 +476,12 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
-  // Beside these, the keys come from their schemas. An empty list of its own, closed, would reject every one of them
-  if (options.additionalProperties === false && isEmptyObject && ['allOf', 'anyOf', 'oneOf'].some(_ => _ in schema)) {
-    delete schema.properties
-  }
   const namesKeys =
     !isEmptyObject ||
     schema.maxProperties === 0 ||
     allowedNames(schema) !== undefined ||
-    KEY_NAMING_KEYWORDS.some(_ => _ in schema)
+    // (an empty `properties` doesn't close an object that gets its keys from the members of an `allOf` beside it)
+    (KEY_NAMING_KEYWORDS.some(_ => _ in schema) && !(isPlainObject(schema.properties) && hasMembers(schema)))
   if (options.additionalProperties === false && !namesKeys) {
     schema.additionalProperties = true
     return

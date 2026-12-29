@@ -30,7 +30,7 @@ export const input = {
     base: {extends: [{type: 'object'}, {properties: {a: {type: 'string'}}}], properties: {b: {type: 'string'}}},
     alternative: {anyOf: [{type: 'object'}, {type: 'string'}]},
 
-    // the keys come from the other schema, so an empty list of its own adds nothing
+    // the keys come from the other schema. Closed, the empty list would leave no way to set them
     onlyInherited: {type: 'object', properties: {}, allOf: [{type: 'object', properties: {a: {type: 'string'}}}]},
     onlyFromOneOf: {
       type: 'object',
