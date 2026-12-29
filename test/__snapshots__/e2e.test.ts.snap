@@ -289080,8 +289080,10 @@ exports[`extends.conflicts.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type NestedLetters = "a" | "b" | NestedLetters[];
-export type Json = string | Json[];
+export type Text = string;
+export type Kind = "a" | "b";
+export type NestedLetters = Kind | NestedLetters[];
+export type Json = Text | Json[];
 
 export interface Root {
   Required?: Required;
@@ -289103,6 +289105,10 @@ export interface Root {
   OnlyOneIsReadOnly?: OnlyOneIsReadOnly;
   RestOfBaseMayBeUndefined?: RestOfBaseMayBeUndefined;
   OwnIsVerbatim?: OwnIsVerbatim;
+  OwnHasAName?: OwnHasAName;
+  OwnIsNull?: OwnIsNull;
+  OwnIsDescribed?: OwnIsDescribed;
+  SameConst?: SameConst;
   OwnIsNarrower?: OwnIsNarrower;
   OwnItemsAreNarrower?: OwnItemsAreNarrower;
   OwnItemsHaveMore?: OwnItemsHaveMore;
@@ -289118,11 +289124,11 @@ export type Required = Optional &
     [k: string]: unknown;
   };
 export interface Optional {
-  a?: string;
+  a?: Text;
   [k: string]: unknown;
 }
 export interface Needed {
-  a: string;
+  a: Text;
   [k: string]: unknown;
 }
 export type Type = Optional &
@@ -289130,7 +289136,7 @@ export type Type = Optional &
     [k: string]: unknown;
   };
 export interface Letters {
-  a?: "a" | "b";
+  a?: Kind;
   [k: string]: unknown;
 }
 export type TypeOfGrandparent = Child &
@@ -289138,11 +289144,11 @@ export type TypeOfGrandparent = Child &
     [k: string]: unknown;
   };
 export interface Child extends Optional {
-  b?: string;
+  b?: Text;
   [k: string]: unknown;
 }
 export type OwnIsWider = Letters & {
-  a?: string;
+  a?: Text;
   [k: string]: unknown;
 };
 export type OwnMayBeNull = Optional & {
@@ -289150,11 +289156,11 @@ export type OwnMayBeNull = Optional & {
   [k: string]: unknown;
 };
 export type OwnItemsAreWider = List & {
-  list?: string[];
+  list?: Text[];
   [k: string]: unknown;
 };
 export interface List {
-  list?: ("a" | "b")[];
+  list?: Kind[];
   [k: string]: unknown;
 }
 export type OwnRefersToItself = Recursive & {
@@ -289170,7 +289176,7 @@ export type RestOfBase = Strings & {
   [k: string]: unknown;
 };
 export interface Strings {
-  [k: string]: string;
+  [k: string]: Text;
 }
 export type RestOfTwoBases = Strings &
   Numbers & {
@@ -289188,11 +289194,11 @@ export type OwnExtendsItself = HasLetters & {
   [k: string]: unknown;
 };
 export type Circular = {
-  c: string;
+  c: Text;
   [k: string]: unknown;
 };
 export type Itself = Letters & {
-  b: string;
+  b: Text;
   [k: string]: unknown;
 };
 export interface HasLetters {
@@ -289203,27 +289209,27 @@ export interface Same extends Optional, AlsoOptional {
   [k: string]: unknown;
 }
 export interface AlsoOptional {
-  a?: string;
+  a?: Text;
   [k: string]: unknown;
 }
 export interface OwnSettlesIt extends Optional, Needed {
-  a: "a" | "b";
+  a: Kind;
   [k: string]: unknown;
 }
 export interface OwnIsTheSame extends Inline {
   a?: {
-    b?: string;
+    b?: Text;
     [k: string]: unknown;
   };
-  pair?: [string, number];
+  pair?: [Text, number];
   [k: string]: unknown;
 }
 export interface Inline {
   a?: {
-    b?: string;
+    b?: Text;
     [k: string]: unknown;
   };
-  pair?: [string, number];
+  pair?: [Text, number];
   [k: string]: unknown;
 }
 export interface OwnIsNullToo extends Nullable {
@@ -289242,22 +289248,52 @@ export interface ReadOnly {
   [k: string]: unknown;
 }
 export interface RestOfBaseMayBeUndefined extends StringsWithA {
-  b?: string;
+  b?: Text;
 }
 export interface StringsWithA {
-  a?: string;
-  [k: string]: string | undefined;
+  a?: Text;
+  [k: string]: Text | undefined;
 }
 export interface OwnIsVerbatim extends Verbatim {
   a?: 'x' | 'y';
   [k: string]: unknown;
 }
 export interface Verbatim {
-  a?: string;
+  a?: Text;
+  [k: string]: unknown;
+}
+export interface OwnHasAName extends Optional {
+  a?: Text;
+  [k: string]: unknown;
+}
+export interface OwnIsNull extends ListsNull {
+  a?: null;
+  [k: string]: unknown;
+}
+export interface ListsNull {
+  a?: "x" | null;
+  [k: string]: unknown;
+}
+export interface OwnIsDescribed extends Optional {
+  /**
+   * The kind
+   */
+  a?: Kind;
+  [k: string]: unknown;
+}
+export interface SameConst extends Const, AlsoConst {
+  [k: string]: unknown;
+}
+export interface Const {
+  v?: {x: 1};
+  [k: string]: unknown;
+}
+export interface AlsoConst {
+  v?: {x: 1};
   [k: string]: unknown;
 }
 export interface OwnIsNarrower extends Optional {
-  a?: "a" | "b";
+  a?: Kind;
   [k: string]: unknown;
 }
 export interface OwnItemsAreNarrower extends List {
@@ -289266,24 +289302,24 @@ export interface OwnItemsAreNarrower extends List {
 }
 export interface OwnItemsHaveMore extends Steps {
   steps?: {
-    kind?: "a" | "b";
+    kind?: Kind;
     timeout?: number;
   }[];
   [k: string]: unknown;
 }
 export interface Steps {
   steps?: {
-    kind?: string;
-    name?: string;
+    kind?: Text;
+    name?: Text;
   }[];
   [k: string]: unknown;
 }
 export interface OwnIsLonger extends Longer {
-  l?: [string, string] | [string, string, string];
+  l?: [Text, Text] | [Text, Text, Text];
   [k: string]: unknown;
 }
 export interface Longer {
-  l?: [string, ...string[]];
+  l?: [Text, ...Text[]];
   [k: string]: unknown;
 }
 export interface OwnIsNever extends Optional {
@@ -289293,7 +289329,7 @@ export interface OwnIsNever extends Optional {
 export interface OwnItemsLackOptional extends Steps {
   steps?: {
     timeout?: number;
-    kind?: "a" | "b";
+    kind?: Kind;
   }[];
   [k: string]: unknown;
 }
@@ -289307,7 +289343,7 @@ export interface Nested {
 }
 export interface OwnSaysMoreOfAnObject extends AnyObject {
   nested?: {
-    a?: string;
+    a?: Text;
   };
   [k: string]: unknown;
 }
@@ -289321,7 +289357,7 @@ export interface Diamond extends Child, OtherChild {
   [k: string]: unknown;
 }
 export interface OtherChild extends Optional {
-  c?: string;
+  c?: Text;
   [k: string]: unknown;
 }
 "

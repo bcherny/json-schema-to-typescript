@@ -1,7 +1,7 @@
 import {isAny, isPrinted, isReadonly, isUnknown, setOperationMember} from './generator'
 import {Options} from './index'
 import {memoize} from './memoize'
-import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam, TTuple, TUnion} from './types/AST'
+import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam, TLiteral, TTuple, TUnion} from './types/AST'
 
 /** `ast` and all that it extends (which may not be objects) */
 export function withBases(ast: TInterface): Set<TInterface> {
@@ -56,7 +56,8 @@ export function compareTypes(options: Options) {
   }
 
   /** Whether a value of type `ast` is one of type `other` */
-  const fits = rememberPairs((ast, other) => {
+  const fits = rememberPairs((first, second) => {
+    const [ast, other] = [setOperationMember(first), setOperationMember(second)]
     if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || ast.type === 'NEVER') {
       return true
     }
@@ -94,13 +95,17 @@ export function compareTypes(options: Options) {
         return isMoreOf(ast, other)
       case 'INTERSECTION':
         // (`boolean & {…}` is no object to TypeScript)
-        return ast.params.every(_ => _.type === 'INTERFACE') && ast.params.some(_ => fits(_, other))
+        return (
+          (other.type !== 'INTERFACE' || ast.params.every(_ => _.type === 'INTERFACE')) &&
+          ast.params.some(_ => fits(_, other))
+        )
       case 'LITERAL':
         return ast.params === null
           ? other.type === 'NULL'
           : ['BOOLEAN', 'NUMBER', 'STRING'].includes(other.type) && typeof ast.params === other.type.toLowerCase()
       default:
-        return false
+        // (whatever it is called)
+        return ast.type === other.type && isPlain(ast)
     }
   })
 
@@ -158,22 +163,50 @@ export function compareTypes(options: Options) {
     )
   }
 
+  /** The values of each union, as comparing each with each takes long for thousands */
+  const literalsOf = memoize(
+    (union: TUnion) => new Set(union.params.flatMap(_ => (_.type === 'LITERAL' ? [valueOf(_)] : []))),
+  )
+
+  function hasLiteral(union: TUnion, ast: AST): boolean {
+    return ast.type === 'LITERAL' && literalsOf(union).has(valueOf(ast))
+  }
+
+  /**
+   * Whether `a` and `b` aren't the same, and one is a `tsType`, or an `enum` where the other lists values too:
+   * TypeScript takes no value of an `enum` for a literal or for one of another `enum`
+   */
+  function differInTypeScript(a: AST, b: AST): boolean {
+    if ([a, b].some(_ => isAny(_) || isUnknown(_)) || isSameType(a, b)) {
+      return false
+    }
+    const [some, others] = [valuesIn(a), valuesIn(b)]
+    const isEither = (type: AST['type']) => [...some, ...others].some(_ => _.type === type)
+    const listsValues = (types: AST[]) => types.some(_ => _.type === 'ENUM' || _.type === 'LITERAL')
+    return isEither('CUSTOM_TYPE') || (isEither('ENUM') && listsValues(some) && listsValues(others))
+  }
+
   /** Whether TypeScript finds them identical */
   const isSameType = rememberPairs((first, second) => {
     const [a, b] = [setOperationMember(first), setOperationMember(second)]
     if (a === b || areOtherEnums(a, b)) {
       return true
     }
+    if (isPlain(a) || isPlain(b)) {
+      return a.type === b.type || (isNull(a) && isNull(b))
+    }
     // (a `$ref` with a description of its own is another node, but the same type)
-    if (hasStandaloneName(a) || hasStandaloneName(b)) {
+    const isNamed = (_: AST) => hasStandaloneName(_) && !_.isRepeatedItem
+    if (isNamed(a) || isNamed(b)) {
       return a.standaloneName === b.standaloneName
     }
     switch (a.type) {
       case 'ARRAY':
         return b.type === 'ARRAY' && isReadonlyIn(a) === isReadonlyIn(b) && isSameType(a.params, b.params)
       case 'CUSTOM_TYPE':
+        return b.type === 'CUSTOM_TYPE' && a.params === b.params
       case 'LITERAL':
-        return b.type === a.type && a.params === b.params
+        return b.type === 'LITERAL' && valueOf(a) === valueOf(b)
       case 'INTERFACE': {
         if (b.type !== 'INTERFACE') {
           return false
@@ -224,7 +257,7 @@ export function compareTypes(options: Options) {
     return some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
   }
 
-  return {fits, isSameProperty, isSameType, mayReplace}
+  return {differInTypeScript, fits, isSameProperty, isSameType, mayReplace}
 }
 
 /**
@@ -240,11 +273,17 @@ function areLiterals(a: AST, b: AST): boolean {
   return a.type === 'LITERAL' && b.type === 'LITERAL'
 }
 
-/** The values of each union, as comparing each with each takes long for thousands */
-const literalsOf = memoize((union: TUnion) => new Set(union.params.map(_ => (_.type === 'LITERAL' ? _.params : _))))
+/** (Two objects or lists with the same content are the same value) */
+function valueOf({params}: TLiteral): unknown {
+  return typeof params === 'object' && params !== null ? `${typeof params}${JSON.stringify(params)}` : params
+}
 
-function hasLiteral(union: TUnion, ast: AST): boolean {
-  return ast.type === 'LITERAL' && literalsOf(union).has(ast.params)
+function isPlain({type}: AST): boolean {
+  return ['BOOLEAN', 'NULL', 'NUMBER', 'OBJECT', 'STRING'].includes(type)
+}
+
+function isNull(ast: AST): boolean {
+  return ast.type === 'NULL' || (ast.type === 'LITERAL' && ast.params === null)
 }
 
 /** `compare`, once for each pair. For types that refer to themselves the answer is no, unless something else says yes */
@@ -259,4 +298,15 @@ function rememberPairs(compare: (a: AST, b: AST) => boolean): (a: AST, b: AST) =
     }
     return ofA.get(b)!
   }
+}
+
+/** The types in the unions, intersections and lists that `ast` is made of */
+function valuesIn(ast: AST): AST[] {
+  const parts = new Set([ast])
+  for (const part of parts) {
+    if (part.type !== 'INTERFACE') {
+      membersOf(part).forEach(_ => parts.add(_))
+    }
+  }
+  return [...parts]
 }

@@ -865,7 +865,9 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of an index signature: everything else in the interface that is for its keys has to fit it too (TS2411,
  *   TS2413, TS2430)
  *
- * An intersection is right in every case, so whatever takes more than a simple look to allow counts as a contradiction.
+ * An intersection is right in these cases, so whatever takes more than a simple look to allow counts as a contradiction.
+ * Not so if a schema says what a property is in TypeScript, by `tsType` or `tsEnumNames`: `Date & string` or `EnumA & EnumB`
+ * is of no use, and TypeScript's error is.
  */
 function findContradiction(ast: TInterface, options: Options): boolean {
   if (!ast.superTypes.length) {
@@ -874,30 +876,40 @@ function findContradiction(ast: TInterface, options: Options): boolean {
   const types = compareTypes(options)
   const own = propertiesOf({...ast, superTypes: []})
   const inherited = new Map<string, TInterfaceParam>()
+  let isContradiction = extendsItself(ast)
+  let isInTypeScript = false
   for (const base of ast.superTypes) {
     for (const [key, param] of propertiesOf(base)) {
       const ownParam = own.get(key)
       const other = inherited.get(key) ?? param
-      if (ownParam ? !types.mayReplace(ownParam, param) : !types.isSameProperty(param, other)) {
-        return true
-      }
       inherited.set(key, other)
+      if (ownParam && !types.mayReplace(ownParam, param)) {
+        if (ownParam.isListed || !ownParam.isRequired) {
+          return true
+        }
+        isContradiction = true
+      }
+      isContradiction ||= !ownParam && !types.isSameProperty(param, other)
+      isInTypeScript ||= types.differInTypeScript((ownParam ?? other).ast, param.ast)
     }
   }
   const sources = [[ast], ...ast.superTypes.map(_ => [...withBases(_)])]
-  return (
-    extendsItself(ast) ||
-    sources.some((source, i) => {
-      const others = sources.filter((_, j) => i !== j).flatMap(membersOfAll)
-      return source.some(one =>
-        one.params
-          .filter(isPrinted)
-          // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
-          .filter(_ => _.isIndexSignature && (i > 0 || _.keyTypes !== undefined))
-          .some(signature => others.some(_ => _ !== signature && contradicts(signature, one, _, types))),
-      )
-    })
-  )
+  for (const [i, source] of sources.entries()) {
+    const others = membersOfAll(sources.filter((_, j) => i !== j).flat())
+    for (const one of source) {
+      for (const signature of one.params.filter(_ => isPrinted(_) && _.isIndexSignature)) {
+        // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
+        const isIncluded = i === 0 && !signature.keyTypes
+        if (!isIncluded && others.some(_ => _ !== signature && contradicts(signature, one, _, types))) {
+          if (signature.keyTypes) {
+            return true
+          }
+          isContradiction = true
+        }
+      }
+    }
+  }
+  return isContradiction && !isInTypeScript
 }
 
 let contradictsBases = memoize(findContradiction)
