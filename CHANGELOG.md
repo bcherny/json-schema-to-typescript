@@ -141,6 +141,14 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
+- **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+
+  ```ts
+  // {"properties": {"name": {"type": "string"}, "extra": {"type": "object"}}}
+  {name?: string; extra?: {[k: string]: never}}   // before
+  {name?: string; extra?: {[k: string]: unknown}} // after
+  ```
+
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
   ```ts
