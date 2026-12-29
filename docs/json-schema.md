@@ -24,6 +24,7 @@
 | `$ref` | the referenced type, from the same file, another file or a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A` |
 | `description`, `deprecated` | JSDoc comment, `@deprecated` |
+| `default` | `@default 18` in the comment of the property, unless it is longer than 100 characters |
 
 ## Type names
 

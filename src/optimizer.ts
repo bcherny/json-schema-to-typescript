@@ -1,4 +1,5 @@
 import {Options} from '.'
+import {keepSharedDefaults} from './defaults'
 import {generateType} from './generator'
 import {
   AST,
@@ -129,15 +130,30 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
           drop(optimizedAST, ...optimizedAST.params.filter(_ => _.standaloneName === undefined))
-          optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
+          const [named, unnamed] = [true, false].map(is =>
+            optimizedAST.params.filter(_ => (_.standaloneName !== undefined) === is),
+          )
+          // (in an intersection, the name is of a type that says its own)
+          if (optimizedAST.type === 'UNION') {
+            named.forEach(kept => unnamed.forEach(_ => keepSharedDefaults(kept, _)))
+          }
+          optimizedAST.params = named
         }
       }
 
       // [A, B, B] -> [A, B]
-      const types = new Set<string>()
+      const types = new Map<string, AST>()
       const params = optimizedAST.params.filter(_ => {
-        const {size} = types
-        return types.add(generateType(_, options)).size > size
+        const type = generateType(_, options)
+        const same = types.get(type)
+        if (same) {
+          if (optimizedAST.type === 'UNION' || !hasStandaloneName(same)) {
+            keepSharedDefaults(same, _, optimizedAST.type === 'INTERSECTION')
+          }
+          return false
+        }
+        types.set(type, _)
+        return true
       })
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)

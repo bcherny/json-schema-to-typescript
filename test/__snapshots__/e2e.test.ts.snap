@@ -50085,11 +50085,23 @@ export type Parameter = ExampleXORExamples &
     name: string;
     in: string;
     description?: string;
+    /**
+     * @default false
+     */
     required?: boolean;
+    /**
+     * @default false
+     */
     deprecated?: boolean;
+    /**
+     * @default false
+     */
     allowEmptyValue?: boolean;
     style?: string;
     explode?: boolean;
+    /**
+     * @default false
+     */
     allowReserved?: boolean;
     schema?: Schema | Reference;
     content?: {
@@ -50148,6 +50160,9 @@ export type ParameterLocation =
    */
   | {
       in?: "path";
+      /**
+       * @default "simple"
+       */
       style?: "matrix" | "label" | "simple";
       required: true;
       [k: string]: unknown;
@@ -50157,6 +50172,9 @@ export type ParameterLocation =
    */
   | {
       in?: "query";
+      /**
+       * @default "form"
+       */
       style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
       [k: string]: unknown;
     }
@@ -50165,6 +50183,9 @@ export type ParameterLocation =
    */
   | {
       in?: "header";
+      /**
+       * @default "simple"
+       */
       style?: "simple";
       [k: string]: unknown;
     }
@@ -50173,6 +50194,9 @@ export type ParameterLocation =
    */
   | {
       in?: "cookie";
+      /**
+       * @default "form"
+       */
       style?: "form";
       [k: string]: unknown;
     };
@@ -50190,11 +50214,26 @@ export type MediaType = ExampleXORExamples & {
 export type Header = ExampleXORExamples &
   SchemaXORContent & {
     description?: string;
+    /**
+     * @default false
+     */
     required?: boolean;
+    /**
+     * @default false
+     */
     deprecated?: boolean;
+    /**
+     * @default false
+     */
     allowEmptyValue?: boolean;
+    /**
+     * @default "simple"
+     */
     style?: "simple";
     explode?: boolean;
+    /**
+     * @default false
+     */
     allowReserved?: boolean;
     schema?: Schema | Reference;
     content?: {
@@ -50335,16 +50374,34 @@ export interface Schema {
   title?: string;
   multipleOf?: number;
   maximum?: number;
+  /**
+   * @default false
+   */
   exclusiveMaximum?: boolean;
   minimum?: number;
+  /**
+   * @default false
+   */
   exclusiveMinimum?: boolean;
   maxLength?: number;
+  /**
+   * @default 0
+   */
   minLength?: number;
   pattern?: string;
   maxItems?: number;
+  /**
+   * @default 0
+   */
   minItems?: number;
+  /**
+   * @default false
+   */
   uniqueItems?: boolean;
   maxProperties?: number;
+  /**
+   * @default 0
+   */
   minProperties?: number;
   required?: [string, ...string[]];
   enum?: [unknown, ...unknown[]];
@@ -50357,16 +50414,31 @@ export interface Schema {
   properties?: {
     [k: string]: Schema | Reference;
   };
+  /**
+   * @default true
+   */
   additionalProperties?: Schema | Reference | boolean;
   description?: string;
   format?: string;
   default?: unknown;
+  /**
+   * @default false
+   */
   nullable?: boolean;
   discriminator?: Discriminator;
+  /**
+   * @default false
+   */
   readOnly?: boolean;
+  /**
+   * @default false
+   */
   writeOnly?: boolean;
   example?: unknown;
   externalDocs?: ExternalDocumentation;
+  /**
+   * @default false
+   */
   deprecated?: boolean;
   xml?: XML;
   [k: \`x-\${string}\`]: unknown;
@@ -50386,7 +50458,13 @@ export interface XML {
   name?: string;
   namespace?: string;
   prefix?: string;
+  /**
+   * @default false
+   */
   attribute?: boolean;
+  /**
+   * @default false
+   */
   wrapped?: boolean;
   [k: \`x-\${string}\`]: unknown;
 }
@@ -50404,6 +50482,9 @@ export interface Encoding {
   };
   style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
   explode?: boolean;
+  /**
+   * @default false
+   */
   allowReserved?: boolean;
 }
 export interface Operation {
@@ -50418,6 +50499,9 @@ export interface Operation {
   callbacks?: {
     [k: string]: Callback | Reference;
   };
+  /**
+   * @default false
+   */
   deprecated?: boolean;
   security?: SecurityRequirement[];
   servers?: Server[];
@@ -50428,6 +50512,9 @@ export interface RequestBody {
   content: {
     [k: string]: MediaType;
   };
+  /**
+   * @default false
+   */
   required?: boolean;
   [k: \`x-\${string}\`]: unknown;
 }
@@ -50797,6 +50884,8 @@ export type JSONSchemaForNPMPackageJsonFiles = (
       };
   /**
    * When set to "module", the type field allows a package to specify all .js files within are ES modules. If the "type" field is omitted or set to "commonjs", all .js files are treated as CommonJS.
+   *
+   * @default "commonjs"
    */
   type?: "commonjs" | "module";
   /**
@@ -51322,9 +51411,21 @@ export type Flag = boolean;
 export type Count = number;
 
 export interface AllOfTakesPrecedenceOverDefault {
+  /**
+   * @default "low"
+   */
   level?: Level;
+  /**
+   * @default "high"
+   */
   named?: Verbosity;
+  /**
+   * @default true
+   */
   flag?: Flag;
+  /**
+   * @default 3
+   */
   count?: Count;
 }
 "
@@ -52515,9 +52616,21 @@ exports[`options.removeOptionalIfDefaultExists.ts 1`] = `
  */
 
 export interface OptionsRemoveOptionalIfDefaultExists {
+  /**
+   * @default "John Doe"
+   */
   name: string;
+  /**
+   * @default 0
+   */
   age: number;
+  /**
+   * @default null
+   */
   email: string | null;
+  /**
+   * @default {}
+   */
   attributes: {
     [k: string]: unknown;
   };
@@ -87316,6 +87429,9 @@ export interface MicrosoftCompute20150801ImageReference {
   publisher: string;
   offer: string;
   sku: string;
+  /**
+   * @default "latest"
+   */
   version: string;
   [k: string]: unknown;
 }
@@ -88698,6 +88814,8 @@ export interface AddStorageAccountProperties {
   accessKey: string;
   /**
    * The optional suffix for the storage account.
+   *
+   * @default "azuredatalakestore.net"
    */
   suffix?: string;
   [k: string]: unknown;
@@ -93243,6 +93361,8 @@ export interface ServiceInputOutputSpecification {
   title?: string;
   /**
    * The type of the entity described in swagger. Always 'object'.
+   *
+   * @default "object"
    */
   type: string;
   [k: string]: unknown;
@@ -93273,6 +93393,8 @@ export interface TableSpecification {
   title?: string;
   /**
    * The type of the entity described in swagger.
+   *
+   * @default "object"
    */
   type: string;
   [k: string]: unknown;
@@ -100367,22 +100489,32 @@ export interface ArmRollingUpgradeMonitoringPolicy {
   failureAction?: "Rollback" | "Manual" | (string & {});
   /**
    * The amount of time to retry health evaluation when the application or cluster is unhealthy before FailureAction is executed. It is first interpreted as a string representing an ISO 8601 duration. If that fails, then it is interpreted as a number representing the total number of milliseconds.
+   *
+   * @default "PT0H10M0S"
    */
   healthCheckRetryTimeout?: string;
   /**
    * The amount of time that the application or cluster must remain healthy before the upgrade proceeds to the next upgrade domain. It is first interpreted as a string representing an ISO 8601 duration. If that fails, then it is interpreted as a number representing the total number of milliseconds.
+   *
+   * @default "PT0H2M0S"
    */
   healthCheckStableDuration?: string;
   /**
    * The amount of time to wait after completing an upgrade domain before applying health policies. It is first interpreted as a string representing an ISO 8601 duration. If that fails, then it is interpreted as a number representing the total number of milliseconds.
+   *
+   * @default "0"
    */
   healthCheckWaitDuration?: string;
   /**
    * The amount of time each upgrade domain has to complete before FailureAction is executed. It is first interpreted as a string representing an ISO 8601 duration. If that fails, then it is interpreted as a number representing the total number of milliseconds.
+   *
+   * @default "P10675199DT02H48M05.4775807S"
    */
   upgradeDomainTimeout?: string;
   /**
    * The amount of time the overall upgrade has to complete before FailureAction is executed. It is first interpreted as a string representing an ISO 8601 duration. If that fails, then it is interpreted as a number representing the total number of milliseconds.
+   *
+   * @default "P10675199DT02H48M05.4775807S"
    */
   upgradeTimeout?: string;
   [k: string]: unknown;
@@ -123556,6 +123688,8 @@ export interface ServersJobAgentsJobsChildResource {
 export interface MicrosoftSqlJobProperties {
   /**
    * User-defined description of the job.
+   *
+   * @default ""
    */
   description?: string;
   /**
@@ -123574,6 +123708,8 @@ export interface JobSchedule {
   enabled?: boolean | string;
   /**
    * Schedule end time.
+   *
+   * @default "9999-12-31T11:59:59Z"
    */
   endTime?: string;
   /**
@@ -123582,6 +123718,8 @@ export interface JobSchedule {
   interval?: string;
   /**
    * Schedule start time.
+   *
+   * @default "0001-01-01T00:00:00Z"
    */
   startTime?: string;
   /**
@@ -123803,6 +123941,8 @@ export interface JobStepOutput {
   resourceGroupName?: string;
   /**
    * The output destination schema.
+   *
+   * @default "dbo"
    */
   schemaName?: string;
   /**
@@ -131155,6 +131295,8 @@ export interface JobDetails {
   shippingInformation?: ShippingInformation | string;
   /**
    * Current state of the job.
+   *
+   * @default "Creating"
    */
   state?: string;
   /**
@@ -192128,10 +192270,14 @@ export interface MicrosoftBatchAI20180301AzureFileShareReference {
   credentials: MicrosoftBatchAI20180301AzureStorageCredentialsInfo | string;
   /**
    * Default value is 0777. Valid only if OS is linux.
+   *
+   * @default "0777"
    */
   directoryMode?: string;
   /**
    * Default value is 0777. Valid only if OS is linux.
+   *
+   * @default "0777"
    */
   fileMode?: string;
   /**
@@ -192565,6 +192711,8 @@ export interface MicrosoftBatchAI20180301CNTKsettings {
 export interface MicrosoftBatchAI20180301JobBasePropertiesConstraints {
   /**
    * Default Value = 1 week.
+   *
+   * @default "7.00:00:00"
    */
   maxWallClockTime?: string;
   [k: string]: unknown;
@@ -198543,10 +198691,14 @@ export interface MicrosoftBatchAI20180501AzureFileShareReference {
   credentials: MicrosoftBatchAI20180501AzureStorageCredentialsInfo | string;
   /**
    * File mode for directories on the mounted file share. Default value: 0777.
+   *
+   * @default "0777"
    */
   directoryMode?: string;
   /**
    * File mode for files on the mounted file share. Default value: 0777.
+   *
+   * @default "0777"
    */
   fileMode?: string;
   /**
@@ -198978,6 +199130,8 @@ export interface MicrosoftBatchAI20180501CNTKsettings {
 export interface MicrosoftBatchAI20180501JobBasePropertiesConstraints {
   /**
    * Max time the job can run. Default value: 1 week.
+   *
+   * @default "7.00:00:00"
    */
   maxWallClockTime?: string;
   [k: string]: unknown;
@@ -199543,6 +199697,8 @@ export interface MicrosoftContainerService20170701ContainerServiceMasterProfile 
   dnsPrefix: string;
   /**
    * FirstConsecutiveStaticIP used to specify the first static ip of masters.
+   *
+   * @default "10.240.255.5"
    */
   firstConsecutiveStaticIP?: string;
   /**
@@ -236618,6 +236774,8 @@ export interface PrivateEndpointConnectionPropertiesPrivateEndpoint {
 export interface PrivateEndpointConnectionPropertiesPrivateLinkServiceConnectionState {
   /**
    * A description of any extra actions that may be required.
+   *
+   * @default "None"
    */
   actionsRequired?: string;
   /**
@@ -239474,6 +239632,8 @@ export interface Components_AnnotationsChildResource {
   Properties?: string;
   /**
    * Related parent annotation if any
+   *
+   * @default "null"
    */
   RelatedAnnotation?: string;
   type: "Annotations";
@@ -239817,6 +239977,8 @@ export interface Components_Annotations {
   Properties?: string;
   /**
    * Related parent annotation if any
+   *
+   * @default "null"
    */
   RelatedAnnotation?: string;
   type: "Microsoft.Insights/components/Annotations";
@@ -241055,6 +241217,8 @@ export interface ScaleAction {
   type: "ChangeCount" | "PercentChangeCount" | "ExactCount" | "ServiceAllowedNextValue" | (string & {});
   /**
    * the number of instances that are involved in the scaling action. This value must be 1 or greater. The default value is 1.
+   *
+   * @default "1"
    */
   value?: string;
   [k: string]: unknown;
@@ -250314,6 +250478,8 @@ export interface MicrosoftWeb20160801SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -254084,6 +254250,8 @@ export interface MicrosoftWeb20180201SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -258012,6 +258180,8 @@ export interface MicrosoftWeb20190801SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -260438,6 +260608,8 @@ export interface MicrosoftWeb20200601SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -263590,6 +263762,8 @@ export interface MicrosoftWeb20200901SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -269193,6 +269367,8 @@ export interface MicrosoftWeb20201201SiteConfig {
   minTlsVersion?: "1.0" | "1.1" | "1.2" | (string & {});
   /**
    * .NET Framework version.
+   *
+   * @default "v4.6"
    */
   netFrameworkVersion?: string;
   /**
@@ -272004,6 +272180,8 @@ export interface MicrosoftWeb20201201StaticSitesCustomDomainsChildResource {
 export interface StaticSiteCustomDomainRequestPropertiesARMResourceProperties {
   /**
    * Validation method for adding a custom domain
+   *
+   * @default "cname-delegation"
    */
   validationMethod?: string;
   [k: string]: unknown;
@@ -272646,6 +272824,9 @@ exports[`union.3.ts 1`] = `
  */
 
 export interface MySchema {
+  /**
+   * @default true
+   */
   example?: boolean | string;
 }
 "
@@ -273040,11 +273221,23 @@ export type Parameter = ExampleXORExamples &
     name: string;
     in: string;
     description?: string;
+    /**
+     * @default false
+     */
     required?: boolean;
+    /**
+     * @default false
+     */
     deprecated?: boolean;
+    /**
+     * @default false
+     */
     allowEmptyValue?: boolean;
     style?: string;
     explode?: boolean;
+    /**
+     * @default false
+     */
     allowReserved?: boolean;
     schema?: Schema | Reference;
     content?: {
@@ -273103,6 +273296,9 @@ export type ParameterLocation =
    */
   | {
       in?: "path";
+      /**
+       * @default "simple"
+       */
       style?: "matrix" | "label" | "simple";
       required: true;
       [k: string]: unknown;
@@ -273112,6 +273308,9 @@ export type ParameterLocation =
    */
   | {
       in?: "query";
+      /**
+       * @default "form"
+       */
       style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
       [k: string]: unknown;
     }
@@ -273120,6 +273319,9 @@ export type ParameterLocation =
    */
   | {
       in?: "header";
+      /**
+       * @default "simple"
+       */
       style?: "simple";
       [k: string]: unknown;
     }
@@ -273128,6 +273330,9 @@ export type ParameterLocation =
    */
   | {
       in?: "cookie";
+      /**
+       * @default "form"
+       */
       style?: "form";
       [k: string]: unknown;
     };
@@ -273145,11 +273350,26 @@ export type MediaType = ExampleXORExamples & {
 export type Header = ExampleXORExamples &
   SchemaXORContent & {
     description?: string;
+    /**
+     * @default false
+     */
     required?: boolean;
+    /**
+     * @default false
+     */
     deprecated?: boolean;
+    /**
+     * @default false
+     */
     allowEmptyValue?: boolean;
+    /**
+     * @default "simple"
+     */
     style?: "simple";
     explode?: boolean;
+    /**
+     * @default false
+     */
     allowReserved?: boolean;
     schema?: Schema | Reference;
     content?: {
@@ -273290,16 +273510,34 @@ export interface Schema {
   title?: string;
   multipleOf?: number;
   maximum?: number;
+  /**
+   * @default false
+   */
   exclusiveMaximum?: boolean;
   minimum?: number;
+  /**
+   * @default false
+   */
   exclusiveMinimum?: boolean;
   maxLength?: number;
+  /**
+   * @default 0
+   */
   minLength?: number;
   pattern?: string;
   maxItems?: number;
+  /**
+   * @default 0
+   */
   minItems?: number;
+  /**
+   * @default false
+   */
   uniqueItems?: boolean;
   maxProperties?: number;
+  /**
+   * @default 0
+   */
   minProperties?: number;
   required?: [string, ...string[]];
   enum?: [unknown, ...unknown[]];
@@ -273312,16 +273550,31 @@ export interface Schema {
   properties?: {
     [k: string]: Schema | Reference;
   };
+  /**
+   * @default true
+   */
   additionalProperties?: Schema | Reference | boolean;
   description?: string;
   format?: string;
   default?: unknown;
+  /**
+   * @default false
+   */
   nullable?: boolean;
   discriminator?: Discriminator;
+  /**
+   * @default false
+   */
   readOnly?: boolean;
+  /**
+   * @default false
+   */
   writeOnly?: boolean;
   example?: unknown;
   externalDocs?: ExternalDocumentation;
+  /**
+   * @default false
+   */
   deprecated?: boolean;
   xml?: XML;
   [k: \`x-\${string}\`]: unknown;
@@ -273341,7 +273594,13 @@ export interface XML {
   name?: string;
   namespace?: string;
   prefix?: string;
+  /**
+   * @default false
+   */
   attribute?: boolean;
+  /**
+   * @default false
+   */
   wrapped?: boolean;
   [k: \`x-\${string}\`]: unknown;
 }
@@ -273359,6 +273618,9 @@ export interface Encoding {
   };
   style?: "form" | "spaceDelimited" | "pipeDelimited" | "deepObject";
   explode?: boolean;
+  /**
+   * @default false
+   */
   allowReserved?: boolean;
 }
 export interface Operation {
@@ -273373,6 +273635,9 @@ export interface Operation {
   callbacks?: {
     [k: string]: Callback | Reference;
   };
+  /**
+   * @default false
+   */
   deprecated?: boolean;
   security?: SecurityRequirement[];
   servers?: Server[];
@@ -273383,6 +273648,9 @@ export interface RequestBody {
   content: {
     [k: string]: MediaType;
   };
+  /**
+   * @default false
+   */
   required?: boolean;
   [k: \`x-\${string}\`]: unknown;
 }
@@ -273851,6 +274119,9 @@ export interface UndefinedOptionalProperties {
   callback?: (() => void) | undefined;
   custom?: Set<string> | undefined;
   anything?: unknown;
+  /**
+   * @default true
+   */
   withDefault?: boolean | undefined;
   explicit?: string | undefined;
   [k: \`x-\${string}\`]: string;
@@ -274967,11 +275238,15 @@ export interface IngestionWaitPolicy {
   /**
    * <p>Wait for SPICE ingestion to finish to mark dataset creation/update successful. Default (true).
    *   Applicable only when DataSetImportMode mode is set to SPICE.</p>
+   *
+   * @default true
    */
   WaitForSpiceIngestion?: boolean;
   /**
    * <p>The maximum time (in hours) to wait for Ingestion to complete. Default timeout is 36 hours.
    *  Applicable only when DataSetImportMode mode is set to SPICE and WaitForSpiceIngestion is set to true.</p>
+   *
+   * @default 36
    */
   IngestionWaitTimeInHours?: number;
   [k: string]: unknown;
@@ -278077,6 +278352,8 @@ export interface RefWithSiblingKeywords {
   vendor?: Money;
   /**
    * A TypeScript enum
+   *
+   * @default "low"
    */
   levelWithDefault?: Level;
   /**
@@ -278224,6 +278501,8 @@ export interface RefWithExtendingSiblings {
   info?: Info;
   /**
    * An inline subtype
+   *
+   * @default {"name":"x"}
    */
   inline?: Base & {
     age?: number;
@@ -279564,7 +279843,13 @@ export type CoreSchemaMetaSchema =
       title?: string;
       description?: string;
       default?: unknown;
+      /**
+       * @default false
+       */
       readOnly?: boolean;
+      /**
+       * @default false
+       */
       writeOnly?: boolean;
       examples?: unknown[];
       multipleOf?: number;
@@ -279573,30 +279858,69 @@ export type CoreSchemaMetaSchema =
       minimum?: number;
       exclusiveMinimum?: number;
       maxLength?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minLength?: NonNegativeIntegerDefault0;
       pattern?: string;
+      /**
+       * @default true
+       */
       additionalItems?: CoreSchemaMetaSchema;
+      /**
+       * @default true
+       */
       items?: CoreSchemaMetaSchema | SchemaArray;
       maxItems?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minItems?: NonNegativeIntegerDefault0;
+      /**
+       * @default false
+       */
       uniqueItems?: boolean;
+      /**
+       * @default true
+       */
       contains?: CoreSchemaMetaSchema;
       maxProperties?: NonNegativeInteger;
+      /**
+       * @default 0
+       */
       minProperties?: NonNegativeIntegerDefault0;
+      /**
+       * @default []
+       */
       required?: StringArray;
+      /**
+       * @default true
+       */
       additionalProperties?: CoreSchemaMetaSchema;
+      /**
+       * @default {}
+       */
       definitions?: {
         [k: string]: CoreSchemaMetaSchema;
       };
+      /**
+       * @default {}
+       */
       properties?: {
         [k: string]: CoreSchemaMetaSchema;
       };
+      /**
+       * @default {}
+       */
       patternProperties?: {
         [k: string]: CoreSchemaMetaSchema;
       };
       dependencies?: {
         [k: string]: CoreSchemaMetaSchema | StringArray;
       };
+      /**
+       * @default true
+       */
       propertyNames?: CoreSchemaMetaSchema;
       const?: unknown;
       enum?: [unknown, ...unknown[]];
@@ -279604,12 +279928,24 @@ export type CoreSchemaMetaSchema =
       format?: string;
       contentMediaType?: string;
       contentEncoding?: string;
+      /**
+       * @default true
+       */
       if?: CoreSchemaMetaSchema;
+      /**
+       * @default true
+       */
       then?: CoreSchemaMetaSchema;
+      /**
+       * @default true
+       */
       else?: CoreSchemaMetaSchema;
       allOf?: SchemaArray;
       anyOf?: SchemaArray;
       oneOf?: SchemaArray;
+      /**
+       * @default true
+       */
       not?: CoreSchemaMetaSchema;
       [k: string]: unknown;
     }
@@ -280527,10 +280863,14 @@ export interface HerokuPlatformAPIAccountFeature {
 export interface HerokuPlatformAPIAccount {
   /**
    * whether to allow third party web activity tracking
+   *
+   * @default true
    */
   allow_tracking?: boolean;
   /**
    * whether allowed to utilize beta Heroku features
+   *
+   * @default false
    */
   beta?: boolean;
   /**
@@ -280596,6 +280936,8 @@ export interface HerokuPlatformAPIAccount {
   updated_at?: string;
   /**
    * whether account has been verified with billing information
+   *
+   * @default false
    */
   verified?: boolean;
   /**
@@ -280791,10 +281133,14 @@ export interface HerokuPlatformAPIAddOnService {
   state?: "alpha" | "beta" | "ga" | "shutdown";
   /**
    * whether or not apps can have access to more than one instance of this add-on at the same time
+   *
+   * @default false
    */
   supports_multiple_installations?: boolean;
   /**
    * whether or not apps can have access to add-ons billed to a different app
+   *
+   * @default false
    */
   supports_sharing?: boolean;
   /**
@@ -281180,6 +281526,8 @@ export interface HerokuPlatformAPIApp {
   id?: string;
   /**
    * maintenance status of app
+   *
+   * @default false
    */
   maintenance?: boolean;
   /**
@@ -281230,14 +281578,20 @@ export interface HerokuPlatformAPIApp {
   };
   /**
    * when app was released
+   *
+   * @default null
    */
   released_at?: null | string;
   /**
    * git repo size in bytes of app
+   *
+   * @default null
    */
   repo_size?: number | null;
   /**
    * slug size in bytes of app
+   *
+   * @default null
    */
   slug_size?: number | null;
   /**
@@ -282204,6 +282558,8 @@ export interface HerokuVaultAPIInvoiceAddress {
   state?: string;
   /**
    * flag to use the invoice address for an account or not
+   *
+   * @default false
    */
   use_invoice_address?: boolean;
   [k: string]: unknown;
@@ -282681,14 +283037,20 @@ export interface HerokuPlatformAPIOrganizationApp {
   id?: string;
   /**
    * is the current member a collaborator on this app.
+   *
+   * @default false
    */
   joined?: boolean;
   /**
    * are other organization members forbidden from joining this app.
+   *
+   * @default false
    */
   locked?: boolean;
   /**
    * maintenance status of app
+   *
+   * @default false
    */
   maintenance?: boolean;
   /**
@@ -282735,14 +283097,20 @@ export interface HerokuPlatformAPIOrganizationApp {
   };
   /**
    * when app was released
+   *
+   * @default null
    */
   released_at?: null | string;
   /**
    * git repo size in bytes of app
+   *
+   * @default null
    */
   repo_size?: number | null;
   /**
    * slug size in bytes of app
+   *
+   * @default null
    */
   slug_size?: number | null;
   /**
@@ -283397,6 +283765,8 @@ export interface HerokuPlatformAPISlug {
   process_types?: ProcessTypes;
   /**
    * size of slug, in bytes
+   *
+   * @default null
    */
   size?: number | null;
   /**
@@ -284111,6 +284481,9 @@ export interface FormatTypes {
   website?: URL;
   id: \`\${string}-\${string}-\${string}-\${string}-\${string}\`;
   unmappedFormat?: string;
+  /**
+   * @default "2018-11-13T20:20:39+00:00"
+   */
   inferredFromDefault?: Date;
   formatWithoutStringType?: Date;
   formatOnNumber?: number;
@@ -284499,6 +284872,8 @@ export interface AnyForValidationOnlySchemas {
   custom?: unknown;
   /**
    * A \`default\` that is no string, number or boolean says nothing about the type either
+   *
+   * @default null
    */
   defaultOnly?: unknown;
   inAllOf?: string;
@@ -285921,10 +286296,14 @@ export interface Config {
   parent?: Config;
   /**
    * Settings for major updates
+   *
+   * @default {}
    */
   major?: Config;
   /**
    * Settings for minor updates
+   *
+   * @default {}
    */
   minor?: Config;
 }
@@ -287605,27 +287984,63 @@ export type JSONSchema = (
     default?: unknown;
     multipleOf?: number;
     maximum?: number;
+    /**
+     * @default false
+     */
     exclusiveMaximum?: boolean;
     minimum?: number;
+    /**
+     * @default false
+     */
     exclusiveMinimum?: boolean;
     maxLength?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minLength?: PositiveIntegerDefault0;
     pattern?: string;
+    /**
+     * @default {}
+     */
     additionalItems?: boolean | JSONSchema;
+    /**
+     * @default {}
+     */
     items?: JSONSchema | SchemaArray;
     maxItems?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minItems?: PositiveIntegerDefault0;
+    /**
+     * @default false
+     */
     uniqueItems?: boolean;
     maxProperties?: PositiveInteger;
+    /**
+     * @default 0
+     */
     minProperties?: PositiveIntegerDefault0;
     required?: StringArray;
+    /**
+     * @default {}
+     */
     additionalProperties?: boolean | JSONSchema;
+    /**
+     * @default {}
+     */
     definitions?: {
       [k: string]: JSONSchema;
     };
+    /**
+     * @default {}
+     */
     properties?: {
       [k: string]: JSONSchema;
     };
+    /**
+     * @default {}
+     */
     patternProperties?: {
       [k: string]: JSONSchema;
     };
@@ -287637,6 +288052,9 @@ export type JSONSchema = (
     allOf?: SchemaArray;
     anyOf?: SchemaArray;
     oneOf?: SchemaArray;
+    /**
+     * @default {}
+     */
     not?: JSONSchema;
     [k: string]: unknown;
   };
@@ -287720,6 +288138,9 @@ export interface Next {
         }
     );
   enum?: "x" | {a: "y"};
+  /**
+   * @default "x"
+   */
   default?:
     | {
         a?: string;
@@ -287860,10 +288281,16 @@ export interface Next {
     a?: string;
     [k: string]: unknown;
   };
+  /**
+   * @default null
+   */
   nullDefault?: {
     a?: string;
     [k: string]: unknown;
   };
+  /**
+   * @default []
+   */
   listDefault?: {
     a?: string;
     [k: string]: unknown;
@@ -288629,6 +289056,92 @@ export interface Closed extends Open {
 }
 export interface WithOwn extends Open, Text {
   shell: "bash";
+  [k: string]: unknown;
+}
+"
+`;
+
+exports[`defaults.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+/**
+ * In years
+ */
+export type Age = number;
+export type Size = "s" | "m";
+
+export interface Defaults {
+  /**
+   * @default "a"
+   */
+  plain?: string;
+  /**
+   * Whether it is described
+   *
+   * @default false
+   */
+  described?: boolean;
+  /**
+   * @default null
+   */
+  nullable?: string | null;
+  /**
+   * Items: A name
+   *
+   * @default ["a","b"]
+   */
+  list?: string[];
+  /**
+   * @default {"a":1}
+   */
+  object?: {
+    a?: number;
+    [k: string]: unknown;
+  };
+  /**
+   * @maxItems 300
+   * @default []
+   */
+  limited?: string[];
+  /**
+   * Old
+   * @deprecated
+   * @default 0
+   */
+  old?: number;
+  /**
+   * @default 18
+   */
+  inDefinition?: Age;
+  /**
+   * @default "m"
+   */
+  besideRef?: Size;
+  long?: string;
+  /**
+   * A letter
+   *
+   * @default the first
+   */
+  ownWords?: string;
+  border?: Border;
+  otherBorder?: Border;
+  /**
+   * @default "*\\/ \\u0040see {\\u0040link x}"
+   */
+  escaped?: string;
+}
+export interface Border {
+  enabled?: boolean;
+  /**
+   * @default "red"
+   */
+  color?: string;
   [k: string]: unknown;
 }
 "
