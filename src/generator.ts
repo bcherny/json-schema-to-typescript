@@ -1,5 +1,5 @@
 import {isDeclaredInOrigin} from './externalTypes'
-import {compareTypes, extendsItself, propertiesOf, TypeComparison, withBases} from './comparison'
+import {compareTypes, extendsItself, partsOf, propertiesOf, TypeComparison, withBases} from './comparison'
 import {declareRepeatedItems, namesIn} from './items'
 import {Doc, flatten, hardline, print, Style} from './layout'
 import {memoize} from './memoize'
@@ -827,6 +827,10 @@ function basesWithoutOtherEnums(ast: TInterface, bases: TInterface[], options: O
   const {haveOtherEnums} = compareTypes(options)
   const found = propertiesOf({...ast, superTypes: []})
   return bases.map(base => {
+    // (TypeScript can't list the properties of a type while it finds out what that is)
+    if (partsOf(base).has(ast)) {
+      return typeText(base, options)
+    }
     const without: string[] = []
     for (const [key, param] of propertiesOf(base)) {
       const other = found.get(key)

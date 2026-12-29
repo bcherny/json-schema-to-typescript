@@ -192,7 +192,12 @@ export function compareTypes(options: Options) {
    * `enum`, nor for a literal
    */
   function haveOtherEnums(a: AST, b: AST): boolean {
-    return (hasEnum(a) || hasEnum(b)) && !fits(a, b) && !fits(b, a)
+    const [parts, others] = [partsOf(a), partsOf(b)]
+    if (![...parts, ...others].some(_ => _.type === 'ENUM')) {
+      return false
+    }
+    const values = valuesIn(parts)
+    return valuesIn(others).some(_ => values.includes(_)) && !fits(a, b) && !fits(b, a)
   }
 
   return {fits, haveOtherEnums, isSameProperty, isSameType, mayReplace}
@@ -212,13 +217,18 @@ function rememberPairs(compare: (a: AST, b: AST) => boolean): (a: AST, b: AST) =
   }
 }
 
-function hasEnum(ast: AST): boolean {
+/** `ast`, what it refers to, what that refers to, and so on */
+export function partsOf(ast: AST): Set<AST> {
   const parts = new Set([ast])
   for (const part of parts) {
-    if (part.type === 'ENUM') {
-      return true
-    }
     membersOf(part).forEach(_ => parts.add(_))
   }
-  return false
+  return parts
+}
+
+/** The values that `asts` list */
+function valuesIn(asts: Set<AST>): unknown[] {
+  return [...asts]
+    .flatMap(_ => (_.type === 'ENUM' ? _.params.map(_ => _.ast) : [_]))
+    .flatMap(_ => (_.type === 'LITERAL' ? [_.params] : []))
 }
