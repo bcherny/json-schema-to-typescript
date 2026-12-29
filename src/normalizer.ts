@@ -33,7 +33,7 @@ import {
   unwrapType,
   withParts,
 } from './utils'
-import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -210,6 +210,30 @@ rules.set(
   },
 )
 
+// `{type: 'object', anyOf: [{minProperties: 1}, {description: 'No keys'}]}` is just an object. With those members, which
+// say nothing about the type, it would be a union of `unknown`s. If there are other members too, the rule below bounds
+// them, and if there is more to say about the type, the parser leaves these out.
+rules.set(
+  'Drop an `anyOf`/`oneOf` that only bounds the values of the `type` next to it',
+  (schema, _, _o, _k, _p, dereferencedPaths) => {
+    if (schema.type === undefined) {
+      return
+    }
+    const others = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_))
+    const onlyBounds = (key: string) =>
+      (key === 'anyOf' || key === 'oneOf') &&
+      Array.isArray(schema[key]) &&
+      schema[key].length > 0 &&
+      schema[key].every(
+        // (a definition keeps its name)
+        _ => isPlainObject(_) && !dereferencedPaths.has(_) && Object.keys(_).every(_ => VALUE_BOUND_KEYWORDS.has(_)),
+      )
+    if (others.every(onlyBounds)) {
+      others.forEach(_ => delete schema[_])
+    }
+  },
+)
+
 // A member of an `anyOf`/`oneOf` only ever matches values that also match the schema around it,
 // so the parent's `type` bounds every member. Left alone, an untyped member falls through to the
 // generic `UNNAMED_SCHEMA` default (an open object) instead of picking up the `type` its parent
@@ -223,8 +247,6 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   if ((typeof type !== 'string' && !Array.isArray(type)) || !(schema.anyOf || schema.oneOf)) {
     return
   }
-  // Nothing but one list of members gives the type, so a member that says nothing would make it `unknown`
-  const isOnlyMembers = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_)).length === 1
   // The copies and lists this rule makes. Whatever one of them ends up holding that was not made
   // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
   const made = new Set<object>()
@@ -271,11 +293,9 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       // anchors, programmatic callers) is not retyped everywhere else it appears.
       const dereferenced = dereferencedPaths.has(member)
       if (member.type === undefined) {
-        // An untyped member with a shape already parses as an open object, so an `object` parent has
+        // An untyped member already parses as an open object, so an `object` parent has
         // nothing to add (and its required-only members are the parser's to narrow).
-        const isBounded =
-          (typeof type === 'string' && type !== 'object') || (isOnlyMembers && owner === schema && isShapeless(member))
-        if (isBounded && !hasOwnType(member) && !dereferenced) {
+        if (typeof type === 'string' && type !== 'object' && !hasOwnType(member) && !dereferenced) {
           changed = true
           return [copyOf(member, {type})]
         }

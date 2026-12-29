@@ -125,6 +125,13 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     ['x', 1, null],
   ],
   [
+    'an object or null whose anyOf says nothing about its type, with the option that closes objects',
+    {type: ['object', 'null'], anyOf: [{description: 'any keys'}, {maxProperties: 3}]},
+    [{}, {a: 1}, null],
+    ['x', 1],
+    {additionalProperties: false},
+  ],
+  [
     'two types next to a oneOf that says nothing about them',
     {type: ['string', 'null'], oneOf: [{maxLength: 3}, {pattern: '^long'}]},
     ['abc', null],

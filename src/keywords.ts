@@ -263,3 +263,14 @@ export const DESCRIPTIVE_KEYWORDS = keywordsWhere(({meta, annotation}) => meta =
 
 /** @see Keyword.annotation */
 export const ANNOTATION_KEYWORDS = keywordsWhere(({annotation}) => annotation === true)
+
+/**
+ * Keywords that only bound the values of a type, in ways that no type shows (`pattern`, `maximum`), or describe it.
+ * `title` isn't one, as it can name a type.
+ */
+export const VALUE_BOUND_KEYWORDS = keywordsWhere(
+  ({holds, typed, refines, annotation}, name) =>
+    annotation === true ||
+    name === 'minProperties' ||
+    (holds === 'data' && !typed && !refines && !DESCRIPTIVE_KEYWORDS.has(name)),
+)
