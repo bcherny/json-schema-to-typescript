@@ -17,6 +17,8 @@ import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils
 type Node = Record<string, unknown>
 
 const OWN_KEYWORDS = new Set(['tsEnumNames', 'tsType'])
+/** Those that Ajv also looks for under keywords that it doesn't know */
+const NAMES_ANYWHERE = new Set(['$anchor', '$dynamicAnchor', '$id'])
 const NAMES = new Set(['$anchor', '$dynamicAnchor', '$id', '$recursiveAnchor', '$schema', 'id'])
 
 /**
@@ -52,9 +54,13 @@ function isNode(value: unknown): value is Node {
 
 /** Tells what a value is, given where it is. (A list of values can have been taken for one of schemas) */
 function kindTeller({kindOf, links}: Linked): (value: unknown, place: Kind) => Kind {
-  // Even data can hold schemas, if a `$ref` leads there
+  // Even data can hold schemas, if a `$ref` that a validator looks at leads there
   const targets = new Set<unknown>()
-  links.forEach(({kind, target}) => kind !== 'data' && isNode(target?.node) && targets.add(target.node))
+  links.forEach(({kind, target}) => {
+    if (kind !== 'data' && kind !== 'unknown' && isNode(target?.node)) {
+      targets.add(target.node)
+    }
+  })
   return (value, place) => (place === 'data' && !targets.has(value) ? place : (kindOf(value) ?? place))
 }
 
@@ -62,10 +68,6 @@ function isOwnKeyword(key: string, node: Node, kind: Kind): boolean {
   // (what is under an unknown keyword can be anything)
   const isSchema = kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
   return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key])
-}
-
-function isName(key: string, node: Node, kind: Kind): boolean {
-  return NAMES.has(key) && /^(string|boolean)$/.test(typeof node[key]) && kind === 'schema'
 }
 
 function kindUnder(key: string, kind: Kind): Kind {
@@ -96,6 +98,8 @@ class Bundler {
   private readonly definitions: [name: string, schema: unknown][] = []
   private readonly taken: Set<string>
   private readonly tellKind: ReturnType<typeof kindTeller>
+  /** What the paths of `$ref`s to the main schema lead through */
+  private readonly passed = new Set<unknown>()
   /** Which keyword of the schema has its definitions */
   private readonly keyword: '$defs' | 'definitions'
   /** A dynamic reference that depends on what the schema is used in */
@@ -112,6 +116,15 @@ class Bundler {
     const isNewDraft = /^https?:\/\/json-schema\.org\/draft\/20/.test(String(root.$schema))
     this.keyword = isNode(root.$defs) || (isNewDraft && !isNode(root.definitions)) ? '$defs' : 'definitions'
     this.taken = new Set(Object.keys(root[this.keyword] ?? {}))
+    linked.links.forEach(({kind, target}) => {
+      if (kind !== 'data' && kind !== 'unknown' && isNode(target?.node) && this.isOfMain(target.path)) {
+        let node: unknown = root
+        for (const key of linked.pointerOf(target.node) ?? []) {
+          this.passed.add(node)
+          node = (node as Node | undefined)?.[key]
+        }
+      }
+    })
   }
 
   bundle(): unknown {
@@ -134,6 +147,10 @@ class Bundler {
     if (typeof value !== 'object' || value === null || isOpaque(value)) {
       return value
     }
+    return this.inside(value, () => this.convertObject(value, this.tellKind(value, place)))
+  }
+
+  private inside<T>(value: object, convert: () => T): T {
     if (this.parents.has(value)) {
       throw new UserError(
         'Unable to export a schema that contains itself: as an object in code, or by a $ref to a list or a map that it is in. Use a $ref to a schema instead.',
@@ -141,7 +158,7 @@ class Bundler {
     }
     this.parents.add(value)
     try {
-      return this.convertObject(value, this.tellKind(value, place))
+      return convert()
     } finally {
       this.parents.delete(value)
     }
@@ -167,7 +184,7 @@ class Bundler {
       }
     }
     for (const [key, held] of Object.entries(node)) {
-      if ((key === '$ref' && reference) || isOwnKeyword(key, node, kind) || (!isRoot && isName(key, node, kind))) {
+      if ((key === '$ref' && reference) || isOwnKeyword(key, node, kind) || (!isRoot && this.isName(key, node, kind))) {
         continue
       }
       // (what is used of those is put into the definitions of the whole)
@@ -184,13 +201,19 @@ class Bundler {
     return kind === 'schema' ? this.withoutDynamicRef(node, converted) : converted
   }
 
+  /** Whether that names the schema `node`, which then has no use. Under an unknown keyword, `id` is most likely data */
+  private isName(key: string, node: Node, kind: Kind): boolean {
+    const names = kind === 'schema' || (kind === 'unknown' && this.passed.has(node)) ? NAMES : NAMES_ANYWHERE
+    return kind !== 'data' && kind !== 'map' && names.has(key) && /^(string|boolean)$/.test(typeof node[key])
+  }
+
   /** The value of a keyword that holds data. No validator allows a `$ref` in place of `required`, say, or in what it holds */
   private dataOf(key: string, held: unknown): unknown {
     const value = this.endOf(held)
     if (key === 'dependentRequired' && isNode(value)) {
-      const entries = Object.entries(value).map(([name, _]) => [name, this.endOf(_)])
-      this.isNeeded ||= entries.some(([name, _]) => value[name as string] !== _)
-      return Object.fromEntries(entries)
+      const entries = Object.entries(value).map(([name, _]) => [name, this.endOf(_)] as const)
+      this.isNeeded ||= value !== held || entries.some(([name, _]) => value[name] !== _)
+      return Object.fromEntries(entries.map(([name, _]) => [name, this.copyData(_)]))
     }
     if (value === held) {
       return this.convert(held, 'data')
@@ -210,13 +233,13 @@ class Bundler {
 
   private copyData(value: unknown): unknown {
     if (Array.isArray(value)) {
-      return value.map(_ => this.copyData(_))
+      return this.inside(value, () => value.map(_ => this.copyData(_)))
     }
     if (!isNode(value)) {
       return value
     }
     const reference = this.referenceOf(value)
-    const entries = Object.entries(value).map(([key, _]) => [key, this.copyData(_)])
+    const entries = this.inside(value, () => Object.entries(value).map(([key, _]) => [key, this.copyData(_)]))
     return {...Object.fromEntries(entries), ...(reference && {$ref: reference.$ref})}
   }
 
