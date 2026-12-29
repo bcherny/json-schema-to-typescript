@@ -765,8 +765,11 @@ function parseBranches(
   const keys = undeclaredRequired(schema)
   return schema[keyword]!.map(member => {
     // (nothing holds for what isn't an object)
-    const excluded = isObjectSchema(member) ? excludedKeysOf(schema, keyword, member) : []
-    const ast = withoutKeys(parseMember(member, schema, scope, options, processed, key), excluded)
+    const excluded = excludedKeysOf(schema, keyword, member)
+    const ast = withoutKeys(
+      parseMember(member, schema, scope, options, processed, key),
+      excluded.length && isObjectSchema(member) ? excluded : [],
+    )
     // The keys the branch doesn't declare go on the intersection instead, once, when `schema` was
     // split off of one (see `parseRequired`), and never on a branch that may match something other
     // than objects: `required` asks nothing of those, and the intersection would exclude them
@@ -917,24 +920,31 @@ const OBJECT_TYPES: ReadonlySet<SchemaType> = new Set([
   'UNNAMED_SCHEMA',
 ])
 
-function isObjectSchema(schema: NormalizedJSONSchema, seen = new Set<NormalizedJSONSchema>()): boolean {
-  if (!isPlainObject(schema) || seen.has(schema) || !isObjectOnly(schema)) {
+function isObjectSchema(schema: NormalizedJSONSchema, known = new Map<NormalizedJSONSchema, boolean>()): boolean {
+  if (!isPlainObject(schema) || !isObjectOnly(schema)) {
     return false
   }
-  seen.add(schema)
+  if (!known.has(schema)) {
+    known.set(schema, false) // (for one that leads to itself)
+    known.set(schema, findIsObject(schema, known))
+  }
+  return known.get(schema)!
+}
+
+function findIsObject(schema: NormalizedJSONSchema, known: Map<NormalizedJSONSchema, boolean>): boolean {
   // a schema that also renders as something other than an object type (an enum, an array by its
   // `items`, a `tsType`...), or whose `anyOf`/`oneOf` has a branch that may match something other
   // than objects, is objects-only only if its `type` says so
   if (
     [...schema[Types]].some(type => !OBJECT_TYPES.has(type)) ||
-    [schema.anyOf, schema.oneOf].some(branches => branches?.some(branch => !isObjectSchema(branch, new Set(seen))))
+    [schema.anyOf, schema.oneOf].some(branches => branches?.some(branch => !isObjectSchema(branch, known)))
   ) {
     return schema.type === 'object'
   }
   return (
     schema.type === 'object' ||
     declaresInterface(schema) ||
-    ((schema[Intersection] ?? schema).allOf ?? []).some(member => isObjectSchema(member, seen))
+    ((schema[Intersection] ?? schema).allOf ?? []).some(member => isObjectSchema(member, known))
   )
 }
 
@@ -978,29 +988,28 @@ function withoutKeys(ast: AST, keys: string[]): AST {
   }
   const params = keys.map(key => ({...onlyKeyParam(key), ast: {type: 'NEVER'} as const, isRequired: false}))
   if (ast.type !== 'INTERFACE' || hasStandaloneName(ast)) {
-    return {params: [ast, interfaceOf(params)], type: 'INTERSECTION'}
+    const {comment, deprecated} = hasStandaloneName(ast) ? {} : ast // (a name comes with its own)
+    return {comment, deprecated, params: [ast, interfaceOf(params)], type: 'INTERSECTION'}
   }
   // (a copy, as the schema can also be a member of another list)
   // (it may list one as optional, though no valid object has it)
-  const own = ast.params.filter(_ => _.isIndexSignature || !keys.includes(_.keyName)).map(_ => ({..._}))
-  const [named, rest] = [false, true].map(is => own.filter(_ => (_.isIndexSignature || _.isPatternProperty) === is))
+  const isProperty = (_: TInterfaceParam) => !_.isIndexSignature && !_.isPatternProperty && !_.isUnreachableDefinition
+  const own = ast.params.filter(_ => !isProperty(_) || !keys.includes(_.keyName)).map(_ => ({..._}))
+  const [named, rest] = [true, false].map(is => own.filter(_ => isProperty(_) === is))
   return {...ast, params: [...named, ...params, ...rest], superTypes: [...ast.superTypes]}
 }
 
 /** Whether the optimizer makes `ast` an `unknown` */
-function isUnknown(ast: AST, seen = new Set<AST>()): boolean {
-  if (seen.has(ast)) {
-    return false
+function isUnknown(ast: AST, known = new Map<AST, boolean>()): boolean {
+  if (ast.type !== 'INTERSECTION' && ast.type !== 'UNION') {
+    return ast.type === 'UNKNOWN' || ast.type === 'ANY'
   }
-  seen.add(ast)
-  switch (ast.type) {
-    case 'INTERSECTION':
-      return ast.params.every(_ => isUnknown(_, new Set(seen)))
-    case 'UNION':
-      return ast.params.some(_ => isUnknown(_, new Set(seen)))
-    default:
-      return ast.type === 'UNKNOWN' || ast.type === 'ANY'
+  if (!known.has(ast)) {
+    known.set(ast, false) // (for one that leads to itself)
+    const isOne = (_: AST) => isUnknown(_, known)
+    known.set(ast, ast.type === 'UNION' ? ast.params.some(isOne) : ast.params.every(isOne))
   }
+  return known.get(ast)!
 }
 
 function interfaceOf(params: TInterfaceParam[]): TInterface {

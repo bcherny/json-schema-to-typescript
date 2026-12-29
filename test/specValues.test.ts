@@ -1393,6 +1393,51 @@ suite('if, then and else', () => {
     expect(await compileWith({oneOf: [typed, other]})).not.toContain('undefined')
   })
 
+  test('what a member of a oneOf rules out changes nothing else about it', async () => {
+    const other = {type: 'object', required: ['b']}
+    // (`unknown & {b?: never}` would only allow a `b`)
+    const unknown = {type: 'object', required: ['a'], anyOf: [{tsType: 'unknown'}]}
+    expect(await compileWith({oneOf: [unknown, other]})).not.toContain('b?: never')
+    const pattern = {
+      ...closed({a: text}, ['a']),
+      patternProperties: {'^x-[a-z]+$': text},
+      additionalProperties: undefined,
+    }
+    expect(await compileWith({oneOf: [pattern, other]})).not.toContain('undefined')
+    const base = {title: 'Base', type: 'object'}
+    const card = {
+      description: 'By card',
+      deprecated: true,
+      allOf: [base, {type: 'object', properties: {a: text}, required: ['a']}],
+    }
+    const types = await compileWith({oneOf: [card, other]})
+    expect(types).toContain('b?: never')
+    expect(types).toMatch(/By card\s+\*\s+\* @deprecated|By card\s+\* @deprecated/)
+    const definitions = {b: {title: 'Deep', type: 'object'}}
+    const withDefinitions = {...closed({a: text}, ['a']), definitions}
+    const all = await compileWith({oneOf: [withDefinitions, closed({b: text}, ['b'])]}, {unreachableDefinitions: true})
+    expect(all).toContain('b?: never')
+    expect(all).toContain('export interface Deep')
+  })
+
+  test('a oneOf over layers of unions is quick', async () => {
+    const layers = 60
+    const definitions: Record<string, object> = {}
+    for (let i = 0; i < layers; i++) {
+      const next = ['x', 'y'].map(_ => ({$ref: `#/definitions/L${i + 1}${_}`}))
+      definitions[`L${i}x`] = {type: 'object', anyOf: next}
+      definitions[`L${i}y`] = {anyOf: next}
+    }
+    definitions[`L${layers}x`] = closed({x: text}, ['x'])
+    definitions[`L${layers}y`] = closed({y: text}, ['y'])
+    const anyOf = [{$ref: '#/definitions/L0x'}, {$ref: '#/definitions/L0y'}]
+    const oneOf = [
+      {type: 'object', required: ['z'], anyOf},
+      {type: 'object', required: ['w']},
+    ]
+    expect(await compileWith({definitions, oneOf})).toContain('never')
+  })
+
   test('a long oneOf rules out one key of each other member, or nothing', async () => {
     const inOneOf = (count: number) => {
       const members = Array.from({length: count}, (_, i) => closed({[`a${i}`]: text, [`b${i}`]: text}, [`b${i}`]))

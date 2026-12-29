@@ -1,5 +1,5 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
-import {type KeyTemplate, keysOfPattern, matchesKey} from './keyPatterns'
+import {ANYTHING, type KeyTemplate, keysOfPattern, matchesKey} from './keyPatterns'
 import {hasOwnKeys} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
@@ -116,7 +116,10 @@ function readMember(schema: unknown, options: Options): Member {
     keys: new Set([...listed, ...required]),
     closed: own.filter(isClosed).map(_ => new Set(Object.keys(propertiesOf(_)))),
     typed: own.flatMap(typedKeys),
-    canExclude: own.length > 0 && own.every(_ => hasNoTypedRest(_) && canRead(_, options) && !hasNoKeys(_, options)),
+    canExclude:
+      own.length > 0 &&
+      parts.every(_ => _.tsType === undefined) &&
+      own.every(_ => hasNoTypedRest(_) && canRead(_, options) && !hasNoKeys(_, options)),
   }
 }
 
@@ -208,10 +211,12 @@ function hasNoTypedRest({additionalProperties, unevaluatedProperties}: Schema): 
 }
 
 /** The keys that get a type from `patternProperties`, for which the same goes */
-function typedKeys({patternProperties}: Schema): KeyTemplate[] {
-  return Object.entries(patternProperties ?? {}).flatMap(([pattern, _]) =>
-    hasType(_) ? keysOfPattern(pattern).keys : [],
-  )
+function typedKeys({additionalProperties, patternProperties}: Schema): KeyTemplate[] {
+  return Object.entries(patternProperties ?? {}).flatMap(([pattern, _]) => {
+    const {keys, isExact} = keysOfPattern(pattern)
+    // (if TypeScript can't tell which keys match, all of them may get the type: see `typeOfOtherKeys`)
+    return !hasType(_) ? [] : isExact || additionalProperties !== undefined ? keys : [[ANYTHING]]
+  })
 }
 
 function hasType(schema: unknown): boolean {
