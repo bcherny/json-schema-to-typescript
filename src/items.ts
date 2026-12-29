@@ -99,7 +99,7 @@ export function declareRepeatedItems(
       ast.isRepeatedItem = true
     }
   }
-  return {enums, interfaces, types: [...types, ...items.map(([ast]) => ast).filter(hasStandaloneName)]}
+  return {enums, interfaces, items: items.map(([ast]) => ast).filter(hasStandaloneName), types}
 }
 
 /** Everything in a piece of TypeScript that may be the name of a type */
