@@ -1,6 +1,6 @@
 # Results of the comparison
 
-From 2026-12-29: json-schema-to-typescript 18.0.0, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
+From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
 
 ## Test suite
 
