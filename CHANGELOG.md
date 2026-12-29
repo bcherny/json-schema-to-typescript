@@ -149,7 +149,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {name?: string; extra?: {[k: string]: unknown}} // after
   ```
 
-  It also no longer rejects every value for an object with an empty `properties` beside `allOf`, `anyOf` or `oneOf` ([#1018](https://github.com/bcherny/json-schema-to-typescript/pull/1018)):
+  It also no longer rejects every value for an object with an empty `properties` beside `allOf`, `anyOf` or `oneOf` ([#1019](https://github.com/bcherny/json-schema-to-typescript/pull/1019)):
 
   ```ts
   // {"properties": {}, "allOf": [{"$ref": "#/definitions/Person"}]}
