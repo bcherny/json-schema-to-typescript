@@ -145,10 +145,17 @@ function parseText(data: unknown, parse: (text: string) => unknown): unknown {
   return typeof text !== 'string' ? text : text.trim() ? parse(text.replace(/^\uFEFF/, '')) : undefined
 }
 
-/** @param location a URL */
+/** For one schema. A server could answer each URL with a schema that leads to the next one, forever */
+const MAX_DOWNLOADS = 1000
+
+/**
+ * @param location a URL
+ * @param downloads how many there were for the schema so far
+ */
 export async function readDocument(
   location: string,
   {resolve, parse}: RefOptions,
+  downloads = {count: 0},
 ): Promise<{url: string; data: unknown; document: unknown}> {
   // (on Windows, `C:/x` or `//server/x`)
   const url = location.replace(/^file:(?:\/\/\/(?=[a-z]:)|\/\/(?=\/))?/i, '')
@@ -164,6 +171,9 @@ export async function readDocument(
   const data = await firstOf(
     resolvers,
     async _ => {
+      if (_.read === RESOLVERS.http.read && ++downloads.count > MAX_DOWNLOADS) {
+        throw new Error(`the schema needs more than ${MAX_DOWNLOADS} downloads`)
+      }
       const data = await call(_, _.read, file)
       if (data === undefined) {
         throw new NoSuchFile('there is nothing')

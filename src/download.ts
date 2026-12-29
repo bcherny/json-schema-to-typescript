@@ -21,18 +21,10 @@ export interface DownloadOptions {
   timeout?: number
 }
 
-export const DEFAULT_MAX_CONTENT_LENGTH = 50 * 2 ** 20
-
 /** The contents of a URL */
 export async function download(
   url: string,
-  {
-    headers,
-    maxContentLength = DEFAULT_MAX_CONTENT_LENGTH,
-    redirects = 5,
-    safeUrlResolver = true,
-    timeout = 60_000,
-  }: DownloadOptions,
+  {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
 ): Promise<Uint8Array> {
   const signal = timeout ? AbortSignal.timeout(timeout) : undefined
   try {

@@ -131,14 +131,10 @@ suite('download', () => {
     expect(requests).toBe(1000)
   })
 
-  test('stops at a size of all downloads together', async () => {
-    const url = await serve((_, response) => response.end(JSON.stringify({description: 'x'.repeat(900)})))
-    const schema = (count: number) => ({
-      properties: Object.fromEntries(Array.from({length: count}, (_, i) => [`p${i}`, {$ref: `${url}/${i}`}])),
-    })
-    const options = {resolve: {http: {...local, maxContentLength: 1000}}}
-    await compiled(schema(2), options)
-    await expect(compiled(schema(3), options)).rejects.toThrow('all downloads together are larger than 2000 bytes')
+  test('takes any number of files from a resolver of your own', async () => {
+    const urls = Array.from({length: 1001}, (_, i) => [`p${i}`, {$ref: `https://example.com/${i}.json`}])
+    const mirror = {order: 1, canRead: /^https:/, read: () => '{"type": "string"}'}
+    expect(await compiled({properties: Object.fromEntries(urls)}, {resolve: {mirror}})).toContain('p1000?: string')
   })
 
   test('a schema from elsewhere cannot lead to local files', async () => {

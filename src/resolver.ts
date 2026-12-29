@@ -1,7 +1,6 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {DEFAULT_MAX_CONTENT_LENGTH} from './download'
 import {readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
@@ -22,7 +21,7 @@ import {
 import {memoize} from './memoize'
 import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError, stripExtension, UserReferenceError} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, stripExtension, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -116,25 +115,11 @@ export async function dereference(
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   const documentsById = new Map<string, string[]>()
-
-  let downloads = 0
-  let downloaded = 0
-  const {http} = $refOptions.resolve ?? {}
-  const maxDownloaded = 2 * ((typeof http === 'object' && http.maxContentLength) || DEFAULT_MAX_CONTENT_LENGTH)
+  const downloads = {count: 0}
 
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
-    const isDownload = /^https?:/i.test(location)
-    if (isDownload && ++downloads > MAX_DOWNLOADS) {
-      const message = `Unable to read "${location}", which a $ref leads to: the schema needs more than ${MAX_DOWNLOADS} downloads`
-      throw new RefError(message, location)
-    }
-    const {url, data, document} = await readDocument(location, {...$refOptions, resolve})
-    downloaded += isDownload ? sizeOf(data) : 0
-    if (downloaded > maxDownloaded) {
-      const reason = `all downloads together are larger than ${maxDownloaded} bytes (twice $refOptions.resolve.http.maxContentLength)`
-      throw new RefError(`Unable to read "${location}", which a $ref leads to: ${reason}`, location)
-    }
+    const {url, data, document} = await readDocument(location, {...$refOptions, resolve}, downloads)
     if (compiledFiles && document !== undefined) {
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
@@ -222,11 +207,6 @@ export async function dereference(
     externalDocuments: compiledFiles && files,
     documentsById,
   }
-}
-
-/** Of the text or the bytes of a file. (What a resolver parsed itself has none) */
-function sizeOf(data: unknown): number {
-  return typeof data === 'string' ? data.length : ArrayBuffer.isView(data) ? data.byteLength : 0
 }
 
 // (once for a set, as each of its files needs them)
@@ -693,9 +673,6 @@ function disownSource(document: unknown): void {
 }
 
 const DEFAULT_MAX_DEPTH = 500
-
-/** For one schema. A server could answer each URL with a schema that leads to the next one, forever */
-const MAX_DOWNLOADS = 1000
 
 function tooDeep(maxDepth: number, path: string): UserReferenceError {
   const levels = path.split('/') // root (`#`) first
