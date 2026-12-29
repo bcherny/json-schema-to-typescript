@@ -163,8 +163,13 @@ export class Watcher {
         }
       }
       const duration = performance.now() - since
-      if (thrown || [...this.used.values()].some(_ => _.error !== undefined && !_.isErrorTold)) {
+      const failed = [...this.used.values()].filter(_ => _.error !== undefined && !_.isErrorTold)
+      if (thrown || failed.length) {
         await sleep(ERROR_WAIT_MS)
+        // (a busy system can take longer than that to say that there is more)
+        if (failed.some(_ => [..._.read].some(([file, before]) => fingerprintOf(file) !== before))) {
+          this.onChange(undefined)
+        }
       }
       if (!this.watchers.size) {
         this.fatal ??= new Error('The system does not let json2ts watch any of the folders that the schemas are in.')
@@ -543,16 +548,8 @@ export class Watcher {
     if (real !== undefined) {
       this.warnIfUnwatchable(dirname(real))
     }
-    let fingerprint = this.fingerprints.get(file)
-    if (fingerprint === undefined) {
-      try {
-        // (a pipe may never end)
-        fingerprint = statSync(file).isFile() ? createHash('sha1').update(readFileSync(file)).digest('base64') : 'other'
-      } catch {
-        fingerprint = 'none'
-      }
-      this.fingerprints.set(file, fingerprint)
-    }
+    const fingerprint = this.fingerprints.get(file) ?? fingerprintOf(file)
+    this.fingerprints.set(file, fingerprint)
     return fingerprint
   }
 }
@@ -594,6 +591,15 @@ function fold(name: string): string {
 
 function isBelow(directory: string, path: string): boolean {
   return path === directory || path.startsWith(directory.endsWith(sep) ? directory : directory + sep)
+}
+
+function fingerprintOf(file: string): string {
+  try {
+    // (a pipe may never end)
+    return statSync(file).isFile() ? createHash('sha1').update(readFileSync(file)).digest('base64') : 'other'
+  } catch {
+    return 'none'
+  }
 }
 
 function isDirectory(path: string): boolean {

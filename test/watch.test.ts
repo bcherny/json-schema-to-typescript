@@ -195,7 +195,12 @@ suite('--watch', () => {
     p.write('schemas/a.json', schema('boolean'))
     await p.types('schemas/a.d.ts', 'boolean')
     await Bun.sleep(300)
-    expect(p.output.trim().split('\n')).toHaveLength(3)
+    const lines = p.output.trim().split('\n')
+    expect(lines.map(_ => _.replace(/^\S+ | \(.*/g, ''))).toEqual([
+      'Compiled 1 schema',
+      'Updated schemas/a.d.ts',
+      'Updated schemas/a.d.ts',
+    ])
 
     // The types move with their schemas, and are still ours
     p.write('schemas/v1/b.json', schema('string'))
