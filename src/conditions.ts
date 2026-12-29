@@ -94,11 +94,13 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
       const isPartClosed = isClosed(schema) || parts.has(schema)
       const find = (isSimple: boolean) =>
         findUnions(schema, own, isPartClosed, isAlone(schema), conditional, options, isSimple)
-      const found = find(false)
+      const simple = find(true)!
+      // (with `unknownAny: false`, an `any` in one part of an intersection undoes what the others say)
+      const hasClosed = options.unknownAny && [...withBranches(own)].some(_ => _.additionalProperties === false)
+      const found = (hasClosed && find(false)) || simple
       if (found.length) {
-        const isSimple = ![...withBranches(own)].some(_ => _.additionalProperties === false)
         unions.set(schema, found)
-        simpler.set(schema, isSimple ? found : find(true))
+        simpler.set(schema, simple)
       }
     }
   }
@@ -235,9 +237,9 @@ function findUnions(
   isAlone: boolean,
   conditional: ReadonlySet<Schema>,
   options: Options,
-  /** Whether to leave `additionalProperties: false` out */
+  /** Whether to leave `additionalProperties: false` out. If not, and there would be too much to exclude, returns nothing */
   isSimple: boolean,
-): Union[] {
+): Union[] | undefined {
   const patterns = patternsFor(options)
   const wholes = allOfs(schema)
   const required = new Set([...wholes].flatMap(_ => (Array.isArray(_.required) ? _.required : [])))
@@ -300,9 +302,7 @@ function findUnions(
     const canType = [...everywhere].every(_ => !conditional.has(_) || about.includes(_))
     const relevant = groupByState(about, key, states)
     const found: Case[] = []
-    /** The properties that a case excludes only because its branch is closed */
-    const impliedOf = new Map<Case, Set<string>>()
-    let countImplied = 0
+    let countExcluded = 0
     const counted = new Set<string>()
     const news = new Set<string>()
     for (const state of states) {
@@ -312,24 +312,28 @@ function findUnions(
       }
       const isNews = (_: string) => _ !== key && (declared(_).length > 0 || canHaveOthers)
       const allowed = isSimple ? [] : demands.allowed.map(keysOf)
-      const implied = new Set<string>()
       const isAllowed = (name: string) => name === key || allowed.every(_ => _.has(name))
-      if (allowed.length && countImplied <= MAX_EXCLUDED) {
+      if (allowed.length) {
         for (const name of new Set([...names, ...demands.properties.keys()])) {
-          // (one that is required and not allowed is a slip: see `valueType` in the parser)
-          if (!isAllowed(name) && !required.has(name) && !demands.required.has(name) && !demands.excluded.has(name)) {
+          // (one that is required and not allowed is a slip: see `valueType` in the parser. And every object in JavaScript
+          // has a `constructor`)
+          if (!isAllowed(name) && !required.has(name) && !demands.required.has(name) && !(name in Object.prototype)) {
             demands.excluded.add(name)
-            implied.add(name)
           }
         }
-        // (once for all values that lead to the same branch, as they share a member)
-        const id = demands.allowed.map(idOf).join()
-        countImplied += counted.has(id) ? 0 : implied.size
-        counted.add(id)
       }
       const excluded = [...demands.excluded].filter(
         _ => isNews(_) && !isDefaulted(_) && !declared(_).some(_ => (_ as unknown) === false),
       )
+      if (!isSimple) {
+        // (once for all values that lead to the same branch, as they share a member)
+        const id = JSON.stringify(excluded)
+        countExcluded += counted.has(id) ? 0 : excluded.length
+        counted.add(id)
+        if (countExcluded > MAX_EXCLUDED) {
+          return undefined
+        }
+      }
       const properties = [...demands.properties].flatMap(([name, [one, ...others]]): [string, Schema][] =>
         canType &&
         isNews(name) &&
@@ -365,37 +369,27 @@ function findUnions(
         const listed = new Set([key, ...excluded, ...one.required, ...one.properties.map(_ => _[0])])
         for (const name of allowed[0]) {
           if (isAllowed(name) && !listed.has(name) && !declared(name).length) {
-            one.properties.push([name, isUnknown(name) && options.unknownAny ? ({} as Schema) : {tsType: ANYTHING}])
+            one.properties.push([name, isUnknown(name) ? ({} as Schema) : {tsType: ANYTHING}])
           }
         }
       }
       found.push(one)
-      impliedOf.set(one, implied)
       properties.forEach(([name]) => news.add(name))
     }
-    const merge = () => {
-      const cases = new Map<string, Case>()
-      for (const one of found) {
-        const described = one.properties.map(([name, _]) => [name, _.tsType ?? (saysNothing(_) ? '' : idOf(_))])
-        const id = JSON.stringify([one.required, one.excluded, described, one.isClosed])
-        if (cases.has(id)) {
-          cases.get(id)!.states.push(...one.states)
-        } else {
-          cases.set(id, {...one, states: [...one.states]})
-        }
-      }
-      return [...cases.values()]
-    }
-    let cases = countImplied > MAX_EXCLUDED ? [] : merge()
-    const isTooLong = () => cases.reduce((all, _) => all + _.excluded.length, 0) > MAX_EXCLUDED
-    if (countImplied > MAX_EXCLUDED || isTooLong()) {
-      found.forEach(one => (one.excluded = one.excluded.filter(_ => !impliedOf.get(one)!.has(_))))
-      cases = merge()
-    }
-    if (isTooLong()) {
+    if (isSimple && found.reduce((all, _) => all + _.excluded.length, 0) > MAX_EXCLUDED) {
       found.forEach(_ => (_.excluded = []))
-      cases = merge()
     }
+    const byId = new Map<string, Case>()
+    for (const one of found) {
+      const described = one.properties.map(([name, _]) => [name, _.tsType ?? (saysNothing(_) ? '' : idOf(_))])
+      const id = JSON.stringify([one.required, one.excluded, described, one.isClosed])
+      if (byId.has(id)) {
+        byId.get(id)!.states.push(...one.states)
+      } else {
+        byId.set(id, one)
+      }
+    }
+    const cases = [...byId.values()]
     news.forEach(_ => typed.add(_))
     if (cases.some(saysSomething)) {
       if (cases.length === 1 && cases[0].states.length === states.length) {
@@ -752,20 +746,23 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>, simple
     if (!isTooMany(schema, MAX_COMBINATIONS)) {
       continue
     }
-    const all = [...everythingIn(schema)].filter(_ => unions.has(_))
-    const sizeOf = (own: Union[]) => product(own.map(_ => _.cases.length))
-    const larger = all.filter(_ => sizeOf(unions.get(_)!) > sizeOf(simpler.get(_)!))
-    for (const one of larger) {
-      const own = simpler.get(one)!
-      unions[own.length ? 'set' : 'delete'](one, own)
-    }
-    count = counter(unions)
-    const together = all.filter(_ => unions.has(_))
+    const together = [...everythingIn(schema)].filter(_ => unions.has(_))
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
+    const own = together.filter(isOwn)
+    const named = together.filter(_ => !isOwn(_))
+    const simplify = (some: Schema[], max: number) => {
+      for (const one of isTooMany(schema, max) ? some : []) {
+        const simple = simpler.get(one)!
+        unions[simple.length ? 'set' : 'delete'](one, simple)
+      }
+      count = counter(unions)
+    }
+    simplify(own, MAX_COMBINATIONS)
+    simplify(named, own.some(_ => unions.has(_)) ? MAX_COMBINATIONS : MAX_COMBINATIONS_OF_NAMED)
     for (const [some, max] of [
-      [together.filter(isOwn), MAX_COMBINATIONS],
-      [together.filter(_ => !isOwn(_)), MAX_COMBINATIONS_OF_NAMED],
+      [own, MAX_COMBINATIONS],
+      [named, MAX_COMBINATIONS_OF_NAMED],
     ] as const) {
       // (more at a time each time, as there can be thousands)
       for (let from = 0, size = 1; from < some.length && isTooMany(schema, max); from += size, size *= 2) {

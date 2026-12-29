@@ -107,6 +107,20 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {additionalProperties: false},
   ],
   [
+    'an object that names no keys, with the option that closes the others',
+    {type: 'object', properties: {a: {type: 'object'}, b: {type: ['object', 'null'], minProperties: 1}}},
+    [{}, {a: {}}, {a: {x: 1}, b: {y: 'z'}}, {b: null}],
+    [{a: 1}, {b: 'x'}, {c: 1}],
+    {additionalProperties: false},
+  ],
+  [
+    'an object that names no keys, in allOf with one that does',
+    {allOf: [{type: 'object'}, {type: 'object', properties: {a: {type: 'string'}}}]},
+    [{}, {a: 'x'}],
+    [{a: 1}],
+    {additionalProperties: false},
+  ],
+  [
     'dependentRequired of a property that its default makes required',
     {
       type: 'object',
@@ -1002,6 +1016,12 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'a', p: 1}, {kind: 'c'}],
   ],
   [
+    'a closed then that does not list a property that every JavaScript object has',
+    ifA({properties: {kind: {}, x: text}, ...CLOSED}, {constructor: {description: 'Its arguments'}, y: text}),
+    [{kind: 'a', x: '1'}, {kind: 'b'}],
+    [{kind: 'a', y: '1'}],
+  ],
+  [
     'a closed then next to minProperties',
     {
       type: 'object',
@@ -1134,9 +1154,35 @@ suite('if, then and else', () => {
     expect(await compileWith(readOnly, {readonlyKeyword: true})).toContain('readonly [k: string]: unknown;')
   })
 
-  test('a property that only a closed then lists is no any with unknownAny: false', async () => {
+  test('a closed then is left out with unknownAny: false, where an any could undo other types', async () => {
     const schema = ifA({properties: {kind: {}, x: {}}, ...CLOSED})
-    expect(await compileWith(schema, {unknownAny: false})).toContain('x?: {} | null;')
+    expect(await compileWith(schema, {unknownAny: false})).toContain('export interface T {')
+  })
+
+  test('a definition keeps its closed members where an unrelated one has many combinations with it', async () => {
+    const Step = ifA({properties: {kind: {}, x: text}, ...CLOSED})
+    const oneOf = Array.from({length: 60}, (_, i) => numbered(`p${i}`))
+    const Big = {allOf: [{$ref: '#/definitions/Step'}], oneOf}
+    const types = await compileWith({
+      type: 'object',
+      properties: {step: {$ref: '#/definitions/Step'}, big: {$ref: '#/definitions/Big'}},
+      definitions: {Step, Big},
+    })
+    expect(types).toMatch(/type Step = [^]*x\?: \{\} \| null;/)
+  })
+
+  test('a type stays where closed thens would exclude too many properties', async () => {
+    const kinds = Array.from({length: 30}, (_, i) => `k${i}`)
+    const types = await compileWith({
+      type: 'object',
+      properties: {kind: {enum: kinds}, ...Object.fromEntries(kinds.map(_ => [`p_${_}`, text]))},
+      required: ['kind'],
+      allOf: kinds.map(_ => ({
+        if: {properties: {kind: {const: _}}},
+        then: {allOf: [{properties: {kind: {}, [`p_${_}`]: {}}, ...CLOSED}], properties: {extra: numbers.foo}},
+      })),
+    })
+    expect(types).toContain('extra?: number;')
   })
 
   test('nested objects are written once', async () => {
