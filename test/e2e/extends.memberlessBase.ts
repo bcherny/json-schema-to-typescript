@@ -1,7 +1,7 @@
 /**
- * The `additionalProperties` option doesn't close a base that has no properties: `{[k: string]: never}` would
- * reject every property of the type that extends it. It does close one that is also a type of its own, or in a
- * list of bases, as always. (And `Closed` says so itself.)
+ * The `additionalProperties` option doesn't close an object that names no keys: `{[k: string]: never}` would reject every
+ * property of a type that extends it. One with an empty `properties` is only left open if it is
+ * nothing but a base. (And `Closed` says so itself.)
  */
 export const input = {
   title: 'Extending',
