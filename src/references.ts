@@ -80,6 +80,8 @@ export interface Reference {
   error?: Error
   /** Whether that only matters if the reference is used */
   isLazy?: boolean
+  /** Of a dynamic reference: what it was, and what that leads to if nothing is dynamic. `$ref` is what we made of it */
+  written?: {$ref: string; target?: Target}
 }
 
 /** Where a node is: what holds it (none for a document), by which key; and what `visit` found it to be */
@@ -803,7 +805,9 @@ export async function linkReferences(
     if (!target) {
       continue
     }
-    const reference: Reference = {$ref: target.path, resource, kind: 'schema', target}
+    const $ref = (node.$dynamicRef ?? node.$recursiveRef)!
+    const written = {$ref, target: follow($ref, resource)}
+    const reference: Reference = {$ref: target.path, resource, kind: 'schema', target, written}
     delete node.$dynamicRef
     delete node.$recursiveRef
     if (node.$ref === undefined) {
@@ -841,9 +845,10 @@ export async function linkReferences(
  * without what we do for schemas that use `$id` as a plain name
  */
 export function canStandAlone(
-  {$ref, resource, target}: Pick<Reference, '$ref' | 'resource' | 'target'>,
+  {resource, written, ...reference}: Pick<Reference, '$ref' | 'resource' | 'target' | 'written'>,
   main: Document,
 ): boolean {
+  const {$ref, target} = written ?? reference
   if (resource.document !== main) {
     return false
   }

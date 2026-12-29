@@ -271,7 +271,7 @@ suite('the exported schema is what was written', () => {
         properties: {id: {type: 'string'}, tsType: {}, b: {$ref: 'b.json'}, color: {enum: {$ref: '#/$defs/colors'}}},
         dependentRequired: {id: ['b'], tsType: ['b']},
         default: {id: 'a', tsType: 'a'},
-        'x-meta': {id: 5},
+        'x-meta': {id: 'a', title: 'A'},
         $defs: {colors: [{id: 'red', hex: 1}]},
       },
       'b.json': {$id: 'b', type: 'string'},
@@ -280,7 +280,7 @@ suite('the exported schema is what was written', () => {
       properties: {b: {$ref: '#/$defs/b'}, color: {enum: [{id: 'red', hex: 1}]}},
       dependentRequired: {id: ['b'], tsType: ['b']},
       default: {id: 'a', tsType: 'a'},
-      'x-meta': {id: 5},
+      'x-meta': {id: 'a', title: 'A'},
     })
     expect(schema.$defs.b).toEqual({type: 'string'})
   })
@@ -426,6 +426,29 @@ suite('what a validator could not find is put into the definitions', () => {
       definitions: {names: ['a']},
     } as unknown as JSONSchema)
     expect(schema.required).toEqual(['a'])
+    // (also by way of others)
+    const properties = {a: {enum: {$ref: '#/definitions/c'}}, b: {allOf: {$ref: '#/definitions/d'}}}
+    const chained = await exported({
+      properties,
+      dependentRequired: {a: {$ref: '#/definitions/names'}},
+      definitions: {
+        names: ['b'],
+        c: {$ref: '#/definitions/colors'},
+        colors: [{id: 'red'}],
+        d: {$ref: '#/definitions/list'},
+        list: [{type: 'string'}],
+      },
+    } as unknown as JSONSchema)
+    expect(chained.properties).toEqual({a: {enum: [{id: 'red'}]}, b: {allOf: [{type: 'string'}]}})
+    expect(chained.dependentRequired).toEqual({a: ['b']})
+  })
+
+  test('what a $ref in data that is also used as a schema leads to', async () => {
+    const schema = await exportedFromFile({
+      'a.json': {default: {s: {properties: {q: {$ref: 'b.json'}}}}, properties: {a: {$ref: '#/default/s'}}},
+      'b.json': {type: 'string'},
+    })
+    expect(schema.default).toEqual({s: {properties: {q: {$ref: '#/definitions/b'}}}})
   })
 
   test('not a copy of the schema itself in place of the schema, as its $refs lead elsewhere', async () => {
@@ -468,12 +491,26 @@ suite('what a validator could not find is put into the definitions', () => {
     expect(new Ajv2020().compile(valuesOf(tree).TreeSchema)(data)).toBe(true)
   })
 
+  test('what a dynamic reference to another file leads to', async () => {
+    const $schema = 'https://json-schema.org/draft/2020-12/schema'
+    const schema = await exportedFromFile({
+      'a.json': {$schema, $dynamicAnchor: 'node', type: 'object', properties: {a: {$dynamicRef: 'tree.json#node'}}},
+      'tree.json': {$schema, $dynamicAnchor: 'node', type: 'array'},
+    })
+    expect(schema.properties).toEqual({a: {$ref: '#'}})
+  })
+
   test('nothing for a dynamic reference to an $id in the same file', async () => {
     const node = (id: string) => ({$id: id, $dynamicAnchor: 'node', type: 'object'})
     const schema = {
       $schema: 'https://json-schema.org/draft/2020-12/schema',
       properties: {x: {$dynamicRef: 'tree#node'}},
-      $defs: {tree: node('tree'), strict: {...node('strict'), properties: {}}},
+      'x-owner': {id: 'a', $id: 'b', title: 'B'},
+      $defs: {
+        leaf: {$id: 'leaf', $dynamicAnchor: 'l', properties: {l: {$dynamicRef: '#l'}}},
+        tree: node('tree'),
+        strict: {...node('strict'), properties: {}},
+      },
     }
     expect(await exported(schema as JSONSchema)).toEqual(schema)
   })
@@ -555,6 +592,17 @@ suite('schemas with one type and different rules are called after their files', 
       'export const AKindSchema: JSONSchemaType<Kind>',
       'export const BKindSchema: JSONSchemaType<Kind>',
     ])
+    const more = {...files, 'c.json': {title: 'AKind', type: 'number'}}
+    const values = valuesOf(
+      await withFiles(more, dir =>
+        compileToOneFile(
+          Object.keys(more).map(_ => join(dir, _)),
+          PLAIN,
+        ),
+      ),
+    )
+    expect(values.AKindSchema).toEqual(more['c.json'])
+    expect(values.AKindSchema1).toEqual(more['a.json'])
   })
 })
 
@@ -590,21 +638,34 @@ suite('exportSchema on the command line', () => {
   })
 
   test("a directory does not get types in place of somebody's code", async () => {
-    const files = {...FILES, 'src/person.ts': 'export const mine = 1\n'}
     const args = ['-i', 'schemas', '-o', 'src', '--exportSchema']
-    const {status, stderr, texts} = await run(files, args, ['src/person.ts', 'src/sub/pet.ts'])
-    expect(status).toBe(1)
-    expect(stderr).toContain('/person.ts" would be replaced, and it may be somebody\'s work')
-    expect(texts).toEqual([files['src/person.ts'], undefined])
+    for (const [mine, ...flags] of [
+      ['export const mine = 1\n'],
+      ['export const PersonSchema: z.ZodType = z.any()\n', '--bannerComment='],
+      ['// Hi\nexport const PersonSchema: JSONSchemaType<Person> = {}\n', '--bannerComment=// Hi'],
+    ]) {
+      const files = {...FILES, 'src/person.ts': mine}
+      const {status, stderr, texts} = await run(files, [...args, ...flags], ['src/person.ts', 'src/sub/pet.ts'])
+      expect(status).toBe(1)
+      expect(stderr).toContain('/person.ts" would be replaced, and it may be somebody\'s work')
+      expect(texts).toEqual([mine, undefined])
+    }
     // (with any banner, what it wrote itself is replaced)
-    for (const banner of ['', '// Hi', undefined]) {
+    for (const banner of ['', '// Hi\n// you', undefined]) {
       const flags = banner === undefined ? {} : {bannerComment: banner}
       const old = await compile({title: 'Person', type: 'string'}, 'Person', {exportSchema: true, ...flags})
       const given = banner === undefined ? args : [...args, `--bannerComment=${banner}`]
-      const again = await run({...FILES, 'src/person.ts': old}, given, ['src/person.ts'])
+      const again = await run({...FILES, 'src/person.ts': old.replace(/\n/g, '\r\n')}, given, ['src/person.ts'])
       expect(again).toMatchObject({status: 0, stderr: ''})
       expect(again.texts[0]).toContain('minLength')
     }
+  })
+
+  test('a schema called .d.json gets a .ts file too', async () => {
+    const files = {'schemas/a.d.json': PERSON}
+    const {texts} = await run(files, ['-i', 'schemas', '-o', 'types', '--exportSchema'], ['types/a.ts', 'types/a.d.ts'])
+    expect(texts[0]).toContain('PersonSchema')
+    expect(texts[1]).toBeUndefined()
   })
 
   test('tells of files that are left once it is turned off', async () => {

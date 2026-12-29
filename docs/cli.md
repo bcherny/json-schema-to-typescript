@@ -187,7 +187,7 @@ Where the type and the check can differ:
 
 What Ajv needs for some schemas:
 
-- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html).
+- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html). For draft 4, [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04).
 - For a `format`, such as `date`, [ajv-formats](https://github.com/ajv-validator/ajv-formats).
 
 ## Many schemas, one output

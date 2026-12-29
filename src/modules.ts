@@ -60,9 +60,16 @@ export function toModule(types: string[], imports: string[], schemas: SchemaOfTy
       const name = ajvType === AJV_TYPE ? ajvType : `${AJV_TYPE} as ${ajvType}`
       imports = [print(importTypes([name], 'ajv', style), style), ...imports]
     }
-    for (const {schema, typeName, name = typeName} of schemas) {
+    // (first those that are called like their types, which don't depend on what other files there are)
+    const names = new Map<SchemaOfType, string>()
+    const byType = schemas.filter(_ => _.name === undefined)
+    for (const _ of [...byType, ...schemas.filter(_ => _.name !== undefined)]) {
+      names.set(_, nameLike(`${_.name ?? _.typeName}Schema`))
+    }
+    for (const _ of schemas) {
+      const {schema, typeName} = _
       const type = ajvType && `${ajvType}<${typeName}>`
-      constants.push(print(schemaConstant(nameLike(`${name}Schema`), schema, type, style), style))
+      constants.push(print(schemaConstant(names.get(_)!, schema, type, style), style))
     }
   }
   const header = [bannerComment, ...imports].filter(Boolean).join('\n')

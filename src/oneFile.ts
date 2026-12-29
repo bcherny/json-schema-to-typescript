@@ -94,7 +94,7 @@ function schemasOf(modules: Module[], typeNameOf: (module: Module) => string): S
     return different.map(({schema, module, i}) => ({
       schema,
       typeName: type,
-      name: different.length > 1 ? nameInFile(type, module, labels[i]) : type,
+      name: different.length > 1 ? nameInFile(type, module, labels[i]) : undefined,
     }))
   })
 }

@@ -661,7 +661,8 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
 
 /** What the output for a schema is called in a directory */
 function outputName(file: string, {exportSchema}: Partial<Options>): string {
-  return stripExtension(basename(file)) + (exportSchema ? '.ts' : '.d.ts')
+  const name = stripExtension(basename(file))
+  return exportSchema ? `${name.replace(/\.d$/i, '')}.ts` : `${name}.d.ts`
 }
 
 /** Whether several schemas go into one output: standard output, or a TypeScript file */
@@ -809,15 +810,22 @@ function assertNoOtherCode(types: string, outputPath: string, {bannerComment, ex
     }
     return
   }
-  const text = textOf(outputPath)
-  const isOurs =
-    text.includes(GENERATED) ||
-    (bannerComment ? text.startsWith(bannerComment.trim()) : /^export const \S+Schema\d*: /m.test(text))
+  const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim()
+  const text = lines(textOf(outputPath))
+  const isOurs = text.includes(GENERATED) || (text.startsWith(lines(bannerComment ?? '')) && hasExportedSchema(text))
   if (text && !isCheck && !isOurs && !watcher?.hasWritten(outputPath) && !isUpToDate(types, outputPath)) {
     throw new UsageError(
-      `"${outputPath}" would be replaced, and it may be somebody's work, as it lacks the --bannerComment. Delete or rename it, or choose another --output.`,
+      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes. Delete or rename it, or choose another --output.`,
     )
   }
+}
+
+/** Whether there is a constant as we write it. (Others write `export const a: JSONSchemaType<A> = {…}`, but don't cast it) */
+function hasExportedSchema(text: string): boolean {
+  return (
+    /^export const \S+Schema\d*:\s(?:\{\s*\[keyword: string\]: any;?\s*\}|boolean) =/m.test(text) ||
+    (/^export const \S+Schema\d*: JSONSchemaType\d*<\S+> =/m.test(text) && /[\w}] as any;?$/.test(text))
+  )
 }
 
 function isUpToDate(types: string, outputPath: string): boolean {

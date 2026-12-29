@@ -16,9 +16,6 @@ import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils
 
 type Node = Record<string, unknown>
 
-/** What is to be where a value is. `examples` are data, unless a `$ref` leads to one */
-type Place = Kind | 'examples'
-
 const OWN_KEYWORDS = new Set(['tsEnumNames', 'tsType'])
 const NAMES = new Set(['$anchor', '$dynamicAnchor', '$id', '$recursiveAnchor', '$schema', 'id'])
 
@@ -33,51 +30,52 @@ export function exportSchema(written: unknown, linked: Linked): unknown {
 }
 
 /** `written`, with `linked` to tell what is a schema in it */
-function withoutOwnKeywords(written: unknown, {documents, kindOf}: Linked): unknown {
-  const copy = (value: unknown, linked: unknown, place: Place): unknown => {
+function withoutOwnKeywords(written: unknown, linkedAll: Linked): unknown {
+  const tellKind = kindTeller(linkedAll)
+  const copy = (value: unknown, linked: unknown, place: Kind): unknown => {
     if (Array.isArray(value)) {
       return value.map((_, i) => copy(_, (linked as unknown[] | undefined)?.[i], place))
     }
     if (!isNode(value)) {
       return value
     }
-    const kind = kindAt(place, kindOf(linked))
+    const kind = tellKind(linked, place)
     const entries = Object.entries(value).filter(([key]) => !isOwnKeyword(key, value, kind))
     return Object.fromEntries(entries.map(([key, _]) => [key, copy(_, (linked as Node)?.[key], kindUnder(key, kind))]))
   }
-  return copy(written, documents[0].root, 'schema')
+  return copy(written, linkedAll.documents[0].root, 'schema')
 }
 
 function isNode(value: unknown): value is Node {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && !isOpaque(value)
 }
 
-/** @param found what the value was found to be. That isn't always right for data: a list of values is taken for one of schemas */
-function kindAt(place: Place, found: Kind | undefined): Place {
-  return place === 'data' || (place === 'examples' && found !== 'schema' && found !== 'map') ? place : (found ?? place)
+/** Tells what a value is, given where it is. (A list of values can have been taken for one of schemas) */
+function kindTeller({kindOf, links}: Linked): (value: unknown, place: Kind) => Kind {
+  // Even data can hold schemas, if a `$ref` leads there
+  const targets = new Set<unknown>()
+  links.forEach(({kind, target}) => kind !== 'data' && isNode(target?.node) && targets.add(target.node))
+  return (value, place) => (place === 'data' && !targets.has(value) ? place : (kindOf(value) ?? place))
 }
 
-/** Whether the keys of an object are keywords. What is under an unknown keyword can be anything */
-function hasKeywords(node: Node, kind: Place): boolean {
-  return kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
+function isOwnKeyword(key: string, node: Node, kind: Kind): boolean {
+  // (what is under an unknown keyword can be anything)
+  const isSchema = kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
+  return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key])
 }
 
-function isOwnKeyword(key: string, node: Node, kind: Place): boolean {
-  return OWN_KEYWORDS.has(key) && !isPlainObject(node[key]) && hasKeywords(node, kind)
+function isName(key: string, node: Node, kind: Kind): boolean {
+  return NAMES.has(key) && /^(string|boolean)$/.test(typeof node[key]) && kind === 'schema'
 }
 
-function isName(key: string, node: Node, kind: Place): boolean {
-  return NAMES.has(key) && /^(string|boolean)$/.test(typeof node[key]) && hasKeywords(node, kind)
-}
-
-function kindUnder(key: string, kind: Place): Place {
+function kindUnder(key: string, kind: Kind): Kind {
   switch (kind) {
     case 'map':
       return 'schema'
     case 'schema':
-      return key === 'examples' ? key : holdsData(key) ? 'data' : (HOLDS.get(key) ?? 'unknown')
+      return holdsData(key) ? 'data' : (HOLDS.get(key) ?? 'unknown')
     case 'unknown':
-      return key === 'examples' ? key : JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
+      return JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
     default:
       return kind
   }
@@ -97,6 +95,7 @@ class Bundler {
   private readonly names = new Map<unknown, string>()
   private readonly definitions: [name: string, schema: unknown][] = []
   private readonly taken: Set<string>
+  private readonly tellKind: ReturnType<typeof kindTeller>
   /** Which keyword of the schema has its definitions */
   private readonly keyword: '$defs' | 'definitions'
   /** A dynamic reference that depends on what the schema is used in */
@@ -108,6 +107,7 @@ class Bundler {
 
   constructor(private readonly linked: Linked) {
     this.main = linked.documents[0]
+    this.tellKind = kindTeller(linked)
     const root = isNode(this.main.root) ? this.main.root : {}
     const isNewDraft = /^https?:\/\/json-schema\.org\/draft\/20/.test(String(root.$schema))
     this.keyword = isNode(root.$defs) || (isNewDraft && !isNode(root.definitions)) ? '$defs' : 'definitions'
@@ -130,7 +130,7 @@ class Bundler {
     return {...schema, [this.keyword]: definitions}
   }
 
-  private convert(value: unknown, place: Place): unknown {
+  private convert(value: unknown, place: Kind): unknown {
     if (typeof value !== 'object' || value === null || isOpaque(value)) {
       return value
     }
@@ -141,13 +141,13 @@ class Bundler {
     }
     this.parents.add(value)
     try {
-      return this.convertObject(value, kindAt(place, this.linked.kindOf(value)))
+      return this.convertObject(value, this.tellKind(value, place))
     } finally {
       this.parents.delete(value)
     }
   }
 
-  private convertObject(value: object, kind: Place): unknown {
+  private convertObject(value: object, kind: Kind): unknown {
     if (Array.isArray(value)) {
       return value.map(_ => this.convert(_, kind))
     }
@@ -157,8 +157,7 @@ class Bundler {
     let target: unknown
     const reference = this.referenceOf(node)
     if (reference) {
-      const isData = kind === 'data' || kind === 'examples'
-      const {$ref, inlined} = isData ? {$ref: reference.$ref} : this.convertReference(reference)
+      const {$ref, inlined} = kind === 'data' ? {$ref: reference.$ref} : this.convertReference(reference)
       if (inlined !== undefined && !isPlainObject(inlined)) {
         return inlined
       }
@@ -175,16 +174,50 @@ class Bundler {
       if (kind === 'schema' && !this.isInMain && (key === '$defs' || key === 'definitions')) {
         continue
       }
-      const target = kind === 'schema' && holdsData(key) ? this.referenceOf(held)?.target : undefined
-      if (target) {
-        this.isNeeded = true // no validator allows a `$ref` in place of `required`, say
-        setOwn(copy, key, this.convert(target.node, 'data'))
-      } else {
-        setOwn(copy, key, this.convert(held, kindUnder(key, kind)))
-      }
+      setOwn(
+        copy,
+        key,
+        kind === 'schema' && holdsData(key) ? this.dataOf(key, held) : this.convert(held, kindUnder(key, kind)),
+      )
     }
     const converted = isPlainObject(target) ? {...(target as object), ...copy} : copy
     return kind === 'schema' ? this.withoutDynamicRef(node, converted) : converted
+  }
+
+  /** The value of a keyword that holds data. No validator allows a `$ref` in place of `required`, say, or in what it holds */
+  private dataOf(key: string, held: unknown): unknown {
+    const value = this.endOf(held)
+    if (key === 'dependentRequired' && isNode(value)) {
+      const entries = Object.entries(value).map(([name, _]) => [name, this.endOf(_)])
+      this.isNeeded ||= entries.some(([name, _]) => value[name as string] !== _)
+      return Object.fromEntries(entries)
+    }
+    if (value === held) {
+      return this.convert(held, 'data')
+    }
+    this.isNeeded = true
+    return this.copyData(value)
+  }
+
+  /** What a `$ref` leads to, and the one there, and so on */
+  private endOf(node: unknown): unknown {
+    const passed = new Set<unknown>()
+    for (let next: Target | undefined; (next = this.referenceOf(node)?.target) && !passed.has(node); node = next.node) {
+      passed.add(node)
+    }
+    return node
+  }
+
+  private copyData(value: unknown): unknown {
+    if (Array.isArray(value)) {
+      return value.map(_ => this.copyData(_))
+    }
+    if (!isNode(value)) {
+      return value
+    }
+    const reference = this.referenceOf(value)
+    const entries = Object.entries(value).map(([key, _]) => [key, this.copyData(_)])
+    return {...Object.fromEntries(entries), ...(reference && {$ref: reference.$ref})}
   }
 
   private referenceOf(node: unknown): Reference | undefined {
@@ -218,14 +251,15 @@ class Bundler {
     const isKept = canStandAlone(reference, this.main)
     this.isNeeded ||= !isKept
     const {node, path} = target
-    if (Array.isArray(node) || kind === 'map') {
+    const end = this.endOf(node)
+    if (Array.isArray(end) || kind === 'map') {
       this.isNeeded = true
-      return {inlined: this.elsewhere(path, () => this.convert(node, kind))}
+      return {inlined: this.elsewhere(path, () => this.convert(kind === 'map' ? node : end, kind))}
     }
     if (typeof node !== 'boolean' && !isNode(node)) {
       return {$ref} // (not a schema: there will be an error)
     }
-    if (isKept && $ref.startsWith('#/') && reference.resource.node === this.main.root) {
+    if (isKept && !reference.written && $ref.startsWith('#/') && reference.resource.node === this.main.root) {
       return {$ref}
     }
     return {$ref: this.pathTo(target, $ref)}
