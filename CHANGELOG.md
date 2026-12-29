@@ -4,6 +4,20 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 19.0.0 (not released yet)
+
+Your types get stricter for some unions, so your code may stop compiling.
+
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
+
+  ```ts
+  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
+  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
+  {path: string; git?: never} | {git: string; path?: never}    // after
+  ```
+
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. With `unknownAny: false`, nothing changes.
+
 ## 18.0.0-rc.5
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
@@ -140,16 +154,6 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
-
-- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
-
-  ```ts
-  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
-  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
-  {path: string; git?: never} | {git: string; path?: never}    // after
-  ```
-
-  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. With `unknownAny: false`, nothing changes.
 
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
