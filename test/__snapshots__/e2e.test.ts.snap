@@ -288964,10 +288964,9 @@ export type WithPattern = Open &
   Text & {
     [k: string]: unknown;
   };
-export type WithSame = Open &
-  Same & {
-    [k: string]: unknown;
-  };
+export interface WithSame extends Open, Same {
+  [k: string]: unknown;
+}
 export interface Same {
   shell: "bash" | (string & {});
   [k: string]: unknown;

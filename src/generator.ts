@@ -905,12 +905,35 @@ function disagreeOnEnum(ast: TInterface): boolean {
     [...propertiesOf(base)].some(([key, type]) => {
       const other = found.get(key) ?? type
       found.set(key, other)
-      // (a `$ref` with a description of its own is another node, but the same type)
-      const [a, b] = [setOperationMember(type), setOperationMember(other)]
-      const isSame = a === b || (hasStandaloneName(a) && a.standaloneName === b.standaloneName)
-      return !isSame && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
+      return !own.has(key) && !isSameType(type, other) && (hasOpenUnion(other) || hasOpenUnion(type))
     }),
   )
+}
+
+/** Whether both are sure to be the same type for TypeScript. (It says no for objects and tuples without a name.) */
+function isSameType(one: AST, other: AST): boolean {
+  // (a `$ref` with a description of its own is another node, but the same type)
+  const [a, b] = [setOperationMember(one), setOperationMember(other)]
+  if (a === b) {
+    return true
+  }
+  if (hasStandaloneName(a) || hasStandaloneName(b)) {
+    return a.standaloneName === b.standaloneName
+  }
+  switch (a.type) {
+    case 'ARRAY':
+      return b.type === 'ARRAY' && a.isReadOnly === b.isReadOnly && isSameType(a.params, b.params)
+    case 'LITERAL':
+      return b.type === 'LITERAL' && a.params === b.params
+    case 'UNION':
+      return (
+        b.type === 'UNION' &&
+        a.params.length === b.params.length &&
+        a.params.every((_, i) => isSameType(_, b.params[i]))
+      )
+    default:
+      return a.type === b.type && !('params' in a)
+  }
 }
 
 /** The types of the properties of `ast`. Its own replace those of its bases */

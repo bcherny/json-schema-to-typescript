@@ -1,6 +1,6 @@
 # Results of the comparison
 
-From 2026-12-28: json-schema-to-typescript 18.0.0-rc.4, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
+From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
 
 ## Test suite
 
@@ -59,7 +59,7 @@ json-schema-to-ts is left out, because TypeScript takes too long on the larger s
 
 | | packages | size |
 |-|-|-|
-| json-schema-to-typescript | 8 | 3.0 MB |
+| json-schema-to-typescript | 8 | 3.1 MB |
 | quicktype | 28 | 12.8 MB |
 | json-schema-to-ts | 3 | 0.5 MB |
 | openapi-typescript | 32 | 15.8 MB |
@@ -68,10 +68,10 @@ json-schema-to-ts is left out, because TypeScript takes too long on the larger s
 
 | | schemas typed | time to generate 8 | time to type-check 8 | memory for those 8 |
 |-|-|-|-|-|
-| json-schema-to-typescript | 14 of 14 | 0.2 s | 0.1 s | 154 MB |
+| json-schema-to-typescript | 14 of 14 | 0.2 s | 0.1 s | 161 MB |
 | quicktype | 14 of 14 | 0.6 s | 0.1 s | 187 MB |
-| json-schema-to-ts | 6 of 9 | 0.0 s | 1.9 s | 254 MB |
-| openapi-typescript | 12 of 14 | 0.6 s | 0.2 s | 190 MB |
+| json-schema-to-ts | 6 of 9 | 0.0 s | 1.8 s | 268 MB |
+| openapi-typescript | 12 of 14 | 0.6 s | 0.2 s | 188 MB |
 
 The schemas that a library can't type:
 

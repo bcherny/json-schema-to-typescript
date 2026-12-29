@@ -146,11 +146,11 @@ async function tryCases(cases) {
       continue
     }
     const seen = new Set()
-    for (const {line, message} of diagnostics) {
+    for (const {line, message, isExtraProperty} of diagnostics) {
       if (seen.has(line)) continue
       seen.add(line)
       const {name, value} = lines.get(file)[line - 1] // (line 0 has no value)
-      problems[n].push({kind: 'rejected', name, value, message, line})
+      problems[n].push({kind: 'rejected', name, value, message, line, isExtraProperty})
     }
     if (seen.size) rejected.set(file, seen)
   }
@@ -163,7 +163,7 @@ async function tryCases(cases) {
       const still = new Set(diagnostics.map(_ => _.line))
       for (const problem of problems[parseInt(file)])
         // (after an `as`, TypeScript no longer looks for properties that shouldn't be there)
-        if (problem.kind === 'rejected' && !still.has(problem.line) && !problem.message.includes('known properties'))
+        if (problem.kind === 'rejected' && !still.has(problem.line) && !problem.isExtraProperty)
           problem.kind = 'inferred'
     }
   return problems

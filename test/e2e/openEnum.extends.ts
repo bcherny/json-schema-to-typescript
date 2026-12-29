@@ -40,9 +40,8 @@ export const input = {
       properties: {children: {type: 'array', items: {oneOf: [ref('WithRecursive'), ref('Text')]}}},
     },
     WithPattern: {...inherit('Open', 'Text'), patternProperties: {shell: {}}},
-    // (it could be an interface)
-    WithSame: inherit('Open', 'Same'),
     // these are interfaces
+    WithSame: inherit('Open', 'Same'),
     Described: base({...ref('OpenShell'), description: 'Of one'}),
     AlsoDescribed: base({...ref('OpenShell'), description: 'Of the other'}),
     OpenShell: open('bash'),
