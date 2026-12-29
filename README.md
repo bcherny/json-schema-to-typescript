@@ -68,6 +68,17 @@ npx json2ts -i schemas/ -o types/           # a directory
 npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
 ```
 
+To compile more than one thing, or to set options in code, run `npx json2ts init`. It writes a [config file](docs/cli.md#config-file) for you to edit:
+
+```js
+// json2ts.config.ts
+import {defineConfig} from 'json-schema-to-typescript'
+
+export default defineConfig({input: 'schemas', output: 'types'})
+```
+
+Then `npx json2ts` generates the types, `npx json2ts --watch` keeps them up to date, and `npx json2ts --check` checks them in CI.
+
 From [code](docs/api.md):
 
 ```js
@@ -83,7 +94,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 
 ## Documentation
 
-- [Command line](docs/cli.md): directories, shared types, regenerating types when schemas change
+- [Command line](docs/cli.md): config file, directories, shared types, regenerating types when schemas change
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported

@@ -19,6 +19,42 @@ npx json2ts -i schemas/ -o types.d.ts
 
 To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
 
+## Config file
+
+To compile several things, or to set options in code, list them in a config file. `npx json2ts init` writes one:
+
+```js
+// json2ts.config.ts
+import {defineConfig} from 'json-schema-to-typescript'
+
+export default defineConfig([
+  // a schema, a directory or a glob
+  {input: 'schemas', output: 'src/types', additionalProperties: false},
+
+  // or a function that returns a schema
+  {
+    input: async () => (await fetch('https://json.schemastore.org/prettierrc.json')).json(),
+    output: 'src/prettier.d.ts',
+  },
+])
+```
+
+Then run `json2ts` without an input:
+
+```sh
+npx json2ts          # generate the types
+npx json2ts --watch  # keep them up to date, also when you change the config
+npx json2ts --check  # fail if they aren't, for CI
+```
+
+- An entry takes an `input`, an `output`, and any of the [options](options.md). With `imports: true`, the outputs of a directory [share types](#share-types-between-files). With a function, `name` names the type if the schema has no `title`. For a single entry, leave out the list.
+- Paths are relative to the directory that you run it in. It only looks for the config there: `json2ts.config.ts`, `.mts`, `.js` or `.mjs`.
+- Nothing is written if any entry has a mistake.
+- [Node.js runs the config](https://nodejs.org/api/typescript.html), and the `.ts` and `.json` files that it imports. It can't run enums, or the `paths` of a `tsconfig.json`.
+- The config is code, so don't run `json2ts` without an input in a directory that you don't trust.
+
+If you pass an input, or any other flag, the config isn't used.
+
 ## Mistakes in a schema
 
 You get all of them at once, in every file, each with its place. Nothing is written until they are fixed.
@@ -36,7 +72,7 @@ In code, the message of the error that [`compileFromFile` and `compileFiles`](ap
 
 ## Options
 
-Every [option](options.md) except `customName` is also a flag. Prefix a boolean with `no-` to turn it off, and use dots for nested options. `json2ts --help` lists the flags.
+Every [option](options.md) except `customName` is also a flag. (For `customName`, use a [config file](#config-file).) Prefix a boolean with `no-` to turn it off, and use dots for nested options. `json2ts --help` lists the flags.
 
 ```sh
 npx json2ts -i foo.json -o foo.d.ts --unreachableDefinitions --no-additionalProperties

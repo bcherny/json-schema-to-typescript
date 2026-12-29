@@ -92,6 +92,9 @@ export class Watcher {
   private readonly unwatchable = new Set<string>()
   private readonly warned = new Set<string>()
 
+  /** Files that all that is compiled depends on: the config, and what it imports */
+  dependencies: () => string[] = () => []
+
   /** Whether the first run is over. From then on, it's fine if there are no schemas */
   isStarted = false
 
@@ -308,6 +311,7 @@ export class Watcher {
       }
     }
     files.forEach(([schema]) => onRead(resolve(schema)))
+    this.dependencies().forEach(onRead)
     const listener = new ReadListener(onRead, () => (compiled.isOnline = true))
     const {$refOptions} = options
     const resolvers = $refOptions?.resolve ?? {}
@@ -326,6 +330,7 @@ export class Watcher {
     } catch (error) {
       compiled.error = error
     }
+    this.dependencies().forEach(onRead) // (a function in the config can import more)
     return compiled
   }
 
