@@ -19,6 +19,16 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   Nothing changes in a project without such a file.
 
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

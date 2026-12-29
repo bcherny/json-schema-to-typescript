@@ -390,7 +390,9 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     entries = loaded
   }
   if (argv.watch) {
-    watcher = new Watcher(printError)
+    // (started by the Vite plugin, it ends with that)
+    process.once('disconnect', () => process.exit())
+    watcher = new Watcher(printError, true)
     await watcher.start(run)
   }
   // Node stops once there is nothing left that could happen, as if all were well

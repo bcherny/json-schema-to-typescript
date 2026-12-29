@@ -112,11 +112,15 @@ export class Watcher {
   /** Whether the run before did */
   private hasThrown = false
 
-  constructor(private readonly printError: (error: unknown) => void) {}
+  /** @param goesOn whether it goes on after an error in the first run, as `run` watches all that can be wrong */
+  constructor(
+    private readonly printError: (error: unknown) => void,
+    private readonly goesOn = false,
+  ) {}
 
   /**
    * Calls `run` now and after each change, until it is killed. `run` tells this what it uses, with the methods below.
-   * If the first run throws, so does this: then the command is wrong, rather than a schema.
+   * If the first run throws, so does this, unless it `goesOn`: then the command is wrong, rather than a schema.
    */
   async start(run: () => Promise<void>): Promise<never> {
     let since = performance.now()
@@ -139,7 +143,7 @@ export class Watcher {
         this.compiled = this.used
         this.removeOldOutputs()
       } catch (error) {
-        if (!this.isStarted) {
+        if (!this.isStarted && !this.goesOn) {
           throw error
         }
         thrown = {error}
