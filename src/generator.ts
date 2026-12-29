@@ -80,13 +80,14 @@ export function generate(
 }
 
 export function generateDeclarations(
-  {enums, interfaces, types}: Declarations,
+  {enums, interfaces, items = [], types}: Declarations,
   options: Options,
   areDefaultsShown = true,
 ): string[] {
   return withDefaults(areDefaultsShown, () => [
     types.map(_ => generateStandaloneType(_, options)),
     interfaces.map(_ => generateStandaloneInterface(_, options)),
+    items.map(_ => generateStandaloneType(_, options)),
     ...enums.map(group => group.map(_ => generateStandaloneEnum(_, options))),
   ])
     .map(group => group.map(_ => print(_, styleOf(options))).join('\n'))
@@ -98,7 +99,16 @@ function styleOf(options: Options): Style {
   return options.style as Style
 }
 
-export type Declarations = {enums: TEnum[][]; interfaces: TNamedInterface[]; types: ASTWithStandaloneName[]}
+export type Declarations = {
+  enums: TEnum[][]
+  interfaces: TNamedInterface[]
+  /**
+   * Names that only save space (see `declareRepeatedItems`). They come after the types that use them, because some
+   * projects take the first declaration for the type of the whole schema.
+   */
+  items?: ASTWithStandaloneName[]
+  types: ASTWithStandaloneName[]
+}
 
 /** One walk over the ASTs that finds every named type to declare, by kind, and tells the linker (if any) */
 export function findDeclarations(ast: AST, unreachableDefinitions: AST[], linker?: ModuleLinker): Declarations {
