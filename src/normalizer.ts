@@ -472,6 +472,10 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     delete schema.required // (without it, `{type: 'object'}` is `object`)
     return
   }
+  // Beside these, the keys come from their schemas. An empty list of its own, closed, would reject every one of them
+  if (options.additionalProperties === false && isEmptyObject && ['allOf', 'anyOf', 'oneOf'].some(_ => _ in schema)) {
+    delete schema.properties
+  }
   const namesKeys =
     !isEmptyObject ||
     schema.maxProperties === 0 ||

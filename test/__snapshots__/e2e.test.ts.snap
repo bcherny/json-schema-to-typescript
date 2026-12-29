@@ -289131,6 +289131,21 @@ export interface PlainObjects {
         [k: string]: unknown;
       }
     | string;
+  onlyInherited?: {
+    a?: string;
+  };
+  onlyFromOneOf?:
+    | {
+        a?: string;
+      }
+    | {
+        b?: string;
+      };
+  explicitlyClosed?: {
+    a?: string;
+  } & {
+    [k: string]: never;
+  };
   noProperties?: {
     [k: string]: never;
   };
