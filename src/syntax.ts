@@ -258,13 +258,6 @@ export function blockComment(lines: string[]): Doc {
   return join(hardline, ['/**', ...lines.map(_ => (_.trim() === '' ? ' *' : ' * ' + trim(_))), ' */'])
 }
 
-/** `type` without the properties `names`. (`Omit` would leave nothing but the index signature, if it has one) */
-export function omit(type: TypeText, names: string[], style: Style): TypeText {
-  const {doc} = operand(type)
-  const key = ['k in keyof ', doc, ' as k extends ', inline(union(names.map(_ => literal(_, style)))), ' ? never : k']
-  return object([{head: ['[', ...key, ']'], type: {doc: [doc, '[k]'], kind: 'other'}}], style)
-}
-
 /** `export type A = B` */
 export function typeAlias(name: string, type: TypeText, {semi}: Style): Doc {
   const end = semi && mayTerminate(type.doc) ? ';' : ''

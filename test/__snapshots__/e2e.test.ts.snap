@@ -289095,8 +289095,6 @@ export interface Root {
   RestOfTwoBases?: RestOfTwoBases;
   OwnIsListed?: OwnIsListed;
   OwnExtendsItself?: OwnExtendsItself;
-  EnumOfTwoBases?: EnumOfTwoBases;
-  OwnIsOtherEnum?: OwnIsOtherEnum;
   Itself?: Itself;
   Same?: Same;
   OwnSettlesIt?: OwnSettlesIt;
@@ -289108,6 +289106,9 @@ export interface Root {
   OwnIsNarrower?: OwnIsNarrower;
   OwnItemsAreNarrower?: OwnItemsAreNarrower;
   OwnItemsHaveMore?: OwnItemsHaveMore;
+  OwnIsLonger?: OwnIsLonger;
+  OwnIsNever?: OwnIsNever;
+  OwnItemsLackOptional?: OwnItemsLackOptional;
   OwnExtendsIt?: OwnExtendsIt;
   OwnSaysMoreOfAnObject?: OwnSaysMoreOfAnObject;
   Diamond?: Diamond;
@@ -289198,27 +289199,6 @@ export interface HasLetters {
   has?: Letters;
   [k: string]: unknown;
 }
-export type EnumOfTwoBases = Color & {
-  [k in keyof OtherColor as k extends "color" ? never : k]: OtherColor[k];
-} & {
-  [k: string]: unknown;
-};
-export interface Color {
-  color: ColorColor;
-  size?: number;
-  [k: string]: unknown;
-}
-export interface OtherColor {
-  color?: ColorColor1;
-  name?: string;
-  [k: string]: unknown;
-}
-export type OwnIsOtherEnum = {
-  [k in keyof Color as k extends "color" ? never : k]: Color[k];
-} & {
-  color: OwnIsOtherEnumColor;
-  [k: string]: unknown;
-};
 export interface Same extends Optional, AlsoOptional {
   [k: string]: unknown;
 }
@@ -289294,6 +289274,26 @@ export interface OwnItemsHaveMore extends Steps {
 export interface Steps {
   steps?: {
     kind?: string;
+    name?: string;
+  }[];
+  [k: string]: unknown;
+}
+export interface OwnIsLonger extends Longer {
+  l?: [string, string] | [string, string, string];
+  [k: string]: unknown;
+}
+export interface Longer {
+  l?: [string, ...string[]];
+  [k: string]: unknown;
+}
+export interface OwnIsNever extends Optional {
+  a?: never;
+  [k: string]: unknown;
+}
+export interface OwnItemsLackOptional extends Steps {
+  steps?: {
+    timeout?: number;
+    kind?: "a" | "b";
   }[];
   [k: string]: unknown;
 }
@@ -289323,18 +289323,6 @@ export interface Diamond extends Child, OtherChild {
 export interface OtherChild extends Optional {
   c?: string;
   [k: string]: unknown;
-}
-
-export const enum ColorColor {
-  Red = "red",
-  Blue = "blue"
-}
-export const enum ColorColor1 {
-  Red = "red",
-  Blue = "blue"
-}
-export const enum OwnIsOtherEnumColor {
-  Red = "red"
 }
 "
 `;

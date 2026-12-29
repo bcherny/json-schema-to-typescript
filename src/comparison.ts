@@ -1,6 +1,7 @@
 import {isAny, isPrinted, isReadonly, isUnknown, setOperationMember} from './generator'
 import {Options} from './index'
-import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam} from './types/AST'
+import {memoize} from './memoize'
+import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam, TTuple, TUnion} from './types/AST'
 
 /** `ast` and all that it extends (which may not be objects) */
 export function withBases(ast: TInterface): Set<TInterface> {
@@ -56,20 +57,26 @@ export function compareTypes(options: Options) {
 
   /** Whether a value of type `ast` is one of type `other` */
   const fits = rememberPairs((ast, other) => {
-    if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || isSameType(ast, other)) {
+    if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || ast.type === 'NEVER') {
+      return true
+    }
+    if (isSameType(ast, other)) {
       return true
     }
     if (ast.type === 'UNION') {
       return ast.params.every(_ => fits(_, other))
     }
     if (other.type === 'UNION') {
-      return other.params.some(_ => fits(ast, _))
+      return hasLiteral(other, ast) || other.params.some(_ => !areLiterals(ast, _) && fits(ast, _))
     }
     if (other.type === 'INTERSECTION') {
       return other.params.length > 0 && other.params.every(_ => fits(ast, _))
     }
-    if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE') {
+    if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE' || areOtherEnums(ast, other)) {
       return true
+    }
+    if (ast.type === 'TUPLE' && other.type === 'TUPLE') {
+      return isPartOfTuple(ast, other)
     }
     switch (ast.type) {
       case 'ARRAY':
@@ -97,6 +104,25 @@ export function compareTypes(options: Options) {
     }
   })
 
+  function isPartOfTuple(ast: TTuple, other: TTuple): boolean {
+    const isOpen = (_: TTuple) => _.spreadParam !== undefined && _.maxItems === undefined
+    const lengthOf = (_: TTuple) => Math.max(_.params.length, (_.spreadParam && _.maxItems) ?? 0)
+    const [length, otherLength] = [lengthOf(ast), lengthOf(other)]
+    return (
+      (!isReadonlyIn(ast) || isReadonlyIn(other)) &&
+      ast.minItems >= other.minItems &&
+      // (such a tuple is printed with `...unknown[]`)
+      ast.minItems <= length &&
+      // (one that is very long is printed with optional items)
+      Math.max(length, otherLength) <= 100 &&
+      (isOpen(other) ? !isOpen(ast) || length >= otherLength : !isOpen(ast) && length <= otherLength) &&
+      Array.from({length}, (_, i) => i).every(i =>
+        fits(ast.params[i] ?? ast.spreadParam, other.params[i] ?? other.spreadParam),
+      ) &&
+      (!isOpen(ast) || fits(ast.spreadParam!, other.spreadParam!))
+    )
+  }
+
   /** Whether `ast` extends `other`, or has all that is in it */
   function isMoreOf(ast: TInterface, other: AST): boolean {
     const types = [...withBases(ast)]
@@ -115,8 +141,15 @@ export function compareTypes(options: Options) {
     const members = parts.flatMap(_ => _.params.filter(isPrinted))
     const signatures = members.filter(_ => _.isIndexSignature)
     const isForAll = (_: TInterfaceParam) => _.isIndexSignature && !_.keyTypes
+    // (an optional property may be missing, unless `ast` allows that key with any type, or has nothing of `other`)
+    const mayLack =
+      !types.some(_ => _.params.some(_ => _.isIndexSignature)) &&
+      (signatures.length > 0 || members.some(_ => own.has(_.keyName)))
     return (
-      members.every(_ => _.isIndexSignature || (own.has(_.keyName) && mayReplace(own.get(_.keyName)!, _))) &&
+      members.every(_ => {
+        const param = own.get(_.keyName)
+        return _.isIndexSignature || (param ? mayReplace(param, _) : mayLack && !_.isRequired)
+      }) &&
       signatures.every(_ => isForAll(_) && (isAny(_.ast) || isUnknown(_.ast))) &&
       // (TypeScript doesn't take an `interface` for one with a signature, unless that has one too)
       (!signatures.length ||
@@ -128,7 +161,7 @@ export function compareTypes(options: Options) {
   /** Whether TypeScript finds them identical */
   const isSameType = rememberPairs((first, second) => {
     const [a, b] = [setOperationMember(first), setOperationMember(second)]
-    if (a === b) {
+    if (a === b || areOtherEnums(a, b)) {
       return true
     }
     // (a `$ref` with a description of its own is another node, but the same type)
@@ -166,8 +199,12 @@ export function compareTypes(options: Options) {
       case 'UNION':
         return (
           b.type === 'UNION' &&
-          a.params.every(_ => b.params.some(other => isSameType(_, other))) &&
-          b.params.every(_ => a.params.some(other => isSameType(other, _)))
+          a.params.every(
+            _ => hasLiteral(b, _) || b.params.some(other => !areLiterals(_, other) && isSameType(_, other)),
+          ) &&
+          b.params.every(
+            _ => hasLiteral(a, _) || a.params.some(other => !areLiterals(_, other) && isSameType(other, _)),
+          )
         )
       default:
         return a.type === b.type
@@ -187,20 +224,27 @@ export function compareTypes(options: Options) {
     return some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
   }
 
-  /**
-   * Whether `a & b` may have no values though the schemas do: TypeScript takes no value of an `enum` for one of another
-   * `enum`, nor for a literal
-   */
-  function haveOtherEnums(a: AST, b: AST): boolean {
-    const [parts, others] = [partsOf(a), partsOf(b)]
-    if (![...parts, ...others].some(_ => _.type === 'ENUM')) {
-      return false
-    }
-    const values = valuesIn(parts)
-    return valuesIn(others).some(_ => values.includes(_)) && !fits(a, b) && !fits(b, a)
-  }
+  return {fits, isSameProperty, isSameType, mayReplace}
+}
 
-  return {fits, haveOtherEnums, isSameProperty, isSameType, mayReplace}
+/**
+ * Whether one is a TypeScript `enum` and the other lists values too. They have no value in common for TypeScript, so
+ * `a & b` would be `never`. As for a `tsType`, it is up to who wrote the `tsEnumNames` that they fit
+ */
+function areOtherEnums(a: AST, b: AST): boolean {
+  const listsValues = (_: AST) => _.type === 'ENUM' || _.type === 'LITERAL'
+  return (a.type === 'ENUM' || b.type === 'ENUM') && listsValues(a) && listsValues(b)
+}
+
+function areLiterals(a: AST, b: AST): boolean {
+  return a.type === 'LITERAL' && b.type === 'LITERAL'
+}
+
+/** The values of each union, as comparing each with each takes long for thousands */
+const literalsOf = memoize((union: TUnion) => new Set(union.params.map(_ => (_.type === 'LITERAL' ? _.params : _))))
+
+function hasLiteral(union: TUnion, ast: AST): boolean {
+  return ast.type === 'LITERAL' && literalsOf(union).has(ast.params)
 }
 
 /** `compare`, once for each pair. For types that refer to themselves the answer is no, unless something else says yes */
@@ -215,20 +259,4 @@ function rememberPairs(compare: (a: AST, b: AST) => boolean): (a: AST, b: AST) =
     }
     return ofA.get(b)!
   }
-}
-
-/** `ast`, what it refers to, what that refers to, and so on */
-export function partsOf(ast: AST): Set<AST> {
-  const parts = new Set([ast])
-  for (const part of parts) {
-    membersOf(part).forEach(_ => parts.add(_))
-  }
-  return parts
-}
-
-/** The values that `asts` list */
-function valuesIn(asts: Set<AST>): unknown[] {
-  return [...asts]
-    .flatMap(_ => (_.type === 'ENUM' ? _.params.map(_ => _.ast) : [_]))
-    .flatMap(_ => (_.type === 'LITERAL' ? [_.params] : []))
 }
