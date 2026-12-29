@@ -118,6 +118,29 @@ suite('download', () => {
     }
   })
 
+  test('stops when a schema leads to ever more URLs', async () => {
+    let requests = 0
+    const chain = await serve(({url}, response) => {
+      requests++
+      response.end(JSON.stringify({properties: {next: {$ref: `/${Number(url!.slice(1)) + 1}`}}}))
+    })
+    const schema = {properties: {a: {$ref: `${chain}/1`}}}
+    await expect(compiled(schema, {resolve: {http: local}})).rejects.toThrow(
+      'the schema needs more than 1000 downloads',
+    )
+    expect(requests).toBe(1000)
+  })
+
+  test('stops at a size of all downloads together', async () => {
+    const url = await serve((_, response) => response.end(JSON.stringify({description: 'x'.repeat(900)})))
+    const schema = (count: number) => ({
+      properties: Object.fromEntries(Array.from({length: count}, (_, i) => [`p${i}`, {$ref: `${url}/${i}`}])),
+    })
+    const options = {resolve: {http: {...local, maxContentLength: 1000}}}
+    await compiled(schema(2), options)
+    await expect(compiled(schema(3), options)).rejects.toThrow('all downloads together are larger than 2000 bytes')
+  })
+
   test('a schema from elsewhere cannot lead to local files', async () => {
     const secret = __filename
     for (const $ref of [pathToFileURL(secret).href, pathToFileURL(secret).href.replace('file', 'FILE')]) {
