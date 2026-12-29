@@ -49,6 +49,7 @@ export interface Options {
   $refOptions: RefOptions
   /**
    * Default value for additionalProperties, when it is not explicitly set.
+   * `false` leaves objects that say nothing about their keys open, such as a plain `{type: 'object'}`.
    */
   additionalProperties: boolean
   /**

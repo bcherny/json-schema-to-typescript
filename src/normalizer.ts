@@ -449,6 +449,16 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
   return bases
 })
 
+/**
+ * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties:
+ * false` closes an object that has one of them. A plain `{type: 'object'}` is typed as without the option: closed, it would
+ * reject all values but `{}`, and with it every property that another member of an `allOf` has.
+ */
+const KEY_NAMING_KEYWORDS = [
+  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'],
+  ...['dependencies', 'dependentRequired', 'dependentSchemas', '$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
+] as const
+
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
   if (!isObjectType(schema) || 'additionalProperties' in schema || schema.patternProperties !== undefined) {
     return
@@ -460,6 +470,15 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
   )
   if (options.additionalProperties === false && isEmptyObject && onlyBases(rootSchema).has(schema)) {
     delete schema.required // (without it, `{type: 'object'}` is `object`)
+    return
+  }
+  const namesKeys =
+    !isEmptyObject ||
+    schema.maxProperties === 0 ||
+    allowedNames(schema) !== undefined ||
+    KEY_NAMING_KEYWORDS.some(_ => _ in schema)
+  if (options.additionalProperties === false && !namesKeys) {
+    schema.additionalProperties = true
     return
   }
   // (`propertyNames` may have closed it already, to all but some names)
