@@ -150,6 +150,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ```
 
   To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false`, nothing changes.
+
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
   ```ts
