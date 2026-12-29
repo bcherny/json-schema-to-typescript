@@ -20,7 +20,9 @@ import {
   Intersection,
   Shared,
   Source,
+  copyMember,
   copyNameForId,
+  excludedKeysOf,
   NameForId,
   NamedByKey,
   Origin,
@@ -438,7 +440,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         ...naming,
-        params: parseBranches(schema.anyOf!, schema, scope, options, processed, keyForMembers),
+        params: parseBranches('anyOf', schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -533,7 +535,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         ...naming,
-        params: parseBranches(schema.oneOf!, schema, scope, options, processed, keyForMembers),
+        params: parseBranches('oneOf', schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -717,14 +719,7 @@ function parseMember(
     return {
       comment: member.description,
       deprecated: member.deprecated,
-      ...interfaceOf([
-        ...Object.keys(member.properties ?? {}).map(key => ({
-          ...onlyKeyParam(key),
-          ast: parse(member.properties![key], options, key, processed),
-          isRequired: false,
-        })),
-        ...requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed)),
-      ]),
+      ...interfaceOf(requireKeys(required, key => requiredKeyType(schema, key, scope, options, processed))),
     }
   }
   // a member inlined here and only here hands `scope` on to members of its own (see `Scope`)
@@ -760,7 +755,7 @@ function arrayKey(schema: NormalizedJSONSchema | JSONSchema4Type, key: string | 
  * @see https://github.com/bcherny/json-schema-to-typescript/issues/395
  */
 function parseBranches(
-  members: NormalizedJSONSchema[],
+  keyword: 'anyOf' | 'oneOf',
   schema: NormalizedJSONSchema,
   scope: Scope,
   options: Options,
@@ -768,8 +763,10 @@ function parseBranches(
   key?: string,
 ): AST[] {
   const keys = undeclaredRequired(schema)
-  return members.map(member => {
-    const ast = parseMember(member, schema, scope, options, processed, key)
+  return schema[keyword]!.map(member => {
+    // (nothing holds for what isn't an object)
+    const excluded = isObjectSchema(member) ? excludedKeysOf(schema, keyword, member) : []
+    const ast = withoutKeys(parseMember(member, schema, scope, options, processed, key), excluded)
     // The keys the branch doesn't declare go on the intersection instead, once, when `schema` was
     // split off of one (see `parseRequired`), and never on a branch that may match something other
     // than objects: `required` asks nothing of those, and the intersection would exclude them
@@ -974,6 +971,37 @@ function onlyKeyParam(keyName: string) {
   return {isIndexSignature: false, isPatternProperty: false, isUnreachableDefinition: false, keyName}
 }
 
+/** `ast` for objects that don't have the `keys`: with `b?: never` in it or, if it has a name or isn't one interface, next to it */
+function withoutKeys(ast: AST, keys: string[]): AST {
+  if (!keys.length || isUnknown(ast)) {
+    return ast // (`unknown & {b?: never}` would allow no other keys)
+  }
+  const params = keys.map(key => ({...onlyKeyParam(key), ast: {type: 'NEVER'} as const, isRequired: false}))
+  if (ast.type !== 'INTERFACE' || hasStandaloneName(ast)) {
+    return {params: [ast, interfaceOf(params)], type: 'INTERSECTION'}
+  }
+  // (a copy, as the schema can also be a member of another list)
+  const own = ast.params.map(_ => ({..._}))
+  const [named, rest] = [false, true].map(is => own.filter(_ => (_.isIndexSignature || _.isPatternProperty) === is))
+  return {...ast, params: [...named, ...params, ...rest], superTypes: [...ast.superTypes]}
+}
+
+/** Whether the optimizer makes `ast` an `unknown` */
+function isUnknown(ast: AST, seen = new Set<AST>()): boolean {
+  if (seen.has(ast)) {
+    return false
+  }
+  seen.add(ast)
+  switch (ast.type) {
+    case 'INTERSECTION':
+      return ast.params.every(_ => isUnknown(_, new Set(seen)))
+    case 'UNION':
+      return ast.params.some(_ => isUnknown(_, new Set(seen)))
+    default:
+      return ast.type === 'UNKNOWN' || ast.type === 'ANY'
+  }
+}
+
 function interfaceOf(params: TInterfaceParam[]): TInterface {
   return {params, superTypes: [], type: 'INTERFACE'}
 }
@@ -1047,28 +1075,20 @@ function valueType(
   return {ast: options.unknownAny ? T_UNKNOWN : T_ANY}
 }
 
-/** Whether all `properties` are `false`, and none is required anyway */
-function hasOnlyExcluded({properties, required}: NormalizedJSONSchema): boolean {
-  const all = Object.entries(properties ?? {})
-  return all.length > 0 && all.every(([key, _]) => (_ as unknown) === false && !(required as string[]).includes(key))
-}
-
 /**
- * True for a schema that says nothing but which keys are `required` (draft 4+ style), and which can't
- * be there (`{a: false}`) -- give or take annotations, and the `type: 'object'` that is implied anyway (along with the boolean
+ * True for a schema that says nothing but which keys are `required` (draft 4+ style) -- give or
+ * take annotations, and the `type: 'object'` that is implied anyway (along with the boolean
  * `additionalProperties` the normalizer defaults next to it).
  */
 function isRequiredOnly(schema: NormalizedJSONSchema): boolean {
   return (
     Array.isArray(schema.required) &&
     schema.required.length > 0 &&
-    !schema[Intersection] && // (its `allOf` is there)
     Object.keys(schema).every(
       key =>
         key === 'required' ||
         (key === 'type' && schema.type === 'object') ||
         (key === 'additionalProperties' && typeof schema.additionalProperties === 'boolean') ||
-        (key === 'properties' && hasOnlyExcluded(schema)) ||
         ANNOTATION_KEYWORDS.has(key),
     )
   )
@@ -1266,7 +1286,7 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
   if (!narrowed || isNamed(normalized, options) || normalized[Shared] || normalized[Intersection]) {
     return [member]
   }
-  const copy: LinkedJSONSchema = {...member, type: narrowed}
+  const copy = copyMember(member, {...member, type: narrowed})
   copyNameForId(member, copy)
   perTypeCopies.add(copy)
   for (const key of ['anyOf', 'oneOf'] as const) {

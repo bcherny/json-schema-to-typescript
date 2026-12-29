@@ -207,6 +207,51 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{}, {foo: 'a', bar: 'b'}],
   ],
   [
+    'closed objects without a type in an anyOf, next to a $ref to a schema that can be null',
+    {
+      definitions: {
+        Base: {type: ['object', 'null'], properties: {id: text}},
+        Foo: {properties: {foo: text}, required: ['foo'], additionalProperties: false},
+        Bar: {properties: {bar: text}, required: ['bar'], additionalProperties: false},
+      },
+      $ref: '#/definitions/Base',
+      anyOf: [{$ref: '#/definitions/Foo'}, {$ref: '#/definitions/Bar'}],
+    },
+    [null, {foo: 'a'}, {bar: 'b'}],
+    [{foo: 1}, {foo: 'a', bar: 'b'}],
+  ],
+  [
+    'oneOf of required properties, one with the type of additionalProperties, used in two places',
+    {
+      type: 'object',
+      definitions: {
+        Source: {
+          type: 'object',
+          properties: {foo: text},
+          additionalProperties: {type: 'number'},
+          oneOf: [{required: ['foo', 'bar']}, {required: ['baz']}],
+        },
+      },
+      properties: {one: {$ref: '#/definitions/Source'}, two: {$ref: '#/definitions/Source', minProperties: 1}},
+    },
+    [{one: {foo: 'a', bar: 1}, two: {foo: 'a', bar: 1}}],
+    [{one: {foo: 'a', bar: 'b'}}, {two: {foo: 'a', bar: 'b'}}],
+  ],
+  [
+    'closed objects in a oneOf, with a type of any for a property of all',
+    {
+      type: 'object',
+      properties: {kind: {type: 'string', format: 'date'}},
+      oneOf: [closed({kind: {const: 'x'}, foo: text}, ['foo']), closed({kind: {const: 'y'}, bar: text}, ['bar'])],
+    },
+    [{kind: 'x', foo: 'a'}, {bar: 'b'}],
+    [
+      {kind: 1, foo: 'a'},
+      {kind: 'y', foo: 'a'},
+    ],
+    {formatTypes: {date: 'any'}},
+  ],
+  [
     'oneOf with a member that allows anything in a union of its own',
     {
       oneOf: [

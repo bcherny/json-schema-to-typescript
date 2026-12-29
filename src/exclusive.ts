@@ -1,22 +1,21 @@
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {type KeyTemplate, keysOfPattern, matchesKey} from './keyPatterns'
-import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './members'
+import {hasOwnKeys, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
-import {impliedTypes, namedTypes, typeOfValue} from './saidTypes'
-import type {DereferencedPaths} from './resolver'
-import {Added, LinkedJSONSchema, markShared, Shared} from './types/JSONSchema'
+import {typeOfValue} from './saidTypes'
+import {Excluded, LinkedJSONSchema, Origin} from './types/JSONSchema'
 import {allowsAnything, isShapeless} from './typesOfSchema'
-import {hasOwn, isPlainObject, withParts} from './utils'
+import {formatTypeOf, hasOwn, isPlainObject, withParts} from './utils'
 
 type Schema = LinkedJSONSchema
 
 /** Longer lists than this are left as they are: every member would list what is in all the others */
 const MAX_MEMBERS = 50
-/** If the members would rule out more than this together, they only rule out what the others require */
+/** If the members would rule out more than this together, they only rule out one that each of the others requires */
 const MAX_FOR_ALL = 50
 /** And if that is still more than this, in all places that have the same list, nothing */
-const MAX_FOR_REQUIRED = 500
+const MAX_IN_ALL = 500
 
 /** Everything that holds for a value of one member, as far as this reads it */
 interface Facts {
@@ -42,20 +41,16 @@ interface Facts {
  *   one and `required: ['b']` in the other, it can't have both. If the other says that `b` is a string, it can: `{a: 1, b: 2}`
  *   is only valid for the first.
  *
- * Returns the change, as the schemas have to be read before `applyNots` changes them.
+ * Returns the changes, as the schemas have to be read before `applyNots` changes them. They only note the keys, as
+ * `Excluded`, for the parser to add: the schemas are the ones that `customName` gets.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.3
  */
-export function readExclusions(
-  rootSchema: Schema,
-  schemas: Schema[],
-  dereferencedPaths: DereferencedPaths,
-  options: Options,
-): (() => void) | undefined {
+export function readExclusions(schemas: Schema[], options: Options): (() => void)[] {
   if (!options.unknownAny) {
     // TypeScript finds the member by a property that is `never` in others, and doesn't compare the rest with each part of
     // an intersection then. An `any` in one of these would undo what the others say
-    return undefined
+    return []
   }
 
   const lists = schemas.flatMap(schema =>
@@ -66,115 +61,102 @@ export function readExclusions(
         : []
     }),
   )
-  const holdersOf = findHolders(schemas)
   // With a `default`, a property that a valid object doesn't have is there in its type
-  const isDefaulted = options.removeOptionalIfDefaultExists ? findDefaults(holdersOf) : () => false
+  const isDefaulted = options.removeOptionalIfDefaultExists ? findDefaults(findHolders(schemas)) : () => false
   const idOf = numberer()
   const keyOf = ({keyword, members}: (typeof lists)[number]) => [keyword, ...members.map(idOf)].join()
   // (copies of a definition have the very same list, and get one type)
   const timesUsed = new Map<string, number>()
   new Map(lists.map(_ => [_.members, keyOf(_)])).forEach(key => timesUsed.set(key, (timesUsed.get(key) ?? 0) + 1))
+  const known = new Map<string, Members>()
   const results = new Map<string, string[][] | undefined>()
-  const found = lists.flatMap(list => {
-    // (a list of the same members, in a schema that says nothing else, has the same result)
+  return lists.map(list => {
+    const {schema, members, keyword} = list
+    const listKey = keyOf(list)
+    // (that is one type, and it has to be the same in each document that refers to it)
+    const times = schema[Origin] ? 1 : timesUsed.get(listKey)!
+    // (a list of the same members, in a schema that says nothing else of the properties, has the same result)
     const saysMore =
       options.removeOptionalIfDefaultExists ||
-      Object.keys(list.schema).some(_ => _ !== list.keyword && !isDescriptive(_))
-    const key = `${saysMore ? idOf(list.schema) : ''}:${keyOf(list)}`
+      Object.keys(schema).some(_ => _ !== keyword && _ !== 'type' && !isDescriptive(_))
+    const key = [saysMore ? idOf(schema) : '', times, listKey].join(':')
     if (!results.has(key)) {
-      const {schema, members, keyword} = list
-      results.set(
-        key,
-        findExcluded(schema, members, keyword === 'oneOf', isDefaulted, timesUsed.get(keyOf(list))!, options),
-      )
+      if (!known.has(listKey)) {
+        known.set(listKey, readMembers(members, options))
+      }
+      results.set(key, findExcluded(schema, known.get(listKey)!, keyword === 'oneOf', isDefaulted, times, options))
     }
     const excluded = results.get(key)
-    return excluded ? [{...list, excluded}] : []
-  })
-  if (!found.length) {
-    return undefined
-  }
-
-  const known = new Map<Schema, boolean>()
-  const isWhole = (_: Schema) => isClosedObject(_, options, known)
-  const parts = findParts(rootSchema, schemas, isWhole)
-  const uses = new Map<unknown, number>()
-  for (const schema of schemas) {
-    ;[...membersOf(schema), schema.anyOf, schema.oneOf, schema.properties].forEach(_ =>
-      uses.set(_, (uses.get(_) ?? 0) + 1),
-    )
-  }
-  // (`customName` can only be asked later, so any member could have a name)
-  const isOwn = (_: Schema) =>
-    !options.customName &&
-    !hasName(_) &&
-    !dereferencedPaths.has(_) &&
-    uses.get(_) === 1 &&
-    (uses.get(_.properties) === 1 || !_.properties)
-  const changes = found.map(({schema, keyword, members, excluded}) => {
-    // (then the object itself says if it can have other keys)
-    const isPart = isWhole(schema) || (parts.has(schema) && !hasName(schema)) || hasOwnKeys(schema)
-    const canChange = uses.get(members) === 1 && !(members as {[Shared]?: true})[Shared]
     return () => {
-      schema[keyword] = members.map((member, i) =>
-        excluded[i].length && isObject(member, holdersOf(schema))
-          ? without(member, excluded[i], isPart, canChange && isOwn(member))
-          : member,
-      )
-      if (!canChange) {
-        markShared(schema[keyword]!) // (as its members still are)
+      if (excluded) {
+        const byMember = new Map(members.map((member, i) => [member, excluded[i]]))
+        schema[Excluded] = {...schema[Excluded], [keyword]: byMember}
       }
     }
   })
-  return () => changes.forEach(change => change())
 }
 
-/** The `member` without those `keys`. If it's also used elsewhere, or has a name, that is a new schema */
-function without(member: Schema, keys: string[], isPart: boolean, isOwn: boolean): Schema {
-  const properties = Object.fromEntries(keys.map(_ => [_, false])) as unknown as Schema['properties']
-  if (isOwn && isPlainObject(member.properties)) {
-    // (the same map, as it says where its schemas are written)
-    Object.assign(member.properties!, properties)
-    return member
+/** What the members of a list say, wherever it is used */
+interface Members {
+  members: Schema[]
+  /** Each with all in its `allOf` */
+  own: Schema[][]
+  /** Each with all that it is made of */
+  parts: Schema[][]
+  /** The keys that each of them mentions */
+  keys: string[][]
+  canExclude: boolean[]
+}
+
+function readMembers(members: Schema[], options: Options): Members {
+  const own = members.map(_ => (isPlainObject(_) ? [...allOfs(_)] : []))
+  const parts = members.map(_ => (isPlainObject(_) ? withParts(_) : []))
+  return {
+    members,
+    own,
+    parts,
+    keys: parts.map(_ => [...new Set(_.flatMap(_ => [...Object.keys(propertiesOf(_)), ...requiredIn(_)]))]),
+    canExclude: own.map(
+      _ => _.length > 0 && _.every(_ => hasNoTypedRest(_) && canRead(_, options) && !hasNoKeys(_, options)),
+    ),
   }
-  if (isOwn && Object.keys(member).every(_ => _ === 'required' || _ === 'type' || isDescriptive(_))) {
-    member.properties = properties
-    if (isPart || member.type === undefined) {
-      member.additionalProperties = !isPart // (whatever the option says of objects, if it didn't name the type)
-    }
-    return member
-  }
-  const others = {type: 'object', properties, additionalProperties: false, [Added]: true} as unknown as Schema
-  return {type: 'object', allOf: [member, others], [Added]: member} as Schema
 }
 
 /** The properties that each member rules out, or `undefined` if none does */
 function findExcluded(
   schema: Schema,
-  members: Schema[],
+  {members, own, parts, keys, canExclude}: Members,
   isOneOf: boolean,
   isDefaulted: (schema: Schema, key: string) => boolean,
   timesUsed: number,
   options: Options,
 ): string[][] | undefined {
   const around = [...allOfs(schema)]
-  const own = members.map(_ => (isPlainObject(_) ? [...allOfs(_)] : []))
+  if (!around.every(_ => canRead(_, options))) {
+    return undefined
+  }
   const facts = own.map(_ => factsOf([...around, ..._]))
-  const partsOf = members.map(_ => (isPlainObject(_) ? withParts(_) : []))
-  const keys = partsOf.map(_ => [...new Set(_.flatMap(_ => [...Object.keys(propertiesOf(_)), ...requiredIn(_)]))])
-  const canExclude = own.map(
-    _ => _.every(hasNoTypedRest) && [...around, ..._].every(_ => _.extends === undefined && hasNoTsType(_)),
-  )
-
-  const excluded = members.map((_, i) => {
-    const found = new Set<string>()
-    if (!own[i].length || !canExclude[i] || own[i].some(_ => hasNoKeys(_, options))) {
-      return []
+  /** `undefined` if there are more than `max` */
+  const find = (max: number, isShort = false): string[][] | undefined => {
+    let left = max
+    const excluded: string[][] = []
+    for (let i = 0; i < members.length; i++) {
+      const found = canExclude[i] ? excludedBy(i, left, isShort) : new Set<string>()
+      left -= found.size
+      if (left < 0) {
+        return undefined
+      }
+      excluded.push([...found].sort())
     }
+    return excluded
+  }
+
+  const excludedBy = (i: number, max: number, isShort: boolean): Set<string> => {
+    const found = new Set<string>()
     const typed = own[i].flatMap(typedKeys)
-    members.forEach((other, j) => {
+    for (let j = 0; j < members.length; j++) {
       if (i === j) {
-        return
+        continue
       }
       // (TypeScript then compares an object with only one of the two)
       let isTold: boolean | undefined
@@ -184,11 +166,14 @@ function findExcluded(
         isOneOf &&
         (missing.length
           ? missing.length === 1 && missing[0] === key
-          : partsOf[j].some(_ => requiredIn(_).includes(key))) &&
-        isValidWith(key, facts[i], other, options) &&
+          : parts[j].some(_ => requiredIn(_).includes(key))) &&
+        isValidWith(key, facts[i], members[j], options) &&
         // (then nothing is valid for this member alone, and a type for that wouldn't help)
-        !isValidWith(undefined, facts[i], other, options)
-      for (const key of keys[j]) {
+        !isValidWith(undefined, facts[i], members[j], options)
+      if (isShort && [...found].some(_ => facts[j].required.has(_))) {
+        continue // (one is enough to keep an object from being valid for both)
+      }
+      for (const key of isShort ? keys[j].filter(_ => facts[j].required.has(_)) : keys[j]) {
         if (
           !found.has(key) &&
           !(key in {}) && // (every object has a `constructor`, which isn't `undefined`)
@@ -198,30 +183,37 @@ function findExcluded(
           !isDefaulted(schema, key) &&
           !typed.some(_ => matchesKey(_, key)) &&
           (own[i].some(_ => isClosedTo(_, key))
-            ? !partsOf[i].some(_ => propertyOf(_, key)) && !(isTold ??= isToldApart(facts[i], facts[j]))
+            ? !parts[i].some(_ => propertyOf(_, key)) && !(isTold ??= isToldApart(facts[i], facts[j]))
             : canMakeValid(key))
         ) {
           found.add(key)
+          if (found.size > max) {
+            return found
+          }
+          if (isShort) {
+            break
+          }
         }
       }
-    })
-    return [...found].sort()
-  })
-
-  if (count(excluded) <= MAX_FOR_ALL && count(excluded) * timesUsed <= MAX_FOR_REQUIRED) {
-    return count(excluded) ? excluded : undefined
+    }
+    return found
   }
-  const requiredByOthers = excluded.map((all, i) =>
-    all.filter(key => facts.some((_, j) => i !== j && _.required.has(key))),
-  )
-  return count(requiredByOthers) && count(requiredByOthers) * timesUsed <= MAX_FOR_REQUIRED
-    ? requiredByOthers
-    : undefined
+
+  const excluded = find(Math.min(MAX_FOR_ALL, MAX_IN_ALL / timesUsed)) ?? find(MAX_IN_ALL / timesUsed, true)
+  return excluded?.some(_ => _.length) ? excluded : undefined
 }
 
-/** Whether no type is given as text. (It could be `any`, which undoes what others say, next to a `never`) */
-function hasNoTsType(schema: Schema): boolean {
-  return [schema, ...Object.values(propertiesOf(schema))].every(_ => !isPlainObject(_) || _.tsType === undefined)
+/**
+ * Whether no type is given as text, and none comes from `extends`. (It could be `any`, which undoes what others say, next to
+ * a `never`)
+ */
+function canRead(schema: Schema, options: Options): boolean {
+  const isText = (_: Schema) => _.tsType !== undefined || formatTypeOf(_, options) !== undefined
+  return (
+    schema.extends === undefined &&
+    schema.tsType === undefined &&
+    Object.values(propertiesOf(schema)).every(_ => !isPlainObject(_) || !withParts(_).some(isText))
+  )
 }
 
 /** Whether other properties don't have a type of their own. (With a `never`, that would also be `undefined`) */
@@ -249,36 +241,6 @@ function numberer(): (value: unknown) => number {
     }
     return ids.get(value)!
   }
-}
-
-function count(lists: string[][]): number {
-  return lists.reduce((all, _) => all + _.length, 0)
-}
-
-/** Whether the type of a `member` is an object. `required` alone is read as an object too, if none of the `holders` says else */
-function isObject(member: Schema, holders: Schema[]): boolean {
-  // (`& {a?: never}` would take the `null` out of one, and close one that says nothing)
-  if (isShapeless(member) || member.nullable === true || withParts(member).some(allowsAnyMember)) {
-    return false
-  }
-  const types = holders.flatMap(_ => [_.type ?? [], _.nullable === true ? 'null' : []].flat(2))
-  // (one without a `type` in a list of its own can be anything that the holders allow)
-  const own = member.type === undefined ? [member.anyOf, member.oneOf].flat() : []
-  if (own.some(_ => isPlainObject(_) && _!.type === undefined) && types.some(_ => _ !== 'object')) {
-    return false
-  }
-  const named = namedTypes(member)
-  if (named) {
-    return named.length > 0 && named.every(_ => _ === 'object')
-  }
-  const implied = [...impliedTypes(member), ...types]
-  const isRequired = member.required !== undefined && member.allOf === undefined
-  return (implied.length > 0 || isRequired) && implied.every(_ => _ === 'object')
-}
-
-/** Whether a member of its `anyOf` or `oneOf` allows anything, which makes the type `unknown` */
-function allowsAnyMember({anyOf, oneOf}: Schema): boolean {
-  return [anyOf, oneOf].some(_ => Array.isArray(_) && _.some(one => !isPlainObject(one) || isShapeless(one)))
 }
 
 /** `schema` and all in its `allOf`, at any depth */

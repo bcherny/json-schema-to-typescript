@@ -50782,6 +50782,7 @@ export type JSONSchemaForNPMPackageJsonFiles = (
        * Array of package names that will be bundled when publishing the package.
        */
       bundledDependencies: string[] | false;
+      [k: string]: unknown;
     }
   | {
       bundledDependencies?: never;
@@ -50789,6 +50790,7 @@ export type JSONSchemaForNPMPackageJsonFiles = (
        * DEPRECATED: This field is honored, but "bundledDependencies" is the correct field name.
        */
       bundleDependencies: string[] | false;
+      [k: string]: unknown;
     }
 ) & {
   /**
@@ -52348,12 +52350,12 @@ export interface TypedMembersUnderParentType {
   } | null;
   requiredOnlyMembers?: (
     | {
-        e?: never;
         d: string;
+        e?: never;
       }
     | {
-        d?: never;
         e: string;
+        d?: never;
       }
   ) & {
     d?: string;
@@ -52791,12 +52793,12 @@ export type Test = {
   prop1: string;
 } & (
   | {
-      prop3?: never;
       prop2: string;
+      prop3?: never;
     }
   | {
-      prop2?: never;
       prop3: string;
+      prop2?: never;
     }
 ) & {
     prop1?: string;
@@ -53046,12 +53048,12 @@ exports[`oneOfWithRequiredAndProperties.ts 1`] = `
 export interface OneOfWithRequiredAndProperties {
   cardDataResponse: (
     | {
-        ctlessEmvAppData?: never;
         emvAppData: string;
+        ctlessEmvAppData?: never;
       }
     | {
-        emvAppData?: never;
         ctlessEmvAppData: string;
+        emvAppData?: never;
       }
   ) & {
     emvAppData?: string;
@@ -278515,13 +278517,13 @@ export interface RefWithExtendingSiblings {
   eitherKey?: Base &
     (
       | {
-          y?: never;
           x: unknown;
+          y?: never;
           [k: string]: unknown;
         }
       | {
-          x?: never;
           y: unknown;
+          x?: never;
           [k: string]: unknown;
         }
     );
@@ -278636,15 +278638,15 @@ export type RequiredOnlyMembers = (
      * Nothing to pick here
      */
     | {
-        b?: never;
         notDeclared: unknown;
-      }
-    | ({
-        b: B;
+        b?: never;
         [k: string]: unknown;
-      } & {
+      }
+    | {
+        b: B;
         notDeclared?: never;
-      })
+        [k: string]: unknown;
+      }
   );
 
 export interface B {
@@ -278664,12 +278666,12 @@ exports[`requiredOnlyMembersRecursive.ts 1`] = `
 
 export type Tree = (
   | {
-      children?: never;
       value: string;
+      children?: never;
     }
   | {
-      value?: never;
       children: Tree[];
+      value?: never;
     }
 ) & {
   value?: string;
@@ -278708,13 +278710,13 @@ export interface RequiredOnlyMembersSharedHop {
   later?: {
     x?: (
       | {
-          b?: never;
           a: unknown;
+          b?: never;
           [k: string]: unknown;
         }
       | {
-          a?: never;
           b: unknown;
+          a?: never;
           [k: string]: unknown;
         }
     ) & {
@@ -278724,13 +278726,13 @@ export interface RequiredOnlyMembersSharedHop {
     };
     y?: (
       | {
-          b?: never;
           a: unknown;
+          b?: never;
           [k: string]: unknown;
         }
       | {
-          a?: never;
           b: unknown;
+          a?: never;
           [k: string]: unknown;
         }
     ) & {
@@ -278743,13 +278745,13 @@ export interface RequiredOnlyMembersSharedHop {
   earlier?: {
     x?: (
       | {
-          b?: never;
           a: unknown;
+          b?: never;
           [k: string]: unknown;
         }
       | {
-          a?: never;
           b: unknown;
+          a?: never;
           [k: string]: unknown;
         }
     ) & {
@@ -278759,13 +278761,13 @@ export interface RequiredOnlyMembersSharedHop {
     };
     y?: (
       | {
-          b?: never;
           a: unknown;
+          b?: never;
           [k: string]: unknown;
         }
       | {
-          a?: never;
           b: unknown;
+          a?: never;
           [k: string]: unknown;
         }
     ) & {
@@ -285277,12 +285279,12 @@ export interface AnyForUnimplementedApplicators {
    */
   besideRequiredOnlyMembers?: (
     | {
-        b?: never;
         a: string;
+        b?: never;
       }
     | {
-        a?: never;
         b: number;
+        a?: never;
       }
   ) & {
     a?: string;

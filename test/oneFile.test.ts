@@ -50,6 +50,34 @@ suite('one output for several files', () => {
     expect(text).toContain('either?: Shell | number;')
   })
 
+  test('a definition whose members exclude each other has one type, wherever it is used', async () => {
+    const keys = [...'abcdefgh']
+    const members = keys.map(_ => ({$ref: `common.json#/definitions/${_}`}))
+    const parts = Object.fromEntries(
+      keys.map(_ => [_, object({[`of_${_}`]: {}}, {required: [`of_${_}`], additionalProperties: false})]),
+    )
+    const either = {oneOf: [{required: ['a']}, {required: ['b']}]}
+    const text = await compile(
+      {
+        'common.json': object(
+          {
+            either: {$ref: '#/definitions/Either'},
+            orNull: {type: ['object', 'null'], allOf: [{$ref: '#/definitions/Either'}]},
+            ...Object.fromEntries(keys.map(_ => [_, {oneOf: members}])),
+            ...Object.fromEntries(keys.map(_ => [`${_}2`, {oneOf: members}])),
+          },
+          {definitions: {...parts, Any: {oneOf: members}, Either: either}},
+        ),
+        'one.json': object({
+          any: {$ref: 'common.json#/definitions/Any'},
+          either: {$ref: 'common.json#/definitions/Either'},
+        }),
+      },
+      {unreachableDefinitions: true},
+    )
+    expect(text).toMatch(/interface One {\n  any\?: Any;\n  either\?: Either;\n}/)
+  })
+
   test('the items that a type would repeat get a name once all other types have theirs', async () => {
     const lines = {
       type: 'array',

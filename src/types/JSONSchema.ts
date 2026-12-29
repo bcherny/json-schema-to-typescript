@@ -171,8 +171,24 @@ export const Unresolved = Symbol('Unresolved')
 /** On the schema of a property: the place that it is written in, whatever else has a `$ref` to it */
 export const WrittenIn = Symbol('WrittenIn')
 
-/** Marks a schema that isn't in the document, and holds the one that it stands for, if any. `customName` only gets that */
-export const Added = Symbol('Added')
+/** On a schema with an `anyOf` or `oneOf`: the properties that an object of each member can't have (see `readExclusions`) */
+export const Excluded = Symbol('Excluded')
+
+/** Has `copy`, which stands for the member `of` a list, go by what `Excluded` says of that */
+export function copyMember(of: LinkedJSONSchema, copy: LinkedJSONSchema): LinkedJSONSchema {
+  copiedFrom.set(copy, copiedFrom.get(of) ?? of)
+  return copy
+}
+const copiedFrom = new WeakMap<LinkedJSONSchema, LinkedJSONSchema>()
+
+export function excludedKeysOf(
+  schema: LinkedJSONSchema,
+  keyword: 'anyOf' | 'oneOf',
+  member: LinkedJSONSchema,
+): string[] {
+  const byMember = schema[Excluded]?.[keyword]
+  return byMember?.get(member) ?? byMember?.get(copiedFrom.get(member)!) ?? []
+}
 
 /** On a schema whose `$id` the normalizer made from the key of the property that it is in */
 export const NamedByKey = Symbol('NamedByKey')
@@ -207,7 +223,7 @@ export interface SchemaOrigin {
 export interface LinkedJSONSchema extends JSONSchema {
   /** Set on a node that is reachable from more than one place (the target of a `$ref`, usually) */
   [Shared]?: true
-  [Added]?: LinkedJSONSchema | true
+  [Excluded]?: {[K in 'anyOf' | 'oneOf']?: ReadonlyMap<LinkedJSONSchema, string[]>}
   [Source]?: SchemaSource
   [ExternalOrigin]?: JSONSchemaOrigin
   [Unresolved]?: Error
