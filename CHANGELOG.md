@@ -141,7 +141,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
-- **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#PRNUM](https://github.com/bcherny/json-schema-to-typescript/pull/PRNUM)):
+- **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
 
   ```ts
   // {"properties": {"name": {"type": "string"}, "extra": {"type": "object"}}}
