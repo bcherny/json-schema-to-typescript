@@ -754,6 +754,8 @@ function typeChecker(ts) {
         [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)].map(d => ({
           line: d.start === undefined ? -1 : sf.getLineAndCharacterOfPosition(d.start).line,
           message: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ').slice(0, 240)}`,
+          // (the message can be too long to get to this)
+          isExtraProperty: ts.flattenDiagnosticMessageText(d.messageText, ' ').includes('known properties'),
         })),
       )
     }
