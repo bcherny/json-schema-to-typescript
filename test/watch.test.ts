@@ -306,6 +306,28 @@ suite('--watch', () => {
       await p.types('types/a.d.ts', 'b?: 3')
     })
 
+    test('misses nothing that is saved while it starts or stops watching folders', async () => {
+      const p = project({
+        'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../current/b.json"}}}',
+        'schemas/c.json': schema('string'),
+        'v0/b.json': '{"enum": [0]}',
+        'v1/b.json': '{"enum": [1]}',
+      })
+      symlinkSync('v0', p.path('current'))
+      await p.start('-i', 'schemas', '-o', 'types')
+      // (macOS lost some of those, depending on how many milliseconds were in between)
+      for (let i = 1; i <= 24; i++) {
+        symlinkSync(`v${i % 2}`, p.path('new'))
+        renameSync(p.path('new'), p.path('current'))
+        await Bun.sleep(i * 2)
+        p.write('schemas/c.json', `{"title": "C", "enum": [${i}]}`)
+        await p.types('types/c.d.ts', `C = ${i};`)
+        p.write(`v${i % 2}/b.json`, `{"enum": [${i}]}`)
+        await p.types('types/a.d.ts', `b?: ${i};`)
+      }
+      expect(p.output).not.toContain('error')
+    })
+
     test('finds new files in linked folders with a glob', async () => {
       const p = project({
         'far/b.json': schema('string'),
