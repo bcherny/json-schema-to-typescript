@@ -216,7 +216,8 @@ rules.set(
 rules.set(
   'Drop an `anyOf`/`oneOf` that only bounds the objects of the `type` next to it',
   (schema, _, _o, _k, _p, dereferencedPaths) => {
-    if (schema.type === undefined) {
+    // (others are never `unknown`, and lose their name without the list)
+    if (![schema.type].flat().includes('object')) {
       return
     }
     const others = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_))
