@@ -1,6 +1,16 @@
 import {afterEach, describe, expect, test} from 'bun:test'
 import {ChildProcess, spawn, spawnSync} from 'child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import ts from 'typescript'
@@ -41,6 +51,7 @@ class Project {
       cwd,
       input: options.input ?? '',
       encoding: 'utf-8',
+      timeout: 20_000,
     })
     return {status, stdout, stderr: stderr.replace(/\\/g, '/')}
   }
@@ -55,8 +66,8 @@ class Project {
     expect({status, stdout}).toEqual({status: 1, stdout: ''})
     return stderr
   }
-  async watch(): Promise<void> {
-    this.child = spawn('node', [CLI, '--watch'], {cwd: this.top})
+  async watch(runtime = 'node'): Promise<void> {
+    this.child = spawn(runtime, [CLI, '--watch'], {cwd: this.top})
     for (const stream of [this.child.stdout!, this.child.stderr!]) {
       stream.on('data', data => (this.output += String(data).replace(/\\/g, '/')))
     }
@@ -186,6 +197,44 @@ suite('json2ts with a config file', () => {
     expect(p.fail()).toContain('This ran')
   })
 
+  test('leaves standard input to whoever uses it', async () => {
+    const p = project({...SCHEMAS, 'a.json': '{"title": "FromInput"}'})
+    p.config("{input: 'schemas', output: 'types'}")
+    const input = '{"title": "FromInput"}'
+    expect(p.run(['-'], {input}).stdout).toContain('FromInput')
+    // (`spawnSync` of Bun hands over a file)
+    const piped = spawn('node', [CLI], {cwd: p.top})
+    piped.stderr.on('data', data => (p.output += data))
+    piped.stdin.end(input)
+    expect(await new Promise<number | null>(_ => piped.once('close', _))).toBe(1)
+    expect(p.output).toContain('run json2ts - (with a dash)')
+    expect(p.read('types/address.d.ts')).toBeUndefined()
+    const file = openSync(join(p.top, 'a.json'), 'r')
+    const {stdout} = spawnSync('node', [CLI], {cwd: p.top, stdio: [file, 'pipe', 'pipe'], encoding: 'utf-8'})
+    closeSync(file)
+    expect(stdout).toContain('FromInput')
+  })
+
+  test('fails if a promise never resolves, and ends if something is left open', () => {
+    const p = project()
+    p.config("{input: () => new Promise<object>(() => {}), output: 'a.ts'}")
+    expect(p.fail()).toContain('json2ts.config.ts didn\'t finish: the function for "a.ts" waits for a promise')
+    p.write('json2ts.config.ts', 'await new Promise(() => {})')
+    expect(p.fail('--check')).toContain("json2ts.config.ts didn't finish")
+    p.write('json2ts.config.ts', "setInterval(() => {}, 1000)\nexport default {input: () => true, output: 'a.ts'}")
+    p.succeed()
+  })
+
+  test('works if the package is not installed in the project', () => {
+    const p = project(SCHEMAS)
+    rmSync(join(p.top, 'node_modules'), {recursive: true})
+    // (`npx json2ts` would run a package of somebody else)
+    expect(p.succeed('init')).toContain('run npx json-schema-to-typescript\n')
+    expect(p.read('json2ts.config.ts')).not.toContain('npx json2ts')
+    p.succeed()
+    expect(p.read('types/address.d.ts')).toContain('Address')
+  })
+
   test.each([
     ["{inptu: 'a', output: 'b'}", 'there is no option "inptu". Did you mean "input"?'],
     ["[{input: 'a', output: 'b'}, {input: 'a', output: 'c', maxItems: '3'}]", '(in the entry for "c")'],
@@ -259,7 +308,99 @@ suite('json2ts --watch with a config file', () => {
   }, 60_000)
 })
 
+suite('json2ts --watch with a config file, in a corner case:', () => {
+  test('a new entry has no schemas', async () => {
+    const p = project(SCHEMAS)
+    p.config("{input: 'schemas/*.json', output: 'types'}")
+    await p.watch()
+    p.config("{input: 'schemas/*.jsn', output: 'types'}")
+    await p.until(() => p.output.includes('there are no files that match that pattern'))
+    expect(p.read('types/address.d.ts')).toContain('Address')
+    p.write('schemas/a.jsn', ADDRESS)
+    await p.until(() => !!p.read('types/a.d.ts'))
+  }, 60_000)
+
+  test('a CommonJS config, which requires other files', async () => {
+    const p = project({
+      'schema.js': "module.exports = {...require('./base.json'), title: 'A'}",
+      'base.json': '{"type": "string"}',
+      'json2ts.config.js': "const s = require('./schema.js'); module.exports = {input: () => s, output: 'a.d.ts'}",
+    })
+    await p.watch()
+    p.write('base.json', '{"type": "number"}')
+    await p.until(() => !!p.read('a.d.ts')?.includes('A = number'))
+    p.write('schema.js', "module.exports = {type: 'number', title: 'B'}")
+    await p.until(() => !!p.read('a.d.ts')?.includes('B = number'))
+  }, 60_000)
+
+  test('Bun, which has no hooks', async () => {
+    const p = project({
+      'schema.ts': "export {schema} from './other'",
+      'other.ts': "export const schema = {type: 'string'}",
+      'json2ts.config.ts': "import {schema} from './schema'\nexport default {input: () => schema, output: 'a.d.ts'}",
+    })
+    await p.watch(process.execPath)
+    p.write('other.ts', "export const schema = {type: 'number'}")
+    await p.until(() => !!p.read('a.d.ts')?.includes('A = number'))
+  }, 60_000)
+
+  test('a function that failed is tried again when the config is saved', async () => {
+    const p = project()
+    const config = `import {existsSync} from 'node:fs'
+      export default {
+        input() {
+          if (!existsSync('online')) throw new Error('Offline')
+          return {type: 'string'}
+        },
+        output: 'a.d.ts',
+      }`
+    p.write('json2ts.config.ts', config)
+    await p.watch()
+    expect(p.output).toContain('Offline')
+    p.write('online', '')
+    p.write('json2ts.config.ts', config)
+    await p.until(() => !!p.read('a.d.ts'))
+  }, 60_000)
+
+  test('a file changes while a slow config loads', async () => {
+    const p = project({
+      'v.ts': "export const v = 'v1'",
+      'json2ts.config.ts': `import {v} from './v'
+        await new Promise(_ => setTimeout(_, 300))
+        export default {input: () => ({const: v}), output: 'a.d.ts'}`,
+    })
+    await p.watch()
+    for (const v of ['v2', 'v3', 'v4']) {
+      p.write('v.ts', `export const v = '${v}'`)
+      await Bun.sleep(150)
+    }
+    await p.until(() => !!p.read('a.d.ts')?.includes('v4'))
+  }, 60_000)
+
+  test('two entries go on to have one output', async () => {
+    const p = project(SCHEMAS)
+    p.config("{input: 'schemas/address.json', output: 'a.ts'}")
+    await p.watch()
+    p.config(`[
+      {input: 'schemas/address.json', output: 'a.ts'},
+      {input: 'schemas/address.json', output: 'a.ts', additionalProperties: false},
+    ]`)
+    const errors = () => p.output.split('two entries write different types').length - 1
+    await p.until(() => errors() === 1)
+    p.write('schemas/address.json', ADDRESS.replace('city', 'town'))
+    await p.until(() => errors() === 2)
+  }, 60_000)
+})
+
 suite('json2ts init', () => {
+  test('leaves types alone that are there already', () => {
+    const p = project({...SCHEMAS, 'types/address.d.ts': 'export type Mine = 1'})
+    p.succeed('init')
+    p.succeed()
+    expect(p.read('types/address.d.ts')).toBe('export type Mine = 1')
+    expect(p.read('types/generated/address.d.ts')).toContain('Address')
+  })
+
   test('writes a config that works', () => {
     const p = project({'src/schemas/address.json': ADDRESS})
     expect(p.succeed('init')).toBe('Wrote json2ts.config.ts. To generate your types, run npx json2ts\n')

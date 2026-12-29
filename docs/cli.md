@@ -53,7 +53,7 @@ npx json2ts --check  # fail if they aren't, for CI
 - [Node.js runs the config](https://nodejs.org/api/typescript.html), and the `.ts` and `.json` files that it imports. It can't run enums, or the `paths` of a `tsconfig.json`.
 - The config is code, so don't run `json2ts` without an input in a directory that you don't trust.
 
-If you pass an input, or any other flag, the config isn't used.
+If you pass an input, or any other flag, the config isn't used. For a schema on standard input, pass a dash: `cat foo.json | npx json2ts - > foo.d.ts`.
 
 ## Mistakes in a schema
 

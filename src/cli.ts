@@ -6,6 +6,7 @@ import {
   accessSync,
   constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -72,6 +73,9 @@ let watcher: Watcher | undefined
 
 /** `--check`: compare the types with the files that are there, and write nothing */
 let isCheck = false
+
+/** Whether this is the first run with what the config file has now */
+let isConfigNew = false
 
 /** The files that this wrote. Only with a config file, where a run says what it did */
 let updated: Set<string> | undefined
@@ -185,7 +189,9 @@ async function main(argv: minimist.ParsedArgs) {
   parseBooleans(argv.style)
   parseBooleans(argv.$refOptions)
 
-  const argIn: string = argv._[0] || argv.input
+  // `-` is standard input, also with a config file
+  const isStdin = [argv._[0], argv.input].includes('-') && !existsSync('-')
+  const argIn: string = isStdin ? '' : argv._[0] || argv.input
   const argOut: string | undefined = argv._[1] || argv.output // the output can be omitted so this can be undefined
 
   try {
@@ -216,14 +222,11 @@ async function main(argv: minimist.ParsedArgs) {
     const args = process.argv.slice(2)
     // (a schema can have that name)
     if (args.length === 1 && args[0] === 'init' && !existsSync('init')) {
-      const {name, input} = createConfig()
-      console.log(
-        `Wrote ${name}. ${existsSync(input) ? 'To generate your types, run npx json2ts' : 'Set its input to where your schemas are, and run npx json2ts'}`,
-      )
+      console.log(createConfig())
       return
     }
-    // With other flags it reads standard input, as it does without a config file
-    if (args.every(_ => _ === '--check' || _ === '--watch')) {
+    // With other flags it reads standard input, as it does without a config file. So does `json2ts < schema.json`
+    if (args.every(_ => _ === '--check' || _ === '--watch') && !isInputFile()) {
       const config = findConfig()
       if (config) {
         return await runConfig(new ConfigFile(config), {check: argv.check, watch: argv.watch})
@@ -255,10 +258,12 @@ async function main(argv: minimist.ParsedArgs) {
       isCheck = true
     }
     // Nobody types a schema by hand: they want to know how to use this
-    if (!argIn && process.stdin.isTTY) {
+    if (!argIn && !isStdin && process.stdin.isTTY) {
       const config = findConfig()
       if (config) {
-        throw new UsageError(`${args.join(' ')} can't be combined with ${config}. Set it in there, or pass an --input.`)
+        throw new UsageError(
+          `${args.join(' ')} can't be combined with ${config}. Set it in there, or pass an --input (- for standard input).`,
+        )
       }
       printHelp()
       process.exit(1)
@@ -321,38 +326,96 @@ function assertNotWatched(isWatch: boolean | undefined): void {
   }
 }
 
+/** Whether standard input is a file. Nothing but `<` in a shell makes it one, while in CI it is often a pipe */
+function isInputFile(): boolean {
+  try {
+    const input = fstatSync(0)
+    return input.isFile() && input.size > 0
+  } catch {
+    return false // (closed)
+  }
+}
+
+/**
+ * Whether something was written to standard input: `cat schema.json | json2ts` is for that schema. Only known once it
+ * is there, as a pipe may stay open and empty.
+ */
+function watchInput(): () => Promise<boolean> {
+  let hasInput = false
+  try {
+    if (!process.stdin.isTTY) {
+      process.stdin.on('error', () => undefined).once('data', () => (hasInput = true))
+      const {unref} = process.stdin as {unref?: () => void}
+      unref?.call(process.stdin)
+    }
+  } catch {
+    // (closed)
+  }
+  return async () => {
+    await new Promise(_ => setImmediate(_)) // (compiling may not have let Node look at it yet)
+    return hasInput
+  }
+}
+
+/** What the config's functions are to return, by output */
+const pending = new Set<string>()
+
 /** Compiles all that a config file lists. Writes nothing if any of it fails */
 async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boolean}): Promise<void> {
   if (argv.check) {
     assertNotWatched(argv.watch)
     isCheck = true
   }
+  const hasInput = argv.watch ? async () => false : watchInput()
   let entries: Config[] | undefined
-  let compilers: (() => Promise<Compiled>)[] = []
   const run = async () => {
     const loaded = await loadConfig(config)
-    if (loaded !== entries) {
-      compilers = loaded.map(_ => configCompiler(_, config.name))
-      entries = loaded
+    isConfigNew = loaded !== entries
+    if (watcher) {
+      watcher.generation = config.version
     }
-    const compiled = await allOrMistakes(compilers.map(_ => _()))
+    const compiled = await allOrMistakes(loaded.map(async _ => configCompiler(_, config.name)()))
+    config.files.forEach(_ => watcher?.watchPath(_)) // (a function can import more)
     const results = compiled.flatMap(_ => _.results)
     assertDistinctOutputs(results, config.name)
+    if (await hasInput()) {
+      throw new UsageError(
+        `There is something on standard input, but json2ts compiles what ${config.name} lists. To compile the input instead, run json2ts - (with a dash).`,
+      )
+    }
     writeResults(
       results,
       compiled.flatMap(_ => _.inputs),
     )
+    entries = loaded
   }
   if (argv.watch) {
     watcher = new Watcher(printError)
-    watcher.dependencies = () => config.files
     await watcher.start(run)
   }
-  updated = new Set()
-  await run()
+  // Node stops once there is nothing left that could happen, as if all were well
+  const onExit = () => {
+    const what = pending.size ? `the function for "${[...pending][0]}"` : 'it'
+    error(`${config.name} didn't finish: ${what} waits for a promise that nothing resolves.`)
+    process.exitCode = 1
+  }
+  process.once('exit', onExit)
+  try {
+    updated = new Set()
+    await run()
+  } finally {
+    process.off('exit', onExit)
+  }
   const [file] = updated
   const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
   console.log(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
+  // (what the config imports may have left a timer or a connection open)
+  process.stdout.write('', () => process.exit(0))
+}
+
+/** Whether `--watch` goes on without schemas: they may be deleted, but not missing from the start */
+function mayBeEmpty(): boolean {
+  return !!watcher?.isStarted && !isConfigNew
 }
 
 /** (again if one of its files was changed before it was watched) */
@@ -400,9 +463,7 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
 
 async function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
   const compile = async (options: Partial<Options>) => {
-    const schema = await Promise.resolve()
-      .then(input)
-      .catch(e => Promise.reject(withoutTags(e)))
+    const schema = await callInput(input, output)
     const typeName = name ?? stripExtension(basename(output)).replace(/\.d$/, '')
     try {
       const types = await compileDocument(schema as Parameters<typeof compileDocument>[0], typeName, {
@@ -418,8 +479,25 @@ async function processFunction({input, output, name, ...options}: FunctionConfig
       throw e
     }
   }
-  const types = await (watcher ? watcher.compile([[configName, output]], options, compile) : compile(options))
+  const types = await (watcher ? watcher.compile([[configName, output]], options, compile, true) : compile(options))
   return {results: types === undefined ? [] : [[types, output] as const], inputs: []}
+}
+
+const SLOW_MS = 10_000
+
+async function callInput(input: FunctionConfig['input'], output: string): Promise<unknown> {
+  const isSlow = () => console.error(`Still waiting for the schema for "${output}"`)
+  const timer = setTimeout(isSlow, SLOW_MS)
+  timer.unref()
+  pending.add(output)
+  try {
+    return await input()
+  } catch (e) {
+    throw withoutTags(e)
+  } finally {
+    clearTimeout(timer)
+    pending.delete(output)
+  }
 }
 
 function assertDistinctOutputs(results: Compiled['results'], configName: string): void {
@@ -530,7 +608,7 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
   // Sorted, as they come in any order: that is the one they are printed in without --output
   const files = (await glob(argIn, {expandDirectories: false})).sort()
 
-  if (files.length === 0 && !watcher?.isStarted) {
+  if (files.length === 0 && !mayBeEmpty()) {
     throw new UsageError(
       `You passed a glob pattern "${argIn}", but there are no files that match that pattern in ${process.cwd()}`,
     )
@@ -608,11 +686,11 @@ async function processFiles(
     files.forEach(([file]) => watcher!.watchPath(file))
   }
   const declarations = new Set(files.map(([file]) => file).filter(isTypeScriptFile))
-  if (files.length && declarations.size === files.length && !watcher?.isStarted) {
+  if (files.length && declarations.size === files.length && !mayBeEmpty()) {
     throw new UsageError('The input has no schemas, only TypeScript files. Are the input and output swapped?')
   }
   files = files.filter(([file]) => !declarations.has(file) && isSchemaFile(file))
-  if (!files.length && !watcher?.isStarted) {
+  if (!files.length && !mayBeEmpty()) {
     throw new UsageError(`There are no schemas in "${argv.input || argv._?.[0]}"`)
   }
   assertAllowed?.(files)
@@ -993,7 +1071,7 @@ Usage: json2ts [--input, -i] [IN_FILE] [--output, -o] [OUT_FILE] [OPTIONS]
        json2ts [--watch | --check]     compile what json2ts.config.ts lists
        json2ts init                    write a json2ts.config.ts
 
-With no IN_FILE and no json2ts.config.ts, read standard input.
+With no IN_FILE and no json2ts.config.ts, or with -, read standard input.
 With no OUT_FILE, write to standard output.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
 with --output DIR, one .d.ts file per schema is written under DIR, in the same

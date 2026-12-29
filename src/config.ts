@@ -1,6 +1,6 @@
 import {existsSync, readFileSync, writeFileSync} from 'fs'
 import * as nodeModule from 'module'
-import {extname, resolve} from 'path'
+import {extname, isAbsolute, join, resolve, sep} from 'path'
 import {fileURLToPath, pathToFileURL} from 'url'
 import type {Config} from './defineConfig'
 import {DEFAULT_OPTIONS} from './index'
@@ -34,12 +34,21 @@ export function findConfig(): string | undefined {
 /** Ends the URL of the config, and of each file that it imports. A new one has Node load them all again */
 const TAG = /\?json2ts=\d+$/
 
+const PACKAGE = 'json-schema-to-typescript'
+
+/** Whether a file isn't a package's. (Nor this one's, which can be linked to from another place) */
+function isOfProject(file: string): boolean {
+  return isAbsolute(file) && !/[\\/]node_modules[\\/]/.test(file) && !file.startsWith(__dirname + sep)
+}
+
 let hasHooks = false
 
 export class ConfigFile {
   /** What was in the config and the files that it imports when they were loaded, by absolute path */
   private readonly texts = new Map<string, string | undefined>()
   private static loads = 0
+  /** Counts up each time that it runs the config */
+  version = 0
   private loaded: Promise<Config[]> | undefined
 
   constructor(readonly name: string) {}
@@ -64,24 +73,40 @@ export class ConfigFile {
 
   private async loadAgain(): Promise<Config[]> {
     for (const file of this.texts.keys()) {
-      delete require.cache[file] // (CommonJS modules are kept by path)
+      delete require.cache[file] // (CommonJS modules are kept by path. So are all in Bun)
     }
     this.texts.clear()
     const file = resolve(this.name)
-    this.texts.set(file, textOf(file))
-    const tag = `?json2ts=${++ConfigFile.loads}`
-    onLoad.set(tag, file => this.texts.set(file, textOf(file)))
+    const onFile = (file: string) => {
+      if (!this.texts.has(file)) {
+        this.texts.set(file, textOf(file))
+      }
+    }
+    onFile(file)
+    this.version = ++ConfigFile.loads
+    const tag = `?json2ts=${this.version}`
+    onLoad.clear()
+    onLoad.set(tag, onFile)
+    isLoaded = file => this.texts.has(file)
     addHooks()
+    const others = new Set(Object.keys(require.cache))
     try {
       const {default: config} = (await import(pathToFileURL(file).href + tag)) as {default?: unknown}
       return validateConfig(config, this.name)
     } catch (error) {
       throw asUserError(error)
+    } finally {
+      // (without the hooks, in Bun)
+      const added = Object.keys(require.cache).filter(_ => !others.has(_) && isOfProject(_))
+      added.forEach(_ => onFile(_.replace(TAG, '')))
     }
   }
 }
 
-/** By tag */
+/** Whether the config has loaded a file, so far */
+let isLoaded: (file: string) => boolean = () => false
+
+/** By tag. Only the last load has one: what came before it is no longer used */
 const onLoad = new Map<string, (file: string) => void>()
 
 /**
@@ -98,13 +123,23 @@ function addHooks(): void {
   hasHooks = true
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
-      const [tag] = TAG.exec(context.parentURL ?? '') ?? []
+      const parent = context.parentURL ?? ''
+      const [tag] = TAG.exec(parent) ?? []
       if (!tag) {
-        return next(specifier, context)
+        const resolved = next(specifier, context)
+        // What a CommonJS module requires. Its path is all that Node takes for that
+        const [onFile] = onLoad.values()
+        if (parent.startsWith('file:') && resolved.url.startsWith('file:') && isLoaded(fileURLToPath(parent))) {
+          const file = fileURLToPath(resolved.url)
+          if (isOfProject(file)) {
+            onFile(file)
+          }
+        }
+        return resolved
       }
-      const resolved = resolveTypeScript(specifier, _ => next(_, context), context.parentURL!, tag)
-      const isOfProject = resolved.url.startsWith('file:') && !resolved.url.includes('/node_modules/')
-      return isOfProject ? {...resolved, url: resolved.url.replace(/[?#].*$/, '') + tag} : resolved
+      const resolved = resolveTypeScript(specifier, _ => next(_, context), parent, tag)
+      const isTagged = resolved.url.startsWith('file:') && isOfProject(fileURLToPath(resolved.url))
+      return isTagged ? {...resolved, url: resolved.url.replace(/[?#].*$/, '') + tag} : resolved
     },
     load(url, context, next) {
       const [tag] = TAG.exec(url) ?? []
@@ -123,6 +158,14 @@ function addHooks(): void {
 
 function resolveTypeScript<T>(specifier: string, next: (specifier: string) => T, parent: string, tag: string): T {
   const isPath = /^\.\.?\//.test(specifier)
+  if (specifier === PACKAGE) {
+    // It may be installed globally, or not at all (`npx json-schema-to-typescript`)
+    try {
+      return next(specifier)
+    } catch {
+      return next(pathToFileURL(join(__dirname, 'index.js')).href)
+    }
+  }
   const others = isPath ? [specifier.replace(/\.([cm]?)js$/, '.$1ts'), `${specifier}.ts`, `${specifier}/index.ts`] : []
   let first: unknown
   for (const path of [specifier, ...others]) {
@@ -207,20 +250,26 @@ function validateConfig(config: unknown, name: string): Config[] {
   })
 }
 
-/** Writes a config file to start from. Returns its name, and what it compiles */
-export function createConfig(): {name: string; input: string} {
+/** Writes a config file to start from. Returns what to tell the user */
+export function createConfig(): string {
   const existing = findConfig()
   if (existing) {
     throw new UserError(`There is a ${existing} already.`)
   }
   const input = ['schemas', 'schema', 'src/schemas', 'src/schema'].find(_ => existsSync(_)) ?? 'schemas'
-  const output = input.replace(/schemas?$/, 'types')
+  const types = input.replace(/schemas?$/, 'types')
+  // (there may be types in there that somebody wrote)
+  const output = existsSync(types) ? `${types}/generated` : types
+  // `npx json2ts` runs somebody else's package if this one isn't installed
+  const command = `npx ${isInstalled() ? 'json2ts' : PACKAGE}`
   const name = NAMES[0]
   writeFileSync(
     name,
-    `import {defineConfig} from 'json-schema-to-typescript'
+    `import {defineConfig} from '${PACKAGE}'
 
-// Generate the types: npx json2ts. Keep them up to date: npx json2ts --watch. Check them in CI: npx json2ts --check.
+// Generate the types: ${command}
+// Keep them up to date: ${command} --watch
+// Check them in CI: ${command} --check
 export default defineConfig({
   input: '${input}', // a schema, a directory, a glob, or a function that returns a schema
   output: '${output}', // a directory, or a .ts file
@@ -229,7 +278,18 @@ export default defineConfig({
 `,
     {flag: 'wx'},
   )
-  return {name, input}
+  const next = existsSync(input) ? 'To generate your types, run' : 'Set its input to where your schemas are, and run'
+  return `Wrote ${name}. ${next} ${command}`
+}
+
+/** Whether the project can import this package */
+function isInstalled(): boolean {
+  try {
+    nodeModule.createRequire(resolve(NAMES[0])).resolve(PACKAGE)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function textOf(file: string): string | undefined {
