@@ -3,28 +3,39 @@ import {compile} from '../src'
 
 const string = {type: 'string'}
 const nullable = {type: ['string', 'null']}
+const date = {tsType: 'Date'}
 const colors = (...names: string[]) => ({enum: names, tsEnumNames: names})
-const object = (properties: object) => ({type: 'object', properties, required: Object.keys(properties)})
+const open = {anyOf: [{enum: ['bash']}, string]}
+const object = (properties: object, rest: object = {}) => ({type: 'object', properties, ...rest})
+const required = {required: ['a', 'b']}
 
-// `EnumA & EnumB` and `Date & string` have no values. As an interface it doesn't compile either, but TypeScript says why,
-// and with `skipLibCheck` the type is of use
-test.each([
-  ['an enum of its own', {a: colors('Red', 'Blue'), b: string}, {a: colors('Red'), b: nullable}],
-  ['a tsType of its own', {a: string, b: string}, {a: {tsType: 'Date'}, b: nullable}],
-])('a schema stays an interface if it has %s for an inherited property', async (_, base, own) => {
-  const schema = {title: 'Child', ...object(own), extends: {title: 'Base', ...object(base)}}
-  expect(await compile(schema, 'Child')).toContain('export interface Child extends Base {')
+async function declarationOfChild(own: object, ...bases: object[]): Promise<string | undefined> {
+  const titled = bases.map((base, i) => ({title: `Base${i}`, ...base}))
+  const output = await compile({title: 'Child', ...own, extends: titled}, 'Child')
+  return /export (interface Child extends|type Child =) .*/.exec(output)?.[0]
+}
+
+// `EnumA & EnumB` and `Date & string` have no values. An interface doesn't compile either, but TypeScript says why, and
+// with `skipLibCheck` the type is of use
+test.each<[name: string, own: object, ...bases: object[]]>([
+  ['an enum of its own', object({a: colors('Red'), b: nullable}), object({a: colors('Red', 'Blue'), b: string})],
+  ['a tsType of its own', object({a: date, b: nullable}), object({a: string, b: string})],
+  ['a required tsType', object({a: date, b: nullable}, required), object({a: string, b: string}, required)],
+  [
+    'a tsType for the other properties',
+    object({}, {additionalProperties: date}),
+    object({}, {additionalProperties: string}),
+  ],
+  ['bases with an enum and other values', object({}), object({a: colors('Red')}), object({a: {enum: ['Red', 'Blue']}})],
+  ['bases with a tsType and a string', object({}), object({a: date}), object({a: string})],
+])('stays an interface: %s', async (_, own, ...bases) => {
+  expect(await declarationOfChild(own, ...bases)).toStartWith('export interface')
 })
 
-test.each([
-  ['enums', colors('Red'), {enum: ['Red', 'Blue']}],
-  ['tsTypes', {tsType: 'Date'}, string],
-])('a schema stays an interface if its bases have different %s for a property', async (_, a, b) => {
-  const bases = [
-    {title: 'A', ...object({a})},
-    {title: 'B', ...object({a: b})},
-  ]
-  expect(await compile({title: 'Child', type: 'object', extends: bases}, 'Child')).toContain(
-    'export interface Child extends A, B {',
-  )
+// It compiles as an intersection
+test.each<[name: string, own: object, ...bases: object[]]>([
+  ['a tsType that a schema could say', object({}), object({a: {tsType: 'string'}, b: string}), object({b: nullable})],
+  ['an enum that allows any string', object({}), object({a: date, b: open}), object({a: string, b: string})],
+])('is an intersection: %s', async (_, own, ...bases) => {
+  expect(await declarationOfChild(own, ...bases)).toStartWith('export type')
 })

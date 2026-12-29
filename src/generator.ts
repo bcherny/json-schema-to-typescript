@@ -1,5 +1,5 @@
 import {isDeclaredInOrigin} from './externalTypes'
-import {compareTypes, extendsItself, propertiesOf, TypeComparison, withBases} from './comparison'
+import {compareTypes, extendsItself, partsOf, propertiesOf, TypeComparison, withBases} from './comparison'
 import {declareRepeatedItems, namesIn} from './items'
 import {Doc, flatten, hardline, print, Style} from './layout'
 import {memoize} from './memoize'
@@ -876,7 +876,10 @@ function findContradiction(ast: TInterface, options: Options): boolean {
   const types = compareTypes(options)
   const own = propertiesOf({...ast, superTypes: []})
   const inherited = new Map<string, TInterfaceParam>()
-  let isContradiction = extendsItself(ast)
+  if (extendsItself(ast)) {
+    return true
+  }
+  let isContradiction = false
   let isInTypeScript = false
   for (const base of ast.superTypes) {
     for (const [key, param] of propertiesOf(base)) {
@@ -884,12 +887,17 @@ function findContradiction(ast: TInterface, options: Options): boolean {
       const other = inherited.get(key) ?? param
       inherited.set(key, other)
       if (ownParam && !types.mayReplace(ownParam, param)) {
-        if (ownParam.isListed || !ownParam.isRequired) {
+        if (ownParam.isListed || (param.isRequired && !ownParam.isRequired)) {
           return true
         }
         isContradiction = true
       }
-      isContradiction ||= !ownParam && !types.isSameProperty(param, other)
+      if (!ownParam && !types.isSameProperty(param, other)) {
+        if (hasOpenUnion(param.ast) || hasOpenUnion(other.ast)) {
+          return true
+        }
+        isContradiction = true
+      }
       isInTypeScript ||= types.differInTypeScript((ownParam ?? other).ast, param.ast)
     }
   }
@@ -900,12 +908,14 @@ function findContradiction(ast: TInterface, options: Options): boolean {
       for (const signature of one.params.filter(_ => isPrinted(_) && _.isIndexSignature)) {
         // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
         const isIncluded = i === 0 && !signature.keyTypes
-        if (!isIncluded && others.some(_ => _ !== signature && contradicts(signature, one, _, types))) {
-          if (signature.keyTypes) {
-            return true
-          }
-          isContradiction = true
+        const contradicting = isIncluded
+          ? []
+          : others.filter(_ => _ !== signature && contradicts(signature, one, _, types))
+        if (contradicting.length && signature.keyTypes) {
+          return true
         }
+        isContradiction ||= contradicting.length > 0
+        isInTypeScript ||= contradicting.some(_ => types.differInTypeScript(signature.ast, _.ast))
       }
     }
   }
@@ -913,6 +923,11 @@ function findContradiction(ast: TInterface, options: Options): boolean {
 }
 
 let contradictsBases = memoize(findContradiction)
+
+/** Whether a union that `isOpen` is a part of `ast` */
+function hasOpenUnion(ast: AST): boolean {
+  return [...partsOf(ast)].some(isOpen)
+}
 
 function membersOfAll(asts: TInterface[]): TInterfaceParam[] {
   return asts.flatMap(_ => _.params.filter(isPrinted))

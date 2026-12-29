@@ -33,6 +33,9 @@ export function propertiesOf(ast: TInterface): Map<string, TInterfaceParam> {
   return properties
 }
 
+/** A `tsType` like `string` or `"a" | "b"`, which is no different from what a schema can say */
+const PLAIN_TYPE = /^(\s*(boolean|null|number|string|-?[\d.]+|"[^"\\]*"|'[^'\\]*')\s*(\||$))+$/
+
 export type TypeComparison = ReturnType<typeof compareTypes>
 
 /** Compares types as TypeScript does for an `interface` and what it extends. If the answer is hard to tell, it is no */
@@ -173,17 +176,21 @@ export function compareTypes(options: Options) {
   }
 
   /**
-   * Whether `a` and `b` aren't the same, and one is a `tsType`, or an `enum` where the other lists values too:
-   * TypeScript takes no value of an `enum` for a literal or for one of another `enum`
+   * Whether `a & b` may have no values though the schemas do, because one is a `tsType`, like `Date`, or an `enum` where
+   * the other lists values too: TypeScript takes no value of an `enum` for a literal or for one of another `enum`
    */
   function differInTypeScript(a: AST, b: AST): boolean {
-    if ([a, b].some(_ => isAny(_) || isUnknown(_)) || isSameType(a, b)) {
+    if ([a, b].some(_ => isAny(_) || isUnknown(_))) {
       return false
     }
     const [some, others] = [valuesIn(a), valuesIn(b)]
-    const isEither = (type: AST['type']) => [...some, ...others].some(_ => _.type === type)
-    const listsValues = (types: AST[]) => types.some(_ => _.type === 'ENUM' || _.type === 'LITERAL')
-    return isEither('CUSTOM_TYPE') || (isEither('ENUM') && listsValues(some) && listsValues(others))
+    const listsOthers = (types: AST[], name: string) =>
+      types.some(_ => _.type === 'LITERAL' || (_.type === 'ENUM' && _.standaloneName !== name))
+    return (
+      some.some(_ => _.type === 'ENUM' && listsOthers(others, _.standaloneName)) ||
+      others.some(_ => _.type === 'ENUM' && listsOthers(some, _.standaloneName)) ||
+      ([...some, ...others].some(_ => _.type === 'CUSTOM_TYPE' && !PLAIN_TYPE.test(_.params)) && !isSameType(a, b))
+    )
   }
 
   /** Whether TypeScript finds them identical */
@@ -300,13 +307,18 @@ function rememberPairs(compare: (a: AST, b: AST) => boolean): (a: AST, b: AST) =
   }
 }
 
-/** The types in the unions, intersections and lists that `ast` is made of */
-function valuesIn(ast: AST): AST[] {
+/** `ast`, what it refers to, what that refers to, and so on */
+export function partsOf(ast: AST, isOpened: (ast: AST) => boolean = () => true): Set<AST> {
   const parts = new Set([ast])
   for (const part of parts) {
-    if (part.type !== 'INTERFACE') {
+    if (isOpened(part)) {
       membersOf(part).forEach(_ => parts.add(_))
     }
   }
-  return [...parts]
+  return parts
+}
+
+/** The types in the unions, intersections and lists that `ast` is made of */
+function valuesIn(ast: AST): AST[] {
+  return [...partsOf(ast, _ => _.type !== 'INTERFACE')]
 }
