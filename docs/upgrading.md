@@ -38,6 +38,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `Cannot find module './types/address'` | 18 | With a glob, the output keeps your folders: look in `types/v2/address`. |
 | No type `User`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |
 | `An interface can only extend an object type` | 17, 18 | The type is now a union. Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
+| `Duplicate identifier 'Mine'`, where you add to an `interface` | 18 | A schema with `extends` (draft 3) that disagrees with its base is now a `type`. Give your own a new name: `type MyMine = Mine & {…}`. |
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
 | `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, add `"additionalItems": false`. |

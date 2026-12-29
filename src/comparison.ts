@@ -187,7 +187,15 @@ export function compareTypes(options: Options) {
     return some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
   }
 
-  return {fits, isSameProperty, isSameType, mayReplace}
+  /**
+   * Whether `a & b` may have no values though the schemas do: TypeScript takes no value of an `enum` for one of another
+   * `enum`, nor for a literal
+   */
+  function haveOtherEnums(a: AST, b: AST): boolean {
+    return (hasEnum(a) || hasEnum(b)) && !fits(a, b) && !fits(b, a)
+  }
+
+  return {fits, haveOtherEnums, isSameProperty, isSameType, mayReplace}
 }
 
 /** `compare`, once for each pair. For types that refer to themselves the answer is no, unless something else says yes */
@@ -202,4 +210,15 @@ function rememberPairs(compare: (a: AST, b: AST) => boolean): (a: AST, b: AST) =
     }
     return ofA.get(b)!
   }
+}
+
+function hasEnum(ast: AST): boolean {
+  const parts = new Set([ast])
+  for (const part of parts) {
+    if (part.type === 'ENUM') {
+      return true
+    }
+    membersOf(part).forEach(_ => parts.add(_))
+  }
+  return false
 }

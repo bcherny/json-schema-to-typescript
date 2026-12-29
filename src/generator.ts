@@ -818,8 +818,27 @@ function intersectWithBases(ast: TInterface, body: TypeText, options: Options): 
   }
   // (`A & {}` is `A` if that is an object. If `A` may be `null`, the `{}` rules that out)
   const isBodyNeeded = ast.params.some(isPrinted) || !bases.some(_ => _.type === 'INTERFACE')
-  const members = [...bases.map(_ => typeText(_, options)), ...(isBodyNeeded ? [body] : [])]
+  const members = [...basesWithoutOtherEnums(ast, bases, options), ...(isBodyNeeded ? [body] : [])]
   return members.length === 1 ? members[0] : syntax.intersection(members)
+}
+
+/** The `bases`, each without the properties for which `ast` or a base before it has an `enum` that no value of its own is of */
+function basesWithoutOtherEnums(ast: TInterface, bases: TInterface[], options: Options): TypeText[] {
+  const {haveOtherEnums} = compareTypes(options)
+  const found = propertiesOf({...ast, superTypes: []})
+  return bases.map(base => {
+    const without: string[] = []
+    for (const [key, param] of propertiesOf(base)) {
+      const other = found.get(key)
+      if (other && haveOtherEnums(other.ast, param.ast)) {
+        without.push(key)
+      } else if (!other) {
+        found.set(key, param)
+      }
+    }
+    const type = typeText(base, options)
+    return without.length ? syntax.omit(type, without, styleOf(options)) : type
+  })
 }
 
 /** Whether TypeScript has to know what `part` is to tell what `ast` is: it doesn't for the members of an interface */

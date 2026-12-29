@@ -8,6 +8,7 @@ const inherit = (names: string[], properties: object = {}, rest: object = {}) =>
   object(properties, {extends: names.map(ref), ...rest})
 
 const steps = (properties: object, rest: object) => ({type: 'array', items: object(properties, rest)})
+const colors = (...names: string[]) => ({enum: names.map(_ => _.toLowerCase()), tsEnumNames: names})
 const pair = {type: 'array', items: [string, number], minItems: 2, maxItems: 2}
 
 const conflicts = {
@@ -22,6 +23,8 @@ const conflicts = {
   RestOfTwoBases: inherit(['Strings', 'Numbers']),
   OwnIsListed: inherit(['Optional'], {}, {patternProperties: {'^a$': {type: 'string', tsType: 'Date'}}}),
   OwnExtendsItself: inherit(['HasLetters'], {has: ref('Circular')}),
+  EnumOfTwoBases: inherit(['Color', 'OtherColor']),
+  OwnIsOtherEnum: inherit(['Color'], {color: colors('Red')}, {required: ['color']}),
   Itself: inherit(['Circular', 'Letters'], {b: string}, {required: ['b']}),
 }
 const interfaces = {
@@ -62,6 +65,8 @@ export const input = {
     StringsWithA: object({a: string}, {additionalProperties: string}),
     Steps: object({steps: steps({kind: string}, {additionalProperties: false})}),
     HasLetters: object({has: ref('Letters')}),
+    Color: object({color: colors('Red', 'Blue'), size: number}, {required: ['color']}),
+    OtherColor: object({color: colors('Red', 'Blue'), name: string}),
     Json: {anyOf: [string, {type: 'array', items: ref('Json')}]},
     NestedLetters: {anyOf: [letters, {type: 'array', items: ref('NestedLetters')}]},
     Recursive: object({a: ref('Json')}),
