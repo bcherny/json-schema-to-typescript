@@ -1,7 +1,7 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {readDocument, RefOptions, Resolver} from './files'
+import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
@@ -115,7 +115,7 @@ export async function dereference(
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   const documentsById = new Map<string, string[]>()
-  const downloads = {count: 0}
+  const downloads = {left: MAX_DOWNLOADS}
 
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
