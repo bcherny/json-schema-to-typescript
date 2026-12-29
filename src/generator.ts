@@ -855,117 +855,175 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
 /**
  * Whether TypeScript may not let it extend its bases, while an intersection just has a value be both:
  *
- * - because of an index signature for some keys, like ``[k: `x-${string}`]: number``: everything else in the interface
- *   that is for such keys then has to be a `number` too (TS2411, TS2413)
- * - because of a property that a base has as well, and requires or gives another type (TS2430)
- * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
- *   `"a" | (string & {})`
+ * - because it extends itself, by way of its bases (TS2310)
+ * - because of a property that a base has as well, and requires or gives a type that this one doesn't fit (TS2430)
+ * - because of a property that two bases have, but not in the same way (TS2320)
+ * - because of an index signature: everything else in the interface that is for its keys has to fit it too (TS2411,
+ *   TS2413, TS2430)
+ *
+ * An intersection is right in every case, so whatever takes more than a simple look to allow counts as a contradiction.
  */
 function findContradiction(ast: TInterface): boolean {
-  const membersOf = (_: TInterface) => _.params.filter(isPrinted)
-  const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
-    if (all.has(base) || base.type !== 'INTERFACE') {
-      return []
+  const own = propertiesOf({...ast, superTypes: []})
+  const inherited = new Map<string, TInterfaceParam>()
+  for (const base of ast.superTypes) {
+    for (const [key, param] of propertiesOf(base)) {
+      const ownParam = own.get(key)
+      const other = inherited.get(key) ?? param
+      if (ownParam ? !mayReplace(ownParam, param) : !isSameProperty(param, other)) {
+        return true
+      }
+      inherited.set(key, other)
     }
-    all.add(base)
-    return [...membersOf(base), ...base.superTypes.flatMap(_ => membersOfBase(_, all))]
   }
-  const sources = [membersOf(ast), ...ast.superTypes.map(_ => membersOfBase(_))]
-  const isForSomeKeys = (_: TInterfaceParam) => _.isIndexSignature && _.keyTypes !== undefined
-  const [own, ...ofBases] = sources
-  const inherited = ofBases.flat().filter(_ => !_.isIndexSignature)
-  if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
-    return true
-  }
-  if (disagreeOnEnum(ast)) {
-    return true
-  }
-  return sources.some((members, i) =>
-    members
-      .filter(isForSomeKeys)
-      .some(signature =>
-        sources.some((others, j) => i !== j && others.some(_ => _ !== signature && contradicts(signature, _))),
-      ),
+  const sources = [[ast], ...ast.superTypes.map(_ => [...withBases(_)])].map(_ =>
+    _.flatMap(_ => _.params.filter(isPrinted)),
+  )
+  return (
+    ast.superTypes.some(_ => withBases(_).has(ast)) ||
+    sources.some((members, i) =>
+      members
+        // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
+        .filter(_ => _.isIndexSignature && (i > 0 || _.keyTypes !== undefined))
+        .some(signature =>
+          sources.some((others, j) => i !== j && others.some(_ => _ !== signature && contradicts(signature, _))),
+        ),
+    )
   )
 }
 
 let contradictsBases = memoize(findContradiction)
 
-/**
- * Whether two bases of `ast` each have their own type for a property that `ast` doesn't have itself, and one of these is
- * printed with `(string & {})`: TypeScript finds that different from `string`, though they accept the same.
- */
-function disagreeOnEnum(ast: TInterface): boolean {
-  if (ast.superTypes.length < 2) {
-    return false
-  }
-  const own = new Set(ast.params.filter(isProperty).map(_ => _.keyName))
-  const found = new Map<string, AST>()
-  return ast.superTypes.some(base =>
-    [...propertiesOf(base)].some(([key, type]) => {
-      const other = found.get(key) ?? type
-      found.set(key, other)
-      // (a `$ref` with a description of its own is another node, but the same type)
-      const [a, b] = [setOperationMember(type), setOperationMember(other)]
-      const isSame = a === b || (hasStandaloneName(a) && a.standaloneName === b.standaloneName)
-      return !isSame && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
-    }),
-  )
-}
-
-/** The types of the properties of `ast`. Its own replace those of its bases */
-function propertiesOf(ast: TInterface, seen = new Set<AST>()): Map<string, AST> {
-  if (ast.type !== 'INTERFACE' || seen.has(ast)) {
-    return new Map()
-  }
-  seen.add(ast)
-  return new Map([
-    ...ast.superTypes.flatMap(_ => [...propertiesOf(_, seen)]),
-    ...ast.params.filter(isProperty).map(_ => [_.keyName, _.ast] as const),
-  ])
-}
-
-function isProperty(param: TInterfaceParam): boolean {
-  return isPrinted(param) && !param.isIndexSignature
-}
-
-/** Whether a union that `isOpen` is a part of `ast` */
-function hasOpenUnion(ast: AST): boolean {
-  const parts = new Set([ast])
-  for (const part of parts) {
-    if (isOpen(part)) {
-      return true
+/** `ast` and all that it extends (which may not be objects) */
+function withBases(ast: TInterface): Set<TInterface> {
+  const all = new Set([ast])
+  for (const one of all) {
+    if (one.type === 'INTERFACE') {
+      one.superTypes.forEach(_ => all.add(_))
+    } else {
+      all.delete(one)
     }
-    membersOf(part).forEach(_ => parts.add(_))
   }
-  return false
+  return all
 }
 
-/**
- * (A property in `properties` that has another type is left alone: it narrows the inherited one as a rule, which an
- * interface may do.)
- */
-function changesInherited(param: TInterfaceParam, inherited: TInterfaceParam): boolean {
-  if (param.keyName !== inherited.keyName) {
-    return false
+/** The properties of `ast`. Its own replace those of its bases */
+function propertiesOf(ast: TInterface): Map<string, TInterfaceParam> {
+  const properties = new Map<string, TInterfaceParam>()
+  for (const {params} of withBases(ast)) {
+    for (const param of params) {
+      if (isPrinted(param) && !param.isIndexSignature && !properties.has(param.keyName)) {
+        properties.set(param.keyName, param)
+      }
+    }
   }
-  if (inherited.isRequired && !param.isRequired) {
-    return true
-  }
-  const isSameType = param.ast === inherited.ast || (param.ast.type === inherited.ast.type && !('params' in param.ast))
-  return !!param.isListed && !isSameType && !isAny(param.ast) && !isAny(inherited.ast) && !isUnknown(inherited.ast)
+  return properties
 }
 
-/** (`signature` is for some keys only) */
+/** Whether an interface may have the property `param` where its base has `inherited` */
+function mayReplace(param: TInterfaceParam, inherited: TInterfaceParam): boolean {
+  return (param.isRequired || !inherited.isRequired) && fits(param.ast, inherited.ast)
+}
+
+function isSameProperty(a: TInterfaceParam, b: TInterfaceParam): boolean {
+  return a.isRequired === b.isRequired && !a.isReadOnly === !b.isReadOnly && isSameType(a.ast, b.ast)
+}
+
+/** (`signature` is one that has to hold for `other` too, if that is for some of its keys) */
 function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolean {
+  const {keyTypes} = signature
   const acceptsAnything = isAny(signature.ast) || isUnknown(signature.ast)
+  if (!keyTypes) {
+    const isAllowed = other.isIndexSignature
+      ? other.keyTypes !== undefined || isAny(other.ast) || isSameType(other.ast, signature.ast)
+      : other.isRequired && fits(other.ast, signature.ast)
+    return !acceptsAnything && !isAllowed
+  }
   if (!other.isIndexSignature) {
-    return !acceptsAnything && signature.keyTypes!.some(_ => matchesKey(_, other.keyName))
+    return !acceptsAnything && keyTypes.some(_ => matchesKey(_, other.keyName))
   }
   if (!other.keyTypes) {
     return !isAny(other.ast) && !isUnknown(other.ast)
   }
-  return !acceptsAnything && signature.keyTypes!.some(a => other.keyTypes!.some(b => mayOverlap(a, b)))
+  return !acceptsAnything && keyTypes.some(a => other.keyTypes!.some(b => mayOverlap(a, b)))
+}
+
+/** Whether a value of type `ast` is one of type `other` for TypeScript. If that is hard to tell, it says no */
+function fits(ast: AST, other: AST): boolean {
+  if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || isSameType(ast, other)) {
+    return true
+  }
+  if (ast.type === 'UNION') {
+    return ast.params.every(_ => fits(_, other))
+  }
+  if (other.type === 'UNION') {
+    return other.params.some(_ => fits(ast, _))
+  }
+  switch (ast.type) {
+    case 'ARRAY':
+    case 'TUPLE':
+      return (
+        other.type === 'ARRAY' &&
+        !(ast.isReadOnly && !other.isReadOnly) &&
+        // (such a tuple is printed with `...unknown[]`)
+        !(ast.type === 'TUPLE' && !ast.spreadParam && ast.minItems > ast.params.length) &&
+        membersOf(ast).every(_ => fits(_, other.params))
+      )
+    case 'ENUM':
+      return (other.type === 'NUMBER' || other.type === 'STRING') && ast.params.every(_ => fits(_.ast, other))
+    case 'INTERFACE':
+      return isMoreOf(ast, other)
+    case 'LITERAL':
+      return typeof ast.params === other.type.toLowerCase() && other.type !== 'OBJECT'
+    default:
+      return false
+  }
+}
+
+/** Whether `ast` extends `other`, or that is any object: `{[k: string]: unknown}` */
+function isMoreOf(ast: TInterface, other: AST): boolean {
+  if (hasStandaloneName(ast) && [...withBases(ast)].some(_ => isSameType(_, other))) {
+    return true
+  }
+  const isForAll = (_: TInterfaceParam) => _.isIndexSignature && !_.keyTypes
+  return (
+    other.type === 'INTERFACE' &&
+    !other.superTypes.length &&
+    other.params.filter(isPrinted).every(_ => isForAll(_) && (isAny(_.ast) || isUnknown(_.ast))) &&
+    // (TypeScript doesn't take an `interface` for one, unless that says so)
+    (ast.params.some(isForAll) || ((!hasStandaloneName(ast) || !!ast.isRepeatedItem) && !ast.superTypes.length))
+  )
+}
+
+/** Whether TypeScript finds them identical. If that is hard to tell, it says no */
+function isSameType(a: AST, b: AST): boolean {
+  a = setOperationMember(a)
+  b = setOperationMember(b)
+  if (a === b) {
+    return true
+  }
+  // (a `$ref` with a description of its own is another node, but the same type)
+  if (hasStandaloneName(a) || hasStandaloneName(b)) {
+    return a.standaloneName === b.standaloneName
+  }
+  switch (a.type) {
+    case 'ARRAY':
+      return b.type === 'ARRAY' && !a.isReadOnly === !b.isReadOnly && isSameType(a.params, b.params)
+    case 'CUSTOM_TYPE':
+    case 'LITERAL':
+      return b.type === a.type && a.params === b.params
+    case 'INTERFACE':
+    case 'INTERSECTION':
+    case 'TUPLE':
+      return false
+    case 'UNION': {
+      const haveSame = (some: AST, others: AST) =>
+        membersOf(some).every(_ => membersOf(others).some(other => isSameType(_, other)))
+      return b.type === 'UNION' && haveSame(a, b) && haveSame(b, a)
+    }
+    default:
+      return a.type === b.type
+  }
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {

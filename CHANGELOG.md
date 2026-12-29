@@ -4,6 +4,16 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.0.1
+
+- **A schema that `extends` others compiles where they disagree,** for example on whether a property is required. Its type is then `A & B`, because TypeScript doesn't let an `interface` extend both. This is about the `extends` keyword of JSON Schema draft 3, not `allOf` ([#PR](https://github.com/bcherny/json-schema-to-typescript/pull/PR)):
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
 ## 18.0.0-rc.5
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
