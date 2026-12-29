@@ -1,0 +1,33 @@
+[package]
+name = "jstt"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "jstt"
+path = "src/main.rs"
+
+[dependencies]
+regress = { version = "0.10", default-features = false, features = ["std", "backend-pikevm"] }
+ryu-js = "1"
+rustc-hash = "2"
+unicode-normalization = "0.1"
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category", "emoji"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+opt-level = 1
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
