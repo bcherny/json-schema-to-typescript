@@ -93,6 +93,7 @@ suite('--watch', () => {
     await p.types('types/v2/deep/c.d.ts', 'boolean')
 
     // Types that somebody has changed since aren't deleted
+    await Bun.sleep(300) // (on macOS there is one more run, which would replace them)
     p.write('types/b.d.ts', 'mine')
     await p.prints('No types changed', () => rmSync(p.path('schemas/b.json')))
     expect(p.read('types/b.d.ts')).toBe('mine')
