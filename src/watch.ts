@@ -93,6 +93,8 @@ export class Watcher {
   private wake: (() => void) | undefined
   /** When a directory was last started or stopped being watched, if changes from before that may have been lost */
   private restarted: number | undefined
+  /** Whether this run only looks for those: nothing is known to have changed */
+  private isRecheck = false
 
   /** The real paths that changed since the last run began, and before that. `undefined` if the system didn't say */
   private changed = new Set<string | undefined>()
@@ -127,7 +129,7 @@ export class Watcher {
   async start(run: () => Promise<void>): Promise<never> {
     let since = performance.now()
     for (;;) {
-      const isRecheck = this.isStarted && this.firstChange === undefined
+      this.isRecheck = this.isStarted && this.firstChange === undefined
       this.firstChange = undefined
       if (this.untilRecheck() <= 0) {
         this.restarted = undefined
@@ -173,7 +175,7 @@ export class Watcher {
         throw this.fatal
       }
       if (this.firstChange === undefined || !this.isStarted || performance.now() - since > MAX_SILENCE_MS) {
-        this.tell(thrown, duration, isRecheck)
+        this.tell(thrown, duration)
         this.isStarted = true
         await this.nextChange()
         since = this.firstChange ?? performance.now()
@@ -345,11 +347,14 @@ export class Watcher {
 
   /** Writes types, unless they are there already, so that what watches those sees no change */
   write(path: string, types: string): void {
-    if (textOf(path) !== types) {
+    const before = realPath(path)
+    // (a formatter, say, may have changed them since, and no schema did)
+    const isDone = this.isRecheck && before !== undefined && this.outputs.get(before) === types
+    if (!isDone && textOf(path) !== types) {
       writeFileSync(path, types)
       this.updated.add(path)
     }
-    const real = realPath(path) ?? resolve(path)
+    const real = before ?? realPath(path) ?? resolve(path)
     this.outputs.set(real, types)
     this.current.add(real)
   }
@@ -373,10 +378,10 @@ export class Watcher {
     }
   }
 
-  private tell(thrown: {error: unknown} | undefined, duration: number, isRecheck: boolean): void {
+  private tell(thrown: {error: unknown} | undefined, duration: number): void {
     const thrownBefore = this.thrownBefore
     this.thrownBefore = thrown && String(thrown.error)
-    if (isRecheck && this.thrownBefore === thrownBefore) {
+    if (this.isRecheck && this.thrownBefore === thrownBefore) {
       thrown = undefined // it's told already
     }
     const failed = [...this.used.values()].filter(_ => _.error !== undefined)

@@ -93,7 +93,6 @@ suite('--watch', () => {
     await p.types('types/v2/deep/c.d.ts', 'boolean')
 
     // Types that somebody has changed since aren't deleted
-    await Bun.sleep(300) // (on macOS there is one more run, which would replace them)
     p.write('types/b.d.ts', 'mine')
     await p.prints('No types changed', () => rmSync(p.path('schemas/b.json')))
     expect(p.read('types/b.d.ts')).toBe('mine')
@@ -105,6 +104,16 @@ suite('--watch', () => {
     expect(p.output).not.toContain('error')
     p.write('schemas/new.json', schema('string'))
     await p.types('types/new.d.ts', 'string')
+  })
+
+  test('leaves types that somebody formats alone, until their schema changes', async () => {
+    const p = project({'schemas/a.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    p.write('types/a.d.ts', 'formatted')
+    await Bun.sleep(400)
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    p.write('schemas/a.json', schema('number'))
+    await p.types('types/a.d.ts', 'number')
   })
 
   test('follows files that a $ref leads to, also if they are missing', async () => {
