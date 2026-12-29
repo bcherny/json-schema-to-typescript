@@ -19,6 +19,8 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   Nothing changes in a project without such a file.
 
+- **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

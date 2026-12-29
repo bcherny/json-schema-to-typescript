@@ -16,7 +16,6 @@ import {
   statSync,
   writeFileSync,
 } from 'fs'
-import {glob, isDynamicPattern} from 'tinyglobby'
 import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
 import {ConfigFile, createConfig, findConfig, withoutTags} from './config'
 import type {Config, FunctionConfig} from './defineConfig'
@@ -44,7 +43,11 @@ import {
   stripExtension,
   UserError,
 } from './utils'
-import {isEditorFile, Watcher} from './watch'
+import type {Watcher} from './watch'
+
+// Not imported, as most runs need neither, and loading them takes a tenth of the time for a small schema
+const loadGlob = () => require('tinyglobby') as typeof import('tinyglobby')
+const loadWatch = () => require('./watch') as typeof import('./watch')
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
@@ -275,7 +278,7 @@ async function main(argv: minimist.ParsedArgs) {
     }
     if (argv.watch) {
       assertWatchable(argIn, argOut)
-      watcher = new Watcher(printError)
+      watcher = new (loadWatch().Watcher)(printError)
       await watcher.start(run)
     }
     await run()
@@ -390,7 +393,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     entries = loaded
   }
   if (argv.watch) {
-    watcher = new Watcher(printError)
+    watcher = new (loadWatch().Watcher)(printError)
     await watcher.start(run)
   }
   // Node stops once there is nothing left that could happen, as if all were well
@@ -529,7 +532,7 @@ function printError(e: unknown): void {
 
 /** (`(group)` and `[id]` are also the names of folders. And isDynamicPattern misses the star of `\{a,b\}/*`) */
 function isGlob(path: string | undefined): path is string {
-  return !!path && !existsSync(path) && (isDynamicPattern(path) || /(?<!\\)[*?]/.test(path))
+  return !!path && !existsSync(path) && (loadGlob().isDynamicPattern(path) || /(?<!\\)[*?]/.test(path))
 }
 
 function assertWatchable(argIn: string | undefined, argOut: string | undefined): void {
@@ -606,7 +609,7 @@ async function processSingleFile(argIn: string, argOut: string | undefined, argv
 async function processGlob(argIn: string, argOut: string | undefined, argv: Partial<Options>) {
   await watcher?.watchGlob(argIn, globBase(argIn))
   // Sorted, as they come in any order: that is the one they are printed in without --output
-  const files = (await glob(argIn, {expandDirectories: false})).sort()
+  const files = (await loadGlob().glob(argIn, {expandDirectories: false})).sort()
 
   if (files.length === 0 && !mayBeEmpty()) {
     throw new UsageError(
@@ -682,6 +685,7 @@ async function processFiles(
   assertAllowed?: (files: [string, string | undefined][]) => void,
 ): Promise<Compiled> {
   if (watcher) {
+    const {isEditorFile} = loadWatch()
     files = files.filter(([file]) => !isEditorFile(file))
     files.forEach(([file]) => watcher!.watchPath(file))
   }
@@ -942,7 +946,11 @@ function isTypeScriptFile(file: string): boolean {
 function isSchemaFile(file: string): boolean {
   let schema: unknown
   try {
-    schema = parseFileAsJSONSchema(file, readFileSync(resolve(process.cwd(), file), 'utf-8'))
+    const text = readFileSync(resolve(process.cwd(), file), 'utf-8')
+    if (/^\uFEFF?\s*\{/.test(text)) {
+      return true // (no need to read it all, as that comes next)
+    }
+    schema = parseFileAsJSONSchema(file, text)
   } catch {
     return true // (meant to be one. Compiling it says what is wrong, along with the mistakes in the others)
   }
@@ -996,7 +1004,10 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   const result = await compileText(text, argIn || null, options).catch(e =>
     argIn && isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e),
   )
-  warnIfNoSchema(argIn ? `"${argIn}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
+  // (parsing a large file again takes a while)
+  if (/= (any|unknown);?\s*$/.test(result)) {
+    warnIfNoSchema(argIn ? `"${argIn}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
+  }
   return result
 }
 

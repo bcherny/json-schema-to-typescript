@@ -7,7 +7,7 @@
 // Usage: node test/smoke.cjs [package directory, by default this repository]
 
 const assert = require('assert')
-const {execFileSync} = require('child_process')
+const {execFileSync, spawnSync} = require('child_process')
 const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
 const {tmpdir} = require('os')
 const {join, resolve} = require('path')
@@ -52,6 +52,14 @@ async function main() {
   execFileSync(process.execPath, [CLI], {cwd: project, stdio: ['ignore', 'pipe', 'inherit']})
   assert.match(readFileSync(join(project, 'name.d.ts'), 'utf-8'), /export type Name = string/)
   rmSync(project, {recursive: true})
+
+  // What most runs don't need would slow down all of them
+  const listModules = "process.on('exit', () => console.error(Object.keys(require.cache).join()))"
+  const run = `${listModules}; process.argv.splice(1, 0, 'json2ts'); require(${JSON.stringify(CLI)})`
+  const {stdout, stderr} = spawnSync(process.execPath, ['-e', run, YAML_SCHEMA], {encoding: 'utf-8'})
+  assert.equal(stdout, fromCli)
+  assert.match(stderr, /minimist/)
+  assert.doesNotMatch(stderr, /tinyglobby|watch\.js/)
 
   console.log(`smoke test passed on node ${process.version}`)
 }
