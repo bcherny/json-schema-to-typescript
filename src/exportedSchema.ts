@@ -1,0 +1,299 @@
+import {JSON_DATA_KEYWORDS, KEYWORDS} from './keywords'
+import {isPlainObject} from './objects'
+import {decodePercent, decodeSegment, splitRef} from './pointer'
+import {canStandAlone, Document, HOLDS, Kind, Linked, looksLikeSchema, Reference, Target} from './references'
+import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils'
+
+/*
+ * What the `exportSchema` option exports: the schema as it was written, for a validator such as Ajv. Two things are
+ * different:
+ *
+ * - `tsType` and `tsEnumNames` are left out. They are for us alone, and validators reject keywords that they don't know.
+ * - If a validator could not follow all of the `$ref`s, since they lead to other files or are of a kind that only we
+ *   allow, then what they lead to is put into the schema's definitions, and all `$ref`s become paths to there. Then the
+ *   `$id`s and anchors in it have no use, and would change what the paths are relative to.
+ */
+
+type Node = Record<string, unknown>
+
+/** What is to be where a value is. `examples` are data, unless a `$ref` leads to one */
+type Place = Kind | 'examples'
+
+const OWN_KEYWORDS = new Set(['tsEnumNames', 'tsType'])
+const NAMES = new Set(['$anchor', '$dynamicAnchor', '$id', '$recursiveAnchor', '$schema', 'id'])
+
+/**
+ * @param written the schema as it was written
+ * @param linked what `linkReferences` made of (a copy of) it
+ */
+export function exportSchema(written: unknown, linked: Linked): unknown {
+  const bundler = new Bundler(linked)
+  const bundled = bundler.bundle()
+  return bundler.isNeeded ? bundled : withoutOwnKeywords(written, linked)
+}
+
+/** `written`, with `linked` to tell what is a schema in it */
+function withoutOwnKeywords(written: unknown, {documents, kindOf}: Linked): unknown {
+  const copy = (value: unknown, linked: unknown, place: Place): unknown => {
+    if (Array.isArray(value)) {
+      return value.map((_, i) => copy(_, (linked as unknown[] | undefined)?.[i], place))
+    }
+    if (!isNode(value)) {
+      return value
+    }
+    const kind = kindAt(place, kindOf(linked))
+    const entries = Object.entries(value).filter(([key]) => !isOwnKeyword(key, value, kind))
+    return Object.fromEntries(entries.map(([key, _]) => [key, copy(_, (linked as Node)?.[key], kindUnder(key, kind))]))
+  }
+  return copy(written, documents[0].root, 'schema')
+}
+
+function isNode(value: unknown): value is Node {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isOpaque(value)
+}
+
+/** @param found what the value was found to be. That isn't always right for data: a list of values is taken for one of schemas */
+function kindAt(place: Place, found: Kind | undefined): Place {
+  return place === 'data' || (place === 'examples' && found !== 'schema' && found !== 'map') ? place : (found ?? place)
+}
+
+/** Whether the keys of an object are keywords. What is under an unknown keyword can be anything */
+function hasKeywords(node: Node, kind: Place): boolean {
+  return kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
+}
+
+function isOwnKeyword(key: string, node: Node, kind: Place): boolean {
+  return OWN_KEYWORDS.has(key) && !isPlainObject(node[key]) && hasKeywords(node, kind)
+}
+
+function isName(key: string, node: Node, kind: Place): boolean {
+  return NAMES.has(key) && /^(string|boolean)$/.test(typeof node[key]) && hasKeywords(node, kind)
+}
+
+function kindUnder(key: string, kind: Place): Place {
+  switch (kind) {
+    case 'map':
+      return 'schema'
+    case 'schema':
+      return key === 'examples' ? key : holdsData(key) ? 'data' : (HOLDS.get(key) ?? 'unknown')
+    case 'unknown':
+      return key === 'examples' ? key : JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
+    default:
+      return kind
+  }
+}
+
+function holdsData(key: string): boolean {
+  return (
+    JSON_DATA_KEYWORDS.has(key) || (hasOwn(KEYWORDS, key) && KEYWORDS[key as keyof typeof KEYWORDS].holds === 'data')
+  )
+}
+
+class Bundler {
+  /** Whether there is a `$ref` that a validator can't follow */
+  isNeeded = false
+  private readonly main: Document
+  /** The key among the definitions, of what is put there */
+  private readonly names = new Map<unknown, string>()
+  private readonly definitions: [name: string, schema: unknown][] = []
+  private readonly taken: Set<string>
+  /** Which keyword of the schema has its definitions */
+  private readonly keyword: '$defs' | 'definitions'
+  /** A dynamic reference that depends on what the schema is used in */
+  private unfollowed: string | undefined
+  /** What is being converted, to find a circle */
+  private parents = new Set<unknown>()
+  /** Whether what is converted is where it was written */
+  private isInMain = true
+
+  constructor(private readonly linked: Linked) {
+    this.main = linked.documents[0]
+    const root = isNode(this.main.root) ? this.main.root : {}
+    const isNewDraft = /^https?:\/\/json-schema\.org\/draft\/20/.test(String(root.$schema))
+    this.keyword = isNode(root.$defs) || (isNewDraft && !isNode(root.definitions)) ? '$defs' : 'definitions'
+    this.taken = new Set(Object.keys(root[this.keyword] ?? {}))
+  }
+
+  bundle(): unknown {
+    const {root} = this.main
+    const schema = this.convert(root, 'schema')
+    if (this.isNeeded && this.unfollowed !== undefined) {
+      throw new UserError(
+        `Unable to export the schema: what "${this.unfollowed}" leads to depends on the schema that it is used in, so other files can't be put into this one.`,
+      )
+    }
+    if (!isNode(schema) || !this.definitions.length) {
+      return schema
+    }
+    const definitions = {...(schema[this.keyword] as object | undefined)}
+    this.definitions.forEach(([name, _]) => setOwn(definitions, name, _))
+    return {...schema, [this.keyword]: definitions}
+  }
+
+  private convert(value: unknown, place: Place): unknown {
+    if (typeof value !== 'object' || value === null || isOpaque(value)) {
+      return value
+    }
+    if (this.parents.has(value)) {
+      throw new UserError(
+        'Unable to export a schema that contains itself: as an object in code, or by a $ref to a list or a map that it is in. Use a $ref to a schema instead.',
+      )
+    }
+    this.parents.add(value)
+    try {
+      return this.convertObject(value, kindAt(place, this.linked.kindOf(value)))
+    } finally {
+      this.parents.delete(value)
+    }
+  }
+
+  private convertObject(value: object, kind: Place): unknown {
+    if (Array.isArray(value)) {
+      return value.map(_ => this.convert(_, kind))
+    }
+    const node = value as Node
+    const isRoot = node === this.main.root
+    const copy: Node = {}
+    let target: unknown
+    const reference = this.referenceOf(node)
+    if (reference) {
+      const isData = kind === 'data' || kind === 'examples'
+      const {$ref, inlined} = isData ? {$ref: reference.$ref} : this.convertReference(reference)
+      if (inlined !== undefined && !isPlainObject(inlined)) {
+        return inlined
+      }
+      target = inlined
+      if ($ref !== undefined) {
+        copy.$ref = $ref
+      }
+    }
+    for (const [key, held] of Object.entries(node)) {
+      if ((key === '$ref' && reference) || isOwnKeyword(key, node, kind) || (!isRoot && isName(key, node, kind))) {
+        continue
+      }
+      // (what is used of those is put into the definitions of the whole)
+      if (kind === 'schema' && !this.isInMain && (key === '$defs' || key === 'definitions')) {
+        continue
+      }
+      const target = kind === 'schema' && holdsData(key) ? this.referenceOf(held)?.target : undefined
+      if (target) {
+        this.isNeeded = true // no validator allows a `$ref` in place of `required`, say
+        setOwn(copy, key, this.convert(target.node, 'data'))
+      } else {
+        setOwn(copy, key, this.convert(held, kindUnder(key, kind)))
+      }
+    }
+    const converted = isPlainObject(target) ? {...(target as object), ...copy} : copy
+    return kind === 'schema' ? this.withoutDynamicRef(node, converted) : converted
+  }
+
+  private referenceOf(node: unknown): Reference | undefined {
+    return isNode(node) && typeof node.$ref === 'string' ? this.linked.links.get(node.$ref) : undefined
+  }
+
+  /** `copy` with a `$ref` in place of the dynamic reference that `node` still has, if any: the exported schema is the outermost */
+  private withoutDynamicRef(node: Node, copy: Node): Node {
+    const dynamic = node.$dynamicRef ?? node.$recursiveRef
+    if (typeof dynamic !== 'string') {
+      return copy
+    }
+    const {canStandAlone, target} = this.linked.dynamicRefOf(node) ?? {}
+    this.isNeeded ||= !canStandAlone
+    if (!target) {
+      this.unfollowed = dynamic
+      return copy
+    }
+    const {$dynamicRef: _, $recursiveRef: __, ...rest} = copy
+    const $ref = this.pathTo(target, dynamic)
+    return rest.$ref === undefined
+      ? {$ref, ...rest}
+      : {...rest, allOf: [...(Array.isArray(rest.allOf) ? (rest.allOf as unknown[]) : []), {$ref}]}
+  }
+
+  private convertReference(reference: Reference): {$ref?: string; inlined?: unknown} {
+    const {$ref, kind, target} = reference
+    if (kind === 'unknown' || !target) {
+      return {$ref} // nobody looks at it, or it leads nowhere, which is only an error if it is used
+    }
+    const isKept = canStandAlone(reference, this.main)
+    this.isNeeded ||= !isKept
+    const {node, path} = target
+    if (Array.isArray(node) || kind === 'map') {
+      this.isNeeded = true
+      return {inlined: this.elsewhere(path, () => this.convert(node, kind))}
+    }
+    if (typeof node !== 'boolean' && !isNode(node)) {
+      return {$ref} // (not a schema: there will be an error)
+    }
+    if (isKept && $ref.startsWith('#/') && reference.resource.node === this.main.root) {
+      return {$ref}
+    }
+    return {$ref: this.pathTo(target, $ref)}
+  }
+
+  /** @param $ref the reference that leads there, as it was written */
+  private pathTo(target: Target, $ref: string): string {
+    const {node, path} = target
+    const keys = isNode(node) && this.isOfMain(path) ? this.linked.pointerOf(node) : undefined
+    return `#${encodePointer(keys ?? [this.keyword, this.define(target, $ref)])}`
+  }
+
+  private isOfMain(path: string): boolean {
+    return path.startsWith('#') // (as `Target` has it)
+  }
+
+  private elsewhere<T>(path: string, convert: () => T): T {
+    const {isInMain} = this
+    this.isInMain = this.isOfMain(path)
+    try {
+      return convert()
+    } finally {
+      this.isInMain = isInMain
+    }
+  }
+
+  /** Puts a schema into the definitions, if it isn't there yet. Returns its name */
+  private define({node, path}: Target, $ref: string): string {
+    const known = this.names.get(node)
+    if (known !== undefined) {
+      return known
+    }
+    const keys = (typeof node === 'object' && this.linked.pointerOf(node!)) || []
+    const [file, fragment] = splitRef($ref)
+    // (where a boolean is written isn't known)
+    const key = keys[keys.length - 1] ?? decodeSegment(fragment.split('/').pop()!)
+    const wanted = key || fileName(file || path)
+    let name = wanted
+    for (let i = 1; this.taken.has(name); i++) {
+      name = `${wanted}${i}`
+    }
+    this.taken.add(name)
+    this.names.set(node, name)
+    const definition: [string, unknown] = [name, undefined]
+    this.definitions.push(definition) // (first, as what it refers to comes after it)
+    const {parents} = this
+    this.parents = new Set()
+    definition[1] = this.elsewhere(path, () => this.convert(node, 'schema'))
+    this.parents = parents
+    return name
+  }
+}
+
+/** `address` for `../common/address.json` */
+function fileName(location: string): string {
+  const name = splitRef(location)[0].split('?')[0].split('/').filter(Boolean).pop() ?? ''
+  return stripSchemaExtension(decodePercent(name)) || 'schema'
+}
+
+/** A pointer for a `$ref`, with only what can't be in a URL encoded: `/$defs/a%20b` */
+function encodePointer(keys: string[]): string {
+  return keys.map(_ => `/${encodeKey(_.replace(/~/g, '~0').replace(/\//g, '~1'))}`).join('')
+}
+
+function encodeKey(key: string): string {
+  try {
+    return encodeURI(key).replace(/#/g, '%23')
+  } catch {
+    return key // (half a surrogate pair)
+  }
+}

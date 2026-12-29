@@ -19,6 +19,18 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   Nothing changes in a project without such a file.
 
+- **Check data with the same schema that your types come from.** With `--exportSchema=ajv`, each generated file also exports its schema, such as `PersonSchema` for `Person`. [Ajv](https://ajv.js.org) then knows the type of the data that it checked. `--exportSchema` alone is for any other validator. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#check-data-while-your-program-runs).
+
+  ```ts
+  import {Ajv} from 'ajv'
+  import {PersonSchema} from './types/person.js'
+
+  const isPerson = new Ajv().compile(PersonSchema)
+  if (isPerson(data)) {
+    console.log(data.name) // data is a Person here
+  }
+  ```
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

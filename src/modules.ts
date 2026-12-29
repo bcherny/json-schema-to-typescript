@@ -5,9 +5,13 @@ import type {Options} from './index'
 import {path} from './node'
 import {print, Style, toFile} from './layout'
 import {fileKey} from './resolver'
+import {namesIn} from './items'
 import {AST, ASTWithStandaloneName} from './types/AST'
-import {importTypes} from './syntax'
+import {importTypes, schemaConstant} from './syntax'
 import type {SchemaSource} from './types/JSONSchema'
+
+/** The type by which Ajv knows what a schema checks for: https://ajv.js.org/guide/typescript.html */
+const AJV_TYPE = 'JSONSchemaType'
 
 /** One schema file of a set compiled together (`compileFiles`), after every phase up to the generator */
 export interface Module {
@@ -17,9 +21,52 @@ export interface Module {
   outputPath: string
   ast: AST
   unreachableDefinitions: AST[]
+  /** Only with the `exportSchema` option */
+  exportedSchema?: unknown
   options: Options
   /** The names of all definitions, used or not */
   reservedNames: string[]
+}
+
+/** A schema to export, and the name that its type has in the output */
+export interface SchemaOfType {
+  schema: unknown
+  typeName: string
+  /** What to call it, without `Schema`, if not like the type */
+  name?: string
+}
+
+/**
+ * The finished output: types and what they import and, with `exportSchema`, the schemas
+ *
+ * @param types what `generate` returns
+ */
+export function toModule(types: string[], imports: string[], schemas: SchemaOfType[], options: Options): string {
+  const {bannerComment, exportSchema} = options
+  const style = options.style as Style
+  const constants: string[] = []
+  if (exportSchema) {
+    const taken = new Set([...namesIn([bannerComment, ...imports].join('\n')), ...types.flatMap(namesDeclaredIn)])
+    const nameLike = (wanted: string) => {
+      let name = wanted
+      for (let i = 1; taken.has(name); i++) {
+        name = `${wanted}${i}`
+      }
+      taken.add(name)
+      return name
+    }
+    const ajvType = exportSchema === 'ajv' ? nameLike(AJV_TYPE) : undefined
+    if (ajvType) {
+      const name = ajvType === AJV_TYPE ? ajvType : `${AJV_TYPE} as ${ajvType}`
+      imports = [print(importTypes([name], 'ajv', style), style), ...imports]
+    }
+    for (const {schema, typeName, name = typeName} of schemas) {
+      const type = ajvType && `${ajvType}<${typeName}>`
+      constants.push(print(schemaConstant(nameLike(`${name}Schema`), schema, type, style), style))
+    }
+  }
+  const header = [bannerComment, ...imports].filter(Boolean).join('\n')
+  return toFile([header, ...types, ...constants], style)
 }
 
 /**
@@ -65,9 +112,19 @@ export function generateModules(modules: Module[]): string[] {
       },
     }
     const body = generate(module.ast, module.options, module.unreachableDefinitions, linker, module.reservedNames)
-    const header = [module.options.bannerComment, renderImports(module, imports)].filter(Boolean).join('\n')
-    return toFile([header, ...body], module.options.style)
+    return toModule(
+      body,
+      renderImports(module, imports),
+      [{schema: module.exportedSchema, typeName: module.ast.standaloneName!}],
+      module.options,
+    )
   })
+}
+
+/** The names of the types in what `generate` returns */
+function namesDeclaredIn(types: string): string[] {
+  const declarations = types.matchAll(/^export (?:import|interface|type|(?:const )?enum) ([\p{ID_Continue}$]+)/gmu)
+  return [...declarations].map(([, name]) => name)
 }
 
 /** A type, and the module that declares it */
@@ -125,7 +182,7 @@ function exportKey(source: SchemaSource, ast: AST): string {
   return `${source.pointer}|${ast.type}|${others}`
 }
 
-function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string {
+function renderImports(module: Module, imports: Map<Module, Map<string, string>>): string[] {
   const style = module.options.style as Style
   return [...imports]
     .map(([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names] as const)
@@ -137,7 +194,6 @@ function renderImports(module: Module, imports: Map<Module, Map<string, string>>
         .map(([theirs, ours]) => (theirs === ours ? ours : `${theirs} as ${ours}`))
       return print(importTypes(sorted, specifier, style), style)
     })
-    .join('\n')
 }
 
 function byKey([a]: readonly [string, unknown], [b]: readonly [string, unknown]): number {

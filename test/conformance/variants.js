@@ -65,7 +65,7 @@ const VARIANTS = {
 }
 
 /** Options that say how to read the schema or lay out the file, not what the types are */
-const NOT_COVERED = ['$refOptions', 'bannerComment', 'cwd', 'format', 'style']
+const NOT_COVERED = ['$refOptions', 'bannerComment', 'cwd', 'exportSchema', 'format', 'style']
 
 /** Throws if `defaults` (the library's DEFAULT_OPTIONS) has an option that no option set turns on */
 function assertCovered(defaults) {
