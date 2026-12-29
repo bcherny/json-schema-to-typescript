@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.0.1
 
-- **A schema that `extends` others compiles where they disagree,** for example on whether a property is required. Its type is then `A & B`, because TypeScript doesn't let an `interface` extend both. This is about the `extends` keyword of JSON Schema draft 3, not `allOf` ([#PR](https://github.com/bcherny/json-schema-to-typescript/pull/PR)):
+- **A schema that `extends` others compiles where they disagree,** for example on whether a property is required. Its type is then `A & B`, because TypeScript doesn't let an `interface` extend both. This is about the `extends` keyword of JSON Schema draft 3, not `allOf` ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)):
 
   ```ts
   // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
