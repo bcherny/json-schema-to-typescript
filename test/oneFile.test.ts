@@ -62,20 +62,22 @@ suite('one output for several files', () => {
         'common.json': object(
           {
             either: {$ref: '#/definitions/Either'},
+            holder: {$ref: '#/definitions/Holder'},
             orNull: {type: ['object', 'null'], allOf: [{$ref: '#/definitions/Either'}]},
             ...Object.fromEntries(keys.map(_ => [_, {oneOf: members}])),
             ...Object.fromEntries(keys.map(_ => [`${_}2`, {oneOf: members}])),
           },
-          {definitions: {...parts, Any: {oneOf: members}, Either: either}},
+          {definitions: {...parts, Any: {oneOf: members}, Holder: object({x: {oneOf: members}}), Either: either}},
         ),
         'one.json': object({
           any: {$ref: 'common.json#/definitions/Any'},
           either: {$ref: 'common.json#/definitions/Either'},
+          holder: {$ref: 'common.json#/definitions/Holder'},
         }),
       },
       {unreachableDefinitions: true},
     )
-    expect(text).toMatch(/interface One {\n  any\?: Any;\n  either\?: Either;\n}/)
+    expect(text).toMatch(/interface One {\n  any\?: Any;\n  either\?: Either;\n  holder\?: Holder;\n}/)
   })
 
   test('the items that a type would repeat get a name once all other types have theirs', async () => {

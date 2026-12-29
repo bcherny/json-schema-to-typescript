@@ -252,6 +252,41 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {formatTypes: {date: 'any'}},
   ],
   [
+    'oneOf of the same properties, each required in one',
+    {
+      oneOf: [
+        {type: 'object', properties: {foo: text, bar: text}, required: ['foo']},
+        {type: 'object', properties: {foo: text, bar: text}, required: ['bar']},
+      ],
+    },
+    [{foo: 'a'}, {bar: 'b'}, {foo: 'a', other: 1}],
+    [{foo: 'a', bar: 'b'}, {foo: 1}, {}],
+  ],
+  [
+    'oneOf of members that an option closes, one of which can be null',
+    {
+      oneOf: [
+        {type: ['object', 'null'], properties: {foo: text}, required: ['foo']},
+        {type: 'object', properties: {foo: text, bar: text}, required: ['bar']},
+      ],
+    },
+    [null, {foo: 'a'}, {bar: 'b'}, {foo: 'a', bar: 'b'}],
+    [{}, {bar: 'b', other: 1}],
+    CLOSED,
+  ],
+  [
+    'oneOf of required properties, with an option that has a default filled in',
+    {
+      definitions: {Source: {type: 'object', oneOf: [{required: ['foo']}, {required: ['bar']}]}},
+      type: 'object',
+      extends: {$ref: '#/definitions/Source'},
+      properties: {bar: {type: 'string', default: 'x'}},
+    },
+    [{foo: 'a', bar: 'x'}, {bar: 'b'}],
+    [{foo: 'a', bar: 1}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
     'oneOf with a member that allows anything in a union of its own',
     {
       oneOf: [
@@ -1344,22 +1379,15 @@ suite('if, then and else', () => {
     expect(await compileWith({oneOf: [typed, other]})).not.toContain('undefined')
   })
 
-  test('a long oneOf in many places rules nothing out, as every place would repeat it', async () => {
-    const keys = Array.from({length: 20}, (_, i) => `k${i}`)
-    const definitions = Object.fromEntries(keys.map(_ => [_, closed({[_]: text}, [_])]))
-    const oneOf = keys.map(_ => ({$ref: `#/definitions/${_}`}))
-    const inPlaces = (count: number) => ({
-      type: 'object',
-      definitions,
-      properties: Object.fromEntries(keys.slice(0, count).map(_ => [_, {oneOf: [...oneOf]}])),
-    })
-    expect(await compileWith(inPlaces(1))).toContain('never')
-    expect(await compileWith(inPlaces(20))).not.toContain('never')
-    // (these all get the one type that is called `Any`)
-    const Any = {title: 'Any', oneOf}
-    const copies = keys.map(_ => [_, {$ref: '#/definitions/Any', type: 'object'}])
-    const schema = {type: 'object', definitions: {...definitions, Any}, properties: Object.fromEntries(copies)}
-    expect(await compileWith(schema)).toContain('never')
+  test('a long oneOf rules out one key of each other member, or nothing', async () => {
+    const inOneOf = (count: number) => {
+      const members = Array.from({length: count}, (_, i) => closed({[`a${i}`]: text, [`b${i}`]: text}, [`b${i}`]))
+      return compileWith({oneOf: members})
+    }
+    const keysIn = (types: string) => types.match(/\w+(?=\?: never)/g)
+    expect(keysIn(await inOneOf(2))).toEqual(['a1', 'b1', 'a0', 'b0'])
+    expect(new Set(keysIn(await inOneOf(6)))).toEqual(new Set(['b0', 'b1', 'b2', 'b3', 'b4', 'b5']))
+    expect(await inOneOf(20)).not.toContain('never')
   })
 
   test('unions of dependentRequired count for the limit', async () => {

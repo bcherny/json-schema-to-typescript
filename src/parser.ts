@@ -981,7 +981,8 @@ function withoutKeys(ast: AST, keys: string[]): AST {
     return {params: [ast, interfaceOf(params)], type: 'INTERSECTION'}
   }
   // (a copy, as the schema can also be a member of another list)
-  const own = ast.params.map(_ => ({..._}))
+  // (it may list one as optional, though no valid object has it)
+  const own = ast.params.filter(_ => _.isIndexSignature || !keys.includes(_.keyName)).map(_ => ({..._}))
   const [named, rest] = [false, true].map(is => own.filter(_ => (_.isIndexSignature || _.isPatternProperty) === is))
   return {...ast, params: [...named, ...params, ...rest], superTypes: [...ast.superTypes]}
 }
