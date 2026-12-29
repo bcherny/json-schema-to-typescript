@@ -7,6 +7,7 @@ const object = (properties: object, rest: object = {}) => ({type: 'object', prop
 const inherit = (names: string[], properties: object = {}, rest: object = {}) =>
   object(properties, {extends: names.map(ref), ...rest})
 
+const steps = (properties: object, rest: object) => ({type: 'array', items: object(properties, rest)})
 const pair = {type: 'array', items: [string, number], minItems: 2, maxItems: 2}
 
 const conflicts = {
@@ -20,6 +21,7 @@ const conflicts = {
   RestOfBase: inherit(['Strings'], {n: number}, {required: ['n']}),
   RestOfTwoBases: inherit(['Strings', 'Numbers']),
   OwnIsListed: inherit(['Optional'], {}, {patternProperties: {'^a$': {type: 'string', tsType: 'Date'}}}),
+  OwnExtendsItself: inherit(['HasLetters'], {has: ref('Circular')}),
   Itself: inherit(['Circular', 'Letters'], {b: string}, {required: ['b']}),
 }
 const interfaces = {
@@ -32,6 +34,7 @@ const interfaces = {
   OwnIsVerbatim: inherit(['Verbatim'], {a: {type: 'string', tsType: "'x' | 'y'"}}),
   OwnIsNarrower: inherit(['Optional'], {a: letters}),
   OwnItemsAreNarrower: inherit(['List'], {list: {type: 'array', items: {enum: ['a']}, minItems: 1}}),
+  OwnItemsHaveMore: inherit(['Steps'], {steps: steps({kind: letters, timeout: number}, {additionalProperties: false})}),
   OwnExtendsIt: inherit(['Nested'], {nested: ref('Child')}),
   OwnSaysMoreOfAnObject: inherit(['AnyObject'], {nested: object({a: string}, {additionalProperties: false})}),
   Diamond: inherit(['Child', 'OtherChild']),
@@ -57,6 +60,8 @@ export const input = {
     Nullable: object({a: {type: ['string', 'null']}}),
     ReadOnly: object({a: {type: 'string', readOnly: true}}),
     StringsWithA: object({a: string}, {additionalProperties: string}),
+    Steps: object({steps: steps({kind: string}, {additionalProperties: false})}),
+    HasLetters: object({has: ref('Letters')}),
     Json: {anyOf: [string, {type: 'array', items: ref('Json')}]},
     NestedLetters: {anyOf: [letters, {type: 'array', items: ref('NestedLetters')}]},
     Recursive: object({a: ref('Json')}),

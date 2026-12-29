@@ -289094,6 +289094,7 @@ export interface Root {
   RestOfBase?: RestOfBase;
   RestOfTwoBases?: RestOfTwoBases;
   OwnIsListed?: OwnIsListed;
+  OwnExtendsItself?: OwnExtendsItself;
   Itself?: Itself;
   Same?: Same;
   OwnSettlesIt?: OwnSettlesIt;
@@ -289104,6 +289105,7 @@ export interface Root {
   OwnIsVerbatim?: OwnIsVerbatim;
   OwnIsNarrower?: OwnIsNarrower;
   OwnItemsAreNarrower?: OwnItemsAreNarrower;
+  OwnItemsHaveMore?: OwnItemsHaveMore;
   OwnExtendsIt?: OwnExtendsIt;
   OwnSaysMoreOfAnObject?: OwnSaysMoreOfAnObject;
   Diamond?: Diamond;
@@ -289178,14 +289180,22 @@ export type OwnIsListed = Optional & {
   a?: Date;
   [k: string]: unknown;
 };
-export type Itself = Letters & {
-  b: string;
+export type OwnExtendsItself = HasLetters & {
+  has?: Circular;
   [k: string]: unknown;
 };
 export type Circular = {
   c: string;
   [k: string]: unknown;
 };
+export type Itself = Letters & {
+  b: string;
+  [k: string]: unknown;
+};
+export interface HasLetters {
+  has?: Letters;
+  [k: string]: unknown;
+}
 export interface Same extends Optional, AlsoOptional {
   [k: string]: unknown;
 }
@@ -289249,6 +289259,19 @@ export interface OwnIsNarrower extends Optional {
 }
 export interface OwnItemsAreNarrower extends List {
   list?: ["a", ..."a"[]];
+  [k: string]: unknown;
+}
+export interface OwnItemsHaveMore extends Steps {
+  steps?: {
+    kind?: "a" | "b";
+    timeout?: number;
+  }[];
+  [k: string]: unknown;
+}
+export interface Steps {
+  steps?: {
+    kind?: string;
+  }[];
   [k: string]: unknown;
 }
 export interface OwnExtendsIt extends Nested {

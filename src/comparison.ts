@@ -65,6 +65,9 @@ export function compareTypes(options: Options) {
     if (other.type === 'UNION') {
       return other.params.some(_ => fits(ast, _))
     }
+    if (other.type === 'INTERSECTION') {
+      return other.params.length > 0 && other.params.every(_ => fits(ast, _))
+    }
     if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE') {
       return true
     }
@@ -82,6 +85,9 @@ export function compareTypes(options: Options) {
         return (other.type === 'NUMBER' || other.type === 'STRING') && ast.params.every(_ => fits(_.ast, other))
       case 'INTERFACE':
         return isMoreOf(ast, other)
+      case 'INTERSECTION':
+        // (`boolean & {…}` is no object to TypeScript)
+        return ast.params.every(_ => _.type === 'INTERFACE') && ast.params.some(_ => fits(_, other))
       case 'LITERAL':
         return ast.params === null
           ? other.type === 'NULL'
@@ -91,21 +97,31 @@ export function compareTypes(options: Options) {
     }
   })
 
-  /** Whether `ast` extends `other`, or that is any object: `{[k: string]: unknown}` */
+  /** Whether `ast` extends `other`, or has all that is in it */
   function isMoreOf(ast: TInterface, other: AST): boolean {
-    if (other.type !== 'INTERFACE') {
+    const types = [...withBases(ast)]
+    // (what extends itself may lack some of its bases: see `intersectWithBases`)
+    if (other.type !== 'INTERFACE' || types.some(extendsItself)) {
       return false
     }
-    // (what extends itself may lack some of its bases: see `intersectWithBases`)
-    if (hasStandaloneName(ast) && !extendsItself(other) && [...withBases(ast)].some(_ => isSameType(_, other))) {
+    if (hasStandaloneName(ast) && types.some(_ => isSameType(_, other))) {
       return true
     }
+    const parts = [...withBases(other)]
+    if (parts.some(_ => _.superTypes.some(base => base.type !== 'INTERFACE'))) {
+      return false
+    }
+    const own = propertiesOf(ast)
+    const members = parts.flatMap(_ => _.params.filter(isPrinted))
+    const signatures = members.filter(_ => _.isIndexSignature)
     const isForAll = (_: TInterfaceParam) => _.isIndexSignature && !_.keyTypes
     return (
-      !other.superTypes.length &&
-      other.params.filter(isPrinted).every(_ => isForAll(_) && (isAny(_.ast) || isUnknown(_.ast))) &&
-      // (TypeScript doesn't take an `interface` for one, unless that says so)
-      (ast.params.some(isForAll) || ((!hasStandaloneName(ast) || !!ast.isRepeatedItem) && !ast.superTypes.length))
+      members.every(_ => _.isIndexSignature || (own.has(_.keyName) && mayReplace(own.get(_.keyName)!, _))) &&
+      signatures.every(_ => isForAll(_) && (isAny(_.ast) || isUnknown(_.ast))) &&
+      // (TypeScript doesn't take an `interface` for one with a signature, unless that has one too)
+      (!signatures.length ||
+        ast.params.some(isForAll) ||
+        ((!hasStandaloneName(ast) || !!ast.isRepeatedItem) && !ast.superTypes.length))
     )
   }
 
