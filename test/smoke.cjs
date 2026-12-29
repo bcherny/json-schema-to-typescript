@@ -30,11 +30,16 @@ async function main() {
   assert.match(fromSchema, /name: string/)
   assert.match(fromSchema, /age\?: number/)
 
+  // Loading this takes longer than most schemas do
+  const isYamlLoaded = () => Object.keys(require.cache).some(_ => /[\\/]js-yaml[\\/]/.test(_))
+  assert(!isYamlLoaded(), 'js-yaml is loaded for a schema that is not YAML')
+
   // Exercises js-yaml, which is where an old-node incompatibility would most
   // likely show up first.
   const fromYaml = await compileFromFile(YAML_SCHEMA)
   assert.match(fromYaml, /export interface ExampleSchema/)
   assert.match(fromYaml, /firstName: string/)
+  assert(isYamlLoaded())
 
   const fromCli = execFileSync(process.execPath, [CLI, YAML_SCHEMA], {encoding: 'utf-8'})
   assert.match(fromCli, /export interface ExampleSchema/)
