@@ -23,6 +23,7 @@ All options are optional. Pass them as the last argument in [code](api.md), or a
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |
+| validators | boolean | `false` | Also generate code that checks data, such as `Person.parse(data)`. Experimental: see [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read the files and URLs that `$ref`s lead to. See [below](#refs-to-other-files) |
 
 ## Large schemas

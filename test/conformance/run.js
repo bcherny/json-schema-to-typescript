@@ -764,6 +764,7 @@ function typeChecker(ts) {
 
 // for bench/compare, test/schemastore and test/fuzz/values.js
 module.exports = {
+  $SCHEMAS,
   checkRejections,
   compare,
   fetchRepository,

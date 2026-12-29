@@ -1,0 +1,133 @@
+import type {Style} from './layout'
+import type {DereferencedDocuments} from './resolver'
+import type {AST, ASTWithStandaloneName} from './types/AST'
+import {isDeepEqual} from './objects'
+import {UserError} from './utils'
+import {generateValidators, isInternalName, ValidatorRoot} from './validators'
+
+/*
+ * With the `validators` option, a file has a value next to each type, with the same name:
+ *
+ *   import {Person} from './person.js'
+ *   const person = Person.parse(data)
+ *
+ * It needs nothing at run time, and has only those helpers that its schemas need.
+ */
+
+/** `Issue` and `Validator` stand for names that no type in the file has */
+const INTERFACES = `interface Issue {
+  /** Such as "must be a string" or "is required" */
+  message: string
+  /** The keys that lead to what is wrong */
+  path: (string | number)[]
+}
+
+interface Validator<T> {
+  /** Whether a value is valid */
+  is(value: unknown): value is T
+  /** Returns a valid value as it is. Otherwise throws an error that says all that is wrong, also in its \`issues\` */
+  parse(value: unknown): T
+  /** All that is wrong with a value: nothing, if it is valid */
+  errors(value: unknown): Issue[]
+  /** For libraries that take any validator: https://standardschema.dev */
+  "~standard": {
+    version: 1
+    vendor: string
+    validate(value: unknown): {value: T; issues?: undefined} | {issues: Issue[]}
+    types?: {input: T; output: T}
+  }
+}`
+
+// (also in src/cli.ts, which knows our output by the `vendor`)
+const VALIDATOR = `function validator<T>(name: string, check: (v: any, e?: any, p?: any) => boolean): Validator<T> {
+  const errors = (value: unknown): Issue[] => {
+    if (check(value)) return []
+    const found: any[] = []
+    /* start */
+    check(value, found, [])
+    return found.map(({message, path}) => ({message, path}))
+  }
+  const show = ({message, path}: Issue): string =>
+    path.reduce<string>(
+      (at, key) => at + (/^[A-Za-z_$][\\w$]*$/.test(key + "") ? (at && ".") + key : "[" + JSON.stringify(key) + "]"),
+      ""
+    ) + (path.length ? " " : "The value ") + message
+  return {
+    is: (value): value is T => check(value),
+    errors,
+    parse(value) {
+      if (check(value)) return value as T
+      const issues = errors(value)
+      const shown = issues.slice(0, 20).map(show)
+      if (issues.length > 20) shown.push("and " + (issues.length - 20) + " more")
+      const message = "Not a valid " + name + ":" + (shown.length > 1 ? "\\n- " : " ") + shown.join("\\n- ")
+      throw Object.assign(new Error(message), {name: "ValidationError", issues})
+    },
+    "~standard": {
+      version: 1,
+      vendor: "json-schema-to-typescript",
+      validate: value => (check(value) ? {value: value as T} : {issues: errors(value)})
+    }
+  }
+}`
+
+/** The declarations to add to a file for the types in it */
+export function printValidators(
+  types: ASTWithStandaloneName[],
+  documents: DereferencedDocuments,
+  root: AST,
+  {semi = true}: Partial<Style>,
+): string[] {
+  const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
+  const roots = [...own, ...others].flatMap(_ => rootFor(_, documents, _ === root) ?? [])
+  if (!roots.length) {
+    return []
+  }
+  const taken = new Set(types.map(_ => _.standaloneName))
+  const internal = [...taken].find(isInternalName)
+  if (internal !== undefined) {
+    throw new UserError(
+      `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
+    )
+  }
+  const {declarations, checks, limitsTries, withGlobals} = generateValidators(roots, documents.linked, taken)
+  const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, taken))
+  const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
+  const start = limitsTries ? 'tries = 0' : ''
+  return [
+    ...roots.map(
+      ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
+    ),
+    ...named(INTERFACES).split('\n\n'),
+    withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `    ${start}\n`),
+    ...declarations,
+    // (their layout is for size and not for reading, whatever a project's style is)
+  ].map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`)
+}
+
+/** The schema that a type is for, as it was written. None if there are several that differ: they can say more than the type */
+function rootFor(
+  ast: ASTWithStandaloneName,
+  {find, root}: DereferencedDocuments,
+  isRoot: boolean,
+): ValidatorRoot | undefined {
+  // (an enum is a value already, so its name is taken)
+  if (ast.type === 'ENUM') {
+    return undefined
+  }
+  if (isRoot) {
+    return {name: ast.standaloneName, schema: root}
+  }
+  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(find)
+  return schema !== undefined && others.every(_ => isDeepEqual(_, schema))
+    ? {name: ast.standaloneName, schema}
+    : undefined
+}
+
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name
+  for (let i = 1; taken.has(free); i++) {
+    free = `${name}${i}`
+  }
+  return free
+}

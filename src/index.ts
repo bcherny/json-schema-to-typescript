@@ -12,7 +12,15 @@ import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
-import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {
+  CompiledFiles,
+  dereference,
+  DereferencedDocuments,
+  describeValue,
+  ExternalDocuments,
+  fileKey,
+  SchemaSet,
+} from './resolver'
 import {isUrl} from './references'
 import {
   cloneDeepPlain,
@@ -36,6 +44,7 @@ import {AST} from './types/AST'
 import {generateModules, Module} from './modules'
 import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
+import {printValidators} from './validatorFile'
 
 // These are all interfaces, so re-export them as types -- transpilers that
 // compile a file at a time (bun, esbuild) can't tell on their own, and fail to
@@ -139,6 +148,11 @@ export interface Options {
    * Generate unknown type instead of any
    */
   unknownAny: boolean
+  /**
+   * Also generate code that checks whether a value has a type, as a value with the same name:
+   * `Person.is(value)`, `Person.parse(value)` and `Person.errors(value)`. The output is then a `.ts` file.
+   */
+  validators: boolean
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -177,6 +191,7 @@ export const DEFAULT_OPTIONS: Options = {
   unreachableDefinitions: false,
   undefinedOptionalProperties: false,
   unknownAny: true,
+  validators: false,
 }
 
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
@@ -222,6 +237,7 @@ export async function compileFiles(
   options: Partial<Options> = {},
 ): Promise<string[]> {
   validateOptions(options)
+  rejectValidators(options)
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -244,6 +260,7 @@ export async function compileFiles(
  */
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
+  rejectValidators(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
   return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
 }
@@ -287,6 +304,14 @@ function compileSet(
       return {file, outputPath, ast, unreachableDefinitions, options: full, reservedNames: [...reservedNames.keys()]}
     }),
   )
+}
+
+function rejectValidators(options: Partial<Options>): void {
+  if (options.validators) {
+    throw new UserError(
+      'The validators option needs a file of its own for each schema: it works with a directory as the output, and without imports.',
+    )
+  }
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -360,11 +385,13 @@ async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, reservedNames, time}) => {
-    const generated = toFile(
-      [options.bannerComment, ...generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())],
-      options.style,
-    )
+  ).then(({ast, unreachableDefinitions, options, reservedNames, written, time}) => {
+    const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
+    const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
+    const validators = written
+      ? printValidators([...types, ...interfaces, ...enums.flat()], written, ast, options.style)
+      : []
+    const generated = toFile([options.bannerComment, ...declarations, ...validators], options.style)
     log('magenta', 'generator', time(), '✅ Result:', generated)
     return generated
   })
@@ -410,6 +437,8 @@ interface Compiled {
   reservedNames: ReturnType<typeof definitionNames>
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
   externalDocuments?: ExternalDocuments
+  /** Only with the `validators` option */
+  written?: DereferencedDocuments
   time(): string
 }
 
@@ -467,11 +496,12 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
+  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById, written} = await dereference(
     schema,
     _options,
     set,
     _options.declareExternallyReferenced ? undefined : compiledFiles,
+    _options.validators && set === undefined,
   )
   if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
@@ -510,6 +540,7 @@ async function parseDocument(
     documentsById,
     options: _options,
     externalDocuments,
+    written,
     time,
   }
 }

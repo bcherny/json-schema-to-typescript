@@ -4,6 +4,24 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.1.0
+
+### Check data with your types
+
+Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `{validators: true}` in code, the output also has the code that checks it:
+
+```sh
+npx json2ts -i person.json -o person.ts --validators
+```
+
+```ts
+import {Person} from './person.js'
+
+const person = Person.parse(await request.json()) // a Person, or an error that says all that is wrong
+```
+
+You need no other package. This is experimental, so tell us what you think. See [Validators](docs/validators.md).
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

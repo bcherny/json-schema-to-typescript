@@ -107,6 +107,18 @@ Fix the bug if you can. If not, or if it's an `inferred` one, add its seed to [k
 
 It says nothing about types that are too loose: [conformance](../conformance/README.md) counts those. The schemas are made in [valueCases.js](valueCases.js), which leaves out what we reject on purpose. If you change it, every seed gives another schema, so update known-values.json.
 
+## Validators
+
+[validators.js](validators.js) makes random schemas and values, and compares the answers of the [validators](../../docs/validators.md) that we generate with those of Ajv.
+
+```sh
+bun run build:server
+bun run fuzz:validators                              # the 1,500 schemas that CI tries, in about 30 s
+bun run fuzz:validators --start 5000 --seeds 1500    # others
+```
+
+It leaves out the few things that Ajv gets wrong. The official test suite has those: `bun run conformance:validators`.
+
 ## Changing these scripts
 
 - Git ignores `*.js` in this repo, so add new files with `git add -f`. They are plain JavaScript to stay out of the TypeScript build.

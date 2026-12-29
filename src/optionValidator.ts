@@ -78,8 +78,15 @@ export function validateOptions({
   declarationStyle,
   formatTypes,
   maxItems,
+  removeOptionalIfDefaultExists,
   style,
+  validators,
 }: Partial<Options>): void {
+  if (validators && removeOptionalIfDefaultExists) {
+    throw new UserError(
+      "The options validators and removeOptionalIfDefaultExists can't go together: validators don't fill in defaults, so such a property can be missing.",
+    )
+  }
   validateRefOptions($refOptions ?? {})
   validateStyle(style ?? {})
   // (the CLI hands over an array for a repeated flag)

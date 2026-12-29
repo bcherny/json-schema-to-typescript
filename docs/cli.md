@@ -87,7 +87,9 @@ It doesn't notice types that are left over from a schema you deleted. Delete tho
 
 ## Check data while your program runs
 
-Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. [Ajv](https://ajv.js.org), a separate package, can, with the same schema. Give `compile` the generated type, and data that passes the check has that type:
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, which is experimental, `json2ts` [writes code that can](validators.md).
+
+Or use [Ajv](https://ajv.js.org), a separate package, with the same schema. Give `compile` the generated type, and data that passes the check has that type:
 
 ```ts
 import {readFileSync} from 'node:fs'

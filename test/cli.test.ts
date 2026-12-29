@@ -1425,6 +1425,33 @@ suite('CLI', () => {
   )
 
   cliErrorTest(
+    '--validators with a .d.ts output is an error',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json ./test/resources/Validators.d.ts --validators',
+    "--validators writes code, which a .d.ts file can't have. Use --output ./test/resources/Validators.ts instead.",
+  )
+
+  test('--validators writes .ts files to a directory, and replaces none that somebody wrote', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+    try {
+      mkdirSync(join(directory, 'schemas'))
+      writeFileSync(join(directory, 'schemas/person.json'), '{"title": "Person", "type": "object"}')
+      const output = join(directory, 'out/person.ts')
+      const generate = (flags = '') => run(`node ${CLI} -i schemas -o out --validators ${flags}`, '', directory)
+      expect((await generate()).stderr).toBe('')
+      expect(readFileSync(output, 'utf-8')).toContain('export const Person: Validator<Person> =')
+      expect(readdirSync(join(directory, 'out'))).toEqual(['person.ts'])
+      // (its own, also with a banner that doesn't say so)
+      expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
+      expect((await generate()).stderr).toBe('')
+      writeFileSync(output, 'export class Person {}')
+      expect((await generate()).stderr).toContain("doesn't look generated")
+      expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')
+    } finally {
+      rmSync(directory, {recursive: true})
+    }
+  })
+
+  cliErrorTest(
     '--imports with --cwd is an error',
     'node dist/src/cli.js -i "./test/resources/Imports/memo/*.json" -o ./test/resources/Imports/out --imports --cwd test/resources/Imports/memo',
     '--cwd cannot be combined with --imports',

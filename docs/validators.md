@@ -1,0 +1,59 @@
+# Validators
+
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, the output also has the code that checks it:
+
+```sh
+npx json2ts -i person.json -o person.ts --validators
+```
+
+Each type then comes with a value of the same name. The file needs no package at run time, and is a `.ts` file, because a `.d.ts` file can't have code in it.
+
+```ts
+import {readFileSync} from 'node:fs'
+import {Person} from './person.js'
+
+const data: unknown = JSON.parse(readFileSync('ada.json', 'utf8'))
+
+const person = Person.parse(data) // a Person, or an error that says all that is wrong
+if (Person.is(data)) {
+  console.log(data.name) // data is a Person here
+}
+for (const {path, message} of Person.errors(data)) {
+  console.log(path, message) // ['age'] 'must be an integer'
+}
+```
+
+`parse` returns the same object, and throws an error like this one, with the list in its `issues`:
+
+```
+ValidationError: Not a valid Person:
+- name is required
+- age must be an integer
+- hairColor must be one of "black", "brown", "blue"
+```
+
+Libraries that take any [Standard Schema](https://standardschema.dev), such as tRPC and TanStack Form, take a validator as it is.
+
+This is experimental: its output may still change in a minor version.
+
+## Where the type and the check can differ
+
+A validator checks what the schema says. The type can say something else:
+
+- **No `"type": "object"`.** `{"properties": …}` alone also allows a string or `null`, by [the specification](https://json-schema.org/understanding-json-schema/reference/object). The type says it's an object, so add the `type`.
+- **`tsType` and `formatTypes`.** Data isn't converted. If they make a date a `Date`, it is still a string.
+- **`additionalProperties: false`, the option.** It only changes the types. Write `"additionalProperties": false` in the schema.
+
+A `format`, such as `email`, isn't checked, as the specification leaves that open. Use a `pattern`.
+
+## Schemas that you didn't write
+
+The output is code that runs, so nothing in a schema can add code to it. A `tsType` that isn't a single type is an error.
+
+A `pattern` runs as it is written. Some take very long for the wrong text, such as `^(a+)+$`. Give these a `maxLength` too: it is checked first.
+
+## What it can't do yet
+
+- It needs an output for each schema, so it can't be combined with `--imports`, or with [one output for many schemas](cli.md#many-schemas-one-output).
+- TypeScript enums (`tsEnumNames`) have no validator, since the name is taken. Types that contain them do.
+- A `$ref` that leads back to itself for the same value, such as `{"anyOf": [{"$ref": "#"}]}`, is an error.

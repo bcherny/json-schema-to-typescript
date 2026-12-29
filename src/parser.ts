@@ -34,6 +34,7 @@ import {
 import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
+import {isOneType} from './typeText'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -47,6 +48,7 @@ import {
   narrowType,
   testPattern,
   UserReferenceError,
+  UserError,
 } from './utils'
 import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
@@ -451,6 +453,11 @@ function parseNonLiteral(
         type: 'BOOLEAN',
       }
     case 'CUSTOM_TYPE':
+      if (options.validators && !isOneType(schema.tsType!)) {
+        throw new UserError(
+          `The tsType ${JSON.stringify(schema.tsType)} is not a single type. With the validators option the output is code that runs, so it can't have anything else in it.`,
+        )
+      }
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
