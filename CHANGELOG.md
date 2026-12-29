@@ -149,7 +149,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {name?: string; extra?: {[k: string]: unknown}} // after
   ```
 
-- **An object or a list of types is no longer `unknown` next to an `anyOf` or `oneOf` that says nothing about the type** ([#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024)):
+- **An object is no longer `unknown` if it has an `anyOf` or `oneOf` that says nothing about its keys** ([#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024)):
 
   ```ts
   // {"type": "object", "anyOf": [{"minProperties": 1}, {"description": "No keys"}]}

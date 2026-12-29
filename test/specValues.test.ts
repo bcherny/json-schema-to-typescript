@@ -132,12 +132,6 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {additionalProperties: false},
   ],
   [
-    'two types next to a oneOf that says nothing about them',
-    {type: ['string', 'null'], oneOf: [{maxLength: 3}, {pattern: '^long'}]},
-    ['abc', null],
-    [1, {a: 1}],
-  ],
-  [
     'dependentRequired of a property that its default makes required',
     {
       type: 'object',

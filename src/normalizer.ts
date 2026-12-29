@@ -214,7 +214,7 @@ rules.set(
 // say nothing about the type, it would be a union of `unknown`s. If there are other members too, the rule below bounds
 // them, and if there is more to say about the type, the parser leaves these out.
 rules.set(
-  'Drop an `anyOf`/`oneOf` that only bounds the values of the `type` next to it',
+  'Drop an `anyOf`/`oneOf` that only bounds the objects of the `type` next to it',
   (schema, _, _o, _k, _p, dereferencedPaths) => {
     if (schema.type === undefined) {
       return
