@@ -79,12 +79,16 @@ export function generate(
   return generateDeclarations(unique, options)
 }
 
-export function generateDeclarations({enums, interfaces, types}: Declarations, options: Options): string[] {
-  return [
+export function generateDeclarations(
+  {enums, interfaces, types}: Declarations,
+  options: Options,
+  areDefaultsShown = true,
+): string[] {
+  return withDefaults(areDefaultsShown, () => [
     types.map(_ => generateStandaloneType(_, options)),
     interfaces.map(_ => generateStandaloneInterface(_, options)),
     ...enums.map(group => group.map(_ => generateStandaloneEnum(_, options))),
-  ]
+  ])
     .map(group => group.map(_ => print(_, styleOf(options))).join('\n'))
     .filter(_ => _ !== '')
 }
@@ -152,20 +156,43 @@ function isDeclaredElsewhere(ast: AST, scope: Scope): boolean {
   return isDeclaredInOrigin(ast) || scope.linker?.imports(ast) === true
 }
 
-let typeText = memoize(generateTypeText)
+/** Whether the comments of properties are to say what their `default` is */
+let showsDefaults = false
 
-/** `ast`'s type as text on as few lines as possible: the same text means the same type (and comments) */
+function withDefaults<T>(value: boolean, generate: () => T): T {
+  const previous = showsDefaults
+  showsDefaults = value
+  try {
+    return generate()
+  } finally {
+    showsDefaults = previous
+  }
+}
+
+let typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
+
+function typeText(ast: AST, options: Options): TypeText {
+  return (showsDefaults ? typeTexts.withDefaults : typeTexts.plain)(ast, options)
+}
+
+/**
+ * `ast`'s type as text on as few lines as possible: the same text means the same type (and comments). It lacks the
+ * defaults, so that types which only differ in those are the same.
+ */
 export let generateType = memoize(generateRawType)
 
 /** For when the types have changed since: `generateType` remembers its results */
 export function forgetGeneratedTypes(): void {
-  typeText = memoize(generateTypeText)
+  typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
   generateType = memoize(generateRawType)
   contradictsBases = memoize(findContradiction)
 }
 
 function generateRawType(ast: AST, options: Options): string {
-  const {comment, doc} = typeText(ast, options)
+  return withDefaults(false, () => flatTextOf(typeText(ast, options)))
+}
+
+function flatTextOf({comment, doc}: TypeText): string {
   return comment === undefined ? flatten(doc) : flatten([comment, '\n', doc])
 }
 
@@ -238,11 +265,13 @@ function generateTypeText(ast: AST, options: Options): TypeText {
         tuples of 30 numbers took 4 MB. So a union that would repeat too much uses the operator. (One
         for a `maxItems` doesn't: the option of that name says how long it may get.)
         */
-          const repetition = items.reduce(
-            (total, _, i) =>
-              total + generateType(astParams[i], options).length * (items.length - 1 - Math.max(i, minItems - 1)),
-            0,
-          )
+          const repetitionOf = (texts: string[]) =>
+            texts.reduce((sum, _, i) => sum + _.length * (items.length - 1 - Math.max(i, minItems - 1)), 0)
+          const repetition = repetitionOf(astParams.map(_ => generateType(_, options)))
+          // (which type it is doesn't depend on the defaults)
+          if (showsDefaults && repetitionOf(items.map(flatTextOf)) > MAX_TUPLE_REPETITION) {
+            return withDefaults(false, () => typeText(ast, options))
+          }
           if (ast.maxItems === undefined && repetition > MAX_TUPLE_REPETITION) {
             return toTuple(withSpreadParam(items.map((item, i) => (i < minItems ? item : syntax.optional(item)))))
           }
@@ -562,6 +591,7 @@ function generateIndexSignatureType(
   const isOfOpenUnion = isOpen(indexSignature.ast)
   const seen = new Set<string>()
   const members: TypeText[] = []
+  const differing = findDifferingDefaults(memberASTs, options)
   for (const memberAST of memberASTs) {
     const type = generateType(memberAST, options)
     // a named alias of a leaf type (e.g. `type Foo = string`) also covers its
@@ -583,7 +613,11 @@ function generateIndexSignatureType(
     // a described object's comment has never been printed here; one a member renders below (an
     // anonymous set operation of one, an array of one) goes where the union puts member comments
     members.push(
-      memberAST.type === 'INTERFACE' ? typeText(memberAST, options) : generateMember(memberAST, options, isOfOpenUnion),
+      withDefaults(showsDefaults && !differing.has(type), () =>
+        memberAST.type === 'INTERFACE'
+          ? typeText(memberAST, options)
+          : generateMember(memberAST, options, isOfOpenUnion),
+      ),
     )
   }
 
@@ -591,6 +625,23 @@ function generateIndexSignatureType(
     members.push(syntax.keyword('undefined'))
   }
   return members.length === 1 ? members[0] : syntax.union(members)
+}
+
+/** The types that several of `asts` have which differ in their defaults: one stands for them all, so it can't say any */
+function findDifferingDefaults(asts: AST[], options: Options): ReadonlySet<string> {
+  const texts = new Map<string, string>()
+  const differing = new Set<string>()
+  if (showsDefaults) {
+    for (const ast of asts) {
+      const type = generateType(ast, options)
+      const text = flatten(typeText(ast, options).doc)
+      if ((texts.get(type) ?? text) !== text) {
+        differing.add(type)
+      }
+      texts.set(type, text)
+    }
+  }
+  return differing
 }
 
 /** (The others are in the AST for their types alone, which are declared by themselves) */
@@ -616,6 +667,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   }
 
   const members = params.map((param): MemberText => {
+    const defaultText = showsDefaults ? param.defaultText : undefined
     const {isRequired, isIndexSignature} = param
     const name = isIndexSignature ? syntax.indexSignature(param.keyTypes) : names.shift()!
     // (a named type has its comment where it is declared, and maybe more to say about this property)
@@ -624,7 +676,10 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
         ? {...param.ast, comment: param.comment, deprecated: param.deprecated}
         : withItemsComment(param.ast)
     return {
-      comment: hasComment(commented) ? generateComment(commented.comment, commented.deprecated) : undefined,
+      comment:
+        hasComment(commented) || defaultText !== undefined
+          ? generateComment(commented.comment, commented.deprecated, defaultText)
+          : undefined,
       head: [isReadonly(param.isReadOnly, options) ? 'readonly ' : '', name, isRequired ? '' : '?'],
       type: propertyType(param),
     }
@@ -683,7 +738,7 @@ function getItemsComment(ast: AST): string | undefined {
   return 'Items: ' + comment
 }
 
-function generateComment(comment?: string | null, deprecated?: boolean | string): Doc {
+function generateComment(comment?: string | null, deprecated?: boolean | string, defaultText?: string): Doc {
   const lines = comment == null ? [] : commentLines(comment)
   // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
   if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
@@ -693,6 +748,11 @@ function generateComment(comment?: string | null, deprecated?: boolean | string)
     const rest = lines.join('\n').replace(/^@(min|max)Items \d+$|`[^`@\n]*`/gm, '')
     const tag = typeof deprecated === 'string' ? commentLines(deprecation(deprecated)) : ['@deprecated']
     lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
+  }
+  // (not if the description says so itself)
+  if (defaultText !== undefined && !/(^|\s)@default(Value)?\b/.test(comment ?? '')) {
+    const isAfterTag = lines.length === 0 || /^\s*@\w/.test(lines[lines.length - 1])
+    lines.push(...(isAfterTag ? [] : ['']), `@default ${defaultText}`)
   }
   return syntax.blockComment(lines)
 }

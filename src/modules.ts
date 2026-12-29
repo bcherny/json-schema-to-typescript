@@ -1,4 +1,5 @@
 import type * as nodePath from 'path'
+import {SameTypes} from './defaults'
 import {findDeclarations, generate, ModuleLinker} from './generator'
 import type {Options} from './index'
 import {path} from './node'
@@ -32,6 +33,21 @@ export interface Module {
  */
 export function generateModules(modules: Module[]): string[] {
   const findOwner = declarationFinder(modules)
+  const links = new Map<AST, AST>()
+  for (const module of modules) {
+    findDeclarations(module.ast, module.unreachableDefinitions, {
+      imports(ast) {
+        const owner = findOwner(ast, module)
+        if (owner) {
+          links.set(ast, owner.ast)
+        }
+        return owner !== undefined
+      },
+    })
+  }
+  const sameTypes = new SameTypes(links)
+  links.forEach((owner, ast) => sameTypes.add(ast, owner))
+  sameTypes.leaveOutOthers()
   return modules.map(module => {
     const imports = new Map<Module, Map<string, string>>() // owner -> (our name -> its name)
     const linker: ModuleLinker = {
