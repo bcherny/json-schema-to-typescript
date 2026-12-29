@@ -1,6 +1,6 @@
 /**
  * The `additionalProperties` option doesn't close an object that names no keys: `{[k: string]: never}` would reject every
- * property of a type that extends it. As a base, it is `object`. One with an empty `properties` is only left open if it is
+ * property of a type that extends it. One with an empty `properties` is only left open if it is
  * nothing but a base. (And `Closed` says so itself.)
  */
 export const input = {

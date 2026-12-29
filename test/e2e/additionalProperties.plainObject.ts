@@ -16,7 +16,7 @@ export const input = {
     keysLike: {type: 'object', propertyNames: {pattern: '^a'}},
     values: {type: 'object', additionalProperties: {type: 'object'}},
 
-    // as a part of an object that names its keys, a plain one is `object`: an index signature would allow any others too
+    // as with the default options, the whole object is then open. (Closed, the plain one would leave no way to set `a`)
     member: {allOf: [{type: 'object'}, {type: 'object', properties: {a: {type: 'string'}}}]},
     memberOfClosed: {
       type: 'object',
@@ -28,7 +28,6 @@ export const input = {
       ],
     },
     base: {extends: [{type: 'object'}, {properties: {a: {type: 'string'}}}], properties: {b: {type: 'string'}}},
-    // (but not if it is all there is)
     alternative: {anyOf: [{type: 'object'}, {type: 'string'}]},
 
     // these say which keys they have

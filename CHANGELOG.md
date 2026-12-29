@@ -149,8 +149,6 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   {name?: string; extra?: {[k: string]: unknown}} // after
   ```
 
-  Next to a schema with keys, such as in `allOf`, it is `object`: `object & {name?: string}`, where `name` was impossible to set.
-
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
 
   ```ts

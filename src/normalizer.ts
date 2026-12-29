@@ -37,7 +37,7 @@ import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
-import {closeMembers, collectSchemas, membersOf} from './members'
+import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -450,38 +450,9 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
 })
 
 /**
- * The schemas that are only a part of an object: those that it `extends`, and the members of its `allOf`, `anyOf` or `oneOf`
- * if there is more to it than that.
- */
-const partsOfObjects = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
-  const parts = new Set<unknown>()
-  const add = (schema: LinkedJSONSchema) => {
-    if (isPlainObject(schema) && !parts.has(schema)) {
-      parts.add(schema)
-      membersOf(schema).forEach(add)
-    }
-  }
-  traverse(rootSchema, schema => {
-    if (!isPlainObject(schema)) {
-      return // (`true` or `false`)
-    }
-    const {allOf, anyOf, oneOf, extends: bases} = schema as LinkedJSONSchema
-    ;[bases ?? []].flat().forEach(_ => add(_ as unknown as LinkedJSONSchema))
-    const isMore = OWN_KEYS_KEYWORDS.some(_ => _ in schema)
-    if (Number(isMore) + (Array.isArray(allOf) ? allOf.length : 0) + Number(!!anyOf) + Number(!!oneOf) > 1) {
-      membersOf(schema).forEach(add)
-    }
-  })
-  return parts
-})
-const OWN_KEYS_KEYWORDS = [
-  ...['properties', 'required', 'additionalProperties', 'patternProperties', 'propertyNames', 'extends'],
-  ...['unevaluatedProperties', 'dependencies', 'dependentRequired'],
-] as const
-
-/**
- * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties: false` closes
- * an object that has one of them. A plain `{type: 'object'}` allows any keys: closed, it would reject all values but `{}`.
+ * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties:
+ * false` closes an object that has one of them. A plain `{type: 'object'}` is typed as without the option: closed, it would
+ * reject all values but `{}`, and with it every property that another member of an `allOf` has.
  */
 const KEY_NAMING_KEYWORDS = [
   ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'],
@@ -507,11 +478,7 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     allowedNames(schema) !== undefined ||
     KEY_NAMING_KEYWORDS.some(_ => _ in schema)
   if (options.additionalProperties === false && !namesKeys) {
-    if (partsOfObjects(rootSchema).has(schema)) {
-      delete schema.required // (`object`, as an index signature would open all of the object that this is a part of)
-    } else {
-      schema.additionalProperties = true
-    }
+    schema.additionalProperties = true
     return
   }
   // (`propertyNames` may have closed it already, to all but some names)
@@ -566,7 +533,7 @@ const withTooManyDependencies = memoize((rootSchema: LinkedJSONSchema): Readonly
       const {allOf, extends: bases} = one
       ;[allOf, bases, partsOfOtherTypes(one)?.member]
         .flat()
-        .forEach(_ => isPlainObject(_) && together.add(_ as unknown as LinkedJSONSchema))
+        .forEach(_ => isPlainObject(_) && together.add(_ as LinkedJSONSchema))
     }
     if ([...together].flatMap(requiredDependencies).length > MAX_DEPENDENCIES) {
       together.forEach(_ => tooMany.add(_))
@@ -1027,7 +994,6 @@ export function normalize(
 ): NormalizedJSONSchema {
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
-    partsOfObjects(rootSchema)
   }
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)

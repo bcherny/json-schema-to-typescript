@@ -285901,13 +285901,11 @@ exports[`extends.memberlessBase.ts 1`] = `
  */
 
 export type SingleBase = object;
-export type ListBase = object;
 export type HeldBase = object;
 export type MemberlessBase = object;
 export type EnumBase = {a: "x"} & {
   [k: string]: unknown;
 };
-export type NotJustABase = object;
 
 export interface Extending {
   single?: Single;
@@ -285932,9 +285930,12 @@ export interface Extending {
 export type Single = SingleBase & {
   a?: string;
 };
-export type List = ListBase & {
+export interface List extends ListBase {
   a?: string;
-};
+}
+export interface ListBase {
+  [k: string]: unknown;
+}
 export interface Untyped extends UntypedBase {
   a?: string;
 }
@@ -285955,9 +285956,12 @@ export interface NotABase {
 export type Enum = EnumBase & {
   a?: string;
 };
-export type Another = NotJustABase & {
+export interface NotJustABase {
+  [k: string]: unknown;
+}
+export interface Another extends NotJustABase {
   a?: string;
-};
+}
 "
 `;
 
@@ -289098,11 +289102,15 @@ export interface PlainObjects {
       [k: string]: unknown;
     };
   };
-  member?: object & {
+  member?: {
+    [k: string]: unknown;
+  } & {
     a?: string;
   };
   memberOfClosed?: (
-    | object
+    | {
+        [k: string]: unknown;
+      }
     | {
         a: string;
       }
@@ -289110,7 +289118,9 @@ export interface PlainObjects {
     a?: string;
     b?: string;
   };
-  base?: object & {
+  base?: {
+    [k: string]: unknown;
+  } & {
     a?: string;
   } & {
     b?: string;

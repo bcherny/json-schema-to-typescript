@@ -115,7 +115,7 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     'an object that names no keys, in allOf with one that does',
     {allOf: [{type: 'object'}, {type: 'object', properties: {a: {type: 'string'}}}]},
     [{}, {a: 'x'}],
-    [{a: 1}, {b: 1}],
+    [{a: 1}],
     {additionalProperties: false},
   ],
   [
