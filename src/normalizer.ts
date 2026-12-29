@@ -1,3 +1,4 @@
+import {carryDefaults, noteDropped} from './defaults'
 import {isAddress, nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
@@ -556,7 +557,7 @@ rules.set('Turn required dependencies into unions', (schema, _, options, _key, _
       // (whether other properties are allowed is for the schema itself to say)
       const either = {properties: {[key]: false}, additionalProperties: false, required: []}
       const or = {
-        ...(otherTypes.length && {properties: Object.fromEntries(others.map(_ => [_, schema.properties![_]]))}),
+        ...(otherTypes.length && {properties: pick(schema.properties!, others)}),
         additionalProperties: false,
         required: others,
       }
@@ -962,6 +963,10 @@ rules.set(
     if (kept.length === members.length) {
       return
     }
+    noteDropped(
+      kept.length === 0 ? schema : members,
+      members.filter(_ => !kept.includes(_)),
+    )
     if (kept.length === 0) {
       delete schema.allOf
     } else {
@@ -1023,4 +1028,10 @@ export function normalize(
     }
   }
   return rootSchema as NormalizedJSONSchema
+}
+
+function pick<T extends object>(properties: T, keys: string[]): T {
+  const picked = Object.fromEntries(keys.map(_ => [_, properties[_ as keyof T]])) as T
+  carryDefaults(picked, properties)
+  return picked
 }

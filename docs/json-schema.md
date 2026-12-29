@@ -8,6 +8,7 @@
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#choose-the-type-yourself)) |
+| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, and editors suggest `"a"` |
 | `required` | a property without `?` |
 | `additionalProperties` | an index signature: `[k: string]: T` |
 | `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
@@ -23,14 +24,15 @@
 | `$ref` | the referenced type, from the same file, another file or a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A` |
 | `description`, `deprecated` | JSDoc comment, `@deprecated` |
+| `default` | `@default 18` in the comment of the property, unless it is longer than 100 characters |
 
 ## Type names
 
 A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`, else its file. To choose names yourself, use [`customName`](options.md).
 
-- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`.
+- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if another type wants that name.
 - **Same title, same type:** schemas that are identical share one type.
-- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name.
+- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name if anything uses it as it is.
 
   ```json
   {
@@ -38,17 +40,19 @@ A type is named after its schema's `title`, else its `$id`, else its key in `def
     "properties": {
       "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
       "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
-    }
+    },
+    "additionalProperties": false
   }
   ```
 
   ```ts
   export interface Config {
-    home?: HomeAddress
-    server?: ServerAddress
+    home?: HomeAddress;
+    server?: ServerAddress;
   }
   ```
 
+- **Items without a name** get one if an array with `maxItems` or `minItems` would repeat them so often that it makes the output shorter: `PersonFriendsItem` for the property `friends` of `Person`. To choose the name, give the items a `title`.
 - **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
 
 ## Choose the type yourself
@@ -73,6 +77,8 @@ export const enum Level {
   High = 2
 }
 ```
+
+Write such types to a `.ts` file (`-o level.ts`), not a `.d.ts` file. An enum is also a value, and a `.d.ts` file has none, so bundlers such as esbuild can't build code that uses `Level.High`.
 
 Give one distinct name per value. A name that looks like a number gets a leading underscore (`_1`). If the `enum` holds anything besides strings and numbers, it becomes a union and the names are not used.
 

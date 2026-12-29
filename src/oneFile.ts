@@ -1,4 +1,6 @@
+import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
+import {declareRepeatedItems, namesIn} from './items'
 import {declarationFinder, Declared, Module} from './modules'
 import {groupBy, rootNameFromFile, typeName} from './names'
 import {Options} from './index'
@@ -39,19 +41,28 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   }
   const renamed = others.filter(_ => names.has(_))
   const aliases = renamed.filter(_ => _.ast.type !== 'ENUM').map(_ => aliasOf(_.ast, names.get(_)!))
-  forgetGeneratedTypes() // (they have the names from before)
 
   const isEnumAlias = (ast: AST) => fileAliases.get(ast)?.type === 'ENUM'
   const isKept = (ast: AST) => kept.get(ast as ASTWithStandaloneName)?.ast === ast
   const {enums, interfaces, types} = declarations
-  const text = generateDeclarations(
+  forgetGeneratedTypes() // (they have the names from before)
+  const unique = declareRepeatedItems(
     {
       enums: enums.map(_ => _.filter(isKept)).filter(_ => _.length),
       interfaces: interfaces.filter(isKept),
       types: [...types.filter(_ => isKept(_) && !isEnumAlias(_)), ...aliases],
     },
+    [
+      ...provided,
+      ...modules.flatMap(_ => _.reservedNames),
+      ...names.values(),
+      ...[...fileAliases.keys()].map(_ => _.standaloneName!),
+      ...namesIn(bannerComment || ''),
+    ],
     modules[0].options,
   )
+  forgetGeneratedTypes() // (they lack the new names)
+  const text = generateDeclarations(unique, modules[0].options)
   // (last, as those are values: an `enum` has to be there first)
   const enumAliases = [
     ...declarations.types.filter(_ => isKept(_) && isEnumAlias(_)).map(_ => [_, fileAliases.get(_)!] as const),
@@ -379,7 +390,7 @@ function membersWithin(ast: AST, mentions?: Mentions): {named: ASTWithStandalone
   return {named: [...named], unnamed: [...unnamed]}
 }
 
-/** The declaration of `ast`, by which types are compared */
+/** The declaration of `ast`, by which types are compared (their defaults don't count) */
 function textOf(ast: ASTWithStandaloneName, options: Options): string {
   const type = ast.ownComment ? {...ast, comment: ast.ownComment.comment} : ast
   const only = {enums: [], interfaces: [], types: []}
@@ -389,7 +400,7 @@ function textOf(ast: ASTWithStandaloneName, options: Options): string {
       : type.type === 'INTERFACE'
         ? {...only, interfaces: [type]}
         : {...only, types: [type]}
-  return generateDeclarations(declaration, options).join('\n')
+  return generateDeclarations(declaration, options, false).join('\n')
 }
 
 /** For each declaration, the one that stands for all that are the same: in name, text, and what they refer to */
@@ -417,6 +428,10 @@ function mergeSame(
       first.set(classes[i], declaration)
     }
   })
+  const sameTypes = new SameTypes(links)
+  links.forEach((target, copy) => sameTypes.add(copy, target))
+  all.forEach(({ast}, i) => sameTypes.add(first.get(classes[i])!.ast, ast))
+  sameTypes.leaveOutOthers()
   return new Map(all.map(({ast}, i) => [ast, first.get(classes[i])!]))
 }
 

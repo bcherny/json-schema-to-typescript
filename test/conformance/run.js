@@ -753,6 +753,8 @@ function typeChecker(ts) {
         [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)].map(d => ({
           line: d.start === undefined ? -1 : sf.getLineAndCharacterOfPosition(d.start).line,
           message: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ').slice(0, 240)}`,
+          // (the message can be too long to get to this)
+          isExtraProperty: ts.flattenDiagnosticMessageText(d.messageText, ' ').includes('known properties'),
         })),
       )
     }
@@ -760,12 +762,13 @@ function typeChecker(ts) {
   }
 }
 
-// for bench/compare and test/schemastore
+// for bench/compare, test/schemastore and test/fuzz/values.js
 module.exports = {
   checkRejections,
   compare,
   fetchRepository,
   fetchSuite,
+  literal,
   loadSuite,
   metaschemaFile,
   printTotals,
@@ -774,4 +777,5 @@ module.exports = {
   stringify,
   summaries,
   totals,
+  typeChecker,
 }

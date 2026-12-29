@@ -57,6 +57,7 @@ CI also runs these. Run `bun run build:server` first.
 | `bun run browser` | The package runs in Chrome, bundled without any setup. Set `CHROME` to its path if it isn't found |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
 | `bun run fuzz:cli` | 2,000 random commands do what they should ([more](test/fuzz/README.md#the-command-line)) |
+| `bun run fuzz:values` | The types of 1,000 random schemas accept valid values ([more](test/fuzz/README.md#values)) |
 
 If your change affects speed, compare `node bench/bench.mjs` before and after it ([more](bench/README.md)). CI doesn't run this one.
 

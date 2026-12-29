@@ -1,3 +1,4 @@
+import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {readDocument, RefOptions, Resolver} from './files'
@@ -159,6 +160,11 @@ export async function dereference(
   // (what is at a URL may well be a `schema` or `v1`)
   const local = others.filter(_ => !isUrl(fileKey(_.location)))
   local.forEach(_ => nameAfterFile(_.root, stripExtension(fileKey(_.location))))
+  // (before the tags, which are in each object)
+  readDefaults(
+    documents.map(_ => _.root),
+    _ => links.get((_ as JSONSchema).$ref!)?.target?.node,
+  )
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }

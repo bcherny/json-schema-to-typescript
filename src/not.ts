@@ -1,3 +1,4 @@
+import {carryDefaults} from './defaults'
 import {DESCRIPTIVE_KEYWORDS} from './keywords'
 import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './members'
 import {allowsAnything} from './typesOfSchema'
@@ -194,6 +195,9 @@ function excludeKeys(schema: LinkedJSONSchema, excluded: string[][], isPart: boo
     if (hasOwnKeys(schema) || isEmpty) {
       // (the same map if possible, as it says where its schemas are written)
       const properties = isMapShared || !schema.properties ? {...schema.properties} : schema.properties
+      if (schema.properties && isMapShared) {
+        carryDefaults(properties, schema.properties)
+      }
       schema.properties = Object.assign(properties, without(single, false).properties)
     } else if (single.length) {
       allOf.push(without(single, !isPart))

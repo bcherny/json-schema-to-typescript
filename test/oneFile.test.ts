@@ -36,6 +36,59 @@ const compile = (files: Record<string, unknown>, options: Partial<Options> = {})
 const object = (properties: object, rest: object = {}) => ({type: 'object', properties, ...rest})
 
 suite('one output for several files', () => {
+  test('a list of values that allows any other string is referred to by its name', async () => {
+    const shell = {type: 'string', anyOf: [{enum: ['a', 'b']}, {minLength: 5}]}
+    const text = await compile({
+      'common.json': {definitions: {Shell: shell}},
+      'one.json': object({
+        shell: {$ref: 'common.json#/definitions/Shell'},
+        either: {anyOf: [{$ref: 'common.json#/definitions/Shell'}, {type: 'number'}]},
+      }),
+    })
+    expect(text).toContain('export type Shell = "a" | "b" | (string & {});')
+    expect(text).toContain('shell?: Shell;')
+    expect(text).toContain('either?: Shell | number;')
+  })
+
+  test('the items that a type would repeat get a name once all other types have theirs', async () => {
+    const lines = {
+      type: 'array',
+      maxItems: 5,
+      items: object({text: {type: 'string'}, language: {type: 'string'}, script: {}}),
+    }
+    const Address = object({lines})
+    const Lines = {anyOf: [{type: 'null'}, lines]}
+    const definitions = {Address, AddressLinesItem: object({other: {}})}
+    const types = await compile({
+      'a.json': object(
+        {home: {$ref: '#/definitions/Address'}, all: {$ref: '#/definitions/Lines'}},
+        {definitions: {Address, Lines}},
+      ),
+      'b.json': object(
+        {home: {$ref: '#/definitions/Address'}, x: {$ref: '#/definitions/AddressLinesItem'}},
+        {definitions},
+      ),
+      'c.json': object({all: {$ref: 'a.json#/definitions/Lines'}}),
+      // (an alias of an `enum`, which is printed after all else)
+      'lines-item.json': {$ref: 'd.json#/definitions/Kind'},
+      'd.json': {definitions: {Kind: {enum: [1, 2], tsEnumNames: ['One', 'Two']}}},
+    })
+    expect(types.match(/^export (const )?\w+ \w+/gm)!.sort()).toEqual([
+      'export const enum Kind',
+      'export import LinesItem',
+      'export interface A',
+      'export interface Address',
+      'export interface AddressLinesItem',
+      'export interface B',
+      'export interface C',
+      'export type AddressLinesItem1',
+      'export type D',
+      'export type Lines',
+      'export type LinesItem1',
+    ])
+    expect(types).toContain('all?: Lines;')
+  })
+
   test('declares a type once that several files use, also by its `$id`', async () => {
     const types = await compile({
       'address.json': object({city: {type: 'string'}}, {$id: 'https://example.com/address', title: 'Address'}),

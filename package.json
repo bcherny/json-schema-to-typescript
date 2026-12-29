@@ -1,6 +1,6 @@
 {
   "name": "json-schema-to-typescript",
-  "version": "18.0.0-rc.3",
+  "version": "18.0.0-rc.5",
   "description": "compile json schema to typescript typings",
   "main": "dist/src/index.js",
   "bin": {
@@ -22,6 +22,7 @@
     "format-check": "prettier \"{src,test,playground,playground/src}/*.ts\" --check",
     "fuzz:ci": "node test/fuzz/ci.js --start 1 --seeds 500 --out fuzz-report.json",
     "fuzz:cli": "node test/fuzz/cli.js",
+    "fuzz:values": "node test/fuzz/values.js",
     "corpus": "node test/corpus/run.js --e2e",
     "schemastore": "node test/schemastore/run.js",
     "browser": "node test/browser/run.js",

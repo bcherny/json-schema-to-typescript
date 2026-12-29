@@ -1,10 +1,12 @@
 import {Options} from '.'
+import {keepSharedDefaults} from './defaults'
 import {generateType} from './generator'
 import {
   AST,
   hasComment,
   hasStandaloneName,
   isLiteralUnion,
+  isOpenEnum,
   matchesAnything,
   omitStandaloneName,
   T_ANY,
@@ -90,6 +92,14 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
           log('cyan', 'optimizer', '[A & B & Unknown] -> [A & B]', optimizedAST)
           optimizedAST.params = constrained
         }
+
+        // [("a" | string) & string] -> ["a" | string], for editors to suggest "a": see `generateMember`
+        const isString = (_: AST) => _.type === 'STRING' && !hasStandaloneName(_)
+        // (a deprecated one says so where a union has it as a member: see `memberComment`)
+        if (!optimizedAST.deprecated && optimizedAST.params.some(isString) && optimizedAST.params.some(isOpenEnum)) {
+          log('cyan', 'optimizer', '[("a" | string) & string] -> ["a" | string]', optimizedAST)
+          optimizedAST.params = optimizedAST.params.filter(_ => !isString(_))
+        }
       }
 
       // [A | never] -> [A]
@@ -120,15 +130,30 @@ function optimizeNode(ast: AST, options: Options, processed: Processed): AST {
         if (rest.every(_ => generateStructuralType(_, options, processed) === type)) {
           log('cyan', 'optimizer', '[A (named), A] -> [A (named)]', optimizedAST)
           drop(optimizedAST, ...optimizedAST.params.filter(_ => _.standaloneName === undefined))
-          optimizedAST.params = optimizedAST.params.filter(_ => _.standaloneName !== undefined)
+          const [named, unnamed] = [true, false].map(is =>
+            optimizedAST.params.filter(_ => (_.standaloneName !== undefined) === is),
+          )
+          // (in an intersection, the name is of a type that says its own)
+          if (optimizedAST.type === 'UNION') {
+            named.forEach(kept => unnamed.forEach(_ => keepSharedDefaults(kept, _)))
+          }
+          optimizedAST.params = named
         }
       }
 
       // [A, B, B] -> [A, B]
-      const types = new Set<string>()
+      const types = new Map<string, AST>()
       const params = optimizedAST.params.filter(_ => {
-        const {size} = types
-        return types.add(generateType(_, options)).size > size
+        const type = generateType(_, options)
+        const same = types.get(type)
+        if (same) {
+          if (optimizedAST.type === 'UNION' || !hasStandaloneName(same)) {
+            keepSharedDefaults(same, _, optimizedAST.type === 'INTERSECTION')
+          }
+          return false
+        }
+        types.set(type, _)
+        return true
       })
       if (params.length !== optimizedAST.params.length) {
         log('cyan', 'optimizer', '[A, B, B] -> [A, B]', optimizedAST)

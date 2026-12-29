@@ -47,7 +47,7 @@ test('keywordComments: a value can be read back from its tag', async () => {
   const properties = Object.fromEntries(values.map((_, i) => [`p${i}`, {default: _, examples: [_]}]))
   const found = await compileProperties(properties)
   values.forEach((value, i) => {
-    expect(Object.keys(found[`p${i}`].tags)).toEqual(['default', 'examples'])
+    expect(Object.keys(found[`p${i}`].tags)).toEqual(['examples', 'default'])
     expect(JSON.parse(found[`p${i}`].tags.default)).toEqual(value)
     expect(JSON.parse(found[`p${i}`].tags.examples)).toEqual([value])
   })

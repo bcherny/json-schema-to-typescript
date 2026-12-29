@@ -16,9 +16,8 @@ const TAG_LINES = /\n*^\0@.*$/gm
 const isNumber = (_: unknown) => typeof _ === 'number'
 const isTrue = (_: unknown) => _ === true
 
-/** The keywords, in the order they are printed, and the values that say something */
+/** The keywords, in the order they are printed, and the values that say something. (See defaults.ts for `default`) */
 const KEYWORDS: Record<string, (value: unknown, options: Options) => boolean> = {
-  default: _ => _ !== undefined,
   examples: _ => Array.isArray(_) && _.length > 0,
   // (the type shows a format that `formatTypes` lists)
   format: (_, {formatTypes}) => typeof _ === 'string' && /^[\w.-]+$/.test(_) && !hasOwn(formatTypes, _),

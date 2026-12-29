@@ -9,7 +9,7 @@ How this library compares with others that make TypeScript types from JSON Schem
 | Schemas that refer to themselves | yes | [some](../bench/compare/results.md#recursive-schemas) | no | [some](../bench/compare/results.md#recursive-schemas) |
 | Comments from `description` | yes | yes | no | yes |
 | Runs in the browser | [yes](api.md#in-a-browser) | yes | nothing to run | yes, with some setup |
-| Install size | 3.4 MB | 12.8 MB | 0.5 MB | 15.8 MB |
+| Install size | 3.1 MB | 12.8 MB | 0.5 MB | 15.8 MB |
 
 We also measured accuracy and speed:
 

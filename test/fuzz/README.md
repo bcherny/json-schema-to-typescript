@@ -71,6 +71,42 @@ These are the rules:
 
 Most commands run inside one process, which is much faster than starting Node.js for each. The last 20 (`--processes`) do start it.
 
+## Values
+
+[values.js](values.js) looks for types that are too strict. It makes random schemas with values for them, and [Ajv](https://ajv.js.org) says which values are valid. TypeScript then has to accept each of those.
+
+```sh
+bun run build:server
+bun run fuzz:values                              # the 1,000 schemas that CI tries, in about 30 s
+bun run fuzz:values --start 5000 --seeds 1000    # others
+```
+
+A schema with definitions is compiled three times: with `compile`, with `compileFiles` (`--imports`), and into one file. For the last two, its definitions are in a file of their own.
+
+If a type rejects a valid value, the run fails and prints the smallest schema and value that show it. If we forgot that a list can be empty, it would be something like this:
+
+```
+seed 7: the type rejects a valid value, with compile(). The smallest case:
+  schema:  {"type":"array","maxItems":1}
+  value:   []
+  error:   TS2322: Type '[]' is not assignable to type '[unknown]'.
+```
+
+There are four kinds of findings:
+
+| kind | meaning |
+|---|---|
+| `rejected` | the type rejects a valid value |
+| `inferred` | it does, but accepts the value if you write `'x' as const` for `'x'`. The type is right, and TypeScript infers `string` where it needs `'x'`, as in `{[k: string]: "x"} & {a?: string \| null}` |
+| `invalid output` | the output has a type error |
+| `error` | the schema doesn't compile |
+
+Fix the bug if you can. If not, or if it's an `inferred` one, add its seed to [known-values.json](known-values.json) with the reason. When a listed seed is fine again, the run says so.
+
+[A daily run](../../.github/workflows/daily.yml) tries 10,000 new schemas. With `--any-seed`, it ignores what is like an entry in known-values.json, whatever the seed: the same kind, and an error that matches the entry's `message`, if it has one.
+
+It says nothing about types that are too loose: [conformance](../conformance/README.md) counts those. The schemas are made in [valueCases.js](valueCases.js), which leaves out what we reject on purpose. If you change it, every seed gives another schema, so update known-values.json.
+
 ## Changing these scripts
 
 - Git ignores `*.js` in this repo, so add new files with `git add -f`. They are plain JavaScript to stay out of the TypeScript build.

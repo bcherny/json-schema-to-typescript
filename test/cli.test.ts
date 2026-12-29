@@ -768,6 +768,7 @@ suite('CLI', () => {
   // What test/fuzz/cli.js found, each in a folder of its own. Files are given by their text
   const S = '{"title": "Foo", "type": "string"}'
   const TYPES = 'export type Foo = string;'
+  const ENUM = '{"title": "Level", "enum": [1, 2], "tsEnumNames": ["Low", "High"]}'
   const isWindows = process.platform === 'win32'
   const CLIQUE = ['1', '2', '3', '4', '5', '6', '7', '8']
   type Found = {
@@ -912,6 +913,19 @@ suite('CLI', () => {
       links: {'in/linked': 'other'},
       args: 'in in',
       outputs: {'in/a.d.ts': TYPES},
+    },
+    {
+      name: 'enums in .d.ts files, with one warning for all',
+      files: {'in/a.json': ENUM, 'in/b.json': ENUM},
+      args: 'in out',
+      warning: '"out/a.d.ts" has an enum, Level.',
+      outputs: {'out/a.d.ts': 'enum Level', 'out/b.d.ts': 'enum Level'},
+    },
+    {
+      name: 'an enum in a .ts file',
+      files: {'a.json': ENUM},
+      args: 'a.json a.ts',
+      outputs: {'a.ts': 'enum Level'},
     },
     {
       name: 'a schema that a link leads to as well has the types of its own path',

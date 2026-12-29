@@ -1,3 +1,4 @@
+import {defaultTextOf} from './defaults'
 import {JSONSchema4Type, JSONSchema4TypeName} from 'json-schema'
 import {Options} from './'
 import {applySchemaTyping} from './typesOfSchema'
@@ -1360,7 +1361,7 @@ function nameFor(
       return definitionKey === undefined
         ? {
             standaloneName: wish?.name ?? nameByKey(keyName),
-            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source},
+            naming: {source: wish?.source === 'definition' ? 'key' : wish?.source, fullName: wish?.fullName},
           }
         : byKey(`${wish?.name ?? definitionKey} enum`)
     }
@@ -1383,6 +1384,8 @@ function nameFor(
       wish || definitionKey !== undefined || title !== undefined || origin || isDefinitionCopy !== undefined
         ? {
             source: isByKey || (!wish && definitionKey === undefined) ? 'key' : wish?.source,
+            // (the URL is that of the definition itself, not of what adds to it)
+            fullName: isDefinitionCopy ? undefined : wish?.fullName,
             definitionKey,
             title,
             origin,
@@ -1498,6 +1501,7 @@ function parseSchema(
       isRequired(schema, key, value) ||
       (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
     isUnreachableDefinition: false,
+    defaultText: defaultTextOf(schema.properties!, key),
     siblingPatterns,
     isReference: isReference(value, schema.properties!, key),
     keyName: key,
