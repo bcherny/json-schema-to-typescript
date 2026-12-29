@@ -993,6 +993,15 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{kind: 'c'}, {}],
   ],
   [
+    'a closed then that extends another schema, whose properties it allows too',
+    ifA(
+      {extends: {title: 'Base', type: 'object', properties: {p: text}}, properties: {kind: {}}, ...CLOSED},
+      {p: text},
+    ),
+    [{kind: 'a', p: '1'}, {kind: 'b'}],
+    [{kind: 'a', p: 1}, {kind: 'c'}],
+  ],
+  [
     'a closed then next to minProperties',
     {
       type: 'object',
@@ -1107,6 +1116,22 @@ suite('if, then and else', () => {
     for (const one of [schema, both]) {
       expect((await compileWith(one, {readonlyKeyword: true})).replace(/readonly x/g, '')).not.toMatch(/\bx\??:/)
     }
+  })
+
+  test('a property is only readonly for the values whose closed then says so', async () => {
+    const x = {type: 'string', readOnly: true}
+    const ifB = {if: {properties: {kind: {const: 'b'}}}, then: {properties: {kind: {}, x}, ...CLOSED}}
+    const schema = {...ifA({properties: {kind: {}, x: {}}, ...CLOSED}), allOf: [ifB]}
+    expect(await compileWith(schema, {readonlyKeyword: true})).not.toMatch(/kind: "a";\s*readonly x/)
+  })
+
+  test('a closed then leaves what the schema says of other keys as it is', async () => {
+    const closed = {properties: {kind: {}, x: text}, ...CLOSED}
+    const AnyValue = {title: 'AnyValue', description: 'Whatever'}
+    const named = ifA(closed, {}, {additionalProperties: {$ref: '#/definitions/AnyValue'}, definitions: {AnyValue}})
+    expect(await compileWith(named)).toContain('[k: string]: AnyValue;')
+    const readOnly = ifA(closed, {}, {additionalProperties: {readOnly: true}})
+    expect(await compileWith(readOnly, {readonlyKeyword: true})).toContain('readonly [k: string]: unknown;')
   })
 
   test('a property that only a closed then lists is no any with unknownAny: false', async () => {

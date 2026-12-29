@@ -244,15 +244,18 @@ function findUnions(
   const declared = declarationsIn(wholes)
   const canHaveOthers = !isClosed && [...wholes].every(isUntyped)
 
+  const everywhere = everythingIn(schema)
   // (an interface of its own says whether there can be others, and no other schema in it does)
   const canClose =
     canHaveOthers &&
-    // (each member repeats properties, and one that others say is `readonly` has to be so there too)
-    (isAlone || !options.readonlyKeyword) &&
     hasOwnKeys(schema) &&
-    ![...wholes].some(_ => (_ !== schema && isPlainObject(_.properties)) || _.propertyNames !== undefined)
-
-  const everywhere = everythingIn(schema)
+    ![...wholes].some(_ => _ !== schema && isPlainObject(_.properties)) &&
+    // (what it says of others, such as a description, would be lost)
+    ![...wholes].some(
+      _ => [_.additionalProperties, _.unevaluatedProperties].some(isPlainObject) || _.propertyNames !== undefined,
+    ) &&
+    // (each member repeats properties, and one that others say is `readonly` has to be so there too)
+    (!options.readonlyKeyword || (isAlone && !hasReadOnly(withBranches(everywhere))))
   const isUntypedEverywhere = isAlone && [...everywhere].every(isUntyped)
   const elsewhere = declarationsIn(everywhere)
   // With a `default`, a property that a valid object doesn't have is there in its type
@@ -275,13 +278,6 @@ function findUnions(
     }
     const isKept = own.length > 0 && own.every(isReadOnly)
     return own.length || !options.readonlyKeyword ? ({tsType: ANYTHING, readOnly: isKept} as Schema) : false
-  }
-
-  const readOnly = new Set<string>()
-  for (const {properties} of withBranches(everywhere)) {
-    Object.entries(isPlainObject(properties) ? properties! : {}).forEach(
-      ([key, _]) => isReadOnly(_) && readOnly.add(key),
-    )
   }
 
   const names = namesIn(everywhere)
@@ -369,12 +365,7 @@ function findUnions(
         const listed = new Set([key, ...excluded, ...one.required, ...one.properties.map(_ => _[0])])
         for (const name of allowed[0]) {
           if (isAllowed(name) && !listed.has(name) && !declared(name).length) {
-            one.properties.push([
-              name,
-              isUnknown(name) && options.unknownAny && !readOnly.has(name)
-                ? ({} as Schema)
-                : {tsType: ANYTHING, readOnly: readOnly.has(name)},
-            ])
+            one.properties.push([name, isUnknown(name) && options.unknownAny ? ({} as Schema) : {tsType: ANYTHING}])
           }
         }
       }
@@ -447,6 +438,10 @@ function declarationsIn(schemas: Iterable<Schema>): (key: string) => Schema[] {
     }
   }
   return key => all.get(key) ?? []
+}
+
+function hasReadOnly(schemas: Iterable<Schema>): boolean {
+  return [...schemas].some(({properties}) => isPlainObject(properties) && Object.values(properties!).some(isReadOnly))
 }
 
 /** The names in the `properties` of the schemas */
@@ -546,8 +541,8 @@ function readDemands(
     return true
   }
   seen.add(schema)
-  const {additionalProperties, allOf, not, patternProperties, properties, required} = schema as Schema
-  if (additionalProperties === false && patternProperties === undefined) {
+  const {additionalProperties, allOf, not, properties, required} = schema as Schema
+  if (additionalProperties === false && isUntyped(schema as Schema)) {
     demands.allowed.push(isPlainObject(properties) ? properties! : NO_PROPERTIES)
   }
   for (const name of Array.isArray(required) ? required : []) {
