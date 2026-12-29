@@ -85,6 +85,40 @@ To update them, run the same without --check.
 
 It doesn't notice types that are left over from a schema you deleted. Delete those yourself. (`--watch` does it for you if it is running when you delete the schema.)
 
+## Check data while your program runs
+
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. [Ajv](https://ajv.js.org), a separate package, can, with the same schema. Give `compile` the generated type, and data that passes the check has that type:
+
+```ts
+import {readFileSync} from 'node:fs'
+import {Ajv} from 'ajv'
+import type {Person} from './types/person.js'
+
+const schema = JSON.parse(readFileSync('schemas/person.json', 'utf8'))
+const isPerson = new Ajv().compile<Person>(schema)
+
+const data: unknown = JSON.parse(readFileSync('ada.json', 'utf8'))
+if (isPerson(data)) {
+  console.log(data.name) // data is a Person here
+} else {
+  console.error(isPerson.errors)
+}
+```
+
+Where the type and the check can differ:
+
+- TypeScript can't tell whether the type belongs to the schema, so keep the two lines together.
+- Say `"type": "object"` in the schema. Without it, `null` and strings pass the check too.
+- Ajv doesn't convert data. If [`tsType`](json-schema.md) or [`formatTypes`](options.md) makes a date a `Date`, it is still a string.
+- With `removeOptionalIfDefaultExists`, use `new Ajv({useDefaults: true})`, which fills in the defaults.
+
+What Ajv needs for some schemas:
+
+- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html).
+- For a `format`, such as `date`, [ajv-formats](https://github.com/ajv-validator/ajv-formats).
+- For our own keywords, `new Ajv({keywords: ['tsType', 'tsEnumNames']})`.
+- For a `$ref` to another file, [that schema too](https://ajv.js.org/guide/combining-schemas.html).
+
 ## Many schemas, one output
 
 If the output is a `.ts` file, all of the types go into it. A type that several schemas use is there once:
