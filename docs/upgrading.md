@@ -38,6 +38,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | No type `FamilyName` | 18 | The title of a plain type, such as `string`, is now a comment. Use `string`, or move the schema to `definitions` to keep the name. |
 | `Cannot find module './types/address'` | 18 | With a glob, the output keeps your folders: look in `types/v2/address`. |
 | No type `User`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |
+| `Duplicate identifier 'PersonFriendsItem'`, where you put the output of several `compile()` calls into one file | 18 | The items of an array with `maxItems` can get a type of their own, named after the type around them. Give each schema its own name: its `title` or, without one, the name you pass to `compile()`. For schemas that share definitions, use `json2ts -i schemas/ -o types.d.ts`, which writes each type once. |
 | `An interface can only extend an object type` | 17, 18 | The type is now a union. Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
@@ -46,7 +47,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `missing the following properties from type 'Record<Shell, …>'` | 18 | `Shell` lists some values and also allows any other string, and is no longer just `string`. Write `Record<string, …>`, which is what it was. |
 | `Type 'null' is not assignable` | 16 | The schema says `nullable: true`. Handle `null`. |
 | `does not exist on type 'never'` | 18 | Your code tests for a type that the schema doesn't allow, such as a number where it says `boolean`. Remove the test, or fix the schema. |
-| `not assignable to type '{ [k: string]: never; }'` | 17 | The schema allows no keys: it has `"additionalProperties": false`, or an empty `properties` with the option `additionalProperties: false`. It used to be `{}`, which takes almost any value. If it should allow keys, add `"additionalProperties": true` to it. |
+| `not assignable to type '{ [k: string]: never; }'`, or `to 'string' index type 'never'` | 17 | The schema allows no keys: it has `"additionalProperties": false`, or an empty `properties` with the option `additionalProperties: false`. It used to be `{}`, which takes almost any value. If it should allow keys, add `"additionalProperties": true` to it. |
 | No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" is gone. Look for the type's name instead, or choose the name with [`customName`](options.md). |
 | `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. The output is always laid out. |
 | `not assignable to type 'never'` | 17, 18 | The schema doesn't allow the property, or not together with the others. Remove it from your value, or fix the schema. |
