@@ -296,6 +296,15 @@ suite('references within a document', () => {
     }
   })
 
+  test('a member with a definition around it in its `oneOf` is bound to the `type` of that', async () => {
+    const member = {anyOf: [{type: 'string'}], oneOf: [{$ref: '#/definitions/B'}]}
+    const schema = {
+      properties: {b: {$ref: '#/definitions/B'}},
+      definitions: {B: {type: 'boolean', oneOf: [member]}},
+    }
+    expect(await compile(schema as JSONSchema, 'Root')).toContain('export type B = boolean & never;')
+  })
+
   test('definitions that are all in the `anyOf` of each other', async () => {
     const anyOf = Array.from({length: 12}, (_, i) => ({$ref: `#/definitions/D${i}`}))
     const definitions = Object.fromEntries(
