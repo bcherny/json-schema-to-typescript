@@ -5,6 +5,7 @@ import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import {compileFromFile, compileToOneFile, Options} from '../src'
 import {getTestCases, hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -649,12 +650,12 @@ suite('one output on the command line', () => {
   }
   const run = (cwd: string, ...args: string[]) => {
     const {status, stdout, stderr} = spawnSync(process.execPath, [CLI, ...args], {cwd, encoding: 'utf-8'})
-    return {status, stdout, stderr}
+    return {status, stdout, stderr: withoutSuccess(stderr)}
   }
 
   test('takes a folder or a glob, and prints the same without an output', () =>
     withFiles(FILES, dir => {
-      expect(run(dir, '-i', 'schemas', '-o', 'new/types.d.ts')).toMatchObject({status: 0, stderr: ''})
+      expect(run(dir, '-i', 'schemas', '-o', 'new/types.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
       const types = readFileSync(join(dir, 'new/types.d.ts'), 'utf-8')
       expect(types.match(/interface Bee/g)).toHaveLength(1)
       expect(types.match(/DO NOT MODIFY/g)).toHaveLength(1)
@@ -666,8 +667,8 @@ suite('one output on the command line', () => {
   test('can be next to the schemas, and be made again', () =>
     withFiles(FILES, dir => {
       for (let i = 0; i < 2; i++) {
-        expect(run(dir, 'schemas', 'schemas/index.d.ts')).toMatchObject({status: 0, stderr: ''})
-        expect(run(dir, 'schemas', 'schemas/types.ts')).toMatchObject({status: 0, stderr: ''})
+        expect(run(dir, 'schemas', 'schemas/index.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+        expect(run(dir, 'schemas', 'schemas/types.ts')).toEqual({status: 0, stdout: '', stderr: ''})
       }
     }))
 

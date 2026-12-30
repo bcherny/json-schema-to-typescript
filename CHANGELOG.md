@@ -8,7 +8,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
-- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. This goes to standard output, but never along with types that you send there.
+- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice.
 
 ## 18.1.0
 

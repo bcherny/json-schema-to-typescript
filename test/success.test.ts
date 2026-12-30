@@ -26,14 +26,14 @@ const SCHEMAS = {
   },
 }
 
-/** What it prints to standard output */
+/** What it says, on standard error */
 function run(...args: string[]): string {
   const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {
     cwd: directory,
     encoding: 'utf-8',
   })
-  expect({status, stderr}).toEqual({status: 0, stderr: ''})
-  return stdout.replace(/\d+ ms/, 'N ms')
+  expect({status, stdout}).toEqual({status: 0, stdout: ''})
+  return stderr.replace(/\d+ ms/, 'N ms')
 }
 
 describe.skipIf(hasOnly())('json2ts says what it did', () => {
@@ -71,6 +71,10 @@ describe.skipIf(hasOnly())('json2ts says what it did', () => {
     expect(run('upload.schema', 'upload.d.ts')).toStartWith('Wrote upload.d.ts with Upload, Owner, ')
   })
 
+  test('a tidy path', () => {
+    expect(run('-i', 'n*.json', '-o', 'tidy/')).toBe('Wrote tidy/name.d.ts with Name (N ms)\n')
+  })
+
   test('the number of files, if there are several', () => {
     expect(run('-i', '*.json', '-o', 'types')).toBe('Wrote 2 files (N ms)\n')
   })
@@ -80,19 +84,19 @@ describe.skipIf(hasOnly())('json2ts says what it did', () => {
     expect(run('name.json', 'checked.d.ts', '--check')).toBe('The types are up to date\n')
   })
 
-  test('nothing, if the types go to standard output', () => {
-    expect(run('name.json', '--no-bannerComment')).toBe('export type Name = string;\n')
-    if (process.platform !== 'win32') {
-      // (through `cat`, as Bun gives a process a socket, which has no path to open)
-      const {stdout} = spawnSync('sh', ['-c', 'node "$0" name.json /dev/stdout --no-bannerComment | cat', CLI], {
-        cwd: directory,
-        encoding: 'utf-8',
-      })
-      expect(stdout).toBe('export type Name = string;\n')
-      // If standard output is a file, the message goes to standard error, where the types can be too
-      const command = 'node "$0" name.json /dev/stderr --no-bannerComment 2>&1 >out.log | cat'
-      const {stdout: errors} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
-      expect(errors).toBe('export type Name = string;\n')
+  test.each(['', '/dev/stdout'])('nothing, if the types go to standard output (%p)', output => {
+    if (process.platform === 'win32') {
+      return
     }
+    // (through `cat`, as Bun gives a process a socket, which has no path to open)
+    const command = `node "$0" name.json ${output} --no-bannerComment 2>&1 | cat`
+    const {stdout} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
+    expect(stdout).toBe('export type Name = string;\n')
+  })
+
+  test.skipIf(process.platform === 'win32')('nothing, if the types go to standard error', () => {
+    const command = 'node "$0" name.json /dev/stderr --no-bannerComment 2>types.log; cat types.log'
+    const {stdout} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
+    expect(stdout).toBe('export type Name = string;\n')
   })
 })

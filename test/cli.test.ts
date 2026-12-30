@@ -18,6 +18,7 @@ import {availableParallelism, tmpdir} from 'os'
 import {dirname, join, resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
 import {hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -38,7 +39,9 @@ async function run(command: string, input?: string, cwd?: string): Promise<Resul
   running++
   try {
     return await new Promise<Result>(done => {
-      const child = exec(command, {encoding: 'utf-8', cwd}, (error, stdout, stderr) => done({error, stdout, stderr}))
+      const child = exec(command, {encoding: 'utf-8', cwd}, (error, stdout, stderr) =>
+        done({error, stdout, stderr: withoutSuccess(stderr)}),
+      )
       child.stdin!.end(input)
     })
   } finally {
@@ -743,9 +746,9 @@ suite('CLI', () => {
       const write = (type: string) => writeFileSync(join(dir, 'schemas/v2/a.json'), JSON.stringify({title: 'A', type}))
       const compile = () => run(`node "${CLI}" -i schemas -o schemas`, undefined, dir)
       write('string')
-      expect(await compile()).toMatchObject({error: null, stderr: ''})
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
       write('number')
-      expect(await compile()).toMatchObject({error: null, stderr: ''})
+      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
       expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
 
       // One that no schema leads to is skipped too, but not in silence. And a schema is a schema, whatever its name
@@ -1189,9 +1192,9 @@ suite('CLI', () => {
     const directory = mkdtempSync(join(tmpdir(), 'json2ts-check-'))
     const json2ts = (...args: string[]) => {
       const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
-      return {status, stdout, stderr}
+      return {status, stdout, stderr: withoutSuccess(stderr)}
     }
-    const isFine = {status: 0, stderr: ''}
+    const isFine = {status: 0, stdout: '', stderr: ''}
     try {
       mkdirSync(join(directory, 'schemas'))
       // (half of an emoji, which a file can't have)
@@ -1200,13 +1203,13 @@ suite('CLI', () => {
       expect(json2ts('schemas', 'types', '--check').stderr).toContain(`types/b.d.ts (missing)`)
       expect(readdirSync(directory)).toEqual(['schemas'])
 
-      expect(json2ts('schemas', 'types')).toMatchObject(isFine)
-      expect(json2ts('schemas', 'types', '--check')).toMatchObject(isFine)
+      expect(json2ts('schemas', 'types')).toEqual(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
 
       // Git may have changed the line endings
       const types = readFileSync(join(directory, 'types/a.d.ts'), 'utf-8')
       writeFileSync(join(directory, 'types/a.d.ts'), types.replace(/\n/g, '\r\n'))
-      expect(json2ts('schemas', 'types', '--check')).toMatchObject(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
 
       writeFileSync(join(directory, 'schemas/b.json'), '{"const": 3}')
       expect(json2ts('schemas', 'types', '--check')).toEqual({
@@ -1216,12 +1219,12 @@ suite('CLI', () => {
       })
       expect(readFileSync(join(directory, 'types/b.d.ts'), 'utf-8')).toContain('2')
 
-      expect(json2ts('schemas', 'types.d.ts')).toMatchObject(isFine)
-      expect(json2ts('schemas', 'types.d.ts', '--check')).toMatchObject(isFine)
+      expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
+      expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
       const amongSchemas = ['schemas', 'schemas/types.ts', '--bannerComment=// mine']
-      expect(json2ts(...amongSchemas)).toMatchObject(isFine)
-      expect(json2ts(...amongSchemas, '--check')).toMatchObject(isFine)
-      expect(json2ts(...amongSchemas)).toMatchObject(isFine)
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      expect(json2ts(...amongSchemas, '--check')).toEqual(isFine)
+      expect(json2ts(...amongSchemas)).toEqual(isFine)
       writeFileSync(join(directory, 'schemas/types.ts'), '// mine')
       expect(json2ts(...amongSchemas, '--check').stderr).toContain('types.ts" would be replaced')
       expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')

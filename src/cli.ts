@@ -299,7 +299,7 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
     const written = new Set(results.flatMap(([, outputPath]) => outputPath || []))
     if (written.size) {
-      printSuccess(`Wrote ${describeFiles(written, results)}`, written)
+      printSuccess(`Wrote ${describeFiles(written, results)}`, written, console.error) // (a script may use its stdout)
     }
   } catch (e) {
     printError(e)
@@ -428,28 +428,23 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   } finally {
     process.off('exit', onExit)
   }
-  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated)
+  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
+  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated, print)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
 
-/** Says what a run did, unless the types themselves went to where that would be, through a path such as `/dev/stdout` */
-function printSuccess(change: string, written: Set<string>): void {
-  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
+/** Says what a run did, unless its types went to a pipe or the like, such as `/dev/stdout`, or to where this would go */
+function printSuccess(change: string, written: Set<string>, print: (line: string) => void): void {
   if (isCheck) {
     print('The types are up to date')
-  } else if (![...written].some(_ => leadsTo(_, 1) || leadsTo(_, 2))) {
+  } else if ([...written].every(isOrdinaryFile)) {
     print(`${change} (${Math.round(performance.now())} ms)`)
   }
 }
 
-function leadsTo(path: string, descriptor: number): boolean {
-  try {
-    const {dev, ino} = fstatSync(descriptor, {bigint: true})
-    return idOf(path) === `${dev}:${ino}`
-  } catch {
-    return false // (it is closed)
-  }
+function isOrdinaryFile(path: string): boolean {
+  return statSync(path).isFile() && ![1, 2].some(_ => statusOf(_) && idOf(path) === idOf(_))
 }
 
 /** How many files, or the one and the types in it: `person.d.ts with Person and Address` */
@@ -461,7 +456,7 @@ function describeFiles(paths: Set<string>, results: Compiled['results']): string
   const names = exportedNames(results.find(([, outputPath]) => outputPath === path)![0])
   const shown = names.length > MAX_NAMES ? [...names.slice(0, MAX_NAMES), `${names.length - MAX_NAMES} more`] : names
   const list = [shown.slice(0, -1).join(', '), ...shown.slice(-1)].filter(Boolean).join(' and ')
-  return path + (list && ` with ${list}`)
+  return path.replace(/(?<=.)\/\/+/g, '/') + (list && ` with ${list}`) // (`-o types/` gives two slashes)
 }
 
 const MAX_NAMES = 3
@@ -685,8 +680,8 @@ function isDir(path: string): boolean {
 }
 
 /** Two paths to one file have the same. (Not `realpath`: what `/dev/stdin` leads to may have no path) */
-function idOf(path: string): string {
-  const {dev, ino} = statSync(path, {bigint: true})
+function idOf(file: string | number): string {
+  const {dev, ino} = typeof file === 'number' ? fstatSync(file, {bigint: true}) : statSync(file, {bigint: true})
   return `${dev}:${ino}`
 }
 
