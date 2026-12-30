@@ -235,9 +235,8 @@ suite('json2ts with a config file', () => {
         'a\nb\n',
       )
       const {status, stderr} = sh('cat a.json | json2ts > out.ts')
-      expect(status).toBe(0)
+      expect(status).toBe(1)
       expect(stderr).toContain('run json2ts - (with a dash)')
-      expect(stderr).toContain('No types changed')
       expect(p.read('out.ts')).toBe('')
     }
     expect(p.run(['--check'], {input: 'a.json\n'})).toMatchObject({status: 0, stderr: ''})

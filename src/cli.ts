@@ -373,6 +373,12 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     assertNotWatched(argv.watch)
     isCheck = true
   }
+  // (Without a look at what is in there. A Git hook or a loop in a shell has other things, which this would take away)
+  if (!argv.check && !argv.watch && isPipe(0) && isFile(1)) {
+    throw new UsageError(
+      `Both ${config.name} and standard input could be meant. For the input, run json2ts - (with a dash). For the config, whose types go into files of their own, don't send the output to a file.`,
+    )
+  }
   let entries: Config[] | undefined
   const run = async () => {
     const loaded = await loadConfig(config)
@@ -417,13 +423,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   }
   const [file] = updated
   const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
-  // `cat schema.json | json2ts > types.ts` is for that schema. (Not looked at, as a Git hook or a loop in a shell has
-  // other things there, which this would take away)
-  const isForTypes = isFile(1)
-  if (isForTypes && !isCheck && isPipe(0)) {
-    warn(`compiled what ${config.name} lists. To compile standard input instead, run json2ts - (with a dash).`)
-  }
-  const print = isForTypes ? console.error : console.log
+  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
   print(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))

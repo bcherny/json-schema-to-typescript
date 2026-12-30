@@ -95,7 +95,11 @@ export function printValidators(
   types: ASTWithStandaloneName[],
   documents: DereferencedDocuments,
   root: AST,
-  {style: {semi = true}, validateFormats}: {style: Partial<Style>; validateFormats?: boolean | null},
+  {
+    bannerComment,
+    style: {semi = true},
+    validateFormats,
+  }: {bannerComment?: string; style: Partial<Style>; validateFormats?: boolean | null},
   /** What else is in the file */
   text: string,
 ): string[] {
@@ -116,6 +120,15 @@ export function printValidators(
     return comments
   }
   const taken = new Set(types.map(_ => _.standaloneName))
+  // (what the banner imports. One letter is only a variable within our functions, which nothing in there needs)
+  const banner = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*|"[^"\n]*"|'[^'\n]*'/g, '')
+  const imported = namesIn(banner).filter(_ => _.length > 1)
+  const clash = imported.find(isInternalName)
+  if (clash !== undefined) {
+    throw new UserError(
+      `The bannerComment can't have the name ${JSON.stringify(clash)} with the validators option: they need it. Import it by another name.`,
+    )
+  }
   const internal = [...taken].find(isInternalName)
   if (internal !== undefined) {
     throw new UserError(
@@ -126,7 +139,7 @@ export function printValidators(
     roots,
     documents.linked,
     documents.root,
-    taken,
+    new Set([...taken, ...imported]),
   )
   const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, new Set([...taken, ...namesIn(text)])))
   const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
@@ -164,7 +177,7 @@ function schemaFor(
     return {schema: root}
   }
   const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
-  if (schema === undefined) {
+  if (schema === undefined || ast.isSourceUnknown) {
     return new Error('no schema is just for it')
   }
   if (isUseOf(schema, ast.standaloneName, linked)) {
