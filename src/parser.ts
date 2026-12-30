@@ -1284,7 +1284,12 @@ function isOnlyType(schema: LinkedJSONSchema, type: JSONSchema4TypeName, options
  * narrower than its `type` -- unless it is a declaration of its own, shared, or already split
  * into an intersection -- else as it is.
  */
-function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, options: Options): LinkedJSONSchema[] {
+function narrowMember(
+  member: LinkedJSONSchema,
+  type: JSONSchema4TypeName,
+  options: Options,
+  around: readonly LinkedJSONSchema[] = [],
+): LinkedJSONSchema[] {
   if (type === 'null' && Array.isArray(member.enum) && member.enum.includes(null)) {
     return [member] // (its `type` may not say so anymore: see the normalizer)
   }
@@ -1293,7 +1298,14 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
   }
   const narrowed = narrowType(member, type)
   const normalized = member as NormalizedJSONSchema
-  if (!narrowed || isNamed(normalized, options) || normalized[Shared] || normalized[Intersection]) {
+  // (a member that is in itself stays as it is there, or this wouldn't end)
+  if (
+    !narrowed ||
+    around.includes(member) ||
+    isNamed(normalized, options) ||
+    normalized[Shared] ||
+    normalized[Intersection]
+  ) {
     return [member]
   }
   const copy = copyMember(member, {...member, type: narrowed})
@@ -1301,7 +1313,7 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
   perTypeCopies.add(copy)
   for (const key of ['anyOf', 'oneOf'] as const) {
     if (member[key]) {
-      copy[key] = member[key]!.flatMap(_ => narrowMember(_, type, options))
+      copy[key] = member[key]!.flatMap(_ => narrowMember(_, type, options, [...around, member]))
     }
   }
   applySchemaTyping(copy)

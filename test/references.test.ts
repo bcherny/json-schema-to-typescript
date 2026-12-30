@@ -289,6 +289,8 @@ suite('references within a document', () => {
       {type: ['object', 'null'], anyOf: [B, {type: 'object', oneOf: [B]}]},
       {items: {type: 'number'}, anyOf: [B, {type: 'string', anyOf: [B]}]},
       {properties: {}, anyOf: [{type: 'null', oneOf: [B]}], oneOf: [{anyOf: [B]}, {type: 'string'}]},
+      {anyOf: [{properties: {}, anyOf: [{...B, type: ['string', 'null']}, {type: 'boolean'}]}]},
+      {type: ['string', 'null'], anyOf: [{type: ['object', 'string'], anyOf: [{...B, minProperties: 1}]}]},
     ]
     for (const definition of definitions) {
       const schema = {properties: {b: B, c: {type: 'object', anyOf: [B]}}, definitions: {B: definition}}
