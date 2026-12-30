@@ -12,7 +12,7 @@ A release candidate: 18.0.0 for you to try before it is final. Please [report](h
 npm install json-schema-to-typescript@18.0.0-rc.6
 ```
 
-If you tried 18.0.0-rc.5, what is new is in the entries that link to [#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012), [#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015), [#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016) and [#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024). If you tried 18.0.0-rc.4, what is also new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+If you tried 18.0.0-rc.5, what is new is in the entries that link to [#992](https://github.com/bcherny/json-schema-to-typescript/pull/992), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995), [#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012), [#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015), [#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016) and [#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024). If you tried 18.0.0-rc.4, what is also new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
@@ -131,6 +131,8 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
   ```
 
+  A `then` or `else` with `"additionalProperties": false` makes a closed object, so a wrong key no longer fits ([#992](https://github.com/bcherny/json-schema-to-typescript/pull/992)).
+
   See [what is supported](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md).
 
 - **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref` or have a name, such as a `title` or one from `customName`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
@@ -140,6 +142,16 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
+
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
+
+  ```ts
+  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
+  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
+  {path: string; git?: never} | {git: string; path?: never}    // after
+  ```
+
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false` or `removeOptionalIfDefaultExists`, nothing changes.
 
 - **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
 
