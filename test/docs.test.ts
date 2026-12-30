@@ -2,7 +2,7 @@ import {describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
 import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
-import {dirname, join, resolve} from 'path'
+import {dirname, join, posix, resolve} from 'path'
 import ts from 'typescript'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
@@ -42,7 +42,7 @@ test('the docs only link to files that are in the npm package', () => {
   const packed = [...files, 'README.md', 'CONTRIBUTING.md', 'ARCHITECTURE.md']
   const missing = DOCS.flatMap(file =>
     [...readFileSync(file, 'utf8').matchAll(/\]\((?!\w+:|#)([^)#]+)/g)]
-      .map(_ => join(dirname(file), _[1]))
+      .map(_ => posix.join(posix.dirname(file), _[1]))
       .filter(_ => !existsSync(_) || !packed.some(path => _ === path || _.startsWith(`${path}/`)))
       .map(_ => `${file} links to ${_}`),
   )
