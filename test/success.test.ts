@@ -94,6 +94,13 @@ describe.skipIf(hasOnly())('json2ts says what it did', () => {
     expect(stdout).toBe('export type Name = string;\n')
   })
 
+  test.skipIf(process.platform === 'win32')('not in a file of types', () => {
+    const command = '{ node "$0" name.json own.d.ts; echo "type A = 1"; } > all.d.ts; cat all.d.ts'
+    const {stdout, stderr} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
+    expect(stdout).toBe('type A = 1\n')
+    expect(stderr).toStartWith('Wrote own.d.ts')
+  })
+
   test('a warning goes to standard error, and what it did does not', () => {
     mkdirSync(join(directory, 'warned'))
     writeFileSync(join(directory, 'warned/name.ts'), 'vendor: "json-schema-to-typescript"')

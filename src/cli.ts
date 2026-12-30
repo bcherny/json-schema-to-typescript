@@ -305,8 +305,7 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
     const written = new Set(results.flatMap(([, outputPath]) => outputPath || []))
     if (written.size) {
-      // (not to standard error: some tools take a command that writes there for one that failed, such as Rush)
-      printSuccess(`Wrote ${describeFiles(written, results)}`, written, console.log)
+      printSuccess(`Wrote ${describeFiles(written, results)}`, written)
     }
   } catch (e) {
     printError(e)
@@ -440,14 +439,15 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   } finally {
     process.off('exit', onExit)
   }
-  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
-  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated, print)
+  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
 
 /** Says what a run did, unless the types went to where this could go too, such as `/dev/stdout` */
-function printSuccess(change: string, written: Set<string>, print: (line: string) => void): void {
+function printSuccess(change: string, written: Set<string>): void {
+  // (in a file, it would be taken for types. On standard error, tools such as Rush take it for a failure)
+  const print = isFile(1) ? console.error : console.log
   if (isCheck) {
     print('The types are up to date')
   } else if (![...written].some(isDevice)) {

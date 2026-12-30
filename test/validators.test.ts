@@ -574,6 +574,32 @@ export declare function infer<T extends Standard<any, any>>(schema: T): NonNulla
       [object({type: 'string', nullable: true}), 'nullable', [old, now]],
       [object({type: 'number', minimum: 1, exclusiveMinimum: true}), 'exclusiveMinimum', [old, now]],
       [{$ref: '#/x/a', x: {a: {type: 'object', dependencies: {a: ['b']}}}}, 'dependencies', [now]],
+      // What such a $ref leads to is only a schema because of that
+      [
+        {
+          $id: 'http://a.b/c',
+          type: 'object',
+          properties: {a: {$ref: 'http://a.b/c#/x/a'}},
+          x: {a: {type: 'array', items: [{type: 'string'}]}},
+        },
+        'items',
+        [now],
+      ],
+      // Draft 3 allows a name in place of a list
+      [{type: 'object', dependencies: {a: 'b'}}, 'dependencies', [old, now]],
+      [{type: 'object', properties: {a: {type: 'string'}}, required: 'a'}, 'required', [old, now]],
+      // In 2019-09, `contains` says nothing about which items are evaluated
+      [
+        {
+          $schema: 'https://json-schema.org/draft/2019-09/schema',
+          ...object({type: 'array', contains: {const: 'a'}, unevaluatedItems: false}),
+        },
+        'unevaluatedItems',
+        [old, now],
+      ],
+      // Later drafts have no `divisibleBy`, so nobody reads it
+      [object({type: 'number', divisibleBy: 2}), 'divisibleBy', [old, now]],
+      [{$schema: DRAFTS[now], ...object({type: 'number', divisibleBy: 2})}, '', []],
       // A property that is called like a keyword, and data
       [object({type: 'array', items: {type: 'string'}}), '', []],
       [{type: 'object', properties: {prefixItems: {type: 'string'}, id: {type: 'string'}}}, '', []],
@@ -587,7 +613,7 @@ export declare function infer<T extends Standard<any, any>>(schema: T): NonNulla
             `The JSON Schema of Root isn't available as "${target}": that draft lacks "${keyword}", or reads it in another way`,
           )
         } else {
-          expect(await converted).toMatchObject(schema)
+          expect(await converted).toMatchObject({...schema, $schema: DRAFTS[target as 'draft-07']})
         }
       }
     }
@@ -596,6 +622,21 @@ export declare function infer<T extends Standard<any, any>>(schema: T): NonNulla
         `The JSON Schema of Person isn't available as "${target}", only as "draft-07" or "draft-2020-12"`,
       )
     }
+  })
+
+  test('without the id of draft 4, unless a $ref needs it', async () => {
+    const schema = {id: 'http://a.b/person', type: 'object', properties: {a: {type: 'string'}}}
+    const {id, ...others} = schema
+    expect(await convert(schema, 'draft-07')).toEqual({$schema: DRAFTS['draft-07'], ...others})
+    const properties = {a: {$ref: `${id}#/definitions/A`}}
+    const used = {...schema, $schema: 'http://json-schema.org/draft-04/schema#', properties, definitions: {A: {}}}
+    await expect(convert(used, 'draft-07')).rejects.toThrow('that draft lacks "id"')
+  })
+
+  test('and only then does it need a name of its own in the file', async () => {
+    const bannerComment = "import {convertible} from './cars.js'"
+    await expect(generate(PERSON, {bannerComment})).resolves.toContain('Person')
+    await expect(generate(PERSON, {bannerComment, exportSchema: true})).rejects.toThrow('"convertible"')
   })
 
   test('with what $refs to other files lead to', async () => {

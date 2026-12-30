@@ -112,7 +112,9 @@ const CONVERTIBLE = `function convertible<T>(name: string, base: Validator<T>, s
     const start = "The JSON Schema of " + name + " isn't available as " + JSON.stringify(target)
     if (!$schema) throw new Error(start + ", only as \\"draft-07\\" or \\"draft-2020-12\\"")
     if (misfits[target]) throw new Error(start + ": that draft lacks " + JSON.stringify(misfits[target]) + ", or reads it in another way")
-    return Object.assign({$schema}, JSON.parse(JSON.stringify(schema())), {$schema})
+    const copy = Object.assign({$schema}, JSON.parse(JSON.stringify(schema())), {$schema})
+    delete copy.id // (the $id of draft 4, which some validators refuse)
+    return copy
   }
   return {...base, "~standard": {...base["~standard"], jsonSchema: {input: convert, output: convert}}}
 }`
@@ -154,19 +156,23 @@ export function printValidators(
   if (!roots.length && !bodies.length) {
     return comments
   }
+  // (`true` and `false` are schemas too, but not for a library that wants an object)
+  const convertibleName = isPlainObject(exported?.schema) && own.length ? own[0].standaloneName : undefined
+  const isConvertible = roots.some(_ => _.name === convertibleName)
+  const isNeeded = (name: string) => isInternalName(name) || (isConvertible && name === 'convertible')
   const taken = new Set(types.map(_ => _.standaloneName))
   // (one letter is only a variable within our functions, which nothing in there needs)
   const code = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
   const imported = [...code.matchAll(/\bimport\s([^'"]*?)\bfrom\b/g)]
     .flatMap(([, names]) => namesIn(names.replace(/[^\s,{]+\s+as\s/g, '')))
     .filter(_ => _.length > 1)
-  const clash = imported.find(isInternalName)
+  const clash = imported.find(isNeeded)
   if (clash !== undefined) {
     throw new UserError(
       `The bannerComment can't have the name ${JSON.stringify(clash)} with the validators option: they need it. Import it by another name.`,
     )
   }
-  const internal = [...taken].find(isInternalName)
+  const internal = [...taken].find(isNeeded)
   if (internal !== undefined) {
     throw new UserError(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
@@ -182,9 +188,6 @@ export function printValidators(
   const free = new Map(names.map(_ => [_, freeName(_, new Set([...taken, ...namesIn(text)]))]))
   const [, validator, convertible] = names.map(_ => free.get(_)!)
   const named = (code: string) => code.replace(/\b(?:Issue|(?:Convertible)?Validator)\b/g, _ => free.get(_)!)
-  // (`true` and `false` are schemas too, but not for a library that wants an object)
-  const convertibleName = isPlainObject(exported?.schema) && own.length ? own[0].standaloneName : undefined
-  const isConvertible = roots.some(_ => _.name === convertibleName)
   if (skipsFormats) {
     comments.push(
       "// Formats, such as date, aren't checked: from draft 2019-09 on, JSON Schema has that off by default. The option validateFormats turns it on.",

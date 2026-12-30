@@ -386,8 +386,7 @@ export function generateValidators(
 /** Whether a name that `generateValidators` may need is this one */
 export function isInternalName(name: string): boolean {
   return (
-    hasOwn(HELPERS, name) ||
-    /^(?:[a-z]|check\d+_*|c\d+|big|power|digits|tries|calls|answers|validator|convertible)$/.test(name)
+    hasOwn(HELPERS, name) || /^(?:[a-z]|check\d+_*|c\d+|big|power|digits|tries|calls|answers|validator)$/.test(name)
   )
 }
 
