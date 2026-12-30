@@ -289342,6 +289342,7 @@ export interface Root {
   OwnExtendsItself?: OwnExtendsItself;
   OwnIsListedEnum?: OwnIsListedEnum;
   EnumsAndAnyString?: EnumsAndAnyString;
+  OwnRestIsWider?: OwnRestIsWider;
   Itself?: Itself;
   Same?: Same;
   OwnSettlesIt?: OwnSettlesIt;
@@ -289370,6 +289371,7 @@ export interface Root {
   OwnMapIsNarrower?: OwnMapIsNarrower;
   OwnIsConst?: OwnIsConst;
   OwnIsBoolean?: OwnIsBoolean;
+  OwnIsConstPair?: OwnIsConstPair;
   SameInTypeScript?: SameInTypeScript;
 }
 export type Required = Optional &
@@ -289476,6 +289478,14 @@ export interface ColorOrText {
 }
 export interface DarkOrText {
   c?: Dark | "x" | (Text & {});
+  [k: string]: unknown;
+}
+export type OwnRestIsWider = Strings &
+  NeedsNumber & {
+    [k: string]: Text | number;
+  };
+export interface NeedsNumber {
+  n: number;
   [k: string]: unknown;
 }
 export interface Same extends Optional, AlsoOptional {
@@ -289690,6 +289700,11 @@ export interface OwnIsBoolean extends TrueOrFalse {
 }
 export interface TrueOrFalse {
   a?: true | false;
+  [k: string]: unknown;
+}
+export interface OwnIsConstPair extends Inline {
+  a?: {b: "x"};
+  pair?: ["x", 1];
   [k: string]: unknown;
 }
 export interface SameInTypeScript extends Optional, TypeScriptString {

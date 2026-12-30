@@ -24,6 +24,7 @@ const conflicts = {
   OwnExtendsItself: inherit(['HasLetters'], {has: ref('Circular')}),
   OwnIsListedEnum: inherit(['HasColor'], {}, {patternProperties: {'^c$': ref('Dark')}}),
   EnumsAndAnyString: inherit(['Color', 'Dark'].map(_ => `${_}OrText`)),
+  OwnRestIsWider: inherit(['Strings', 'NeedsNumber'], {}, {additionalProperties: string}),
   Itself: inherit(['Circular', 'Letters'], {b: string}, {required: ['b']}),
 }
 const interfaces = {
@@ -56,6 +57,7 @@ const interfaces = {
   OwnMapIsNarrower: inherit(['HasMap'], {map: object({a: string}, {required: ['a'], additionalProperties: letters})}),
   OwnIsConst: inherit(['AnyObject', 'List'], {nested: {const: {x: 1}}, list: {const: ['a', 'b']}}),
   OwnIsBoolean: inherit(['TrueOrFalse'], {a: {type: 'boolean'}}),
+  OwnIsConstPair: inherit(['Inline'], {a: {const: {b: 'x'}}, pair: {const: ['x', 1]}}),
   SameInTypeScript: inherit(['Optional', 'TypeScriptString']),
 }
 
@@ -91,6 +93,7 @@ export const input = {
     NestedLetters: {anyOf: [letters, {type: 'array', items: ref('NestedLetters')}]},
     Recursive: object({a: ref('Json')}),
     Inline: object({a: object({b: string}), pair}),
+    NeedsNumber: object({n: number}, {required: ['n']}),
     Verbatim: object({a: string}),
     Color: {enum: ['red', 'blue'], tsEnumNames: ['Red', 'Blue']},
     Dark: {enum: ['black', 'blue'], tsEnumNames: ['Black', 'Blue']},

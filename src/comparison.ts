@@ -49,17 +49,13 @@ export function compareTypes(options: Options) {
     }
     const [ast, other] = [param.ast, inherited.ast]
     return param.isListed
-      ? isAny(ast) || isAny(other) || isUnknown(other) || isIdentical(ast, other)
+      ? isAny(ast) || isAny(other) || isUnknown(other) || isSameType(ast, other)
       : // (a `tsType` is up to who wrote it)
         fits(ast, other)
   }
 
   function isSameProperty(a: TInterfaceParam, b: TInterfaceParam): boolean {
-    return isSameButForType(a, b) && isSameType(a.ast, b.ast)
-  }
-
-  function isSameButForType(a: TInterfaceParam, b: TInterfaceParam): boolean {
-    return a.isRequired === b.isRequired && isReadonlyIn(a) === isReadonlyIn(b)
+    return a.isRequired === b.isRequired && isReadonlyIn(a) === isReadonlyIn(b) && isSameType(a.ast, b.ast)
   }
 
   /** Whether a value of type `ast` is one of type `other` */
@@ -76,6 +72,7 @@ export function compareTypes(options: Options) {
     }
     if (other.type === 'UNION') {
       return (
+        (ast.type === 'ENUM' && ast.params.every(_ => fits(_.ast, other))) ||
         hasLiteral(other, ast) ||
         (ast.type === 'BOOLEAN' && BOOLEANS.every(_ => hasLiteral(other, _))) ||
         other.params.some(_ => !areLiterals(ast, _) && fits(ast, _)) ||
@@ -85,7 +82,7 @@ export function compareTypes(options: Options) {
     if (other.type === 'INTERSECTION') {
       return other.params.length > 0 && other.params.every(_ => fits(ast, _))
     }
-    if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE' || areOtherEnums(ast, other)) {
+    if (ast.type === 'CUSTOM_TYPE' || other.type === 'CUSTOM_TYPE') {
       return true
     }
     if (ast.type === 'TUPLE' && other.type === 'TUPLE') {
@@ -124,13 +121,28 @@ export function compareTypes(options: Options) {
 
   /** Whether a `const` that is a list or an object, which is printed as it is, is of type `other` */
   function isValueOf(value: object, other: AST): boolean {
+    const literalOf = (params: TLiteral['params']): TLiteral => ({params, type: 'LITERAL'})
     if (Array.isArray(value)) {
-      return other.type === 'ARRAY' && value.every(_ => fits({params: _, type: 'LITERAL'}, other.params))
+      const [params, length] = [value.map(literalOf), value.length]
+      return other.type === 'TUPLE'
+        ? isPartOfTuple({maxItems: length, minItems: length, params, type: 'TUPLE'}, other)
+        : other.type === 'ARRAY' && params.every(_ => fits(_, other.params))
     }
+    if (other.type !== 'INTERFACE' || other.superTypes.length) {
+      return false
+    }
+    const values = new Map(Object.entries(value).map(([key, _]) => [key, literalOf(_)]))
+    const members = other.params.filter(isPrinted)
     return (
-      other.type === 'INTERFACE' &&
-      !other.superTypes.length &&
-      other.params.filter(isPrinted).every(_ => _.isIndexSignature && !_.keyTypes && (isAny(_.ast) || isUnknown(_.ast)))
+      // (TypeScript wants at least one of the properties, if all are optional)
+      members.some(_ => _.isIndexSignature || values.has(_.keyName)) &&
+      members.every(_ =>
+        _.isIndexSignature
+          ? !_.keyTypes && [...values.values()].every(value => fits(value, _.ast))
+          : values.has(_.keyName)
+            ? fits(values.get(_.keyName)!, _.ast)
+            : !_.isRequired,
+      )
     )
   }
 
@@ -212,6 +224,10 @@ export function compareTypes(options: Options) {
     return isSameType(some.type, other.type) && some.mayBeUndefined === other.mayBeUndefined
   }
 
+  function isSameMember(a: TInterfaceParam, ofA: TInterface, b: TInterfaceParam, ofB: TInterface): boolean {
+    return a.isIndexSignature && !a.keyTypes ? isSameSignature(a, ofA, b, ofB) : isSameProperty(a, b)
+  }
+
   /** The values of each union, as comparing each with each takes long for thousands */
   const literalsOf = memoize(
     (union: TUnion) => new Set(union.params.flatMap(_ => (_.type === 'LITERAL' ? [valueOf(_)] : []))),
@@ -223,33 +239,43 @@ export function compareTypes(options: Options) {
 
   /**
    * Whether `a & b` may have no values though the schemas do, because one is a `tsType`, like `Date`, or an `enum` where
-   * the other lists values too: TypeScript takes no value of an `enum` for a literal or for one of another `enum`
+   * the other lists values too: TypeScript takes no value of an `enum` for a literal or for one of another `enum`.
+   * The same goes for objects with such a property
    */
-  function differInTypeScript(a: AST, b: AST): boolean {
-    if ([a, b].some(_ => isAny(_) || isUnknown(_))) {
+  const differInTypeScript = rememberPairs((a, b) => {
+    if ([a, b].some(_ => isAny(_) || isUnknown(_)) || isSameType(a, b)) {
       return false
     }
     const [some, others] = [valuesIn(a), valuesIn(b)]
-    const listsOthers = (types: AST[], name: string) =>
-      types.some(_ => _.type === 'LITERAL' || (_.type === 'ENUM' && _.standaloneName !== name))
+    const namesOf = (types: AST[]) => types.flatMap(_ => (_.type === 'ENUM' ? [_.standaloneName] : []))
+    const [names, otherNames] = [namesOf(some), namesOf(others)]
+    const listsValues = (types: AST[]) => types.some(_ => _.type === 'LITERAL' || _.type === 'ENUM')
+    const objectsIn = (types: AST[]) => types.filter((_): _ is TInterface => _.type === 'INTERFACE')
+    const [objects, otherObjects] = [objectsIn(some), objectsIn(others)]
     return (
-      some.some(_ => _.type === 'ENUM' && listsOthers(others, _.standaloneName)) ||
-      others.some(_ => _.type === 'ENUM' && listsOthers(some, _.standaloneName)) ||
-      ([...some, ...others].some(_ => _.type === 'CUSTOM_TYPE' && !PLAIN_TYPE.test(_.params)) && !isSameType(a, b))
+      (!names.some(_ => otherNames.includes(_)) &&
+        ((names.length > 0 && listsValues(others)) || (otherNames.length > 0 && listsValues(some)))) ||
+      [...some, ...others].some(_ => _.type === 'CUSTOM_TYPE' && !PLAIN_TYPE.test(_.params)) ||
+      (objects.length > 0 &&
+        otherObjects.length > 0 &&
+        objects.every(_ => otherObjects.every(other => haveOtherMembers(_, other))))
     )
+  })
+
+  function haveOtherMembers(a: TInterface, b: TInterface): boolean {
+    const [members, others] = [a, b].map(ast => [
+      ...propertiesOf(ast).values(),
+      ...[...withBases(ast)].flatMap(_ => _.params.filter(_ => isPrinted(_) && _.isIndexSignature)),
+    ])
+    return members.some(_ => others.some(other => isSameKey(_, other) && differInTypeScript(_.ast, other.ast)))
   }
 
   /** Whether TypeScript finds them identical */
-  const isIdentical = rememberPairs((a, b) => isSame(a, b, isIdentical))
-
-  /** The same, but leaves it to TypeScript to say that an `enum` is not the same as another or a list of values */
-  const isSameType = rememberPairs((a, b) => areOtherEnums(simplify(a), simplify(b)) || isSame(a, b, isSameType))
-
-  function isSame(first: AST, second: AST, isSameType: (a: AST, b: AST) => boolean): boolean {
+  const isSameType = rememberPairs((first, second) => {
     const [a, b] = [simplify(first), simplify(second)]
     const areSameTypes = (some: AST[], others: AST[]) =>
       some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
-    if (a === b) {
+    if (a === b || (isAny(a) && isAny(b)) || (isUnknown(a) && isUnknown(b))) {
       return true
     }
     if (isPlain(a) || isPlain(b)) {
@@ -276,9 +302,7 @@ export function compareTypes(options: Options) {
           // (one with a name may be an `interface … extends`, and one without is an intersection)
           (isNamed(a) === isNamed(b) || !a.superTypes.length) &&
           params.length === others.length &&
-          params.every(_ =>
-            others.some(other => isSameKey(_, other) && isSameButForType(_, other) && isSameType(_.ast, other.ast)),
-          ) &&
+          params.every(_ => others.some(other => isSameKey(_, other) && isSameMember(_, a, other, b))) &&
           areSameTypes(a.superTypes, b.superTypes)
         )
       }
@@ -308,13 +332,13 @@ export function compareTypes(options: Options) {
       default:
         return a.type === b.type
     }
-  }
+  })
 
   return {
     differInTypeScript,
     fits,
     fitsSignature,
-    isIdentical,
+    isSameType,
     isSameProperty,
     isSameSignature,
     mayReplace,
@@ -356,15 +380,6 @@ function isObject(ast: AST): boolean {
   return (
     ast.type === 'INTERFACE' || ((ast.type === 'INTERSECTION' || ast.type === 'UNION') && ast.params.every(isObject))
   )
-}
-
-/**
- * Whether one is a TypeScript `enum` and the other lists values too. They have no value in common for TypeScript, so
- * `a & b` would be `never`. As for a `tsType`, it is up to who wrote the `tsEnumNames` that they fit
- */
-function areOtherEnums(a: AST, b: AST): boolean {
-  const listsValues = (_: AST) => _.type === 'ENUM' || _.type === 'LITERAL'
-  return (a.type === 'ENUM' || b.type === 'ENUM') && listsValues(a) && listsValues(b)
 }
 
 function areLiterals(a: AST, b: AST): boolean {

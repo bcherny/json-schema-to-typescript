@@ -490,15 +490,38 @@ function getIndexSignatureSiblings(
   )
 }
 
+/** Whether `indexSignature` has to be `any` too because of `sibling`, one of its siblings, which is `any` */
+function needsAny(
+  indexSignature: TInterfaceParam,
+  sibling: TInterfaceParam,
+  params: TInterfaceParam[],
+  options: Options,
+): boolean {
+  if (sibling.isIndexSignature) {
+    return indexSignature.keyTypes === undefined // (which is for the keys that no pattern matches)
+  }
+  // `any` (even when optional) is assignable to every index signature type but `never`, so TypeScript
+  // allows `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
+  // which the schema doesn't
+  return (
+    params.includes(sibling) &&
+    (indexSignature.ast.type === 'NEVER' ||
+      (sibling.siblingPatterns !== undefined &&
+        !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName, options))))
+  )
+}
+
 /** What `generateIndexSignatureType` makes of the `[k: string]` of `ast`, to compare it with others */
 export function signatureOf(signature: TInterfaceParam, ast: TInterface, options: Options) {
-  // (`any` is allowed next to every type)
-  const siblings = getIndexSignatureSiblings(ast.params.filter(isPrinted), signature, ast.superTypes).filter(
-    _ => !isAny(_.ast),
-  )
-  const params = [signature, ...siblings].map(_ => _.ast)
-  const type: AST = params.find(_ => isAny(_) || isUnknown(_)) ?? {params, type: 'UNION'}
-  return {mayBeUndefined: options.strictIndexSignatures || siblings.some(_ => !_.isRequired), type}
+  const params = ast.params.filter(isPrinted)
+  const all = getIndexSignatureSiblings(params, signature, ast.superTypes)
+  const any = all.find(_ => isAny(_.ast) && needsAny(signature, _, params, options))
+  const siblings = all.filter(_ => !isAny(_.ast))
+  const types = [signature, ...siblings].map(_ => _.ast)
+  const type: AST = any?.ast ?? types.find(_ => isAny(_) || isUnknown(_)) ?? {params: types, type: 'UNION'}
+  const mayBeUndefined =
+    isAny(type) || isUnknown(type) || options.strictIndexSignatures || siblings.some(_ => !_.isRequired)
+  return {mayBeUndefined, type}
 }
 
 // Types that render without recursing into other ASTs.
@@ -561,19 +584,8 @@ function generateIndexSignatureType(
   let needsUndefined = options.strictIndexSignatures
   let acceptsAnything = false
   for (const sibling of getIndexSignatureSiblings(params, indexSignature, superTypes)) {
-    if (isAny(sibling.ast) && sibling.isIndexSignature) {
-      acceptsAnything ||= indexSignature.keyTypes === undefined // (which is for the keys that no pattern matches)
-      continue
-    }
     if (isAny(sibling.ast)) {
-      // `any` (even when optional) is assignable to every index signature type but `never`, so TypeScript
-      // allows `{a?: any; [k: string]: boolean}`. But it checks the value of `a` against the signature too,
-      // which the schema doesn't
-      acceptsAnything ||=
-        params.includes(sibling) &&
-        (indexSignature.ast.type === 'NEVER' ||
-          (sibling.siblingPatterns !== undefined &&
-            !sibling.siblingPatterns.some(pattern => testPattern(pattern, sibling.keyName, options))))
+      acceptsAnything ||= needsAny(indexSignature, sibling, params, options)
       continue
     }
     if (!sibling.isRequired) {
@@ -913,7 +925,7 @@ function findContradiction(ast: TInterface, options: Options): boolean {
         }
         isContradiction = true
       }
-      if (!ownParam && !types.isIdentical(param.ast, other.ast) && [param, other].some(_ => hasOpenUnion(_.ast))) {
+      if (!ownParam && !types.isSameType(param.ast, other.ast) && [param, other].some(_ => hasOpenUnion(_.ast))) {
         return true
       }
       isContradiction ||= !ownParam && !types.isSameProperty(param, other)
@@ -921,11 +933,16 @@ function findContradiction(ast: TInterface, options: Options): boolean {
     }
   }
   const sources = [[ast], ...ast.superTypes.map(_ => [...withBases(_)])]
+  const hasOwnRest = ast.params.some(_ => isPrinted(_) && isRest(_))
+  // (its own `[k: string]` is for all that it has or inherits)
+  const isChecked = (_: TInterfaceParam, of: TInterface) => of === ast || !(hasOwnRest && isRest(_))
   for (const [i, source] of sources.entries()) {
     const others = sources
       .filter((_, j) => i !== j)
       .flat()
       .flatMap(of => of.params.filter(isPrinted).map(member => ({member, of})))
+      // (TypeScript doesn't look at what `ast` replaces)
+      .filter(_ => _.of === ast || !(isRest(_.member) ? hasOwnRest : own.has(_.member.keyName)))
     for (const one of source) {
       for (const signature of one.params.filter(_ => isPrinted(_) && _.isIndexSignature)) {
         // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
@@ -933,7 +950,10 @@ function findContradiction(ast: TInterface, options: Options): boolean {
         const contradicting = isIncluded
           ? []
           : others.filter(
-              _ => _.member !== signature && contradicts(signature, one, _.member, _.of, _.of === ast, types),
+              _ =>
+                _.member !== signature &&
+                isChecked(signature, _.of) &&
+                contradicts(signature, one, _.member, _.of, _.of === ast, types),
             )
         if (contradicting.length && signature.keyTypes) {
           return true
@@ -947,6 +967,11 @@ function findContradiction(ast: TInterface, options: Options): boolean {
 }
 
 let contradictsBases = memoize(findContradiction)
+
+/** `[k: string]`, for all other keys */
+function isRest(_: TInterfaceParam): boolean {
+  return _.isIndexSignature && !_.keyTypes
+}
 
 /** Whether a union that `isOpen` is a part of `ast` */
 function hasOpenUnion(ast: AST): boolean {

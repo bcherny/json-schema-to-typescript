@@ -5,8 +5,9 @@ const string = {type: 'string'}
 const nullable = {type: ['string', 'null']}
 const date = {tsType: 'Date'}
 const colors = (...names: string[]) => ({enum: names, tsEnumNames: names})
+const color = {title: 'Color', ...colors('Red')}
 const open = {anyOf: [{enum: ['bash']}, string]}
-const object = (properties: object, rest: object = {}) => ({type: 'object', properties, ...rest})
+const object = (properties: object, rest: object = {}): object => ({type: 'object', properties, ...rest})
 const required = {required: ['a', 'b']}
 
 async function declarationOfChild(own: object, ...bases: object[]): Promise<string | undefined> {
@@ -28,6 +29,7 @@ test.each<[name: string, own: object, ...bases: object[]]>([
   ],
   ['bases with an enum and other values', object({}), object({a: colors('Red')}), object({a: {enum: ['Red', 'Blue']}})],
   ['bases with a tsType and a string', object({}), object({a: date}), object({a: string})],
+  ['a tsType in an object', object({}), object({a: object({b: date})}), object({a: object({b: string})})],
 ])('stays an interface: %s', async (_, own, ...bases) => {
   expect(await declarationOfChild(own, ...bases)).toStartWith('export interface')
 })
@@ -35,13 +37,16 @@ test.each<[name: string, own: object, ...bases: object[]]>([
 // It compiles as an intersection
 test.each<[name: string, own: object, ...bases: object[]]>([
   ['a tsType that a schema could say', object({}), object({a: {tsType: 'string'}, b: string}), object({b: nullable})],
+  ['an enum and more', object({}), object({a: {anyOf: [color, {const: 'x'}]}, b: string}), object({b: nullable})],
+  ['an enum of its own that allows more', object({a: {anyOf: [color, {const: 'x'}]}}), object({a: color})],
   ['an enum that allows any string', object({}), object({a: date, b: open}), object({a: string, b: string})],
 ])('is an intersection: %s', async (_, own, ...bases) => {
   expect(await declarationOfChild(own, ...bases)).toStartWith('export type')
 })
 
 test('stays an interface where strictIndexSignatures allows undefined', async () => {
-  const strings = object({}, {additionalProperties: string})
-  const schema = {...strings, title: 'Child', properties: {b: string}, extends: {title: 'Base', ...strings}}
+  const rest = {additionalProperties: string}
+  const own = object({b: string}, rest)
+  const schema = {title: 'Child', ...own, extends: {title: 'Base', ...object({}, rest)}}
   expect(await compile(schema, 'Child', {strictIndexSignatures: true})).toContain('interface Child extends Base')
 })
