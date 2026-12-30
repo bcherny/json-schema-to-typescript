@@ -1,0 +1,2 @@
+const fs=require('fs');const idx=JSON.parse(fs.readFileSync('/tmp/w/index.json')).filter(e=>e.set==='store');const E=[...process.argv.slice(2)];
+for(const t of E){const [f,k='lax']=t.split(':');const r=JSON.parse(fs.readFileSync('/tmp/w/res/'+f+'.json')).filter(x=>x.set==='store');const n=p=>r.filter(x=>x.state==='ok'&&x.tests.every(p)).length;console.log(t.padEnd(14),'every valid file accepted',n(y=>!y.valid||y[k]),'| and unchanged',n(y=>!y.valid||y['rt_'+k]),'| and every invalid rejected',n(y=>y.valid?y[k]:!y[k]),'of',r.length)}

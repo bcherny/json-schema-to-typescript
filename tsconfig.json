@@ -31,6 +31,7 @@
     "example",
     "node_modules",
     "playground",
+    "prototype",
     "test"
   ]
 }

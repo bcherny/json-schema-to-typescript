@@ -1,0 +1,8 @@
+{"title":"Payment","type":"object","required":["amount","method"],"additionalProperties":false,"properties":{
+ "amount":{"type":"integer","minimum":1},"currency":{"enum":["usd","eur"]},"note":{"type":["string","null"],"maxLength":10},
+ "tags":{"type":"array","items":{"type":"string"},"uniqueItems":true},
+ "method":{"oneOf":[{"$ref":"#/definitions/card"},{"$ref":"#/definitions/bank"},{"type":"string","pattern":"^tok_"}]},
+ "meta":{"type":"object","patternProperties":{"^x-":{"type":"string"}},"additionalProperties":{"type":"number"}},
+ "refund":{"$ref":"#"}},
+ "definitions":{"card":{"type":"object","required":["kind","number"],"properties":{"kind":{"const":"card"},"number":{"type":"string","pattern":"^[0-9]{16}$"}},"additionalProperties":false},
+ "bank":{"type":"object","required":["kind","iban"],"properties":{"kind":{"const":"bank"},"iban":{"type":"string"}},"additionalProperties":false}}}

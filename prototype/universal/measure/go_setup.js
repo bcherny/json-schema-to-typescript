@@ -1,0 +1,3 @@
+const fs=require('fs');const idx=JSON.parse(fs.readFileSync('/tmp/w/index.json'));
+for(const [t,root] of [['qt-go','Root'],['goj','SchemaJson']])for(const e of idx){const f=`/tmp/w/out/${t}/${e.n}.go`;if(!fs.existsSync(f))continue;const d=`/tmp/w/gomod/${t.replace('-','')}/p${e.n}`;fs.mkdirSync(d,{recursive:true});let s=fs.readFileSync(f,'utf8').replace(/^package .*/m,'package p'+e.n);fs.writeFileSync(d+'/a.go',s)
+const m=s.match(new RegExp(`^type ${root}\\b`,'m'));fs.writeFileSync(d+'/run.go',`package p${e.n}\n\nimport "encoding/json"\n\nfunc Try(b []byte) ([]byte, error) {\n\tvar v ${m?root:'NOROOT'}\n\tif err := json.Unmarshal(b, &v); err != nil { return nil, err }\n\treturn json.Marshal(v)\n}\n`)}

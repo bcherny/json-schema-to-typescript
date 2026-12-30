@@ -1,0 +1,3 @@
+import fs from 'fs';const P='/home/user/json-schema-to-typescript/prototype/universal/';const {toZod}=await import(P+'zod.ts');const {readModel}=await import(P+'model.ts');fs.mkdirSync('/tmp/w/out/ours-zod',{recursive:true});const err={};
+for(const e of JSON.parse(fs.readFileSync('/tmp/w/index.json'))){try{const m=await readModel(JSON.parse(fs.readFileSync(`/tmp/w/cases/${e.n}/schema.json`)));fs.writeFileSync(`/tmp/w/out/ours-zod/${e.n}.ts`,toZod(m,'Root'))}catch(x){fs.rmSync(`/tmp/w/out/ours-zod/${e.n}.ts`,{force:true});(err[String(x).slice(0,100)]??=[]).push(e.id)}}
+console.log(Object.entries(err).map(([k,v])=>[v.length,k,v.slice(0,3)]))

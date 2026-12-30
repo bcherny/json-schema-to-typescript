@@ -1,0 +1,6 @@
+import fs from 'fs';import {toGo} from '/home/user/json-schema-to-typescript/prototype/universal/go.ts';import {readModel} from '/home/user/json-schema-to-typescript/prototype/universal/model.ts'
+const G='/tmp/w/gomod/ours/';fs.rmSync(G,{recursive:true,force:true});const err={};let types=0,unch=0,clean=0;const L={}
+for(const e of JSON.parse(fs.readFileSync('/tmp/w/index.json'))){try{const m=await readModel(JSON.parse(fs.readFileSync(`/tmp/w/cases/${e.n}/schema.json`)));const c=toGo(m,'Root','p'+e.n);fs.mkdirSync(G+'p'+e.n,{recursive:true});fs.writeFileSync(G+`p${e.n}/a.go`,c)
+fs.writeFileSync(G+`p${e.n}/run.go`,`package p${e.n}\n\nimport "encoding/json"\n\nfunc Try(b []byte) ([]byte, error) {\n\tv, err := ParseRoot(b)\n\tif err != nil { return nil, err }\n\treturn json.Marshal(v)\n}\n`)
+if(e.set==='store'){const u=m.losses.filter(l=>l.what==='unchecked').length;if(u)unch++;if(!m.losses.length)clean++;for(const l of m.losses){const k=l.what+' '+l.keyword;(L[k]??=new Set).add(e.n)}}}catch(x){(err[String(x).slice(0,100)]??=[]).push(e.id)}}
+console.log(Object.entries(err).map(([k,v])=>[v.length,k,v.slice(0,3)]));console.log({schemasWithUnchecked:unch,schemasWithoutLoss:clean});console.log(Object.entries(L).map(([k,v])=>k+': '+v.size).join('\n'))

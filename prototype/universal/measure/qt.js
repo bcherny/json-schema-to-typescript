@@ -1,0 +1,5 @@
+const {quicktype,InputData,JSONSchemaInput,FetchingJSONSchemaStore}=require('/tmp/w/js/node_modules/quicktype-core');const fs=require('fs')
+const [lang,out,ext,k,...o]=process.argv.slice(2);const [i,j]=k.split('/').map(Number)
+const idx=JSON.parse(fs.readFileSync('/tmp/w/index.json'));fs.mkdirSync('/tmp/w/out/'+out,{recursive:true})
+;(async()=>{for(const e of idx){if(e.n%j!==i)continue;try{const s=new JSONSchemaInput(undefined);await s.addSource({name:'Root',schema:fs.readFileSync(`/tmp/w/cases/${e.n}/schema.json`,'utf8')});const d=new InputData();d.addInput(s)
+const r=await quicktype({inputData:d,lang,rendererOptions:Object.fromEntries(o.map(x=>x.split('=')))});fs.writeFileSync(`/tmp/w/out/${out}/${e.n}.${ext}`,r.lines.join('\n'))}catch(x){fs.writeFileSync(`/tmp/w/out/${out}/${e.n}.err`,String(x).slice(0,300))}}})()
