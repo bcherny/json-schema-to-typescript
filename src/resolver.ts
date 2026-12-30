@@ -74,6 +74,8 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
+  /** A `$ref`, as it was written, that leads back to itself through `anyOf` and `oneOf` alone */
+  endlessRef?: string
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -206,7 +208,38 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
     documentsById,
+    endlessRef: findEndlessRef(writtenRefs),
   }
+}
+
+/** The first of the `refs` (by what they lead to) to a schema that is in its own `anyOf` or `oneOf`, or in that of a member */
+function findEndlessRef(refs: ReadonlyMap<unknown, string>): string | undefined {
+  const membersOf = (schema: unknown) => {
+    const {anyOf, oneOf} = (isPlainObject(schema) ? schema : {}) as Record<string, unknown>
+    return [anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? (_ as unknown[]) : []))
+  }
+  const seen = new Set<unknown>()
+  for (const target of refs.keys()) {
+    // (no recursion, as this may be too deep for it)
+    const path = [{schema: target, members: membersOf(target)}]
+    const onPath = new Set([target])
+    while (path.length) {
+      const next = path[path.length - 1].members.pop()
+      if (next === undefined) {
+        onPath.delete(path.pop()!.schema)
+        continue
+      }
+      if (onPath.has(next)) {
+        return path.slice(path.findIndex(_ => _.schema === next)).flatMap(_ => refs.get(_.schema) ?? [])[0]
+      }
+      if (!seen.has(next)) {
+        seen.add(next)
+        onPath.add(next)
+        path.push({schema: next, members: membersOf(next)})
+      }
+    }
+  }
+  return undefined
 }
 
 // (once for a set, as each of its files needs them)

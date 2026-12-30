@@ -31,7 +31,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **Faster.** Compiling takes about 10% less time, and gives the same types.
 
-- **A definition that is a member of its own `anyOf` or `oneOf`** no longer crashes with "Maximum call stack size exceeded", which some did that also have a `type` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
+- **A clear error for a `$ref` that leads back to itself through `anyOf` or `oneOf` alone,** where some schemas crashed with "Maximum call stack size exceeded". It says which `$ref` to remove ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
 
 ## 18.0.0
 

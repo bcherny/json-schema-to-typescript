@@ -18,6 +18,7 @@ import {
   cloneDeepPlain,
   error,
   isOpaque,
+  isStackOverflow,
   log,
   parseFileAsJSONSchema,
   readVerbose,
@@ -471,7 +472,7 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById} = await dereference(
+  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById, endlessRef} = await dereference(
     schema,
     _options,
     set,
@@ -491,19 +492,25 @@ async function parseDocument(
   }
   log('green', 'validator', time(), '✅ No change')
 
-  const normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
-  log('yellow', 'normalizer', time(), '✅ Result:', normalized)
-
   const processed: Processed = new Map()
+  let normalized: ReturnType<typeof normalize>
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
+    normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
+    log('yellow', 'normalizer', time(), '✅ Result:', normalized)
     parsed = parseRoot(normalized, name, _options, processed)
     // Definitions that aren't referenced anywhere in the schema still need to be
     // declared. An object root declares them while its interface is parsed; for
     // any other kind of root they are parsed here and handed to the generator.
     parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   } catch (e) {
+    if (isStackOverflow(e) && endlessRef !== undefined) {
+      // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
+      throw new UserError(
+        `{"$ref": ${JSON.stringify(endlessRef)}} leads back to itself through "anyOf" or "oneOf" alone, which says nothing about a value and has no end. Remove it from there. (${e.message})`,
+      )
+    }
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
   nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)

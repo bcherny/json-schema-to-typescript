@@ -260,9 +260,6 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }
     made.add(copy)
-    if (isInItself(member)) {
-      copiesInThemselves.add(copy)
-    }
     const limits = itemLimits.get(member)
     if (limits) {
       itemLimits.set(copy, limits)
@@ -297,8 +294,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       // alone so the definition keeps its name and type. Any other member is replaced by a
       // typed COPY rather than written to, so an object shared by other means (YAML
       // anchors, programmatic callers) is not retyped everywhere else it appears.
-      // So is one that is in itself, within a copy of such a member: that would make copies in copies, without end.
-      const dereferenced = dereferencedPaths.has(member) || (copiesInThemselves.has(owner) && isInItself(member))
+      const dereferenced = dereferencedPaths.has(member)
       if (member.type === undefined) {
         // An untyped member already parses as an open object, so an `object` parent has
         // nothing to add (and its required-only members are the parser's to narrow).
@@ -356,21 +352,6 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const seen = new Set([schema])
   constrain(schema, 'anyOf', seen)
   constrain(schema, 'oneOf', seen)
-})
-
-/** The copies that the rule above makes of schemas for which `isInItself` holds */
-const copiesInThemselves = new WeakSet<LinkedJSONSchema>()
-
-/** Whether `schema` is in its own `anyOf` or `oneOf`, or in that of a member */
-const isInItself = memoize((schema: LinkedJSONSchema): boolean => {
-  const membersOf = (_: LinkedJSONSchema) => [_.anyOf, _.oneOf].flatMap(_ => (Array.isArray(_) ? _ : []))
-  const reached = new Set(membersOf(schema))
-  for (const member of reached) {
-    if (isPlainObject(member)) {
-      membersOf(member).forEach(_ => reached.add(_)) // (the loop gets to these too)
-    }
-  }
-  return reached.has(schema)
 })
 
 /** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */

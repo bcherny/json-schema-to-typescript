@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test'
-import {compile, compileFiles, compileFromFile, JSONSchema} from '../src'
+import {compile, compileFiles, compileFromFile, JSONSchema, UserError} from '../src'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
@@ -281,39 +281,23 @@ suite('references within a document', () => {
     expect(await compile(schema as JSONSchema, 'Root')).toContain('type List1 = [List1, ...List1[]];')
   })
 
-  // What these mean is undefined, but the rest of the document needn't suffer for it
   // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
-  test('a definition in its own `anyOf` or `oneOf`, bound to a `type`', async () => {
+  test('a definition in its own `anyOf` or `oneOf` compiles, or the error says which it is', async () => {
     const B = {$ref: '#/definitions/B'}
-    const definitions: unknown[] = [
+    const compiled = (definition: unknown) =>
+      compile({properties: {b: B}, definitions: {B: definition}} as JSONSchema, 'Root')
+    expect(await compiled({type: 'object', anyOf: [B, {required: ['a']}]})).toContain('b?: B;')
+    for (const definition of [
       {type: ['object', 'null'], anyOf: [B, {type: 'object', oneOf: [B]}]},
       {items: {type: 'number'}, anyOf: [B, {type: 'string', anyOf: [B]}]},
-      {properties: {}, anyOf: [{type: 'null', oneOf: [B]}], oneOf: [{anyOf: [B]}, {type: 'string'}]},
-      {anyOf: [{properties: {}, anyOf: [{...B, type: ['string', 'null']}, {type: 'boolean'}]}]},
-      {type: ['string', 'null'], anyOf: [{type: ['object', 'string'], anyOf: [{...B, minProperties: 1}]}]},
-    ]
-    for (const definition of definitions) {
-      const schema = {properties: {b: B, c: {type: 'object', anyOf: [B]}}, definitions: {B: definition}}
-      expect(await compile(schema as JSONSchema, 'Root')).toContain('b?: B;')
+      {anyOf: [{...B, type: ['boolean', 'number', 'integer']}]},
+    ]) {
+      const error = await compiled(definition).then(String, _ => _)
+      expect(error).toBeInstanceOf(UserError)
+      expect(error.message).toStartWith(
+        '{"$ref": "#/definitions/B"} leads back to itself through "anyOf" or "oneOf" alone',
+      )
     }
-  })
-
-  test('a member with a definition around it in its `oneOf` is bound to the `type` of that', async () => {
-    const member = {anyOf: [{type: 'string'}], oneOf: [{$ref: '#/definitions/B'}]}
-    const schema = {
-      properties: {b: {$ref: '#/definitions/B'}},
-      definitions: {B: {type: 'boolean', oneOf: [member]}},
-    }
-    expect(await compile(schema as JSONSchema, 'Root')).toContain('export type B = boolean & never;')
-  })
-
-  test('definitions that are all in the `anyOf` of each other', async () => {
-    const anyOf = Array.from({length: 12}, (_, i) => ({$ref: `#/definitions/D${i}`}))
-    const definitions = Object.fromEntries(
-      anyOf.map((_, i) => [`D${i}`, {type: i % 2 ? ['object', 'null'] : ['object', 'string'], anyOf}]),
-    )
-    const schema = {properties: {a: {type: 'object', anyOf}}, definitions}
-    expect(await compile(schema as JSONSchema, 'Root')).toContain('export type D11 =')
   })
 
   test('an anchor in a nullable schema with a $ref', async () => {
