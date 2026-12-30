@@ -71,6 +71,7 @@
     "@typescript-eslint/parser": "^8.69.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",

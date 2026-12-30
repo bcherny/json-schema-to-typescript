@@ -76,6 +76,7 @@ export function validateOptions({
   $refOptions,
   cwd,
   declarationStyle,
+  exportSchema,
   formatTypes,
   maxItems,
   style,
@@ -89,6 +90,11 @@ export function validateOptions({
   if (declarationStyle !== undefined && declarationStyle !== 'interface' && declarationStyle !== 'type') {
     throw new UserError(
       `Expected options.declarationStyle to be "interface" or "type", but was given ${declarationStyle}.`,
+    )
+  }
+  if (exportSchema !== undefined && typeof exportSchema !== 'boolean' && exportSchema !== 'ajv') {
+    throw new UserError(
+      `Expected options.exportSchema to be true, false or "ajv", but was given ${JSON.stringify(exportSchema)}.`,
     )
   }
   if (
@@ -108,5 +114,14 @@ export function validateOptions({
   }
   if (maxItems !== undefined && maxItems < -1) {
     throw new UserError(`Expected options.maxItems to be a number >= -1, but was given ${maxItems}.`)
+  }
+}
+
+/** A `.d.ts` file only says which values there are elsewhere, so nothing can be exported from one */
+export function assertCanHoldSchema(outputPath: string | undefined, {exportSchema}: Partial<Options>): void {
+  if (exportSchema && outputPath !== undefined && /\.d\.[cm]?ts$/i.test(outputPath)) {
+    throw new UserError(
+      `"${outputPath}" can't hold the schema that exportSchema adds, as a .d.ts file has no values. Use ${JSON.stringify(outputPath.replace(/\.d(?=\.[cm]?ts$)/i, ''))} instead.`,
+    )
   }
 }
