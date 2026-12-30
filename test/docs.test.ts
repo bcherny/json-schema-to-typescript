@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
-import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import ts from 'typescript'
@@ -35,6 +35,19 @@ const isProgram = ({language, code}: Example) =>
 
 // What `./types/person.js` is in the examples. (The test below checks that we generate it.)
 const PERSON = examples.get('README.md')!.find(_ => _.language === 'ts')!.code
+
+test('the docs only link to files that are in the npm package', () => {
+  const {files}: {files: string[]} = JSON.parse(readFileSync('package.json', 'utf8'))
+  // (npm adds the README itself. The others are for people who work on this library, and have the repository)
+  const packed = [...files, 'README.md', 'CONTRIBUTING.md', 'ARCHITECTURE.md']
+  const missing = DOCS.flatMap(file =>
+    [...readFileSync(file, 'utf8').matchAll(/\]\((?!\w+:|#)([^)#]+)/g)]
+      .map(_ => join(dirname(file), _[1]))
+      .filter(_ => !existsSync(_) || !packed.some(path => _ === path || _.startsWith(`${path}/`)))
+      .map(_ => `${file} links to ${_}`),
+  )
+  expect(missing).toEqual([])
+})
 
 // Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
 suite('the code in the docs has no type errors', () => {

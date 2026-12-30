@@ -1,14 +1,16 @@
 {
   "name": "json-schema-to-typescript",
   "version": "18.0.0",
-  "description": "compile json schema to typescript typings",
+  "description": "Turn JSON Schema into TypeScript types, and into validators that check data at run time",
   "main": "dist/src/index.js",
   "bin": {
+    "json-schema-to-typescript": "dist/src/cli.js",
     "json2ts": "dist/src/cli.js"
   },
   "typings": "dist/src/index.d.ts",
   "files": [
     "dist/src",
+    "docs",
     "CHANGELOG.md"
   ],
   "engines": {
