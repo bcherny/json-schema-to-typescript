@@ -71,6 +71,9 @@ const MAX_PROPERTIES = 50
 /** A union with more members than this is a loop, for the same reasons */
 const MAX_MEMBERS = 50
 
+/** A function that may run for the same value more often than this remembers its answers */
+const MAX_VISITS = 1e5
+
 /** A schema with more in it than this has a function for each part */
 const MAX_INLINE = 400
 
@@ -226,25 +229,32 @@ function closest(v: any, e: any[], p: any[], checks: any[]): void {
   recall: {
     code: `let calls = 0
 
-let answers = new WeakMap()
+let answers = new Map()
 
-function recall(check: any, v: any, e: any, p: any): boolean {
-  if (++calls < 10000 || typeof v !== "object" || !v) return check(v, e, p)
+function recall(check: any, v: any, e?: any, p?: any, u?: any): boolean {
+  if (++calls < 10000) return check(v, e, p, u)
   let known = answers.get(v)
   if (!known) answers.set(v, (known = new Map()))
   let answer = known.get(check)
-  if (answer === undefined) known.set(check, (answer = check(v)))
-  if (e && !answer) fail(e, "is not valid", p)
-  return e || answer
+  if (!answer) {
+    const own = evaluated()
+    known.set(check, (answer = {isValid: check(v, undefined, undefined, own), own}))
+  }
+  if (u && answer.isValid) addEvaluated(u, answer.own)
+  if (e && !answer.isValid) fail(e, "is not valid", p)
+  return !!e || answer.isValid
 }`,
-    needs: ['fail'],
+    needs: ['addEvaluated', 'evaluated', 'fail'],
   },
   fresh: {
     code: `function fresh(check: any) {
   return (v: any, e?: any, p?: any): boolean => {
-    if (calls > 10000) answers = new WeakMap()
-    calls = 0
-    return check(v, e, p)
+    try {
+      return check(v, e, p)
+    } finally {
+      if (calls >= 10000) answers = new Map()
+      calls = 0
+    }
   }
 }`,
     needs: ['recall'],
@@ -282,7 +292,7 @@ export function generateValidators(
   const declarations = generator.print(checks)
   return {
     declarations,
-    checks: checks.map(_ => (generator.isRecalled(_) ? `/* @__PURE__ */ fresh(${_})` : _)),
+    checks: checks.map(_ => (generator.recalls(_) ? `/* @__PURE__ */ fresh(${_})` : _)),
     limitsTries: generator.uses('closest'),
     withGlobals: _ => generator.withGlobals(_),
   }
@@ -315,7 +325,15 @@ class ValidatorGenerator {
   /** Functions that check a part of a value more than once */
   private readonly revisiting = new Set<string>()
   private readonly tracked = new Set<string>()
-  private recalled = new Set<string>()
+  /** How many calls of others each function has */
+  private readonly callCounts = new Map<string, number>()
+  private readonly recalled = new Set<string>()
+  /** The names of what is behind those */
+  private readonly inner = new Set<string>()
+  /** The roots that lead to one of them */
+  private readonly recallingRoots = new Set<string>()
+  /** Those with `required: true` as it is in draft 3 */
+  private readonly markedRequired = new Set<unknown>()
 
   /** The function being printed, and which functions each one calls with the value that it got itself */
   private current = ''
@@ -336,8 +354,9 @@ class ValidatorGenerator {
     return this.helpers.has(helper)
   }
 
-  isRecalled(name: string): boolean {
-    return this.recalled.has(name)
+  /** Whether a root may use a function that remembers its answers */
+  recalls(name: string): boolean {
+    return this.recallingRoots.has(name)
   }
 
   /** @param roots functions that the rest of the file calls */
@@ -350,19 +369,21 @@ class ValidatorGenerator {
       const body = withoutStrings(this.functions.get(name)!)
       code += body
       const found = body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+      this.callCounts.set(name, found.length)
       callees.set(
         name,
         [...new Set(found)].filter(_ => this.functions.has(_)),
       )
       callees.get(name)!.forEach(_ => used.add(_))
     }
-    for (const cycle of cyclesIn(callees)) {
-      if (cycle.some(_ => this.revisiting.has(_))) {
-        cycle.filter(_ => !this.tracked.has(_)).forEach(_ => this.recalled.add(_))
+    this.findRecalled(callees)
+    for (const root of roots) {
+      const reached = new Set([root])
+      reached.forEach(_ => callees.get(_)!.forEach(_ => reached.add(_)))
+      if ([...reached].some(_ => this.recalled.has(_))) {
+        this.recallingRoots.add(root)
+        code += 'fresh()'
       }
-    }
-    if (this.recalled.size) {
-      code += roots.some(_ => this.recalled.has(_)) ? 'recall() fresh()' : 'recall()'
     }
     const constants = [...this.constants].filter(([, name]) => mentions(code, name))
     const useHelper = (name: string): void => {
@@ -380,23 +401,43 @@ class ValidatorGenerator {
     ]
   }
 
+  /** Functions that could run very often for a small value */
+  private findRecalled(callees: Map<string, string[]>): void {
+    /** How often each may run for one value, at most and roughly */
+    const visits = new Map<string, number>()
+    for (const group of groupsIn(callees).reverse()) {
+      const most = Math.max(1, ...group.map(_ => visits.get(_) ?? 1))
+      const isCycle = group.length > 1 || callees.get(group[0])!.includes(group[0])
+      if ((isCycle && group.some(_ => this.revisiting.has(_))) || most > MAX_VISITS) {
+        group.forEach(_ => this.recalled.add(_))
+      }
+      for (const name of group) {
+        const times = this.revisiting.has(name) ? this.callCounts.get(name)! : 1
+        callees.get(name)!.forEach(_ => visits.set(_, Math.max(visits.get(_) ?? 1, most * times)))
+      }
+    }
+  }
+
   private printFunction(name: string, code: string): string[] {
     if (!this.recalled.has(name)) {
       return [code]
     }
     let inner = `${name}_`
-    while (this.functions.has(inner)) {
+    while (this.functions.has(inner) || this.inner.has(inner)) {
       inner += '_'
     }
+    this.inner.add(inner)
     return [
-      `function ${name}(v: any, e?: any, p?: any): boolean {\n  return recall(${inner}, v, e, p)\n}`,
+      this.tracked.has(name)
+        ? `function ${name}(v: any, e?: any, p?: any, u?: any): boolean {\n  return recall(${inner}, v, e, p, u)\n}`
+        : `function ${name}(v: any, e?: any, p?: any): boolean {\n  return recall(${inner}, v, e, p)\n}`,
       code.replace(name, () => inner),
     ]
   }
 
   /** @param code of ours: in a schema's text the names may mean something else */
   withGlobals(code: string): string {
-    return code.replace(/(?<!\.)\b(?:Array|Error|JSON|Math|Number|Object|Set|WeakMap)\b(?=[.(])/g, _ => this.global(_))
+    return code.replace(/(?<!\.)\b(?:Array|Error|JSON|Math|Number|Object|Set|Map)\b(?=[.(])/g, _ => this.global(_))
   }
 
   /** Throws if a schema leads back to itself for the same value, so that checking it would never end */
@@ -509,6 +550,18 @@ class ValidatorGenerator {
       return schema
     }
     this.read_.add(schema)
+    if (schema.required === (true as unknown)) {
+      this.markedRequired.add(schema)
+    }
+    for (const key of [...LISTS, ...MAPS]) {
+      const held = schema[key] as unknown
+      // (PHP and YAML write an empty map like an empty list, or as nothing at all)
+      const isEmpty = held === null || (typeof held === 'object' && !Object.keys(held).length)
+      const isForm = LISTS.includes(key) ? Array.isArray(held) : isPlainObject(held)
+      if (held !== undefined && !isForm && (isEmpty || schema.tsType !== undefined)) {
+        delete schema[key]
+      }
+    }
     for (const key of [...LISTS, ...MAPS, 'items', 'extends']) {
       const held = this.follow(schema[key])
       // (`items` and `extends` may be a schema too, with a `$ref` of its own)
@@ -538,10 +591,13 @@ class ValidatorGenerator {
     if (needed.length) {
       schema.required = [...new Set([...listOf(schema.required), ...needed.map(([name]) => name)])] as string[]
     }
-    for (const [name, needs] of Object.entries(mapOf(schema.dependencies))) {
+    const lists = [schema.dependencies, schema.dependentRequired].flatMap(map =>
+      Object.entries(mapOf(map)).map(([name, needs]) => ({map, name, needs})),
+    )
+    for (const {map, name, needs} of lists) {
       const held = this.follow(needs)
       if (typeof needs === 'string' || Array.isArray(held)) {
-        Object.defineProperty(schema.dependencies, name, {
+        Object.defineProperty(map, name, {
           configurable: true,
           enumerable: true,
           value: typeof needs === 'string' ? [needs] : held,
@@ -559,20 +615,26 @@ class ValidatorGenerator {
 
   /** What a value is, if a `$ref` stands for it */
   private follow(value: unknown): unknown {
-    const seen = new Set<unknown>()
-    while (isPlainObject(value) && typeof (value as Schema).$ref === 'string' && !seen.has(value)) {
-      seen.add(value)
-      const target = this.linked.links.get((value as Schema).$ref!)?.target
-      if (!target) {
+    return [...this.steps(value)].pop()
+  }
+
+  /** A value, and what each `$ref` leads to from there */
+  private steps(value: unknown): Set<unknown> {
+    const steps = new Set([value])
+    while (isPlainObject(value) && typeof (value as Schema).$ref === 'string') {
+      value = this.linked.links.get((value as Schema).$ref!)?.target?.node
+      if (value === undefined || steps.has(value)) {
         break
       }
-      value = target.node
+      steps.add(value)
     }
-    return value
+    return steps
   }
 
   private isMarkedRequired(property: unknown): boolean {
-    return [property, this.follow(property)].some(_ => isPlainObject(_) && (_ as Schema).required === (true as unknown))
+    return [...this.steps(property)].some(
+      _ => this.markedRequired.has(_) || (isPlainObject(_) && (_ as Schema).required === (true as unknown)),
+    )
   }
 
   /** What a schema refers to, if anything */
@@ -1350,29 +1412,30 @@ function getOrSet<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   return value
 }
 
-/** The functions that call each other in a circle, for each such circle */
-function cyclesIn(callees: Map<string, string[]>): string[][] {
+/** Functions in groups that call each other in a circle, most with only one. Each comes after those that it calls */
+function groupsIn(callees: Map<string, string[]>): string[][] {
   const found: string[][] = []
   const order = new Map<string, number>()
   const path: string[] = []
+  const onPath = new Set<string>()
   /** @returns the first function on the path that this one leads back to */
   const visit = (name: string): number => {
     const own = order.size
     order.set(name, own)
     path.push(name)
+    onPath.add(name)
     let first = own
     for (const callee of callees.get(name)!) {
       if (!order.has(callee)) {
         first = Math.min(first, visit(callee))
-      } else if (path.includes(callee)) {
+      } else if (onPath.has(callee)) {
         first = Math.min(first, order.get(callee)!)
       }
     }
     if (first === own) {
-      const cycle = path.splice(path.lastIndexOf(name))
-      if (cycle.length > 1 || callees.get(name)!.includes(name)) {
-        found.push(cycle)
-      }
+      const group = path.splice(path.lastIndexOf(name))
+      group.forEach(_ => onPath.delete(_))
+      found.push(group)
     }
     return first
   }
@@ -1388,7 +1451,7 @@ function withoutNeedlessEscapes(pattern: string): string {
       isInClass = match === '['
       return match
     }
-    return /[\w^$\\.*+?()[\]{}|/]/.test(escaped) || (isInClass && escaped === '-') ? match : escaped
+    return /[A-Za-z0-9^$\\.*+?()[\]{}|/]/.test(escaped) || (isInClass && escaped === '-') ? match : escaped
   })
 }
 

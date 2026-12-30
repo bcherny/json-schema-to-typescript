@@ -455,7 +455,7 @@ function parseNonLiteral(
     case 'CUSTOM_TYPE':
       if (options.validators && !isOneType(schema.tsType!)) {
         throw new UserError(
-          `The tsType ${JSON.stringify(schema.tsType)} is not a single type. With the validators option the output is code that runs, so it can't have anything else in it.`,
+          `The tsType ${JSON.stringify(schema.tsType)} is not a type that the validators option takes. The output is then code that runs, so only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`,
         )
       }
       return {

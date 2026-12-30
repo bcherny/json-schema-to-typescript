@@ -127,7 +127,7 @@ export function printValidators(
   ]
 }
 
-/** The schema that a type is for, as it was written, or why there is none */
+/** The schema that a type is for, as it was written, or why (also in src/cli.ts, which knows our output by this) there is none */
 function schemaFor(
   ast: ASTWithStandaloneName,
   {find, linked, root}: DereferencedDocuments,
@@ -165,10 +165,21 @@ function follow(schema: unknown, {links}: Linked): unknown {
 }
 
 /** Keywords that no value is checked by */
-const SILENT = new Set([...ANNOTATION_KEYWORDS, '$id', 'id', '$schema', '$anchor', '$comment', 'definitions', '$defs'])
+const SILENT = new Set([
+  ...ANNOTATION_KEYWORDS,
+  'title',
+  'default',
+  '$id',
+  'id',
+  '$schema',
+  '$anchor',
+  '$comment',
+  'definitions',
+  '$defs',
+])
 
 /** Keywords with a schema for each of the names that a schema chooses */
-const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentSchemas'])
+const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentRequired', 'dependentSchemas'])
 
 /** Whether two schemas allow the same values, as far as that is plain to see */
 function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Map<unknown, Set<unknown>>()): boolean {
@@ -182,6 +193,9 @@ function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Ma
   if (!isPlainObject(a) || !isPlainObject(b)) {
     return isDeepEqual(a, b)
   }
+  if ([a, b].some(_ => hasOwn(_ as object, '$dynamicRef') || hasOwn(_ as object, '$recursiveRef'))) {
+    return false // (the same words mean something else in another place)
+  }
   comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
   const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)
   const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(_ => !SILENT.has(_)))
@@ -192,6 +206,13 @@ function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Ma
         return false
       }
       const [x, y] = [some[key], others[key]]
+      if (key === '$ref') {
+        const [target, other] = [x, y].map(_ => linked.links.get(_ as string)?.target)
+        return target !== undefined && other !== undefined && isSameSchema(target.node, other.node, linked, comparing)
+      }
+      if (key === 'required' && Array.isArray(x) && Array.isArray(y)) {
+        return isDeepEqual([...x].sort(), [...y].sort())
+      }
       if (!MAPS.has(key) || !isPlainObject(x) || !isPlainObject(y)) {
         return key === 'const' || key === 'enum' ? isDeepEqual(x, y) : isSameSchema(x, y, linked, comparing)
       }

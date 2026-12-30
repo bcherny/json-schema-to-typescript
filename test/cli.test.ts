@@ -1450,6 +1450,8 @@ suite('CLI', () => {
       )
       expect((await generate('--bannerComment ""')).stderr).toBe('')
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
+      writeFileSync(output, '// No validator for dates yet\n')
+      expect((await generate()).stderr).toContain("doesn't look generated")
       writeFileSync(output, 'export class Person {}')
       expect((await generate()).stderr).toContain("doesn't look generated")
       expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')

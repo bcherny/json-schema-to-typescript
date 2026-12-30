@@ -1,32 +1,35 @@
 /*
  * With the `validators` option, a file is code that runs, so a `tsType` from a stranger may not be more than a type.
- * This reads TypeScript's types, and takes nothing else: neither a statement, nor what TypeScript would read as one after
- * an error. What it doesn't know is refused too, which is no loss: such a type can have a name in another file.
+ * After an error, TypeScript reads the rest of a type as a statement, and still prints that. So this has to refuse all
+ * that TypeScript doesn't take. It knows only the simple types that people write in a schema, since each other one is a
+ * chance to get that wrong. This is no loss: such a type can have a name in another file.
  */
 
-const NEWLINE = /[\n\r\u2028\u2029]/
-const SPACE = /(?:\s|\/\/[^\n\r\u2028\u2029]*|\/\*[^]*?\*\/)*/y
+const SPACE = /(?:[ \t\r\n]|\/\/[^\r\n\u2028\u2029]*(?=[\r\n]|$)|\/\*[^]*?\*\/)*/y
 const TOKEN =
-  /[\p{L}\p{Nl}$_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}$]*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?n?(?![\p{L}\p{N}$_.])|"(?:[^"\\\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029])*"|'(?:[^'\\\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029])*'|=>|\.\.\.|[-+|&?:.,;<>()[\]{}=`]/uy
+  /[A-Za-z_$][\w$]*|(?:0|[1-9]\d*)(?:\.\d+)?(?![\w$.])|"(?:[^"\\\r\n\u2028\u2029]|\\["'\\nrt/])*"|'(?:[^'\\\r\n\u2028\u2029]|\\["'\\nrt/])*'|=>|\.\.\.|[-|&?:.,;<>()[\]{}`]/y
 
-/** Words that are no name of a type, and start a statement or an expression instead */
-const RESERVED = new Set(
-  (
-    'await break case catch class const continue debugger default delete do else enum export extends finally for function ' +
-    'if implements import in instanceof interface let new package private protected public return static super switch ' +
-    'throw try typeof var while with yield extends keyof readonly unique infer asserts is'
-  ).split(' '),
+/** Types that are a word and take nothing after it but `[]` */
+const PLAIN = new Set(
+  'any bigint boolean false never null number object string symbol this true undefined unknown void'.split(' '),
 )
 
-/** Types that are a word and take nothing after it */
-const PLAIN = new Set(['false', 'null', 'this', 'true', 'void'])
+/** Words that are no name of a type: those of JavaScript and TypeScript, and those that start another kind of type */
+const RESERVED = new Set(
+  (
+    'abstract accessor as asserts async await break case catch class const constructor continue debugger declare default ' +
+    'delete do else enum export extends finally for from function get global if implements import in infer instanceof ' +
+    'interface intrinsic is keyof let module namespace new of out override package private protected public readonly ' +
+    'require return satisfies set static super switch throw try type typeof unique using var while with yield'
+  ).split(' '),
+)
 
 /** Deeper types than this are refused: nobody writes one, and it could take long */
 const MAX_DEPTH = 100
 
 class NotAType extends Error {}
 
-/** Whether text from a schema's `tsType` is one type and nothing else */
+/** Whether text from a schema's `tsType` is one type that we know, and nothing else */
 export function isOneType(text: string): boolean {
   try {
     const reader = new TypeReader(text)
@@ -60,26 +63,35 @@ class TypeReader {
     if (++this.depth > MAX_DEPTH) {
       throw new NotAType()
     }
-    if (this.isFunction()) {
-      this.function()
+    if (this.next === 'new' || this.isFunction()) {
+      this.take('new')
+      this.parameters()
+      this.assert(!this.isOnNewLine)
+      this.expect('=>')
+      this.type()
     } else {
-      this.union()
-      if (!this.isOnNewLine && this.take('extends')) {
-        this.union()
-        this.expect('?')
-        this.type()
-        this.expect(':')
-        this.type()
-      }
+      this.take('|')
+      do {
+        this.take('&')
+        do {
+          this.member()
+        } while (this.take('&'))
+      } while (this.take('|'))
     }
     this.depth--
+  }
+
+  private assert(condition: boolean): void {
+    if (!condition) {
+      throw new NotAType()
+    }
   }
 
   private advance(): string {
     const token = this.next
     SPACE.lastIndex = this.at
     const space = SPACE.exec(this.text)![0]
-    this.isOnNewLine = NEWLINE.test(space)
+    this.isOnNewLine = /[\r\n\u2028\u2029]/.test(space)
     this.at += space.length
     if (this.at === this.text.length) {
       this.next = ''
@@ -104,47 +116,40 @@ class TypeReader {
   }
 
   private expect(token: string): void {
-    if (!this.take(token)) {
-      throw new NotAType()
-    }
+    this.assert(this.take(token))
   }
 
   private isWord(): boolean {
-    return /^[\p{L}\p{Nl}$_]/u.test(this.next)
+    return /^[A-Za-z_$]/.test(this.next)
   }
 
-  private word(): string {
-    if (!this.isWord()) {
-      throw new NotAType()
-    }
-    return this.advance()
+  private isString(): boolean {
+    return /^["']/.test(this.next)
   }
 
   private name(): void {
-    if (RESERVED.has(this.next) || PLAIN.has(this.next)) {
-      throw new NotAType()
-    }
-    this.word()
+    this.assert(this.isWord() && !RESERVED.has(this.next) && !PLAIN.has(this.next))
+    this.advance()
   }
 
-  /** Does what `read` does if that works, and nothing otherwise */
-  private attempt(read: () => void): boolean {
-    const {at, next, isOnNewLine, depth} = this
-    try {
-      read()
-      return true
-    } catch (e) {
-      if (!(e instanceof NotAType)) {
-        throw e
-      }
-      Object.assign(this, {at, next, isOnNewLine, depth})
-      return false
+  /** A name, or one of several after dots */
+  private path(): void {
+    this.name()
+    while (this.take('.')) {
+      this.assert(!this.isOnNewLine)
+      this.name()
     }
   }
 
-  /** Without a change to where this is */
+  /** The name of a parameter or of an item. Unlike a type, it may be `string` */
+  private label(): void {
+    this.assert(this.isWord() && !RESERVED.has(this.next) && !/^(?:false|null|this|true|void)$/.test(this.next))
+    this.advance()
+  }
+
+  /** Runs `read` without a change to where this is */
   private isAhead(read: () => boolean): boolean {
-    const {at, next, isOnNewLine, depth} = this
+    const {at, next, isOnNewLine} = this
     try {
       return read()
     } catch (e) {
@@ -153,97 +158,39 @@ class TypeReader {
       }
       return false
     } finally {
-      Object.assign(this, {at, next, isOnNewLine, depth})
+      Object.assign(this, {at, next, isOnNewLine})
     }
   }
 
+  /** Whether what follows is `(a: A) => B`, and not a type in parentheses */
   private isFunction(): boolean {
     return (
-      this.next === '<' ||
-      this.next === 'new' ||
-      this.next === 'abstract' ||
-      (this.next === '(' &&
-        this.isAhead(() => {
-          this.advance()
-          if (this.next === ')' || this.next === '...') {
-            return true
-          }
-          this.word()
-          if (this.next === ':' || this.next === ',') {
-            return true
-          }
-          if (this.take('?')) {
-            return [':', ',', ')'].includes(this.next)
-          }
-          return this.take(')') && this.next === '=>'
-        }))
-    )
-  }
-
-  private function(): void {
-    if (this.take('abstract')) {
-      if (this.next !== 'new') {
-        throw new NotAType()
-      }
-    }
-    this.take('new')
-    this.typeParameters()
-    this.parameters()
-    if (this.isOnNewLine) {
-      throw new NotAType()
-    }
-    this.expect('=>')
-    this.returnType()
-  }
-
-  private returnType(): void {
-    const isPredicate = this.attempt(() => {
-      const isAssertion = this.take('asserts')
-      if (isAssertion && this.isOnNewLine) {
-        throw new NotAType()
-      }
-      if (!this.take('this')) {
-        this.name()
-      }
-      if (isAssertion && this.next !== 'is') {
-        return
-      }
-      if (this.isOnNewLine) {
-        throw new NotAType()
-      }
-      this.expect('is')
-      this.type()
-    })
-    if (!isPredicate) {
-      this.type()
-    }
-  }
-
-  private typeParameters(): void {
-    if (this.take('<')) {
-      this.list('>', () => {
-        this.name()
-        if (this.take('extends')) {
-          this.type()
+      this.next === '(' &&
+      this.isAhead(() => {
+        this.advance()
+        if (this.next === ')' || this.next === '...') {
+          return true
         }
-        if (this.take('=')) {
-          this.type()
-        }
+        this.assert(this.isWord())
+        this.advance()
+        this.take('?')
+        return this.next === ':' || this.next === ',' || (this.take(')') && this.next === '=>')
       })
-    }
+    )
   }
 
   private parameters(): void {
     this.expect('(')
     this.list(')', () => {
-      this.take('...')
-      if (!this.take('this')) {
-        this.name()
+      const isRest = this.take('...')
+      this.label()
+      if (!isRest) {
+        this.take('?')
       }
-      this.take('?')
       if (this.take(':')) {
         this.type()
       }
+      this.assert(!isRest || this.next === ')')
     })
   }
 
@@ -256,31 +203,10 @@ class TypeReader {
     }
   }
 
-  private union(): void {
-    this.take('|')
-    this.take('&')
-    do {
-      this.member()
-    } while (this.take('|') || this.take('&'))
-  }
-
   /** One that `|` and `&` take */
   private member(): void {
-    if (this.take('infer')) {
-      this.name()
-      return
-    }
-    if (this.take('unique')) {
-      this.expect('symbol')
-      return
-    }
-    if (this.take('keyof') || this.take('readonly')) {
-      if (++this.depth > MAX_DEPTH) {
-        throw new NotAType()
-      }
-      this.member()
-      this.depth--
-      return
+    while (this.next === 'keyof' || this.next === 'readonly') {
+      this.advance()
     }
     this.primary()
     while (!this.isOnNewLine && this.take('[')) {
@@ -292,196 +218,130 @@ class TypeReader {
   }
 
   private primary(): void {
-    const {next} = this
-    if (next === '(') {
-      this.advance()
+    if (this.take('(')) {
       this.type()
       this.expect(')')
-    } else if (next === '[') {
-      this.advance()
+    } else if (this.take('[')) {
       this.list(']', () => this.tupleItem())
-    } else if (next === '{') {
-      this.advance()
+    } else if (this.take('{')) {
       this.members()
-    } else if (next === '`') {
+    } else if (this.next === '`') {
       this.template()
-    } else if (/^["'\d]/.test(next) || PLAIN.has(next)) {
+    } else if (this.isString() || /^\d/.test(this.next) || PLAIN.has(this.next)) {
       this.advance()
-    } else if (next === '-') {
+    } else if (this.take('-')) {
+      this.assert(/^\d/.test(this.next))
       this.advance()
-      if (!/^\d/.test(this.next)) {
-        throw new NotAType()
-      }
-      this.advance()
-    } else if (next === 'typeof') {
-      this.advance()
-      if (this.next === 'import') {
-        this.import()
-      } else {
-        this.path()
-      }
-    } else if (next === 'import') {
-      this.import()
-    } else {
+    } else if (this.take('typeof')) {
       this.path()
-    }
-  }
-
-  private import(): void {
-    this.expect('import')
-    this.expect('(')
-    if (!/^["']/.test(this.next)) {
-      throw new NotAType()
-    }
-    this.advance()
-    this.expect(')')
-    if (this.take('.')) {
-      this.path(true)
     } else {
-      this.typeArguments()
-    }
-  }
-
-  private path(isMember = false): void {
-    if (isMember) {
-      this.word()
-    } else {
-      this.name()
-    }
-    while (this.take('.')) {
-      this.word()
-    }
-    this.typeArguments()
-  }
-
-  private typeArguments(): void {
-    if (!this.isOnNewLine && this.take('<')) {
-      if (this.next === '>') {
-        throw new NotAType()
+      if (this.take('import')) {
+        this.expect('(')
+        // (if this were ever to run, it could still get no code from elsewhere)
+        this.assert(this.isString() && /^["'][\w.@/-]*["']$/.test(this.next) && !/^["']\/|\/\//.test(this.next))
+        this.advance()
+        this.expect(')')
+        this.expect('.')
+        this.assert(!this.isOnNewLine)
       }
-      this.list('>', () => this.type())
+      this.path()
+      if (!this.isOnNewLine && this.take('<')) {
+        this.assert(this.next !== '>')
+        this.list('>', () => {
+          this.type()
+          this.assert(this.next !== ',' || this.isAhead(() => this.take(',') && this.next !== '>'))
+        })
+      }
     }
   }
 
   private tupleItem(): void {
-    this.take('...')
+    const isRest = this.take('...')
     const isNamed = this.isAhead(() => {
-      this.word()
+      this.label()
       this.take('?')
       return this.next === ':'
     })
     if (isNamed) {
-      this.name()
-      this.take('?')
+      this.label()
+      const isOptional = this.take('?')
+      this.assert(!isRest || !isOptional)
       this.expect(':')
-    }
-    this.type()
-    if (!this.isOnNewLine) {
-      this.take('?')
+      this.type()
+    } else {
+      this.type()
+      if (!isRest && !this.isOnNewLine) {
+        this.take('?')
+      }
     }
   }
 
   /** What is in an object type, after its `{` */
   private members(): void {
-    while (!this.take('}')) {
-      this.objectMember()
-      if (this.next !== '}' && !this.take(';') && !this.take(',') && !this.isOnNewLine) {
-        throw new NotAType()
-      }
-    }
-  }
-
-  private objectMember(): void {
-    const isSigned = this.sign()
-    const isModifier = this.isAhead(() => {
-      this.expect('readonly')
-      return !this.isOnNewLine && (this.isWord() || /^["'\d[]/.test(this.next))
-    })
-    if (isModifier) {
+    if (this.isAhead(() => this.take('[') && (this.label(), this.next === 'in'))) {
+      // `{[K in Keys]: Value}`, which has nothing beside it
       this.advance()
-    }
-    if (isSigned && this.next !== '[') {
-      throw new NotAType()
-    }
-    let isIndexed = false
-    let isMapped = false
-    if (this.take('[')) {
-      const kind = this.key()
-      isMapped = kind === 'in'
-      isIndexed = kind !== undefined
+      this.label()
+      this.advance()
+      this.type()
       this.expect(']')
-      if (isMapped) {
-        this.sign()
-      }
-    } else if (this.isWord() || /^["'\d]/.test(this.next)) {
-      this.advance()
-    } else if (this.next !== '(' && this.next !== '<') {
-      throw new NotAType()
-    }
-    if (isMapped || !isIndexed) {
       this.take('?')
-    }
-    if (!isIndexed && (this.next === '(' || this.next === '<')) {
-      this.typeParameters()
-      this.parameters()
-      if (this.take(':')) {
-        this.returnType()
-      }
-    } else if (this.take(':')) {
+      this.expect(':')
       this.type()
-    } else if (!/^[;,}]$/.test(this.next)) {
-      throw new NotAType() // (such as `get a(): string`)
+      this.take(';')
+      this.expect('}')
+      return
+    }
+    while (!this.take('}')) {
+      this.property()
+      if (this.next !== '}' && !this.take(';') && !this.take(',')) {
+        this.assert(this.isOnNewLine)
+      }
     }
   }
 
-  /** (of a mapped type: `-readonly`, `-?`) */
-  private sign(): boolean {
-    if (!/^[-+]$/.test(this.next)) {
-      return false
+  private property(): void {
+    if (this.next === 'readonly' && this.isAhead(() => (this.advance(), !/^[?:(]$/.test(this.next)))) {
+      this.advance()
+      this.assert(!this.isOnNewLine)
     }
+    if (this.take('[')) {
+      this.label()
+      this.expect(':')
+      this.type()
+      this.expect(']')
+      this.expect(':')
+      this.type()
+      return
+    }
+    this.assert(this.isWord() || this.isString() || /^\d/.test(this.next))
     this.advance()
-    if (this.next !== 'readonly' && this.next !== '?') {
-      throw new NotAType()
+    this.assert(!this.isOnNewLine)
+    this.take('?')
+    this.assert(!this.isOnNewLine)
+    if (this.next === '(') {
+      this.parameters()
+      this.assert(!this.isOnNewLine)
     }
-    return true
-  }
-
-  /** `key: string` or `K in Keys as Other`. Otherwise undefined, for `Symbol.iterator` */
-  private key(): ':' | 'in' | undefined {
-    this.name()
-    if (this.take(':')) {
-      this.type()
-      return ':'
-    }
-    if (this.take('in')) {
-      this.type()
-      if (this.take('as')) {
-        this.type()
-      }
-      return 'in'
-    }
-    while (this.take('.')) {
-      this.word()
-    }
-    return undefined
+    this.expect(':')
+    this.type()
   }
 
   private template(): void {
     // (`next` is the first backtick. What follows is no token, so this reads the text itself)
-    let at = this.text.lastIndexOf('`', this.at - 1) + 1
+    let at = this.at
     for (;;) {
       if (at >= this.text.length) {
         throw new NotAType()
       }
       if (this.text[at] === '\\') {
+        this.assert(/[`$\\nrt]/.test(this.text[at + 1] ?? ''))
         at += 2
       } else if (this.text.startsWith('${', at)) {
         this.at = at + 2
         this.advance()
         this.type()
-        if (this.next !== '}') {
-          throw new NotAType()
-        }
+        this.assert(this.next === '}')
         at = this.at
       } else if (this.text[at++] === '`') {
         this.at = at

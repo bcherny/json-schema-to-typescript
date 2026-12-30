@@ -562,7 +562,12 @@ async function processFiles(
 
 /** Whether we made a file. Without the default banner, only one with validators says so (see validatorFile.ts) */
 function isGenerated(text: string): boolean {
-  return [GENERATED, 'vendor: "json-schema-to-typescript"', '\n// No validator for '].some(_ => text.includes(_))
+  return (
+    [GENERATED, 'vendor: "json-schema-to-typescript"'].some(_ => text.includes(_)) ||
+    /^\/\/ No validator for \S+: (?:an enum is a value already, so|no schema is just for it|it is the type of several schemas that)/m.test(
+      text,
+    )
+  )
 }
 
 /** With `--validators`, `person.json` becomes `person.ts`, and a project may well have one that somebody wrote */
