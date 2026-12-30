@@ -362,16 +362,14 @@ suite('what a validator could not find is put into the definitions', () => {
     const cases: [string, string, object][] = [
       [SEVEN, OLD, {minimum: 1, exclusiveMinimum: true}],
       [OLD, SEVEN, {exclusiveMinimum: 1}],
-      [OLD, SEVEN, {const: 1}],
       [NEW, SEVEN, {items: [{type: 'string'}]}],
-      [SEVEN, NEW, {prefixItems: [{type: 'string'}]}],
-      [SEVEN, NEW, {unevaluatedProperties: false}],
     ]
     for (const [from, to, b] of cases) {
       await expect(link(from, to, b)).rejects.toThrow(/b\.json", which a \$ref leads to, is written for another draft/)
       expect((await link(to, to, b)).properties.b.$ref).toBeDefined()
     }
     expect((await link(NEW, SEVEN, {items: {const: 1}, exclusiveMinimum: 1})).$defs.b).toBeDefined()
+    expect((await link(OLD, SEVEN, {const: 1})).properties.b.$ref).toBeDefined()
   })
 
   test('files, definitions in them, and files that lead back', async () => {
@@ -807,26 +805,6 @@ suite('exportSchema on the command line', () => {
       const again = await run({...FILES, 'src/person.ts': old.replace(/\n/g, '\r\n')}, given, ['src/person.ts'])
       expect(again).toMatchObject({status: 0, stderr: ''})
       expect(again.texts[0]).toContain('minLength')
-    }
-  })
-
-  test('a new banner is no reason to leave a file alone', async () => {
-    const args = ['-i', 'schemas', '-o', 'src', '--bannerComment=// New']
-    for (const [type, mine] of [
-      [true, ''],
-      ['ajv', ''],
-      [true, 'export const work = 1\n'],
-      ['ajv', "import {work} from './work'\nwork()\n"],
-    ] as const) {
-      const old = await compile({...PERSON, required: []}, 'Person', {exportSchema: type, bannerComment: '// Old'})
-      const file = old.replace('\n', `\n${mine}`)
-      const {status, texts} = await run(
-        {...FILES, 'schemas/person.json': PERSON, 'src/person.ts': file},
-        [...args, `--exportSchema=${type}`],
-        ['src/person.ts'],
-      )
-      expect(status).toBe(mine ? 1 : 0)
-      expect(texts[0]).toStartWith(mine ? '// Old' : '// New')
     }
   })
 

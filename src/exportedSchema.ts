@@ -147,27 +147,16 @@ function draftOf(schema: unknown): number | undefined {
   return old ? Number(old) : year ? (year === '2019-09' ? 8 : 9) : undefined
 }
 
-/** The first draft that has a keyword. (Older ones allow anything there, and Ajv nothing) */
-const NEW_KEYWORDS = new Map([
-  ...['const', 'contains', 'propertyNames'].map(_ => [_, 6] as const),
-  ...['if', 'then', 'else'].map(_ => [_, 7] as const),
-  ...['dependentRequired', 'dependentSchemas', 'maxContains', 'minContains'].map(_ => [_, 8] as const),
-  ...['unevaluatedItems', 'unevaluatedProperties'].map(_ => [_, 8] as const),
-  ['prefixItems', 9],
-])
-
-/** Whether a keyword that is right in one draft isn't, or says something else, in another */
-function isChanged(key: string, value: unknown, from: number, to: number): boolean {
+/** Whether a keyword of one draft is a mistake in another. (Validators tell of keywords that are only unknown to them) */
+function isMistake(key: string, value: unknown, from: number, to: number): boolean {
   switch (key) {
     case 'exclusiveMaximum':
     case 'exclusiveMinimum':
       return typeof value === 'boolean' ? from < 6 && to >= 6 : from >= 6 && to < 6
     case 'items':
       return Array.isArray(value) && from < 9 && to === 9
-    default: {
-      const first = NEW_KEYWORDS.get(key)
-      return first !== undefined && from >= first && to < first
-    }
+    default:
+      return false
   }
 }
 
@@ -298,10 +287,10 @@ class Bundler {
   private assertSameMeaning(node: Node): void {
     const from = draftOf(this.document.root)
     const to = draftOf(this.main.root)
-    const key = from !== undefined && to !== undefined && Object.keys(node).find(_ => isChanged(_, node[_], from, to))
+    const key = from !== undefined && to !== undefined && Object.keys(node).find(_ => isMistake(_, node[_], from, to))
     if (key) {
       throw new UserError(
-        `Unable to export the schema: "${this.document.location}", which a $ref leads to, is written for another draft of JSON Schema, where "${key}" can be something else. Use the same "$schema" in both files.`,
+        `Unable to export the schema: "${this.document.location}", which a $ref leads to, is written for another draft of JSON Schema, where "${key}" is something else. Use the same "$schema" in both files.`,
       )
     }
   }

@@ -856,31 +856,15 @@ function assertNoOtherCode(types: string, outputPath: string, options: Partial<O
   const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim()
   const text = lines(textOf(outputPath))
   const banner = lines(options.bannerComment ?? DEFAULT_OPTIONS.bannerComment)
-  const isOurs =
-    isGenerated(text) || (text.startsWith(banner) && hasExportedSchema(text)) || hasOnlyTypesAndSchemas(text)
+  const isOurs = isGenerated(text) || (text.startsWith(banner) && hasExportedSchema(text))
   if (text && !isCheck && !isOurs && !watcher?.hasWritten(outputPath) && !isUpToDate(types, outputPath)) {
     throw new UsageError(
-      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes. Delete or rename it, or choose another --output.`,
+      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes with your --bannerComment. Delete or rename it, or choose another --output.`,
     )
   }
 }
 
-/** Whether all lines of a file could be ours, whatever banner it was made with */
-function hasOnlyTypesAndSchemas(text: string): boolean {
-  const code = text.replace(/\/\*[^]*?\*\//g, '')
-  return (
-    /^export const (\S+)Schema\d*:\s(?:\{\s*\[keyword: string\]: any;?\s*\}|JSONSchemaType\d*<\1> =[^]* as any;?$)/m.test(
-      code,
-    ) &&
-    code
-      .split('\n')
-      .every(_ =>
-        /^(?:$|[\s})\]|&]|\/\/|import type |export (?:type|interface|(?:const )?enum|const \S+Schema\d*:)\s)/.test(_),
-      )
-  )
-}
-
-/** Whether there is a constant as we may have written it. (Others write `export const a: JSONSchemaType<A> = {…}`, but don't cast it) */
+/** Whether there is a constant as we write it. (Others write `export const a: JSONSchemaType<A> = {…}`, but don't cast it) */
 function hasExportedSchema(text: string): boolean {
   return (
     /^export const \S+Schema\d*:\s(?:\{\s*\[keyword: string\]: any;?\s*\}|boolean) =/m.test(text) ||
