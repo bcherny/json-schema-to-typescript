@@ -433,13 +433,12 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   process.stdout.write('', () => process.exit(0))
 }
 
-/** Says what a run did, unless the types themselves went to the same place, through a path such as `/dev/stdout` */
+/** Says what a run did, unless the types themselves went to where that would be, through a path such as `/dev/stdout` */
 function printSuccess(change: string, written: Set<string>): void {
-  const descriptor = isFile(1) ? 2 : 1 // (in a file it would be taken for types)
-  const print = descriptor === 2 ? console.error : console.log
+  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
   if (isCheck) {
     print('The types are up to date')
-  } else if (![...written].some(_ => leadsTo(_, descriptor))) {
+  } else if (![...written].some(_ => leadsTo(_, 1) || leadsTo(_, 2))) {
     print(`${change} (${Math.round(performance.now())} ms)`)
   }
 }
