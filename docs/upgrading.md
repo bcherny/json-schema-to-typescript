@@ -3,10 +3,10 @@
 From version 9 or later, in one step. (From an older one too, but what was `any` is then `unknown`. To keep `any`, set the option `unknownAny: false`.) Your generated types will change, because each version follows the JSON Schema specification more closely.
 
 1. Update to Node.js 22.19 and TypeScript 4.4, or later.
-2. Install version 18, a preview for now:
+2. Install version 18:
 
    ```sh
-   npm install json-schema-to-typescript@next
+   npm install json-schema-to-typescript@18
    ```
 
 3. Delete the generated files, and generate them again. If that fails, see [Errors when you generate types](#errors-when-you-generate-types).
@@ -43,12 +43,14 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
 | `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, such as the options of an ESLint rule, add `"additionalItems": false`. |
+| `Type 'unknown' is not assignable`, for what is in a plain `{"type": "object"}`, with the option `additionalProperties: false` | 18 | The schema doesn't say what is in the object. Its type used to be `{}`, which hid that, and is now `{[k: string]: unknown}`. Say more in the schema, or check the value in your code. |
 | `Property 'x' is missing` | 17, 18 | The schema requires `x`, in `required` without a place in `properties`, or in `dependentRequired` or `if`. Add it to your value. |
 | `missing the following properties from type 'Record<Shell, …>'` | 18 | `Shell` lists some values and also allows any other string, and is no longer just `string`. Write `Record<string, …>`, which is what it was. |
 | `Type 'null' is not assignable` | 16 | The schema says `nullable: true`. Handle `null`. |
 | `does not exist on type 'never'` | 18 | Your code tests for a type that the schema doesn't allow, such as a number where it says `boolean`. Remove the test, or fix the schema. |
 | `not assignable to type '{ [k: string]: never; }'`, or `to 'string' index type 'never'` | 17 | The schema allows no keys: it has `"additionalProperties": false`, or an empty `properties` with the option `additionalProperties: false`. It used to be `{}`, which takes almost any value. If it should allow keys, add `"additionalProperties": true` to it. |
 | `Type 'string \| undefined' is not assignable`, after `if ('path' in source)` | 18 | Each type of a union now lists what only the others have, as `path?: never`. That can make the file longer. Write `if (source.path !== undefined)`. |
+| Many errors about `unknown`, and a type now has `[k: string]: unknown` although you set the option `additionalProperties: false` | 17 | The schema says `"unevaluatedProperties": true`, which allows any other key and used to be ignored. If it shouldn't, remove that from the schema. |
 | No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" is gone. Look for the type's name instead, or choose the name with [`customName`](options.md). |
 | `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. The output is always laid out. |
 | `may only specify known properties`, in a type that is now a union | 18 | The `then` or `else` that applies has `"additionalProperties": false` and doesn't list that key. Remove it from your value, or fix the schema. |
