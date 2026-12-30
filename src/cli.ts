@@ -1004,8 +1004,8 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   const result = await compileText(text, argIn || null, options).catch(e =>
     argIn && isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e),
   )
-  // (parsing a large file again takes a while)
-  if (/= (any|unknown);?\s*$/.test(result)) {
+  // (parsing a large file again takes a while. After a long name, the type is on the next line)
+  if (/=\s+(any|unknown);?\s*$/.test(result)) {
     warnIfNoSchema(argIn ? `"${argIn}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
   }
   return result
