@@ -88,7 +88,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [Validators](docs/validators.md): code that checks data against your types while your program runs
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported
-- [Upgrading](docs/upgrading.md) from version 15, 16 or 17
+- [Upgrading](docs/upgrading.md) from an older version
 - [Changelog](CHANGELOG.md)
 
 ## Alternatives

@@ -2,6 +2,7 @@ import {carryDefaults, noteDropped} from './defaults'
 import {isAddress, nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
+  copyMember,
   copyNameForId,
   DefinitionKey,
   NamedByKey,
@@ -33,10 +34,11 @@ import {
   unwrapType,
   withParts,
 } from './utils'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
+import {readExclusions} from './exclusive'
 import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
@@ -210,6 +212,31 @@ rules.set(
   },
 )
 
+// `{type: 'object', anyOf: [{minProperties: 1}, {description: 'No keys'}]}` is just an object. With those members, which
+// say nothing about the type, it would be a union of `unknown`s. If there are other members too, the rule below bounds
+// them, and if there is more to say about the type, the parser leaves these out.
+rules.set(
+  'Drop an `anyOf`/`oneOf` that only bounds the objects of the `type` next to it',
+  (schema, _, _o, _k, _p, dereferencedPaths) => {
+    // (others are never `unknown`, and lose their name without the list)
+    if (![schema.type].flat().includes('object')) {
+      return
+    }
+    const others = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_))
+    const onlyBounds = (key: string) =>
+      (key === 'anyOf' || key === 'oneOf') &&
+      Array.isArray(schema[key]) &&
+      schema[key].length > 0 &&
+      schema[key].every(
+        // (a definition keeps its name)
+        _ => isPlainObject(_) && !dereferencedPaths.has(_) && Object.keys(_).every(_ => VALUE_BOUND_KEYWORDS.has(_)),
+      )
+    if (others.every(onlyBounds)) {
+      others.forEach(_ => delete schema[_])
+    }
+  },
+)
+
 // A member of an `anyOf`/`oneOf` only ever matches values that also match the schema around it,
 // so the parent's `type` bounds every member. Left alone, an untyped member falls through to the
 // generic `UNNAMED_SCHEMA` default (an open object) instead of picking up the `type` its parent
@@ -227,7 +254,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
-    const copy = {...member, ...change}
+    const copy = copyMember(member, {...member, ...change})
     copyNameForId(member, copy)
     if (schema[ExternalOrigin] !== undefined) {
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
@@ -998,9 +1025,11 @@ export function normalize(
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   const applyConditions = readConditions(rootSchema, schemas, options)
+  const applyExclusions = readExclusions(schemas, options)
   applyNots(rootSchema, schemas, options)
   close.before?.()
   applyConditions?.()
+  applyExclusions.forEach(_ => _())
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

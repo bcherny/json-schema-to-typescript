@@ -579,7 +579,8 @@ function worker(suite, compiler) {
     roots.has(schema) ||
     (halves.length > 0 &&
       halves[1].$id === schema.$id &&
-      Object.keys(halves[0]).every(key => schema[key] === halves[0][key]))
+      // (in lists, it gets the members as they are in the document)
+      Object.keys(halves[0]).every(key => /^(any|one)Of$/.test(key) || schema[key] === halves[0][key]))
   normalizer.normalize = (root, ...rest) => {
     roots.add(root)
     const normalized = normalize(root, ...rest)
