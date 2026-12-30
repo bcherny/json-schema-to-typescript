@@ -11,7 +11,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 Pass an [OpenAPI](https://www.openapis.org) document, which describes a web API, and you get types for its paths, parameters, requests and responses. Until now, you only got a warning.
 
 ```sh
-npx json2ts -i openapi.yaml -o api.ts
+npx json-schema-to-typescript -i openapi.yaml -o api.ts
 ```
 
 ```ts

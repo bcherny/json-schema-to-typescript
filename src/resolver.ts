@@ -65,7 +65,17 @@ export interface DereferencedDocuments {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions, style}: {cwd: string; $refOptions: RefOptions; style?: Partial<Style>},
+  {
+    cwd,
+    $refOptions,
+    removeOptionalIfDefaultExists = false,
+    style,
+  }: {
+    cwd: string
+    $refOptions: RefOptions
+    removeOptionalIfDefaultExists?: boolean
+    style?: Partial<Style>
+  },
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * known under its own path rather than under `cwd` -- so a `$ref`
@@ -160,7 +170,7 @@ export async function dereference(
   }
   // (two APIs in one output would both have a type `paths`)
   const isApi = !set?.isOneFile && isOpenAPI(schema)
-  const {links, documents, pointerOf, eachSchema} = await linkReferences(
+  const {links, documents, pointerOf, nodeAt, eachSchema} = await linkReferences(
     schema,
     location,
     read,
@@ -187,9 +197,9 @@ export async function dereference(
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
-    readDiscriminators(api, links)
+    readDiscriminators(api, links, nodeAt)
     eachSchema(useTitlesAsComments)
-    schema = describeApi(api, links, style ?? {})
+    schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
     documents.find(_ => _.root === api)!.root = schema
   }
   if (set?.isOneFile) {
@@ -272,7 +282,7 @@ async function linkWritten(
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
   if (isOpenAPI(root)) {
-    readDiscriminators(root, linked.links)
+    readDiscriminators(root, linked.links, linked.nodeAt)
   }
   return {
     linked,

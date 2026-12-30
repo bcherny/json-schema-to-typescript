@@ -274,3 +274,6 @@ export const VALUE_BOUND_KEYWORDS = keywordsWhere(
     name === 'minProperties' ||
     (holds === 'data' && !typed && !refines && !DESCRIPTIVE_KEYWORDS.has(name)),
 )
+
+/** Keywords whose value has schemas by names of the user's own */
+export const NAME_MAPS = new Set(['properties', 'patternProperties', 'definitions', '$defs', 'dependentSchemas'])

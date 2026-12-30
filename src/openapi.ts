@@ -1,4 +1,5 @@
-import {inDocumentPointerValue} from './pointer'
+import {ANNOTATION_KEYWORDS, JSON_DATA_KEYWORDS, NAME_MAPS} from './keywords'
+import {decodeSegment} from './pointer'
 import type {Links} from './references'
 import {quote} from './syntax'
 import type {Style} from './layout'
@@ -126,19 +127,31 @@ export function useTitlesAsComments(schema: JSONSchema, key: string | undefined)
  * A `discriminator` names a property whose value says which of several schemas applies. So the property gets that value
  * in each of those schemas, which lets TypeScript narrow their union:
  * https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
+ *
+ * @param nodeAt what a reference would lead to, if it were in `from`
  */
-export function readDiscriminators(document: unknown, links: Links): void {
-  const schemas = nodeIn(nodeIn(document as Node, 'components'), 'schemas')
+export function readDiscriminators(
+  document: unknown,
+  links: Links,
+  nodeAt: ($ref: string, from: object) => unknown,
+): void {
+  const schemas = resolvedIn(resolvedIn(document as Node, 'components', links), 'schemas', links)
   const names = new Map<unknown, string>()
   const linkOf = (node: unknown) => (isPlainObject(node) ? links.get((node as Node).$ref as string) : undefined)
-  /** What it is another name for, if that is all that it is */
+  /** What it is another name for, whatever it says about that */
   const follow = (node: unknown): unknown => {
-    for (let hops = 0; hops < 100 && linkOf(node)?.target && Object.keys(node as object).length === 1; hops++) {
+    const isDescribing = (_: string) => _ === '$ref' || _ === 'nullable' || _.startsWith('x-') || isAnnotation(_)
+    for (let hops = 0; hops < 100 && linkOf(node)?.target; hops++) {
+      if (!Object.keys(node as object).every(isDescribing)) {
+        break
+      }
       node = linkOf(node)!.target!.node
     }
     return node
   }
-  Object.keys(schemas).forEach(_ => names.has(follow(schemas[_])) || names.set(follow(schemas[_]), _))
+  for (const nodeOf of [(_: string) => schemas[_], (_: string) => follow(schemas[_])]) {
+    Object.keys(schemas).forEach(_ => names.has(nodeOf(_)) || names.set(nodeOf(_), _))
+  }
 
   /** The schemas that have each one in their `allOf` */
   const heirs = new Map<unknown, Set<Node>>()
@@ -165,6 +178,22 @@ export function readDiscriminators(document: unknown, links: Links): void {
     visit(linkOf(node)?.target?.node)
   }
   visit(document)
+  // One that lists what extends it would be an alias of what is an alias of it. What those have from it is the rest
+  for (const [parent, children] of heirs) {
+    if (!isPlainObject(parent)) {
+      continue
+    }
+    const {oneOf, anyOf, discriminator: _, title: _title, description: _description, ...rest} = parent as Node
+    const listed = new Set([oneOf, anyOf].filter(Array.isArray).flat().map(follow))
+    const isListed = (node: Node, passed = new Set<Node>()): boolean =>
+      listed.has(node) ||
+      (!passed.has(node) && [...(heirs.get(node) ?? [])].some(_ => isListed(_, new Set([...passed, node]))))
+    for (const child of listed.size ? children : []) {
+      if (isListed(child)) {
+        child.allOf = (child.allOf as unknown[]).map(_ => (follow(_) === parent ? rest : _))
+      }
+    }
+  }
   if (!unions.length) {
     return
   }
@@ -176,8 +205,8 @@ export function readDiscriminators(document: unknown, links: Links): void {
     const ofProperty = values.get(property) ?? new Map<Node, {values: Set<string>; isRequired: boolean}>()
     values.set(property, ofProperty)
     const lists = [node.oneOf, node.anyOf].filter(Array.isArray)
-    const members = lists.flat().filter(_ => linkOf(_)) // (without the inline ones, which it isn't for)
-    const targets = new Map(members.map(_ => [follow(_), linkOf(_)!.$ref]))
+    const members = lists.flat().filter(_ => linkOf(_)?.target) // (without the inline ones, which it isn't for)
+    const targets = new Map(members.map(_ => [follow(linkOf(_)!.target!.node), linkOf(_)!.$ref]))
     const addHeirs = (parent: unknown) =>
       heirs.get(parent)?.forEach(_ => {
         if (!targets.has(_)) {
@@ -188,20 +217,26 @@ export function readDiscriminators(document: unknown, links: Links): void {
     if (!lists.length) {
       addHeirs(node)
     }
-    const hasMeaning = (value: unknown, target: unknown) =>
-      typeof value === 'string' &&
-      (value === targets.get(target) ||
-        (hasOwn(schemas, value) && follow(schemas[value]) === target) ||
-        (value.startsWith('#/') && follow(inDocumentPointerValue(document, value)) === target))
-    const mapping = Object.entries(nodeIn(discriminator, 'mapping'))
+    const meaningOf = (value: unknown) =>
+      typeof value !== 'string' ? undefined : follow(hasOwn(schemas, value) ? schemas[value] : nodeAt(value, node))
+    const mapping = Object.entries(nodeIn(discriminator, 'mapping')).map(([_, $ref]) => ({
+      value: _,
+      $ref,
+      target: meaningOf($ref),
+    }))
+    // (one that leads to a file that nothing else does may be for any of them)
+    const isAnyUnknown = mapping.some(_ => _.target === undefined && !String(_.$ref).startsWith('#'))
+    const defaultTarget = meaningOf(discriminator.defaultMapping)
     for (const [target, $ref] of targets) {
       // (what is left for this one can have any value, or none)
-      if (!isPlainObject(target) || hasMeaning(discriminator.defaultMapping, target)) {
+      if (!isPlainObject(target) || target === defaultTarget) {
         continue
       }
-      const mapped = mapping.filter(([, _]) => hasMeaning(_, target)).map(([_]) => _)
-      const name = names.get(target) ?? nameIn($ref)
-      const own = mapped.length ? mapped : name ? [name] : []
+      const mapped = mapping.filter(_ => _.target === target).map(_ => _.value)
+      // (a schema can have several names, and then it is the one in the reference)
+      const [, key] = /^#\/components\/schemas\/([^/]+)$/.exec($ref) ?? []
+      const name = key === undefined ? (names.get(target) ?? nameIn($ref)) : decodeSegment(key)
+      const own = mapped.length ? mapped : name && !isAnyUnknown ? [name] : []
       if (own.length) {
         const known = ofProperty.get(target as Node) ?? {values: new Set(), isRequired: true}
         own.forEach(_ => known.values.add(_))
@@ -251,8 +286,7 @@ function setDiscriminator(
     const {type} = known
     const isText = type === undefined || [type].flat().includes('string')
     if (isText && both.length && !(Array.isArray(listed) && both.length === listed.length)) {
-      const {description, title, deprecated} = property
-      const texts = Object.entries({title, description, deprecated}).filter(([, _]) => _ !== undefined)
+      const texts = Object.entries(property).filter(([_]) => isAnnotation(_))
       schema.properties = {...properties}
       setOwn(schema.properties as object, key, {...Object.fromEntries(texts), type: 'string', enum: both})
     }
@@ -320,8 +354,14 @@ const NOTHING: () => JSONSchema = () => ({type: 'object', additionalProperties: 
  * One schema for all of a document, whose references are linked. The schemas in it are those of the document, and not
  * copies, so the references in and to them stay right.
  */
-export function describeApi(document: unknown, links: Links, style: Partial<Style>): JSONSchema {
-  return new ApiReader(document as Node, links, style as Style).describe()
+export function describeApi(
+  document: unknown,
+  links: Links,
+  style: Partial<Style>,
+  /** Whether a property that has a `default` is always there, but for in what one sends */
+  isDefaultRequired: boolean,
+): JSONSchema {
+  return new ApiReader(document as Node, links, style as Style, isDefaultRequired).describe()
 }
 
 /** A request or response body: which one it is, the schema for it, and the keys that lead to its type in `operations` */
@@ -333,7 +373,7 @@ export interface Body {
 
 /** The JSON bodies of the operations that have a type in `operations`, for the validators */
 export function bodiesOf(document: unknown, links: Links): Body[] {
-  return new ApiReader(document as Node, links, {} as Style).bodies()
+  return new ApiReader(document as Node, links, {} as Style, false).bodies()
 }
 
 class ApiReader {
@@ -344,6 +384,10 @@ class ApiReader {
   private readonly operationNames = new Map<unknown, string>()
   /** How to refer to the types of what others refer to: `components["responses"]["Error"]` */
   private readonly names = new Map<unknown, string>()
+  /** What each of those has from its path */
+  private readonly sharedParameters = new Map<unknown, Map<string, Node>>()
+  /** The copies that `asSent` made */
+  private readonly sent = new Map<object, unknown>()
   /** What is being read, which may lead back to itself */
   private readonly reading = new Set<unknown>()
 
@@ -351,23 +395,25 @@ class ApiReader {
     private readonly document: Node,
     private readonly links: Links,
     private readonly style: Style,
+    private readonly isDefaultRequired: boolean,
   ) {}
 
   describe(): JSONSchema {
     const {document} = this
-    const components = nodeIn(document, 'components')
+    const components = this.in(document, 'components')
     for (const section of ['responses', 'parameters', 'requestBodies', 'headers', 'pathItems', 'callbacks']) {
-      this.nameAll(nodeIn(components, section), `components${this.at(section)}`)
+      this.nameAll(this.in(components, section), `components${this.at(section)}`)
     }
-    this.nameAll(nodeIn(document, 'paths'), 'paths')
+    this.nameAll(this.in(document, 'paths'), 'paths')
 
-    const schemas = nodeIn(components, 'schemas')
+    // (one that is left empty is `null` in YAML)
+    const schemas = mapValues(this.in(components, 'schemas'), _ => _ ?? {})
     const sections: Record<string, JSONSchema> = {
       schemas: object(mapValues(schemas, _ => _ as JSONSchema)),
       responses: this.section(components.responses, _ => this.response(_)),
       parameters: this.section(components.parameters, _ => this.parameter(_)),
       requestBodies: this.section(components.requestBodies, _ => this.requestBody(_)),
-      headers: this.section(components.headers, _ => this.parameter(_)),
+      headers: this.section(components.headers, _ => this.parameter(_, false)),
       pathItems: this.section(components.pathItems, _ => this.pathItem(_)),
       ...(isPlainObject(components.callbacks) && {
         callbacks: this.section(components.callbacks, _ => this.callback(_)),
@@ -406,15 +452,15 @@ class ApiReader {
       const read = (body: unknown, name: string, keys: string[]): Body[] =>
         !isPlainObject(body)
           ? []
-          : Object.entries(nodeIn(this.follow(body as Node).target, 'content')).flatMap(([type, media]) => {
+          : Object.entries(this.in(this.follow(body as Node).target, 'content')).flatMap(([type, media]) => {
               const {schema} = isPlainObject(media) ? this.follow(media as Node).target : ({} as Node)
-              return JSON_TYPE.test(type) && schema !== undefined
+              return JSON_TYPE.test(type) && isPresent(schema)
                 ? [{name, schema, keys: [id, ...keys, 'content', type]}]
                 : []
             })
       return [
         ...read(requestBody, `request body of ${id}`, ['requestBody']),
-        ...Object.entries(isPlainObject(responses) ? withoutExtensions(responses) : {}).flatMap(([status, _]) =>
+        ...Object.entries(withoutExtensions(resolved(responses, this.links))).flatMap(([status, _]) =>
           read(_, `${status} response of ${id}`, ['responses', status]),
         ),
       ]
@@ -429,6 +475,10 @@ class ApiReader {
     }
   }
 
+  private in(node: Node, key: string): Node {
+    return resolvedIn(node, key, this.links)
+  }
+
   /** `["key"]`, in the project's quotes */
   private at(key: string): string {
     return `[${quote(key, this.style)}]`
@@ -440,6 +490,7 @@ class ApiReader {
 
   /** (without what isn't an object, which would be a mistake) */
   private map(map: unknown, read: (value: Node, key: string) => JSONSchema): Record<string, JSONSchema> {
+    map = resolved(map, this.links)
     const entries = Object.entries(isPlainObject(map) ? (map as Node) : {})
     const result: Record<string, JSONSchema> = {}
     for (const [key, value] of entries) {
@@ -491,7 +542,7 @@ class ApiReader {
   }
 
   private pathItems(map: unknown): Record<string, JSONSchema> {
-    return this.map(withoutExtensions(map), _ => {
+    return this.map(withoutExtensions(resolved(map, this.links)), _ => {
       const {target, beside} = this.follow(_)
       // A path item can have more beside a `$ref`
       return Object.keys(beside).some(_ => kindIn('openapi:pathItem', _) !== 'openapi:data' && !DESCRIPTIVE.has(_))
@@ -516,14 +567,15 @@ class ApiReader {
     }
     // Both new in 3.2: https://spec.openapis.org/oas/v3.2.0.html#path-item-object
     add('query', item.query)
-    Object.entries(nodeIn(item, 'additionalOperations')).forEach(([method, value]) => add(method, value))
+    Object.entries(this.in(item, 'additionalOperations')).forEach(([method, value]) => add(method, value))
     return object(properties, required)
   }
 
   private operation(operation: Node, shared: Map<string, Node>): JSONSchema {
     const {operationId} = operation
     const known = this.operationNames.get(operation)
-    if (known !== undefined) {
+    // (paths can share an operation, with a `$ref` or in YAML, and have other parameters)
+    if (known !== undefined && isSameMap(shared, this.sharedParameters.get(operation)!)) {
       return describe({tsType: known}, operation)
     }
     // (two that share an id are a mistake, but one that many documents have)
@@ -539,6 +591,7 @@ class ApiReader {
     const name = `operations${this.at(operationId)}`
     this.operationNames.set(operation, name)
     this.operationNodes.set(operation, operationId)
+    this.sharedParameters.set(operation, shared)
     setOwn(this.operations, operationId, {}) // (its place in the list)
     setOwn(this.operations, operationId, this.describeOperation(operation, shared))
     return describe({tsType: name}, operation)
@@ -548,7 +601,9 @@ class ApiReader {
     const parameters = this.parametersIn(operation, shared)
     const {requestBody} = operation
     const hasBody = isPlainObject(requestBody)
-    const responses = this.map(withoutExtensions(operation.responses), _ => this.read(_, _ => this.response(_)))
+    const responses = this.map(withoutExtensions(resolved(operation.responses, this.links)), _ =>
+      this.read(_, _ => this.response(_)),
+    )
     const required = ['parameters', 'responses']
     const properties: Record<string, JSONSchema> = {
       parameters: this.parameters(parameters),
@@ -570,7 +625,8 @@ class ApiReader {
   }
 
   /** Those of an operation replace those of its path that have the same place and name */
-  private parametersIn({parameters}: Node, shared?: Map<string, Node>): Map<string, Node> {
+  private parametersIn(node: Node, shared?: Map<string, Node>): Map<string, Node> {
+    const parameters = resolved(node.parameters, this.links)
     const all = new Map(shared)
     for (const parameter of Array.isArray(parameters) ? parameters : []) {
       if (isPlainObject(parameter)) {
@@ -617,7 +673,7 @@ class ApiReader {
         continue
       }
       // (a form is the same as a `query` with those names, which is where clients look for it)
-      const place = hasOwn(nodeIn(target, 'content'), 'application/x-www-form-urlencoded') ? 'query' : 'querystring'
+      const place = hasOwn(this.in(target, 'content'), 'application/x-www-form-urlencoded') ? 'query' : 'querystring'
       properties[place] = this.read(parameter, _ => this.parameter(_))
       if (target.required === true) {
         required.push(place)
@@ -627,60 +683,104 @@ class ApiReader {
   }
 
   /** The type of a parameter or a header */
-  private parameter({schema, content}: Node): JSONSchema {
+  private parameter(parameter: Node, isSent = true): JSONSchema {
+    const {schema} = parameter
     if (schema !== undefined) {
-      return schema as JSONSchema
+      return this.media({schema}, isSent)
     }
-    const [media] = Object.values(isPlainObject(content) ? (content as Node) : {})
-    return isPlainObject(media) ? this.media(media as Node) : {}
+    const [media] = Object.values(this.in(parameter, 'content'))
+    return isPlainObject(media) ? this.media(this.follow(media as Node).target, isSent) : {}
   }
 
   private requestBody({content}: Node): JSONSchema {
-    for (const media of Object.values(nodeIn({content}, 'content'))) {
-      markOptional(isPlainObject(media) ? (media as Node).schema : undefined, this.links)
-    }
-    return object({content: this.content(content)})
+    return object({content: this.content(content, true)})
   }
 
-  private response({headers, content}: Node): JSONSchema {
-    const known = this.map(headers, _ => this.read(_, _ => this.parameter(_)))
-    const required = Object.entries(isPlainObject(headers) ? (headers as Node) : {})
+  private response(response: Node): JSONSchema {
+    const headers = this.in(response, 'headers')
+    const content = this.in(response, 'content')
+    const known = this.map(headers, _ => this.read(_, _ => this.parameter(_, false)))
+    const required = Object.entries(headers)
       .filter(([, _]) => isPlainObject(_) && this.follow(_ as Node).target.required === true)
       .map(([_]) => _)
-    const hasContent = isPlainObject(content) && Object.keys(content as object).length > 0
+    const hasContent = Object.keys(content).length > 0
     return object(
       {
         headers: {...object(known, required), additionalProperties: {tsType: 'unknown'}},
-        content: hasContent ? this.content(content) : NEVER(),
+        content: hasContent ? this.content(content, false) : NEVER(),
       },
       hasContent ? undefined : ['headers'],
     )
   }
 
-  private content(content: unknown): JSONSchema {
-    return object(this.map(content, _ => this.media(this.follow(_).target)))
+  private content(content: unknown, isSent: boolean): JSONSchema {
+    return object(this.map(content, _ => this.media(this.follow(_).target, isSent)))
   }
 
-  private media({schema, itemSchema}: Node): JSONSchema {
+  private media(media: Node, isSent: boolean): JSONSchema {
+    const [schema, itemSchema] = [media.schema, media.itemSchema].map(_ => (isSent ? this.asSent(_) : _))
     if (itemSchema === undefined) {
       return (schema as JSONSchema) ?? {}
     }
     // A stream is like a list: https://spec.openapis.org/oas/v3.2.0.html#sequential-media-types
     const items = {type: 'array', items: itemSchema} as JSONSchema
-    return schema === undefined ? items : {allOf: [schema as JSONSchema, items]}
+    return isPresent(schema) ? {allOf: [schema as JSONSchema, items]} : items
+  }
+
+  /**
+   * What one sends can lack a property that has a `default`, also in the objects within, but for those of components.
+   * This is a copy, as a response can have the same object, with a `$ref` or in YAML.
+   */
+  private asSent(value: unknown, isMap = false): unknown {
+    if (!this.isDefaultRequired || typeof value !== 'object' || value === null) {
+      return value
+    }
+    const known = this.sent.get(value)
+    if (known) {
+      return known
+    }
+    const copy = (Array.isArray(value) ? [] : {...value}) as Node
+    this.sent.set(value, copy)
+    for (const [key, held] of Object.entries(value)) {
+      const isData = !isMap && JSON_DATA_KEYWORDS.has(key)
+      setOwn(copy, key, isData ? held : this.asSent(held, !isMap && NAME_MAPS.has(key)))
+    }
+    if (!isMap && isPlainObject(copy.properties)) {
+      setMark(copy, {...(copy as JSONSchema)[Api], isDefaultOptional: true})
+    }
+    return copy
   }
 }
 
-/** What one sends can lack a property that has a `default`, also in the objects within, but for those of components */
-function markOptional(schema: unknown, links: Links, seen = new Set<unknown>()): void {
-  if (typeof schema !== 'object' || schema === null || seen.has(schema) || links.has((schema as Node).$ref as string)) {
-    return
+/** (as YAML has `null` for what is left empty) */
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null
+}
+
+function isAnnotation(key: string): boolean {
+  return key === 'title' || key === 'default' || ANNOTATION_KEYWORDS.has(key)
+}
+
+function isSameMap(a: Map<string, Node>, b: Map<string, Node>): boolean {
+  return a.size === b.size && [...a].every(([key, value]) => b.get(key) === value)
+}
+
+/** What a reference leads to, also one in place of a map or a list: `paths: {$ref: paths.yaml}` */
+function resolved(value: unknown, links: Links): unknown {
+  const passed = new Set<unknown>()
+  while (isPlainObject(value) && typeof (value as Node).$ref === 'string' && !passed.has(value)) {
+    passed.add(value)
+    const link = links.get((value as Node).$ref as string)
+    if (link?.error) {
+      throw link.error
+    }
+    value = link?.target?.node
   }
-  seen.add(schema)
-  if (isPlainObject((schema as Node).properties)) {
-    ;(schema as JSONSchema)[Api] = {...(schema as JSONSchema)[Api], isDefaultOptional: true}
-  }
-  Object.values(schema).forEach(_ => markOptional(_, links, seen))
+  return value
+}
+
+function resolvedIn(node: Node, key: string, links: Links): Node {
+  return nodeIn({value: hasOwn(node, key) ? resolved(node[key], links) : undefined}, 'value')
 }
 
 /** The types that describe a whole document. No other type is called that, as the others start with a capital */

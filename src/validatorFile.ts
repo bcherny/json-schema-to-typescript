@@ -162,7 +162,7 @@ function printBodies(bodies: Body[], validator: string, checks: string[]): strin
       at.set(key, at.get(key) ?? new Map())
       at = at.get(key) as Tree
     }
-    const path = (keys: string[]) => keys.map(_ => `[${/^\d+$/.test(_) ? _ : JSON.stringify(_)}]`).join('')
+    const path = (keys: string[]) => keys.map(_ => `[${/^(0|[1-9]\d{0,14})$/.test(_) ? _ : JSON.stringify(_)}]`).join('')
     // (which may be left out)
     const type =
       keys[1] === 'requestBody'

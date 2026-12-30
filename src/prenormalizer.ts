@@ -158,6 +158,9 @@ refRules.set('Compose a `$ref` with the siblings that extend its target', schema
       delete schema[key]
     }
   }
+  if (schema[Api]) {
+    assertions[Api] = schema[Api]
+  }
   // `unevaluatedProperties` counts the properties of all members, so it can't be the index signature of one: that would
   // hold for the others' properties too, as in `A & {[k: string]: never}`. It can only close what the member declares
   // https://json-schema.org/draft/2020-12/json-schema-core#section-11.3

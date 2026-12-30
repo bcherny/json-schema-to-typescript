@@ -3,8 +3,10 @@
 An [OpenAPI](https://www.openapis.org) document describes a web API. Pass one, and you get types for its paths, parameters, requests and responses:
 
 ```sh
-npx json2ts -i openapi.json -o api.ts
+npx json-schema-to-typescript -i openapi.json -o api.ts
 ```
+
+That works without installing anything. Once you have [installed](../README.md#installation) the package, its command is `npx json2ts`.
 
 It works with OpenAPI 3.0, 3.1 and 3.2, in JSON or YAML, also if it is split into several files. For this document:
 
@@ -77,9 +79,12 @@ A schema that is `required` and `readOnly` is asked for in requests too, althoug
 
 ## Switch from openapi-typescript
 
-Replace the command, and generate the file again:
+Replace the package and the command, and generate the file again:
 
 ```sh
+npm uninstall openapi-typescript
+npm install --save-dev json-schema-to-typescript
+
 npx openapi-typescript openapi.yaml -o api.ts   # before
 npx json2ts -i openapi.yaml -o api.ts --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
 ```
@@ -114,5 +119,7 @@ Its other options have no counterpart yet, such as `--read-write-markers`, `--ex
 
 - Objects don't get an index signature (`[k: string]: unknown`) unless the document asks for one, so that TypeScript finds typos. For other schemas, that is [an option](options.md).
 - A schema gets its name from its key in `components.schemas`. Its `title` becomes a comment.
+- An API that only others refer to isn't read as one: its schemas keep the names and types that they have there [without OpenAPI](options.md).
+- With `--imports`, an API and the schemas next to it only share types if they are compiled with the same `additionalProperties`. So pass `--no-additionalProperties` or `--additionalProperties` for both.
 - Each API needs an output of its own. With [several inputs in one output](cli.md#many-schemas-one-output), only the schemas are there that another file refers to.
 - For OpenAPI 2 (Swagger), `npx json2ts -i swagger.json --unreachableDefinitions` types the schemas, but not the paths. To get those, [convert it to OpenAPI 3](https://github.com/swagger-api/swagger-converter) first.

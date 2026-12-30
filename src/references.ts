@@ -3,6 +3,7 @@ import {path as nodePath} from './node'
 import {
   JSON_DATA_KEYWORDS,
   KEYWORDS,
+  NAME_MAPS,
   SCHEMA_HOLDING_KEYWORDS,
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
@@ -194,8 +195,11 @@ export async function linkReferences(
   pointerOf: PointerOf
   resourceOf: (node: unknown) => Resource | undefined
   dynamicLinks: Map<object, DynamicLink>
+  /** What a reference would lead to, if it were in `from`, and if what it leads to was read */
+  nodeAt: ($ref: string, from: object) => unknown
   eachSchema: (visit: (schema: JSONSchema, key: string | undefined) => void) => void
 }> {
+  const isOfApi = isOpenAPI(root)
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -348,6 +352,8 @@ export async function linkReferences(
         visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
+      } else if (key === 'example' && kind === 'schema' && isOfApi) {
+        continue // (a keyword of OpenAPI, for data)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
       } else if (key === 'enum' && typeof value.$ref === 'string' && !referenceAt.has(value)) {
@@ -696,6 +702,11 @@ export async function linkReferences(
     places.forEach(({kind, key}, node) => kind === 'schema' && isObject(node) && visit(node, key))
   }
 
+  function nodeAt($ref: string, from: object): unknown {
+    const resource = resourceOf(from)
+    return resource && follow($ref, resource, from)?.node
+  }
+
   function pointerOf(node: object): string[] | undefined {
     if (!places.get(node)?.holder && !roots.has(node)) {
       return undefined
@@ -879,7 +890,7 @@ export async function linkReferences(
   for (const document of documents.values()) {
     document.isContextual = contextual.some(_ => leadsTo(document, _))
   }
-  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks, eachSchema}
+  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks, nodeAt, eachSchema}
 }
 
 export interface InlineOptions {
@@ -1146,7 +1157,7 @@ export function collectIds(root: unknown): Set<string> {
       return
     }
     visited.add(node)
-    const id = node.$id ?? node.id
+    const id = node === root && isOpenAPI(root) ? node.$self : (node.$id ?? node.id)
     const uri = typeof id === 'string' ? resolveUri(splitRef(id)[0], base) : undefined
     if (uri) {
       ids.add(uri)
@@ -1172,9 +1183,6 @@ function isObject(value: unknown): value is JSONSchema {
 function repeats(value: unknown, other: unknown): boolean {
   return value === other || (Array.isArray(value) && !value.some(isContainer) && isDeepEqual(value, other))
 }
-
-/** Keywords whose value has schemas by names of the user's own */
-const NAME_MAPS = new Set(['properties', 'patternProperties', 'definitions', '$defs', 'dependentSchemas'])
 
 /** `name`, as opposed to nothing or `/a/pointer` */
 function isName(fragment: string): boolean {
