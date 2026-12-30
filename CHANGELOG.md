@@ -22,7 +22,11 @@ const client = createClient<paths>({baseUrl: 'https://example.com'})
 const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
 ```
 
-It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. If you use openapi-typescript, which [is no longer developed](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript).
+It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validators`, it also checks requests and responses. If you use openapi-typescript, which [hasn't had an update since September](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+
+### Fixes
+
+- **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
 
 ## 18.1.0
 
