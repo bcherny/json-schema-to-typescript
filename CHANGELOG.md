@@ -24,6 +24,30 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   Nothing changes in a project without such a file.
 
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
+
+- **Check data with the same schema that your types come from.** With `--exportSchema=ajv`, each generated file also exports its schema, such as `PersonSchema` for `Person`. [Ajv](https://ajv.js.org) then knows the type of the data that it checked. `--exportSchema` alone is for any other validator. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#check-data-while-your-program-runs).
+
+  ```ts
+  import {Ajv} from 'ajv'
+  import {PersonSchema} from './types/person.js'
+
+  const isPerson = new Ajv().compile(PersonSchema)
+  if (isPerson(data)) {
+    console.log(data.name) // data is a Person here
+  }
+  ```
+
+- **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
+
 ## 18.0.0
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
