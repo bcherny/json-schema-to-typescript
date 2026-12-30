@@ -49,6 +49,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `not assignable to type '{ [k: string]: never; }'` | 17 | The schema allows no keys: it has `"additionalProperties": false`, or an empty `properties` with the option `additionalProperties: false`. It used to be `{}`, which takes almost any value. If it should allow keys, add `"additionalProperties": true` to it. |
 | No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" is gone. Look for the type's name instead, or choose the name with [`customName`](options.md). |
 | `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. The output is always laid out. |
+| `may only specify known properties`, in a type that is now a union | 18 | The `then` or `else` that applies has `"additionalProperties": false` and doesn't list that key. Remove it from your value, or fix the schema. |
 | `not assignable to type 'never'` | 17, 18 | The schema doesn't allow the property, or not together with the others. Remove it from your value, or fix the schema. |
 
 ## From json-schema-to-typescript-lite
