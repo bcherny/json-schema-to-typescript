@@ -62,6 +62,10 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   if (inner.readOnly === true) {
     schema.readOnly = true
   }
+  // (as does a `default`, for `removeOptionalIfDefaultExists`)
+  if ('default' in inner) {
+    schema.default = inner.default
+  }
   const linked: LinkedJSONSchema = schema as LinkedJSONSchema
   if (linked[Excluded]) {
     ;(inner as LinkedJSONSchema)[Excluded] = linked[Excluded] // (its lists have moved)

@@ -75,6 +75,8 @@ if (Pet.is(pet)) {
 }
 ```
 
+A `format`, such as `email` or `date-time`, isn't checked unless you pass `--validateFormats`. [OpenAPI says](https://spec.openapis.org/oas/v3.2.0.html#data-type-format) that it is off by default, and a response with an odd date is mostly still one that you can use.
+
 A schema that is `required` and `readOnly` is asked for in requests too, although only responses have to have it.
 
 ## Switch from openapi-typescript
@@ -120,6 +122,8 @@ Its other options have no counterpart yet, such as `--read-write-markers`, `--ex
 - Objects don't get an index signature (`[k: string]: unknown`) unless the document asks for one, so that TypeScript finds typos. For other schemas, that is [an option](options.md).
 - A schema gets its name from its key in `components.schemas`. Its `title` becomes a comment.
 - An API that only others refer to isn't read as one: its schemas keep the names and types that they have there [without OpenAPI](options.md).
-- With `--imports`, an API and the schemas next to it only share types if they are compiled with the same `additionalProperties`. So pass `--no-additionalProperties` or `--additionalProperties` for both.
+- A schema that is only another name for one, or only `true`, has no type of its own. Use `components['schemas']['Alias']`.
+- With `--inferStringEnumKeysFromValues`, a discriminator gets an enum of its own in each schema.
+- With `--imports`, an API and the schemas next to it only share types if they are compiled with the same `additionalProperties`. So pass `--no-additionalProperties` or `--additionalProperties` for both. A discriminator has no say in the types of a schema that is imported.
 - Each API needs an output of its own. With [several inputs in one output](cli.md#many-schemas-one-output), only the schemas are there that another file refers to.
 - For OpenAPI 2 (Swagger), `npx json2ts -i swagger.json --unreachableDefinitions` types the schemas, but not the paths. To get those, [convert it to OpenAPI 3](https://github.com/swagger-api/swagger-converter) first.

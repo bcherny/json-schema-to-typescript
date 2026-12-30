@@ -65,6 +65,8 @@ Two extra keywords in your schema control the output.
 {"type": "string", "tsType": "Date"}
 ```
 
+With the options `validators` and `exportSchema`, it has to be [a simple type](validators.md#schemas-that-you-didnt-write).
+
 **`tsEnumNames`** turns an `enum` into a TypeScript enum with these names:
 
 ```json

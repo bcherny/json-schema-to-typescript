@@ -11,6 +11,8 @@ export interface Linked {
   pointerOf: PointerOf
   /** Whether to check each `format`. By default, the draft of the schema says so */
   validateFormats?: boolean | null
+  /** The one of the document being compiled, which also counts for files without their own */
+  $schema?: unknown
 }
 
 /** A schema that gets a validator of its own, with a name that is safe to use in code if its function is to have one */
@@ -82,16 +84,19 @@ const MAX_INLINE = 400
 /** A text that is a regular expression, made of others. (Each takes linear time, as no part can match in two ways) */
 const regex = (...parts: string[]) => `/^${parts.join('')}$/i`
 const IPV4 = String.raw`(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!])|(?=]))){4}`
-/** (without counting the parts) */
-const IPV6 = String.raw`(?:[\da-f]{0,4}:){2,7}(?:[\da-f]{0,4}(?=])|${IPV4})`
+/** (without counting the parts, except that only a `::` at the start or the end makes room for an eighth colon) */
+const IPV6 = String.raw`(?:(?:[\da-f]{0,4}:){2,7}(?:[\da-f]{0,4}(?=])|${IPV4})|(?:[\da-f]{1,4}:){7}:|:(?::[\da-f]{1,4}){7})`
 const ATOM = "[\\w!#$%&'*+/=?^`{|}~-]+"
 const LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`
 const EMAIL = regex(
   String.raw`(?:${ATOM}(?:\.${ATOM})*|"(?:[ !#-[\]-~]|\\[ -~])*")@`,
   String.raw`(?:${LABEL}(?:\.${LABEL})*|\[(?:${IPV4}|ipv6:${IPV6})])`,
 )
-/** Characters of a URI, with these besides those that may be anywhere in it */
-const characters = (others: string) => String.raw`(?:[\w.~!$&'()*+,;=${others}-]|%[\da-f]{2})*`
+/**
+ * Characters of a URI, with these besides those that may be anywhere in it. (What must be after a `%` is another
+ * expression: a choice for each character takes too much memory for an image of some megabytes in a `data:` URI)
+ */
+const characters = (others: string) => String.raw`[\w.~!$&'()*+,;=%${others}-]*`
 const URI = regex(
   String.raw`[a-z][a-z\d+.-]*:`,
   String.raw`(?:\/\/(?:${characters(':')}@)?(?:\[(?:${IPV6}|v[\da-f]+\.[\w.~!$&'()*+,;=:-]+)]|${characters('')})(?::\d*)?(?![^/?#])|(?!\/\/))`,
@@ -241,7 +246,7 @@ function digits(n: number): [any, number] {
   // As in RFC 5321, section 4.1.2
   isEmail: {code: `const isEmail = (s: string) => ${EMAIL}.test(s)`},
   // As in RFC 3986, appendix A
-  isUri: {code: `const isUri = (s: string) => ${URI}.test(s)`},
+  isUri: {code: `const isUri = (s: string) => ${URI}.test(s) && !/%(?![\\da-f]{2})/i.test(s)`},
   isUuid: {
     code: `const isUuid = (s: string) => /^[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}$/i.test(s)`,
   },
@@ -1605,9 +1610,9 @@ function groupsIn(callees: Map<string, string[]>): string[][] {
 }
 
 /** The `$schema` that counts for a schema */
-function draftOf(schema: Schema, {resourceOf}: Linked): string | undefined {
-  const resource = resourceOf(schema)
-  const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema
+function draftOf(schema: Schema, linked: Linked): string | undefined {
+  const resource = linked.resourceOf(schema)
+  const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema ?? linked.$schema
   return typeof $schema === 'string' ? $schema : undefined
 }
 
@@ -1618,10 +1623,13 @@ function draftOf(schema: Schema, {resourceOf}: Linked): string | undefined {
  */
 export function isFormatChecked(schema: object, linked: Linked): boolean {
   const {format} = schema as Schema
+  const $schema = draftOf(schema as Schema, linked) ?? ''
   return (
     typeof format === 'string' &&
     hasOwn(FORMATS, format) &&
-    (linked.validateFormats ?? !/draft\/20\d\d|spec\.openapis\.org/.test(draftOf(schema as Schema, linked) ?? ''))
+    // (up to draft 3, a time has no time zone)
+    !(format === 'time' && /draft-0[1-3]/.test($schema)) &&
+    (linked.validateFormats ?? !/draft\/20\d\d|spec\.openapis\.org/.test($schema))
   )
 }
 
@@ -1643,7 +1651,8 @@ function withoutNeedlessEscapes(pattern: string): string | undefined {
       return `${brace},`
     }
     if (escaped === undefined) {
-      isInClass = match === '['
+      // (or a whole emoji, which may be anywhere)
+      isInClass = match === '[' || (isInClass && match !== ']')
       return match
     }
     return /[A-Za-z0-9^$\\.*+?()[\]{}|/]/.test(escaped) || (isInClass && escaped === '-') ? match : escaped

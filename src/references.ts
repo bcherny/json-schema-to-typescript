@@ -8,7 +8,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
-import {type ApiKind, isApiKind, isOpenAPI, kindIn} from './openapi'
+import {type ApiKind, isApiKind, isDescribing, isOpenAPI, kindIn} from './openapi'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, inDocumentPointerValue, locationOf, splitRef} from './pointer'
@@ -213,8 +213,17 @@ export async function linkReferences(
 ): Promise<Linked> {
   /** Whether a document so far is an OpenAPI one, whose files don't say so themselves */
   let isOfApi = false
-  /** Where one of those had `null` for a schema */
-  const leftEmpty: {node: JSONSchema; key: string}[] = []
+  /** Or one of 3.0, by which nothing beside a `$ref` counts */
+  let isOfOldApi = false
+  /** What was changed in one of those, as it isn't what it says */
+  const changes: {node: JSONSchema; key: string; from: unknown}[] = []
+  const change = (node: JSONSchema, key: string, to?: unknown) => {
+    changes.push({node, key, from: node[key]})
+    node[key] = to
+    if (to === undefined) {
+      delete node[key]
+    }
+  }
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -254,6 +263,7 @@ export async function linkReferences(
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
     const isApi = isOpenAPI(root)
     isOfApi ||= isApi
+    isOfOldApi ||= isApi && /^3(\.0|$)/.test(String((root as {openapi?: unknown}).openapi))
     // (no version of OpenAPI has `id`)
     const draft =
       typeof $schema === 'string'
@@ -312,6 +322,11 @@ export async function linkReferences(
       places.set(node, (place = placeOf()))
     }
     place.kind = kind
+    if (isOfOldApi && kind === 'schema' && typeof node.$ref === 'string') {
+      // https://spec.openapis.org/oas/v3.0.4.html#reference-object (but for what many write there, and that is harmless)
+      const others = Object.keys(node).filter(_ => !isDescribing(_))
+      others.forEach(_ => change(node, _))
+    }
     if (kind === 'schema' && isObject(node)) {
       resource = readNames(node as JSONSchema, resource)
     } else if (kind === 'unknown') {
@@ -355,8 +370,7 @@ export async function linkReferences(
     const keys = Object.keys(node)
     for (const key of kind === 'openapi:document' && node.components ? new Set(['components', ...keys]) : keys) {
       if (isOfApi && kind === 'map' && node[key] === null) {
-        node[key] = {} // (a schema that was left empty in YAML)
-        leftEmpty.push({node, key})
+        change(node, key, {}) // (a schema that was left empty in YAML)
       }
       const value = node[key] as JSONSchema
       if (!isContainer(value)) {
@@ -374,8 +388,12 @@ export async function linkReferences(
         visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
-      } else if (key === 'example' && isOfApi && (kind === 'schema' || looksLikeSchema(node))) {
-        continue // (a keyword of OpenAPI, for data)
+      } else if (
+        (key === 'example' || key.startsWith('x-')) &&
+        isOfApi &&
+        (kind === 'schema' || looksLikeSchema(node))
+      ) {
+        continue // (keywords of OpenAPI, for data)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
       } else if (key === 'enum' && typeof value.$ref === 'string' && !referenceAt.has(value)) {
@@ -856,10 +874,16 @@ export async function linkReferences(
       return false
     }
     // (as it was written)
-    const schemas = leftEmpty.map(({node, key}) => node[key])
-    leftEmpty.forEach(({node, key}) => (node[key] = null))
+    const changed = changes.map(({node, key}) => node[key])
+    changes.forEach(({node, key, from}) => (node[key] = from))
     const isSame = isDeepEqual(other, root)
-    leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
+    changes.forEach(({node, key}, i) => {
+      if (changed[i] === undefined) {
+        delete node[key]
+      } else {
+        node[key] = changed[i]
+      }
+    })
     return isSame
   }
   await load()

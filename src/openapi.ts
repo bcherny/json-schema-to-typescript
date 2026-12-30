@@ -172,6 +172,10 @@ export function readDiscriminators(
         }
       }
     }
+    // (since 3.1, one can also extend a schema with more beside a `$ref`)
+    if (linkOf(node)?.target && follow(node) === node) {
+      heirs.set(targetOf(node), (heirs.get(targetOf(node)) ?? new Set()).add(node as Node))
+    }
     if (isPlainObject(discriminator) && typeof (discriminator as Node).propertyName === 'string') {
       unions.push({node: node as Node, discriminator: discriminator as Node})
     }
@@ -184,11 +188,17 @@ export function readDiscriminators(
     return
   }
 
+  interface Known {
+    values: Set<string>
+    isRequired: boolean
+    /** The other schemas in the same unions */
+    others: Set<unknown>
+  }
   /** For each property, the schemas with the values that say that they apply */
-  const values = new Map<string, Map<Node, {values: Set<string>; isRequired: boolean}>>()
+  const values = new Map<string, Map<Node, Known>>()
   for (const {node, discriminator} of unions) {
     const property = discriminator.propertyName as string
-    const ofProperty = values.get(property) ?? new Map<Node, {values: Set<string>; isRequired: boolean}>()
+    const ofProperty = values.get(property) ?? new Map<Node, Known>()
     values.set(property, ofProperty)
     const lists = [node.oneOf, node.anyOf].filter(Array.isArray)
     const members = lists.flat().filter(_ => linkOf(_)?.target) // (without the inline ones, which it isn't for)
@@ -235,8 +245,9 @@ export function readDiscriminators(
           ? []
           : ($refs.length ? $refs : ['']).flatMap(_ => nameBy(_) ?? [])
       if (own.length) {
-        const known = ofProperty.get(target as Node) ?? {values: new Set(), isRequired: true}
+        const known = ofProperty.get(target as Node) ?? {values: new Set(), isRequired: true, others: new Set()}
         own.forEach(_ => known.values.add(_))
+        targets.forEach((_, other) => known.others.add(other))
         known.isRequired &&= discriminator.defaultMapping === undefined
         ofProperty.set(target as Node, known)
       }
@@ -251,9 +262,15 @@ export function readDiscriminators(
       // (what extends it, with a value of its own, is one of it too)
       return [...(ofProperty.get(node)?.values ?? []), ...[...(heirs.get(node) ?? [])].flatMap(_ => allOf(_, passed))]
     }
-    const all = [...ofProperty].map(([node, {isRequired}]) => [node, [...new Set(allOf(node))], isRequired] as const)
-    const taken = new Set(all.flatMap(([, values]) => values))
-    all.forEach(([node, values, isRequired]) => setDiscriminator(node, property, values, taken, isRequired, follow))
+    const all = [...ofProperty].map(([node, {isRequired, others}]) => {
+      const taken = new Set([...others].flatMap(_ => allOf(_ as Node)))
+      return {node, values: [...new Set(allOf(node))], taken, isRequired}
+    })
+    // (first those that have the property themselves, as others are made of them)
+    const isOwn = ({node}: {node: Node}) => hasOwn(nodeIn(node, 'properties'), property)
+    for (const {node, values, taken, isRequired} of [...all.filter(isOwn), ...all.filter(_ => !isOwn(_))]) {
+      setDiscriminator(node, property, values, taken, isRequired, follow)
+    }
   }
 }
 
@@ -289,6 +306,10 @@ function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member
         key === 'discriminator' || (key !== '$ref' && isDescribing(key)) || left.includes(key)
       const copy = Object.fromEntries(Object.entries(parent as Node).filter(([_]) => !isLeft(_)))
       copies.push({copy, parent: parent as Node})
+      if (typeof child.$ref === 'string' && targetOf(child) === parent) {
+        child.allOf = [{$ref: child.$ref}, ...(Array.isArray(child.allOf) ? child.allOf : [])]
+        delete child.$ref
+      }
       const hasMore = Object.keys(copy).some(_ => _ !== 'type')
       const members = (child.allOf as Node[]).flatMap(_ => {
         if (targetOf(_) !== parent) {
@@ -304,8 +325,27 @@ function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member
   copies.forEach(({copy, parent}) => hasOwn(copy, 'allOf') && (copy.allOf = parent.allOf))
 }
 
+/**
+ * For `removeOptionalIfDefaultExists`: a `default` in what a property only refers to says nothing about whether the
+ * property is there
+ */
+export function markSharedDefaults(schema: JSONSchema, links: Links): void {
+  const shared = Object.entries(nodeIn(schema as Node, 'properties'))
+    .filter(([, _]) => isPlainObject(_) && links.has((_ as Node).$ref as string) && !hasOwn(_ as object, 'default'))
+    .map(([_]) => _)
+  if (shared.length) {
+    setMark(schema, {...schema[Api], sharedDefaults: new Set(shared)})
+  }
+}
+
+/** The dialect of the schemas in a document: https://spec.openapis.org/oas/v3.2.0.html#schema-object */
+export function dialectOf(document: unknown): string {
+  const {jsonSchemaDialect} = document as Node
+  return typeof jsonSchemaDialect === 'string' ? jsonSchemaDialect : 'https://spec.openapis.org/oas/3.1/dialect/base'
+}
+
 /** Whether a schema with this and a `$ref` is still another name for what that leads to */
-function isDescribing(key: string): boolean {
+export function isDescribing(key: string): boolean {
   return key === '$ref' || key === 'nullable' || key.startsWith('x-') || isAnnotation(key)
 }
 
@@ -330,11 +370,11 @@ function setDiscriminator(
   if (hasOwn(properties, key)) {
     const property = isPlainObject(properties[key]) ? (properties[key] as Node) : {}
     const known = followedIn(property, follow)
-    const listed = hasOwn(known, 'const') ? [known.const] : known.enum
-    const both = Array.isArray(listed) ? listed.filter(_ => values.includes(_) || !taken.has(_)) : values
+    const listed = valuesOf(property, follow)
+    const both = listed ? listed.filter(_ => values.includes(_ as string) || !taken.has(_)) : values
     const {type} = known
     const isText = type === undefined || [type].flat().includes('string')
-    if (isText && both.length && !(Array.isArray(listed) && both.length === listed.length)) {
+    if (isText && both.length && both.length !== listed?.length) {
       const texts = Object.entries(property).filter(([_]) => isAnnotation(_))
       schema.properties = {...properties}
       setOwn(schema.properties as object, key, {...Object.fromEntries(texts), type: 'string', enum: both})
@@ -365,7 +405,33 @@ function followedIn(node: Node, follow: (node: unknown) => unknown): Node {
   return isPlainObject(target) ? (target as Node) : {}
 }
 
-/** The values that the schemas in the `allOf` of this one leave for a property, if they list any */
+/** The values that a schema lists, if it does, also in what it is made of */
+function valuesOf(
+  schema: unknown,
+  follow: (node: unknown) => unknown,
+  passed: ReadonlySet<unknown> = new Set(),
+): unknown[] | undefined {
+  const node = followedIn(schema as Node, follow)
+  if (passed.has(node)) {
+    return undefined
+  }
+  const listsOf = (key: string) =>
+    Array.isArray(node[key]) ? (node[key] as unknown[]).map(_ => valuesOf(_, follow, new Set([...passed, node]))) : []
+  if (hasOwn(node, 'const') || Array.isArray(node.enum)) {
+    return hasOwn(node, 'const') ? [node.const] : (node.enum as unknown[])
+  }
+  if (node.type === 'null') {
+    return [null]
+  }
+  for (const lists of [listsOf('oneOf'), listsOf('anyOf')]) {
+    if (lists.length && lists.every(_ => _ !== undefined)) {
+      return [...new Set(lists.flat())]
+    }
+  }
+  return listsOf('allOf').find(_ => _ !== undefined)
+}
+
+/** The values that this schema and those that it is made of leave for a property, if they list any */
 function listsFor(
   schema: Node,
   key: string,
@@ -377,11 +443,16 @@ function listsFor(
   }
   passed.add(schema)
   const properties = nodeIn(schema, 'properties')
-  const own = hasOwn(properties, key) ? followedIn(properties[key] as Node, follow) : {}
-  const list = hasOwn(own, 'const') ? [own.const] : own.enum
+  const list = hasOwn(properties, key) ? valuesOf(properties[key], follow) : undefined
   const members = Array.isArray(schema.allOf) ? schema.allOf : []
+  // (one of several has a value of one of those)
+  const unions = [schema.oneOf, schema.anyOf].filter(Array.isArray).flatMap(union => {
+    const lists = union.map(_ => listsFor(followedIn(_, follow), key, follow, new Set(passed))[0])
+    return lists.length && lists.every(_ => _ !== undefined) ? [lists.flat()] : []
+  })
   return [
-    ...(Array.isArray(list) ? [list] : []),
+    ...(list ? [list] : []),
+    ...unions,
     ...members.flatMap(_ => listsFor(followedIn(_, follow), key, follow, passed)),
   ]
 }
@@ -607,7 +678,7 @@ class ApiReader {
     const required = ['parameters']
     const add = (method: string, value: unknown) => {
       if (isPlainObject(value)) {
-        setOwn(properties, method, this.operation(value as Node, parameters))
+        setOwn(properties, method, this.operation(this.follow(value as Node).target, parameters))
         required.push(method)
       }
     }

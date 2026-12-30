@@ -4,7 +4,7 @@ import type {AST, ASTWithStandaloneName} from './types/AST'
 import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
-import {API_TYPES, bodiesOf, type Body, isOpenAPI} from './openapi'
+import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {hasOwn, isPlainObject, UserError} from './utils'
 import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
@@ -103,7 +103,8 @@ export function printValidators(
   const isApi = isOpenAPI(documents.root)
   const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
   const [own, others] = [typed.filter(_ => _ === root), typed.filter(_ => _ !== root)]
-  documents = {...documents, linked: {...documents.linked, validateFormats}}
+  const $schema = isApi ? dialectOf(documents.root) : (documents.root as {$schema?: unknown} | undefined)?.$schema
+  documents = {...documents, linked: {...documents.linked, validateFormats, $schema}}
   const roots: (ValidatorRoot & {name: string})[] = []
   const comments: string[] = []
   for (const type of [...own, ...others]) {
@@ -235,17 +236,19 @@ function isUseOf(schema: unknown, name: string, linked: Linked): boolean {
     targets.add(next!)
     next = typeof next!.$ref === 'string' ? (links.get(next!.$ref)?.target?.node as typeof target) : undefined
   }
+  const letters = (_: unknown) =>
+    String(_)
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .toLowerCase()
   // (a definition has its own name, unless what it refers to has a title)
+  const [parent, holder, key] = [undefined, undefined, ...(pointerOf(schema as object) ?? [])].slice(-3)
   const isNamed =
-    /^(?:definitions|\$defs)$/.test(pointerOf(schema as object)?.slice(-2)[0] ?? '') &&
-    [...targets].every(_ => _.title === undefined)
+    (/^(?:definitions|\$defs)$/.test(holder ?? '') || (parent === 'components' && holder === 'schemas')) &&
+    (letters(key) === letters(name) || [...targets].every(_ => _.title === undefined))
   if (!rest.length || isNamed) {
     return false
   }
-  const normalize = (_: unknown) =>
-    String(_)
-      .replace(/[^\p{L}\p{N}]|\d+$/gu, '')
-      .toLowerCase()
+  const normalize = (_: unknown) => letters(_).replace(/\d+$/, '')
   const names = [...targets].flatMap(_ => [_.title, pointerOf(_)?.slice(-1)[0]])
   return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
 }
@@ -255,10 +258,11 @@ function follow(schema: unknown, linked: Linked): unknown {
   const seen = new Set<unknown>()
   while (isPlainObject(schema) && !seen.has(schema)) {
     seen.add(schema)
-    const [key, ...others] = Object.keys(schema as object).filter(_ => !isSilent(_, schema, linked))
-    const target =
-      key === '$ref' && !others.length ? linked.links.get((schema as {$ref: string}).$ref)?.target : undefined
-    if (!target) {
+    const {$ref, type} = schema as {$ref?: string; type?: unknown}
+    const target = linked.links.get($ref!)?.target
+    const isSame = (key: string) =>
+      key === '$ref' || (key === 'type' && isDeepEqual(type, (target?.node as {type?: unknown} | undefined)?.type))
+    if (!target || !Object.keys(schema as object).every(_ => isSame(_) || isSilent(_, schema, linked))) {
       break
     }
     schema = target.node
@@ -322,7 +326,7 @@ function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Ma
   return (
     keys.length === otherKeys.length &&
     keys.every(key => {
-      if (!hasOwn(others, key)) {
+      if (!otherKeys.includes(key)) {
         return false
       }
       const [x, y] = [some[key], others[key]]

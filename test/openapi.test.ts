@@ -239,6 +239,16 @@ suite('operations', () => {
     expect(output.match(/size: number;/g)).toHaveLength(1)
   })
 
+  test('the default of a property counts if it can be null, but not that of what it refers to', async () => {
+    const schemas = {
+      Codec: {type: 'string', default: 'a'},
+      Call: {type: 'object', properties: {codec: REF('Codec'), size: {type: 'number', nullable: true, default: 1}}},
+    }
+    const output = await generate({components: {schemas}}, {removeOptionalIfDefaultExists: true}, '3.0.3')
+    expect(declarationOf(output, 'Call')).toContain('codec?: Codec;')
+    expect(declarationOf(output, 'Call')).toContain('size: number | null;')
+  })
+
   test('that also goes for a schema that leads back to itself', async () => {
     const schema = {
       type: 'object',
@@ -509,6 +519,35 @@ suite('components', () => {
     expect(errorsIn(output, 'export {}')).toEqual([])
   })
 
+  // DigitalOcean's document does that for all of them, and Spotify's refers to a file that it doesn't have
+  test('an operation that is a reference, and extensions of schemas', async () => {
+    const get = {
+      operationId: 'getOne',
+      parameters: [{name: 'page', in: 'query', schema: {type: 'integer', 'x-policy': [{$ref: './nowhere.yaml'}]}}],
+      responses: OK,
+    }
+    const output = await generate({'x-operations': {one: get}, paths: {'/a': {get: {$ref: '#/x-operations/one'}}}})
+    expect(output).toContain('get: operations["getOne"];')
+    expect(output).toContain('page?: number;')
+  })
+
+  // https://spec.openapis.org/oas/v3.0.4.html#reference-object
+  test('3.0 ignores what is beside a reference, but for nullable', async () => {
+    const schemas = {
+      Kind: {type: 'string', enum: ['a', 'b']},
+      Pet: {
+        type: 'object',
+        properties: {
+          kind: {type: 'object', ...REF('Kind')},
+          other: {nullable: true, enum: ['c'], ...REF('Kind')},
+        },
+      },
+    }
+    const output = await generate({components: {schemas}}, {}, '3.0.3')
+    expect(declarationOf(output, 'Pet')).toContain('kind?: Kind;')
+    expect(declarationOf(output, 'Pet')).toContain('other?: Kind | null;')
+  })
+
   test('a path that leads back to itself', async () => {
     const callbacks = {again: {'{$url}': {$ref: '#/paths/~1a'}}}
     const output = await generate({paths: {'/a': {post: {callbacks, responses: OK}}}})
@@ -598,6 +637,33 @@ suite('discriminators', () => {
     expect(declarationOf(output, 'Dog')).toContain('kind: "Dog";')
   })
 
+  test('values in a list of schemas, and those that another union uses', async () => {
+    const mapping = {card: '#/components/schemas/Card', gift: '#/components/schemas/Card'}
+    const output = await typesOf({
+      Reference: kind({anyOf: [{type: 'string', enum: ['reference']}, {type: 'null'}]}),
+      Item: {oneOf: [REF('Reference')], discriminator: {propertyName: 'kind'}},
+      Card: kind(),
+      Payment: {oneOf: [REF('Card')], discriminator: {propertyName: 'kind', mapping}},
+      Donated: kind({type: 'string', enum: ['card', 'gift', 'cash']}),
+      Donation: {oneOf: [REF('Donated')], discriminator: {propertyName: 'kind'}},
+    })
+    expect(declarationOf(output, 'Reference')).toContain('kind: "reference" | null;')
+    expect(declarationOf(output, 'Donated')).toContain('kind: "card" | "gift" | "cash";')
+  })
+
+  test('one that extends both a union and the one with the discriminator', async () => {
+    const discriminator = {propertyName: 'kind'}
+    const output = await typesOf({
+      Leaf: {allOf: [REF('Extended'), {type: 'object', properties: {leaf: {type: 'string'}}}]},
+      Extended: {allOf: [REF('Pet'), {type: 'object', properties: {name: {type: 'string'}}}], discriminator},
+      Pet: {oneOf: [REF('Cat'), REF('Dog')], discriminator},
+      Cat: kind(),
+      Dog: kind(),
+    })
+    const use = `import type {Leaf} from './api'\nexport const l: Leaf = {kind: 'Cat', leaf: 'a'}`
+    expect(errorsIn(output, use)).toEqual([])
+  })
+
   test('one schema by two of its names', async () => {
     const output = await typesOf({
       Cat: kind(),
@@ -623,6 +689,13 @@ suite('discriminators', () => {
       {
         Pet: {type: 'object', properties: {kind: {type: 'string'}}, oneOf: [{...REF('Cat'), required: ['lives']}]},
         Cat: {allOf: [{...REF('Pet'), required: ['kind']}, lives]},
+      },
+    ],
+    [
+      'with a reference in place of allOf',
+      {
+        Pet: {...kind(), oneOf: [REF('Cat')], discriminator: {propertyName: 'kind'}},
+        Cat: {...REF('Pet'), ...lives},
       },
     ],
     [
@@ -944,6 +1017,39 @@ suite('files', () => {
 suite('validators', () => {
   test('exportSchema is an error that leads here', async () => {
     await expect(generate(PETS, {exportSchema: true})).rejects.toThrow('use the option validators')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#data-type-format
+  test('formats are only checked if asked for, or if the dialect wants it', async () => {
+    const schemas = {Pet: {type: 'object', properties: {mail: {type: 'string', format: 'email'}}}}
+    const isChecked = async (version: string, parts: object, options: Partial<Options>) => {
+      const text = await generate({components: {schemas}, ...parts}, {validators: true, ...options}, version)
+      return !(loadValidators(text) as any).Pet.is({mail: 'nobody'})
+    }
+    const jsonSchemaDialect = 'http://json-schema.org/draft-07/schema#'
+    expect(await isChecked('3.0.4', {}, {})).toBe(false)
+    expect(await isChecked('3.1.1', {}, {})).toBe(false)
+    expect(await isChecked('3.1.1', {}, {validateFormats: true})).toBe(true)
+    expect(await isChecked('3.1.1', {jsonSchemaDialect}, {})).toBe(true)
+  })
+
+  test('a schema that adds to another, and one that others give a type again', async () => {
+    const UserV1 = {type: 'object', properties: {name: {type: 'string'}}}
+    const typed = {type: 'object', description: 'Again', ...REF('UserV1')}
+    const text = await generate(
+      {
+        components: {
+          schemas: {
+            UserV1,
+            UserV2: {...REF('UserV1'), required: ['name']},
+            Both: {type: 'object', properties: {a: typed, b: REF('UserV1')}},
+          },
+        },
+      },
+      {validators: true},
+    )
+    const {UserV1: first, UserV2: second} = loadValidators(text) as any
+    expect([first.is({}), second.is({}), second.is({name: 'a'})]).toEqual([true, false, true])
   })
 
   test('a status that is no number', async () => {
