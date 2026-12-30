@@ -13,6 +13,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  Stats,
   statSync,
   writeFileSync,
 } from 'fs'
@@ -241,7 +242,7 @@ async function main(argv: minimist.ParsedArgs) {
       return
     }
     // With other flags it reads standard input, as it does without a config file. So does `json2ts < schema.json`
-    if (args.every(_ => _ === '--check' || _ === '--watch') && !isInputFile()) {
+    if (args.every(_ => _ === '--check' || _ === '--watch') && (args.length || !isInputFile())) {
       const config = findConfig()
       if (config) {
         return await runConfig(new ConfigFile(config), {check: argv.check, watch: argv.watch})
@@ -344,32 +345,22 @@ function assertNotWatched(isWatch: boolean | undefined): void {
 
 /** Whether standard input is a file. Nothing but `<` in a shell makes it one, while in CI it is often a pipe */
 function isInputFile(): boolean {
-  try {
-    const input = fstatSync(0)
-    return input.isFile() && input.size > 0
-  } catch {
-    return false // (closed)
-  }
+  return isFile(0) && statusOf(0)!.size > 0
 }
 
-/**
- * Whether something was written to standard input: `cat schema.json | json2ts` is for that schema. Only known once it
- * is there, as a pipe may stay open and empty.
- */
-function watchInput(): () => Promise<boolean> {
-  let hasInput = false
+function isFile(descriptor: number): boolean {
+  return !!statusOf(descriptor)?.isFile()
+}
+
+function isPipe(descriptor: number): boolean {
+  return !!statusOf(descriptor)?.isFIFO()
+}
+
+function statusOf(descriptor: number): Stats | undefined {
   try {
-    if (!process.stdin.isTTY) {
-      process.stdin.on('error', () => undefined).once('data', () => (hasInput = true))
-      const {unref} = process.stdin as {unref?: () => void}
-      unref?.call(process.stdin)
-    }
+    return fstatSync(descriptor)
   } catch {
-    // (closed)
-  }
-  return async () => {
-    await new Promise(_ => setImmediate(_)) // (compiling may not have let Node look at it yet)
-    return hasInput
+    return undefined // (closed)
   }
 }
 
@@ -382,7 +373,12 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     assertNotWatched(argv.watch)
     isCheck = true
   }
-  const hasInput = argv.watch ? async () => false : watchInput()
+  // (Without a look at what is in there. A Git hook or a loop in a shell has other things, which this would take away)
+  if (!argv.check && !argv.watch && isPipe(0) && isFile(1)) {
+    throw new UsageError(
+      `Both ${config.name} and standard input could be meant. For the input, run json2ts - (with a dash). For the config, whose types go into files of their own, don't send the output to a file.`,
+    )
+  }
   let entries: Config[] | undefined
   const run = async () => {
     const loaded = await loadConfig(config)
@@ -394,11 +390,6 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     config.files.forEach(_ => watcher?.watchPath(_)) // (a function can import more)
     const results = compiled.flatMap(_ => _.results)
     assertDistinctOutputs(results, config.name)
-    if (await hasInput()) {
-      throw new UsageError(
-        `There is something on standard input, but json2ts compiles what ${config.name} lists. To compile the input instead, run json2ts - (with a dash).`,
-      )
-    }
     writeResults(
       results,
       compiled.flatMap(_ => _.inputs),
@@ -432,7 +423,8 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   }
   const [file] = updated
   const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
-  console.log(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
+  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
+  print(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
@@ -483,6 +475,10 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
     }
     if (watcher) {
       watcher.watchPath(input) // (it may not be there yet)
+      const path = isGlob(input) ? globBase(input) : input
+      if (mayBeEmpty() && !existsSync(path)) {
+        return () => reportMissing(path, output, configName)
+      }
       assertWatchable(input, output)
     }
     const compile = inputCompiler(input, output, {...entry, input})
@@ -490,6 +486,13 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
   } catch (e) {
     return inConfig(e)
   }
+}
+
+/** Deleted while watching, it is an error of this entry alone */
+async function reportMissing(input: string, output: string, configName: string): Promise<Compiled> {
+  const fail = () => Promise.reject(new UsageError(`${configName}: There is no "${input}" any more.`))
+  await watcher!.compile([[input, output]], {}, fail)
+  return {results: [], inputs: []}
 }
 
 async function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
@@ -852,10 +855,11 @@ function assertNoOtherCode(types: string, outputPath: string, options: Partial<O
   }
   const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim()
   const text = lines(textOf(outputPath))
-  const isOurs = isGenerated(text) || (text.startsWith(lines(options.bannerComment ?? '')) && hasExportedSchema(text))
+  const banner = lines(options.bannerComment ?? DEFAULT_OPTIONS.bannerComment)
+  const isOurs = isGenerated(text) || (text.startsWith(banner) && hasExportedSchema(text))
   if (text && !isCheck && !isOurs && !watcher?.hasWritten(outputPath) && !isUpToDate(types, outputPath)) {
     throw new UsageError(
-      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes. Delete or rename it, or choose another --output.`,
+      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes with your --bannerComment. Delete or rename it, or choose another --output.`,
     )
   }
 }
