@@ -175,19 +175,30 @@ function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boo
     return false
   }
   const {$id, $ref, title} = schema as Record<string, string | undefined>
-  const target = links.get($ref!)?.target?.node
+  const target = links.get($ref!)?.target?.node as {$ref?: string; title?: unknown} | undefined
   if (title !== undefined || $id !== undefined || !isPlainObject(target)) {
     return false
   }
-  const rest = Object.entries(schema as object).filter(([_, held]) => _ !== '$ref' && !SILENT.has(_) && held !== true)
-  if (!rest.length || /^(?:definitions|\$defs)$/.test(pointerOf(schema as object)?.slice(-2)[0] ?? '')) {
-    return false // (it adds nothing, or is a definition too)
+  const rest = Object.entries(schema as object).filter(
+    ([_, held]) => _ !== '$ref' && !SILENT.has(_) && !(held === true && OPEN.has(_)),
+  )
+  const targets = new Set<{$ref?: string; title?: unknown}>()
+  for (let next: typeof target = target; isPlainObject(next) && !targets.has(next!);) {
+    targets.add(next!)
+    next = typeof next!.$ref === 'string' ? (links.get(next!.$ref)?.target?.node as typeof target) : undefined
+  }
+  // (a definition has its own name, unless what it refers to has a title)
+  const isNamed =
+    /^(?:definitions|\$defs)$/.test(pointerOf(schema as object)?.slice(-2)[0] ?? '') &&
+    [...targets].every(_ => _.title === undefined)
+  if (!rest.length || isNamed) {
+    return false
   }
   const normalize = (_: unknown) =>
     String(_)
       .replace(/[^\p{L}\p{N}]|\d+$/gu, '')
       .toLowerCase()
-  const names = [(target as {title?: unknown}).title, pointerOf(target as object)?.slice(-1)[0]]
+  const names = [...targets].flatMap(_ => [_.title, pointerOf(_)?.slice(-1)[0]])
   return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
 }
 
@@ -220,6 +231,18 @@ const SILENT = new Set([
   '$comment',
   'definitions',
   '$defs',
+])
+
+/** Keywords that refuse no value if they are `true` (`required: true` is about the object with the property) */
+const OPEN = new Set([
+  'additionalItems',
+  'additionalProperties',
+  'items',
+  'nullable',
+  'propertyNames',
+  'required',
+  'unevaluatedItems',
+  'unevaluatedProperties',
 ])
 
 /** Keywords with a schema for each of the names that a schema chooses */

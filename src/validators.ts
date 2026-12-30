@@ -215,7 +215,7 @@ function closest(v: any, e: any[], p: any[], checks: any[]): void {
 }`,
   },
   evaluated: {
-    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set(), isUnsure: false})`,
+    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set(), isUnsure: false, isPartial: false})`,
   },
   addEvaluated: {
     code: `function addEvaluated(to: any, from: any): true {
@@ -223,6 +223,7 @@ function closest(v: any, e: any[], p: any[], checks: any[]): void {
   for (const _ of from.indexes) to.indexes.add(_)
   to.all = to.all || from.all
   to.isUnsure = to.isUnsure || from.isUnsure
+  to.isPartial = to.isPartial || from.isPartial
   to.count = Math.max(to.count, from.count)
   return true
 }`,
@@ -598,13 +599,21 @@ class ValidatorGenerator {
       schema.allOf = [...listOf(schema.allOf), ...[schema.extends as unknown].flat()] as Schema['allOf']
       delete schema.extends
     }
-    const $schema = this.draftOf(schema)
-    if ($schema === undefined || $schema.includes('draft-03')) {
+    const $schema = this.draftOf(schema) ?? ''
+    // (they mean nothing in the drafts that are known to lack them)
+    if (!/draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/.test($schema)) {
       if (typeof schema.divisibleBy === 'number') {
         schema.multipleOf ??= schema.divisibleBy
       }
       const refused: unknown[] = [schema.disallow].flat()
-      if (refused.every(_ => isPlainObject(_) || (typeof _ === 'string' && (_ === 'any' || hasOwn(TYPE_TESTS, _))))) {
+      const isKnown = refused.every(
+        _ => isPlainObject(_) || (typeof _ === 'string' && (_ === 'any' || hasOwn(TYPE_TESTS, _))),
+      )
+      const isMeant = schema.disallow !== undefined && /draft-0[1-3]/.test($schema)
+      if (isMeant && !refused.every(_ => isPlainObject(_) || typeof _ === 'string')) {
+        throw new UserError(`"disallow" must be a type, or a list of types and schemas`)
+      }
+      if (isKnown || isMeant) {
         const anyOf = refused.map(_ => (typeof _ === 'string' ? {type: _} : _))
         schema.allOf = [...listOf(schema.allOf), {not: {anyOf}}] as Schema['allOf']
         delete schema.disallow
@@ -743,8 +752,15 @@ class ValidatorGenerator {
     code += this.byType(schema, v, path, scope, own, {isRequired, given})
     if (hasUnevaluated) {
       const inner = this.unevaluated(schema, v, path, scope, own, said)
-      // (if no member of a union fits, it isn't known which keys those that were meant would allow)
-      code += own && inner ? `if (!${own}.isUnsure) {\n${inner}}\n` : inner
+      // (if no member of a union fits, it isn't known which keys those that were meant would allow. And after another
+      // error, it isn't known which conditions the value was meant to meet)
+      if (own && inner) {
+        const before = this.variable('n')
+        const isKnown = `!${own}.isUnsure && !(${own}.isPartial && e && e.length > ${before})`
+        code = `const ${before} = e ? e.length : 0\n${code}if (${isKnown}) {\n${inner}}\n`
+      } else {
+        code += inner
+      }
       if (own && u && own !== u) {
         code += `addEvaluated(${u}, ${own})\n`
       }
@@ -856,12 +872,11 @@ class ValidatorGenerator {
   private pattern(pattern: string): string {
     // Many schemas have escapes that only the syntax without the `u` flag allows, such as `\-`. But without it, `.` is half
     // an emoji, and `\p{L}` means something else and isn't an error
-    // (without its backslash, the comma in `a{1\,2}` would mean something else, and half an emoji never matches with `u`)
-    const isOlder = /\\u[dD][89a-fA-F]|\{\d*\\,/.test(pattern)
+    const cleaned = withoutNeedlessEscapes(pattern)
     const isUnicode = /\\(?:p\{|P\{|u\{)/.test(pattern)
     for (const [source, flags] of [
       [pattern, 'u'],
-      ...(isOlder ? [] : [[withoutNeedlessEscapes(pattern), 'u']]),
+      ...(cleaned === undefined ? [] : [[cleaned, 'u']]),
       ...(isUnicode ? [] : [[pattern, '']]),
     ]) {
       try {
@@ -1025,6 +1040,7 @@ class ValidatorGenerator {
             )
             .join('')
         : this.check(needs, v, path, scope, u, {given: ['object']})
+      code += u && inner && !Array.isArray(needs) ? `${u}.isPartial = true\n` : ''
       code += inner && `if (${get(v, name)} !== undefined) {\n${inner}}\n`
     }
     return code
@@ -1070,6 +1086,7 @@ class ValidatorGenerator {
       const maxContains = typeof schema.maxContains === 'number' ? schema.maxContains : undefined
       const [n, i] = [this.variable('n'), this.variable('i')]
       const isCounted = u && !this.isDraft2019(schema)
+      code += isCounted ? `${u}.isPartial = true\n` : ''
       const found = isCounted ? `{ ${n}++; ${u}.indexes.add(${i}) }` : `${n}++`
       code += `let ${n} = 0\nfor (let ${i} = 0; ${i} < ${v}.length; ${i}++) if (${this.test(contains, `${v}[${i}]`, scope)}) ${found}\n`
       const isWrong =
@@ -1123,6 +1140,7 @@ class ValidatorGenerator {
     if (schema.if !== undefined && (schema.then !== undefined || schema.else !== undefined || u)) {
       const [yes, no] = [schema.then, schema.else].map(_ => this.check(_ ?? true, v, path, scope, u, {given}))
       if (yes || no || u) {
+        code += u ? `${u}.isPartial = true\n` : ''
         code += `if (${this.testTracked(schema.if, v, scope, u)}) {\n${yes}}${no && ` else {\n${no}}`}\n`
       }
     }
@@ -1503,16 +1521,30 @@ function groupsIn(callees: Map<string, string[]>): string[][] {
   return found
 }
 
-/** A regular expression without the backslashes that only the older syntax allows, such as before a quote */
-function withoutNeedlessEscapes(pattern: string): string {
+/**
+ * A regular expression without the backslashes that only the older syntax allows, such as before a quote. Undefined if it
+ * would mean something else: `a{1\,2}` without its backslash, or half an emoji, which never matches with the `u` flag
+ */
+function withoutNeedlessEscapes(pattern: string): string | undefined {
   let isInClass = false
-  return pattern.replace(/\\([^])|[[\]]/g, (match, escaped?: string) => {
+  let isSame = true
+  const [high, low] = ['\\\\u[dD][89abAB][\\da-fA-F]{2}', '\\\\u[dD][c-fC-F][\\da-fA-F]{2}']
+  const parts = new RegExp(`${high}${low}|(${high}|${low})|(\\{\\d*)\\\\,|\\\\([^])|[[\\]]`, 'g')
+  const cleaned = pattern.replace(parts, (match, half?: string, brace?: string, escaped?: string) => {
+    if (half !== undefined || (brace !== undefined && !isInClass)) {
+      isSame = false
+      return match
+    }
+    if (brace !== undefined) {
+      return `${brace},`
+    }
     if (escaped === undefined) {
       isInClass = match === '['
       return match
     }
     return /[A-Za-z0-9^$\\.*+?()[\]{}|/]/.test(escaped) || (isInClass && escaped === '-') ? match : escaped
   })
+  return isSame ? cleaned : undefined
 }
 
 /** Whether `maxLength` has to be checked before anything else, as there may be a pattern that takes long somewhere */

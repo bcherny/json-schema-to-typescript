@@ -421,7 +421,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
 function outputName(file: string, {validators}: Partial<Options>): string {
   const name = `${stripExtension(basename(file))}${validators ? '.ts' : '.d.ts'}`
   // (a TypeScript file next to the schemas isn't compiled)
-  if (validators && DECLARATION_FILE.test(name) && !/\.[cm]?ts$/i.test(file)) {
+  if (validators && DECLARATION_FILE.test(name) && !isTypeScriptFile(file)) {
     throw new UsageError(
       `--validators writes code, which a .d.ts file can't have, but "${file}" would become "${name}". Rename the schema, or give it an --output of its own.`,
     )

@@ -1452,6 +1452,8 @@ suite('CLI', () => {
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       writeFileSync(join(directory, 'schemas/env.d.ts'), 'declare const a: 1')
       expect((await generate()).stderr).not.toContain('would become')
+      writeFileSync(join(directory, 'schemas/env.d.ts'), '{"title": "Env"}')
+      expect((await generate()).stderr).toContain('would become "env.d.ts"')
       rmSync(join(directory, 'schemas/env.d.ts'))
       writeFileSync(join(directory, 'schemas/a.d.json'), '{}')
       expect((await generate()).stderr).toContain('would become "a.d.ts"')
