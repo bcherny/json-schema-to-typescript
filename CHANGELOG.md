@@ -28,6 +28,16 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   Types that compiled with `strictNullChecks` stay the same. If you use `skipLibCheck`, which hid the error, and add to such an `interface`, write `type Mine = C & {…}` instead.
 
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
+
 - **Faster.** Compiling takes about 10% less time, and gives the same types.
 
 ## 18.0.0

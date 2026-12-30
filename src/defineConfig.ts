@@ -2,6 +2,9 @@ import type {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 import type {Options} from './index'
 import type {InferredSchema} from './types/JSONSchema'
 
+/** @internal */
+export const CONFIG_NAMES = ['ts', 'mts', 'js', 'mjs'].map(_ => `json2ts.config.${_}`)
+
 /** What a config file for `json2ts` compiles: one input and its output, with any of the options */
 export type Config = FileConfig | FunctionConfig
 
