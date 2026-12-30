@@ -7,7 +7,7 @@
 
 > Turn [JSON Schema](https://json-schema.org) and [OpenAPI](https://www.openapis.org) into TypeScript types, from the command line or from code.
 
-These docs describe version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
+Upgrading from version 17 or earlier? Your types will change: see [the upgrade guide](docs/upgrading.md).
 
 ## Example
 
