@@ -74,7 +74,7 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
-  /** A `$ref`, as it was written, that leads back to itself through `anyOf` and `oneOf` alone */
+  /** A `$ref`, as it was written, to a schema that is in its own `anyOf` or `oneOf`, or in that of a member */
   endlessRef?: string
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
@@ -212,7 +212,7 @@ export async function dereference(
   }
 }
 
-/** The first of the `refs` (by what they lead to) to a schema that is in its own `anyOf` or `oneOf`, or in that of a member */
+/** See `endlessRef`. `refs` are by what they lead to */
 function findEndlessRef(refs: ReadonlyMap<unknown, string>): string | undefined {
   const membersOf = (schema: unknown) => {
     const {anyOf, oneOf} = (isPlainObject(schema) ? schema : {}) as Record<string, unknown>

@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test'
-import {compile, compileFiles, compileFromFile, JSONSchema, UserError} from '../src'
+import {compile, compileFiles, compileFromFile, JSONSchema} from '../src'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
@@ -282,7 +282,7 @@ suite('references within a document', () => {
   })
 
   // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
-  test('a definition in its own `anyOf` or `oneOf` compiles, or the error says which it is', async () => {
+  test('a definition in its own `anyOf` or `oneOf` compiles, or the error names it', async () => {
     const B = {$ref: '#/definitions/B'}
     const compiled = (definition: unknown) =>
       compile({properties: {b: B}, definitions: {B: definition}} as JSONSchema, 'Root')
@@ -293,9 +293,9 @@ suite('references within a document', () => {
       {anyOf: [{...B, type: ['boolean', 'number', 'integer']}]},
     ]) {
       const error = await compiled(definition).then(String, _ => _)
-      expect(error).toBeInstanceOf(UserError)
-      expect(error.message).toStartWith(
-        '{"$ref": "#/definitions/B"} leads back to itself through "anyOf" or "oneOf" alone',
+      expect(error).toBeInstanceOf(RangeError)
+      expect(error.message).toContain(
+        '{"$ref":"#/definitions/B"} leads to a schema that is in its own "anyOf" or "oneOf"',
       )
     }
   })

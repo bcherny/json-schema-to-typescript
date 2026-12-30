@@ -507,9 +507,7 @@ async function parseDocument(
   } catch (e) {
     if (isStackOverflow(e) && endlessRef !== undefined) {
       // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
-      throw new UserError(
-        `{"$ref": ${JSON.stringify(endlessRef)}} leads back to itself through "anyOf" or "oneOf" alone, which says nothing about a value and has no end. Remove it from there. (${e.message})`,
-      )
+      e.message = `${e.message.replace(/\.$/, '')}. This may be because ${JSON.stringify({$ref: endlessRef})} leads to a schema that is in its own "anyOf" or "oneOf", which has no end`
     }
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
