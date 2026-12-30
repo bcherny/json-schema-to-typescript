@@ -8,6 +8,8 @@
 
 const assert = require('assert')
 const {execFileSync} = require('child_process')
+const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
+const {tmpdir} = require('os')
 const {join, resolve} = require('path')
 
 const PACKAGE = resolve(process.argv[2] ?? join(__dirname, '..'))
@@ -43,6 +45,18 @@ async function main() {
 
   const fromCli = execFileSync(process.execPath, [CLI, YAML_SCHEMA], {encoding: 'utf-8'})
   assert.match(fromCli, /export interface ExampleSchema/)
+
+  // The config file is TypeScript, which Node runs by itself, and is loaded with hooks that are new in Node 22
+  const project = mkdtempSync(join(tmpdir(), 'json2ts-smoke-'))
+  writeFileSync(join(project, 'package.json'), '{"type": "commonjs"}')
+  writeFileSync(join(project, 'schema.ts'), "export const schema: object = {type: 'string'}")
+  writeFileSync(
+    join(project, 'json2ts.config.ts'),
+    "import {schema} from './schema'\nexport default {input: () => schema, output: 'name.d.ts'}",
+  )
+  execFileSync(process.execPath, [CLI], {cwd: project, stdio: ['ignore', 'pipe', 'inherit']})
+  assert.match(readFileSync(join(project, 'name.d.ts'), 'utf-8'), /export type Name = string/)
+  rmSync(project, {recursive: true})
 
   console.log(`smoke test passed on node ${process.version}`)
 }
