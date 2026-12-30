@@ -39,3 +39,9 @@ test.each<[name: string, own: object, ...bases: object[]]>([
 ])('is an intersection: %s', async (_, own, ...bases) => {
   expect(await declarationOfChild(own, ...bases)).toStartWith('export type')
 })
+
+test('stays an interface where strictIndexSignatures allows undefined', async () => {
+  const strings = object({}, {additionalProperties: string})
+  const schema = {...strings, title: 'Child', properties: {b: string}, extends: {title: 'Base', ...strings}}
+  expect(await compile(schema, 'Child', {strictIndexSignatures: true})).toContain('interface Child extends Base')
+})

@@ -1,4 +1,4 @@
-import {isAny, isPrinted, isReadonly, isUnknown, setOperationMember} from './generator'
+import {isAny, isPrinted, isReadonly, isUnknown, setOperationMember, signatureOf} from './generator'
 import {Options} from './index'
 import {memoize} from './memoize'
 import {AST, hasStandaloneName, membersOf, TInterface, TInterfaceParam, TLiteral, TTuple, TUnion} from './types/AST'
@@ -49,18 +49,22 @@ export function compareTypes(options: Options) {
     }
     const [ast, other] = [param.ast, inherited.ast]
     return param.isListed
-      ? isAny(ast) || isAny(other) || isUnknown(other) || isSameType(ast, other)
+      ? isAny(ast) || isAny(other) || isUnknown(other) || isIdentical(ast, other)
       : // (a `tsType` is up to who wrote it)
         fits(ast, other)
   }
 
   function isSameProperty(a: TInterfaceParam, b: TInterfaceParam): boolean {
-    return a.isRequired === b.isRequired && isReadonlyIn(a) === isReadonlyIn(b) && isSameType(a.ast, b.ast)
+    return isSameButForType(a, b) && isSameType(a.ast, b.ast)
+  }
+
+  function isSameButForType(a: TInterfaceParam, b: TInterfaceParam): boolean {
+    return a.isRequired === b.isRequired && isReadonlyIn(a) === isReadonlyIn(b)
   }
 
   /** Whether a value of type `ast` is one of type `other` */
   const fits = rememberPairs((first, second) => {
-    const [ast, other] = [setOperationMember(first), setOperationMember(second)]
+    const [ast, other] = [simplify(first), simplify(second)]
     if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || ast.type === 'NEVER') {
       return true
     }
@@ -71,7 +75,12 @@ export function compareTypes(options: Options) {
       return ast.params.every(_ => fits(_, other))
     }
     if (other.type === 'UNION') {
-      return hasLiteral(other, ast) || other.params.some(_ => !areLiterals(ast, _) && fits(ast, _))
+      return (
+        hasLiteral(other, ast) ||
+        (ast.type === 'BOOLEAN' && BOOLEANS.every(_ => hasLiteral(other, _))) ||
+        other.params.some(_ => !areLiterals(ast, _) && fits(ast, _)) ||
+        (ast.type === 'INTERSECTION' && isObject(ast) && ast.params.some(_ => fits(_, other)))
+      )
     }
     if (other.type === 'INTERSECTION') {
       return other.params.length > 0 && other.params.every(_ => fits(ast, _))
@@ -98,19 +107,32 @@ export function compareTypes(options: Options) {
         return isMoreOf(ast, other)
       case 'INTERSECTION':
         // (`boolean & {…}` is no object to TypeScript)
-        return (
-          (other.type !== 'INTERFACE' || ast.params.every(_ => _.type === 'INTERFACE')) &&
-          ast.params.some(_ => fits(_, other))
-        )
+        return (other.type !== 'INTERFACE' || isObject(ast)) && ast.params.some(_ => fits(_, other))
       case 'LITERAL':
-        return ast.params === null
-          ? other.type === 'NULL'
-          : ['BOOLEAN', 'NUMBER', 'STRING'].includes(other.type) && typeof ast.params === other.type.toLowerCase()
+        if (ast.params === null) {
+          return other.type === 'NULL'
+        }
+        if (typeof ast.params === 'object') {
+          return isValueOf(ast.params, other)
+        }
+        return ['BOOLEAN', 'NUMBER', 'STRING'].includes(other.type) && typeof ast.params === other.type.toLowerCase()
       default:
         // (whatever it is called)
         return ast.type === other.type && isPlain(ast)
     }
   })
+
+  /** Whether a `const` that is a list or an object, which is printed as it is, is of type `other` */
+  function isValueOf(value: object, other: AST): boolean {
+    if (Array.isArray(value)) {
+      return other.type === 'ARRAY' && value.every(_ => fits({params: _, type: 'LITERAL'}, other.params))
+    }
+    return (
+      other.type === 'INTERFACE' &&
+      !other.superTypes.length &&
+      other.params.filter(isPrinted).every(_ => _.isIndexSignature && !_.keyTypes && (isAny(_.ast) || isUnknown(_.ast)))
+    )
+  }
 
   function isPartOfTuple(ast: TTuple, other: TTuple): boolean {
     const isOpen = (_: TTuple) => _.spreadParam !== undefined && _.maxItems === undefined
@@ -158,12 +180,36 @@ export function compareTypes(options: Options) {
         const param = own.get(_.keyName)
         return _.isIndexSignature || (param ? mayReplace(param, _) : mayLack && !_.isRequired)
       }) &&
-      signatures.every(_ => isForAll(_) && (isAny(_.ast) || isUnknown(_.ast))) &&
+      signatures.every(
+        _ =>
+          isForAll(_) &&
+          (isAny(_.ast) ||
+            isUnknown(_.ast) ||
+            (!other.superTypes.length && ast.params.some(own => isForAll(own) && fitsSignature(own, ast, _, other)))),
+      ) &&
       // (TypeScript doesn't take an `interface` for one with a signature, unless that has one too)
       (!signatures.length ||
         ast.params.some(isForAll) ||
         ((!hasStandaloneName(ast) || !!ast.isRepeatedItem) && !ast.superTypes.length))
     )
+  }
+
+  const signature = (_: TInterfaceParam, ast: TInterface) => signatureOf(_, ast, options)
+
+  /** Whether an interface may have the `[k: string]` of `ast` where its base has the one of `other` */
+  function fitsSignature(
+    own: TInterfaceParam,
+    ast: TInterface,
+    inherited: TInterfaceParam,
+    other: TInterface,
+  ): boolean {
+    const [a, b] = [signature(own, ast), signature(inherited, other)]
+    return fits(a.type, b.type) && (b.mayBeUndefined || !a.mayBeUndefined)
+  }
+
+  function isSameSignature(a: TInterfaceParam, ofA: TInterface, b: TInterfaceParam, ofB: TInterface): boolean {
+    const [some, other] = [signature(a, ofA), signature(b, ofB)]
+    return isSameType(some.type, other.type) && some.mayBeUndefined === other.mayBeUndefined
   }
 
   /** The values of each union, as comparing each with each takes long for thousands */
@@ -194,9 +240,16 @@ export function compareTypes(options: Options) {
   }
 
   /** Whether TypeScript finds them identical */
-  const isSameType = rememberPairs((first, second) => {
-    const [a, b] = [setOperationMember(first), setOperationMember(second)]
-    if (a === b || areOtherEnums(a, b)) {
+  const isIdentical = rememberPairs((a, b) => isSame(a, b, isIdentical))
+
+  /** The same, but leaves it to TypeScript to say that an `enum` is not the same as another or a list of values */
+  const isSameType = rememberPairs((a, b) => areOtherEnums(simplify(a), simplify(b)) || isSame(a, b, isSameType))
+
+  function isSame(first: AST, second: AST, isSameType: (a: AST, b: AST) => boolean): boolean {
+    const [a, b] = [simplify(first), simplify(second)]
+    const areSameTypes = (some: AST[], others: AST[]) =>
+      some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
+    if (a === b) {
       return true
     }
     if (isPlain(a) || isPlain(b)) {
@@ -204,8 +257,8 @@ export function compareTypes(options: Options) {
     }
     // (a `$ref` with a description of its own is another node, but the same type)
     const isNamed = (_: AST) => hasStandaloneName(_) && !_.isRepeatedItem
-    if (isNamed(a) || isNamed(b)) {
-      return a.standaloneName === b.standaloneName
+    if (isNamed(a) && isNamed(b) && a.standaloneName === b.standaloneName) {
+      return true
     }
     switch (a.type) {
       case 'ARRAY':
@@ -220,8 +273,12 @@ export function compareTypes(options: Options) {
         }
         const [params, others] = [a, b].map(_ => _.params.filter(isPrinted))
         return (
+          // (one with a name may be an `interface … extends`, and one without is an intersection)
+          (isNamed(a) === isNamed(b) || !a.superTypes.length) &&
           params.length === others.length &&
-          params.every(_ => others.some(other => isSameMember(_, other))) &&
+          params.every(_ =>
+            others.some(other => isSameKey(_, other) && isSameButForType(_, other) && isSameType(_.ast, other.ast)),
+          ) &&
           areSameTypes(a.superTypes, b.superTypes)
         )
       }
@@ -246,25 +303,59 @@ export function compareTypes(options: Options) {
             _ => hasLiteral(a, _) || a.params.some(other => !areLiterals(_, other) && isSameType(other, _)),
           )
         )
+      case 'ENUM':
+        return false
       default:
         return a.type === b.type
     }
-  })
-
-  function isSameMember(a: TInterfaceParam, b: TInterfaceParam): boolean {
-    return (
-      a.keyName === b.keyName &&
-      a.isIndexSignature === b.isIndexSignature &&
-      JSON.stringify(a.keyTypes) === JSON.stringify(b.keyTypes) &&
-      isSameProperty(a, b)
-    )
   }
 
-  function areSameTypes(some: AST[], others: AST[]): boolean {
-    return some.length === others.length && some.every((_, i) => isSameType(_, others[i]))
+  return {
+    differInTypeScript,
+    fits,
+    fitsSignature,
+    isIdentical,
+    isSameProperty,
+    isSameSignature,
+    mayReplace,
+    signatureOf: signature,
   }
+}
 
-  return {differInTypeScript, fits, isSameProperty, isSameType, mayReplace}
+const BOOLEANS: TLiteral[] = [
+  {params: true, type: 'LITERAL'},
+  {params: false, type: 'LITERAL'},
+]
+
+/** `ast`, or what TypeScript takes it for: `true | false` is `boolean`, and so is the `tsType` with that text */
+function simplify(ast: AST): AST {
+  const type = setOperationMember(ast)
+  if (type.type === 'UNION' && type.params.length === 2 && BOOLEANS.every(_ => type.params.some(isSameValueAs(_)))) {
+    return {type: 'BOOLEAN'}
+  }
+  if (type.type === 'CUSTOM_TYPE' && /^\s*(boolean|null|number|string)\s*$/.test(type.params)) {
+    return {type: type.params.trim().toUpperCase() as 'BOOLEAN' | 'NULL' | 'NUMBER' | 'STRING'}
+  }
+  return type
+}
+
+function isSameValueAs({params}: TLiteral): (ast: AST) => boolean {
+  return _ => _.type === 'LITERAL' && _.params === params
+}
+
+function isSameKey(a: TInterfaceParam, b: TInterfaceParam): boolean {
+  return (
+    a.keyName === b.keyName &&
+    a.isIndexSignature === b.isIndexSignature &&
+    JSON.stringify(a.keyTypes) === JSON.stringify(b.keyTypes)
+  )
+}
+
+/** Whether it has only objects */
+function isObject(ast: AST): boolean {
+  return (
+    ast.type === 'INTERFACE' || ((ast.type === 'INTERSECTION' || ast.type === 'UNION') && ast.params.every(isObject))
+  )
 }
 
 /**

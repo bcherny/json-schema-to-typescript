@@ -490,6 +490,17 @@ function getIndexSignatureSiblings(
   )
 }
 
+/** What `generateIndexSignatureType` makes of the `[k: string]` of `ast`, to compare it with others */
+export function signatureOf(signature: TInterfaceParam, ast: TInterface, options: Options) {
+  // (`any` is allowed next to every type)
+  const siblings = getIndexSignatureSiblings(ast.params.filter(isPrinted), signature, ast.superTypes).filter(
+    _ => !isAny(_.ast),
+  )
+  const params = [signature, ...siblings].map(_ => _.ast)
+  const type: AST = params.find(_ => isAny(_) || isUnknown(_)) ?? {params, type: 'UNION'}
+  return {mayBeUndefined: options.strictIndexSignatures || siblings.some(_ => !_.isRequired), type}
+}
+
 // Types that render without recursing into other ASTs.
 const LEAF_TYPES = new Set<AST['type']>([
   'BOOLEAN',
@@ -902,30 +913,33 @@ function findContradiction(ast: TInterface, options: Options): boolean {
         }
         isContradiction = true
       }
-      if (!ownParam && !types.isSameProperty(param, other)) {
-        if (hasOpenUnion(param.ast) || hasOpenUnion(other.ast)) {
-          return true
-        }
-        isContradiction = true
+      if (!ownParam && !types.isIdentical(param.ast, other.ast) && [param, other].some(_ => hasOpenUnion(_.ast))) {
+        return true
       }
+      isContradiction ||= !ownParam && !types.isSameProperty(param, other)
       isInTypeScript ||= types.differInTypeScript((ownParam ?? other).ast, param.ast)
     }
   }
   const sources = [[ast], ...ast.superTypes.map(_ => [...withBases(_)])]
   for (const [i, source] of sources.entries()) {
-    const others = membersOfAll(sources.filter((_, j) => i !== j).flat())
+    const others = sources
+      .filter((_, j) => i !== j)
+      .flat()
+      .flatMap(of => of.params.filter(isPrinted).map(member => ({member, of})))
     for (const one of source) {
       for (const signature of one.params.filter(_ => isPrinted(_) && _.isIndexSignature)) {
         // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
         const isIncluded = i === 0 && !signature.keyTypes
         const contradicting = isIncluded
           ? []
-          : others.filter(_ => _ !== signature && contradicts(signature, one, _, types))
+          : others.filter(
+              _ => _.member !== signature && contradicts(signature, one, _.member, _.of, _.of === ast, types),
+            )
         if (contradicting.length && signature.keyTypes) {
           return true
         }
         isContradiction ||= contradicting.length > 0
-        isInTypeScript ||= contradicting.some(_ => types.differInTypeScript(signature.ast, _.ast))
+        isInTypeScript ||= contradicting.some(_ => types.differInTypeScript(signature.ast, _.member.ast))
       }
     }
   }
@@ -939,16 +953,14 @@ function hasOpenUnion(ast: AST): boolean {
   return [...partsOf(ast)].some(isOpen)
 }
 
-function membersOfAll(asts: TInterface[]): TInterfaceParam[] {
-  return asts.flatMap(_ => _.params.filter(isPrinted))
-}
-
-/** `signature`, of `ast`, is one that has to hold for `other` too, if that is for some of its keys */
+/** `signature`, of `ast`, is one that has to hold for `other`, of `otherAst`, too, if that is for some of its keys */
 function contradicts(
   signature: TInterfaceParam,
   ast: TInterface,
   other: TInterfaceParam,
-  {fits, isSameType}: TypeComparison,
+  otherAst: TInterface,
+  isOwn: boolean,
+  {fits, fitsSignature, isSameSignature, signatureOf}: TypeComparison,
 ): boolean {
   const {keyTypes} = signature
   const acceptsAnything = isAny(signature.ast) || isUnknown(signature.ast)
@@ -957,12 +969,10 @@ function contradicts(
       return false
     }
     if (other.isIndexSignature) {
-      return !isSameType(other.ast, signature.ast)
+      return !(isOwn ? fitsSignature : isSameSignature)(other, otherAst, signature, ast)
     }
-    // (it is printed with the types of the properties next to it)
-    const properties = [...propertiesOf(ast).values()]
-    const printed: TUnion = {params: [signature.ast, ...properties.map(_ => _.ast)], type: 'UNION'}
-    return !(other.isRequired || properties.some(_ => !_.isRequired)) || !fits(other.ast, printed)
+    const {mayBeUndefined, type} = signatureOf(signature, ast)
+    return !(other.isRequired || mayBeUndefined) || !fits(other.ast, type)
   }
   if (!other.isIndexSignature) {
     return !acceptsAnything && keyTypes.some(_ => matchesKey(_, other.keyName))

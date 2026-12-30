@@ -289205,6 +289205,15 @@ export type Text = string;
 export type Kind = "a" | "b";
 export type NestedLetters = Kind | NestedLetters[];
 export type Json = Text | Json[];
+export type Shape =
+  | {
+      radius?: number;
+      [k: string]: unknown;
+    }
+  | {
+      width?: number;
+      [k: string]: unknown;
+    };
 
 export interface Root {
   Required?: Required;
@@ -289218,6 +289227,8 @@ export interface Root {
   RestOfTwoBases?: RestOfTwoBases;
   OwnIsListed?: OwnIsListed;
   OwnExtendsItself?: OwnExtendsItself;
+  OwnIsListedEnum?: OwnIsListedEnum;
+  EnumsAndAnyString?: EnumsAndAnyString;
   Itself?: Itself;
   Same?: Same;
   OwnSettlesIt?: OwnSettlesIt;
@@ -289239,6 +289250,14 @@ export interface Root {
   OwnExtendsIt?: OwnExtendsIt;
   OwnSaysMoreOfAnObject?: OwnSaysMoreOfAnObject;
   Diamond?: Diamond;
+  OwnIsPartOfUnion?: OwnIsPartOfUnion;
+  SameByOtherNames?: SameByOtherNames;
+  RestOfBaseIsUnknown?: RestOfBaseIsUnknown;
+  OwnRestIsNarrower?: OwnRestIsNarrower;
+  OwnMapIsNarrower?: OwnMapIsNarrower;
+  OwnIsConst?: OwnIsConst;
+  OwnIsBoolean?: OwnIsBoolean;
+  SameInTypeScript?: SameInTypeScript;
 }
 export type Required = Optional &
   Needed & {
@@ -289324,6 +289343,26 @@ export type Itself = Letters & {
 };
 export interface HasLetters {
   has?: Letters;
+  [k: string]: unknown;
+}
+export type OwnIsListedEnum = HasColor & {
+  c?: Dark;
+  [k: string]: unknown;
+};
+export interface HasColor {
+  c?: Color;
+  [k: string]: unknown;
+}
+export type EnumsAndAnyString = ColorOrText &
+  DarkOrText & {
+    [k: string]: unknown;
+  };
+export interface ColorOrText {
+  c?: Color | "x" | (Text & {});
+  [k: string]: unknown;
+}
+export interface DarkOrText {
+  c?: Dark | "x" | (Text & {});
   [k: string]: unknown;
 }
 export interface Same extends Optional, AlsoOptional {
@@ -289480,6 +289519,81 @@ export interface Diamond extends Child, OtherChild {
 export interface OtherChild extends Optional {
   c?: Text;
   [k: string]: unknown;
+}
+export interface OwnIsPartOfUnion extends HasShape {
+  shape?: Shape & {
+    color?: Text;
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+export interface HasShape {
+  shape?: Shape;
+  [k: string]: unknown;
+}
+export interface SameByOtherNames extends HasKind, Letters, HasSameKind {
+  [k: string]: unknown;
+}
+export interface HasKind {
+  a?: Kind;
+  [k: string]: unknown;
+}
+export interface HasSameKind {
+  a?: Kind;
+  [k: string]: unknown;
+}
+export interface RestOfBaseIsUnknown extends StringsWithUnknown {
+  n?: number;
+  [k: string]: unknown;
+}
+export interface StringsWithUnknown {
+  a?: unknown;
+  [k: string]: unknown;
+}
+export interface OwnRestIsNarrower extends Strings {
+  [k: string]: Kind;
+}
+export interface OwnMapIsNarrower extends HasMap {
+  map?: {
+    a: Text;
+    [k: string]: Kind | Text;
+  };
+  [k: string]: unknown;
+}
+export interface HasMap {
+  map?: {
+    [k: string]: Text;
+  };
+  [k: string]: unknown;
+}
+export interface OwnIsConst extends AnyObject, List {
+  nested?: {x: 1};
+  list?: ["a", "b"];
+  [k: string]: unknown;
+}
+export interface OwnIsBoolean extends TrueOrFalse {
+  a?: boolean;
+  [k: string]: unknown;
+}
+export interface TrueOrFalse {
+  a?: true | false;
+  [k: string]: unknown;
+}
+export interface SameInTypeScript extends Optional, TypeScriptString {
+  [k: string]: unknown;
+}
+export interface TypeScriptString {
+  a?: string;
+  [k: string]: unknown;
+}
+
+export const enum Dark {
+  Black = "black",
+  Blue = "blue"
+}
+export const enum Color {
+  Red = "red",
+  Blue = "blue"
 }
 "
 `;
