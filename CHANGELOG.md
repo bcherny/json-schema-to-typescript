@@ -64,6 +64,15 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. If you use opena
   ```
 
   Nothing changes in a project without such a file.
+- **A draft 3 schema that [`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) others compiles in more cases where they disagree,** for example on whether a property is required ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)). TypeScript doesn't let an `interface` extend both, so it is a `type` now:
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
+  Types that compiled with `strictNullChecks` stay the same. If you use `skipLibCheck`, which hid the error, and add to such an `interface`, write `type Mine = C & {…}` instead.
 
 - **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
 
@@ -75,7 +84,7 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. If you use opena
   export default defineConfig({plugins: [json2ts()]})
   ```
 
-- **Faster.** Compiling takes about 10% less time, and gives the same types.
+- **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
 
 ## 18.0.0
 
