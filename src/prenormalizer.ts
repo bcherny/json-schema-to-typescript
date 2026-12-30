@@ -1,5 +1,5 @@
 import {typeName} from './names'
-import {DefinitionKeywords, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {DefinitionKeywords, Excluded, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {isLinked} from './references'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
@@ -61,6 +61,11 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   // outer schema because it also describes the property (its `readonly` modifier)
   if (inner.readOnly === true) {
     schema.readOnly = true
+  }
+  const linked: LinkedJSONSchema = schema as LinkedJSONSchema
+  if (linked[Excluded]) {
+    ;(inner as LinkedJSONSchema)[Excluded] = linked[Excluded] // (its lists have moved)
+    delete linked[Excluded]
   }
   schema.anyOf = [inner, {type: 'null'}]
   return inner
