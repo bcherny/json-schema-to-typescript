@@ -185,10 +185,17 @@ Where the type and the check can differ:
 - Ajv doesn't convert data. If [`tsType`](json-schema.md) or [`formatTypes`](options.md) makes a date a `Date`, it is still a string.
 - With `removeOptionalIfDefaultExists`, use `new Ajv({useDefaults: true})`, which fills in the defaults.
 
-What Ajv needs for some schemas:
+For draft 2020-12, Ajv has [another class](https://ajv.js.org/json-schema.html), and it needs [ajv-formats](https://github.com/ajv-validator/ajv-formats) to check a `format`, such as `date`. These imports work in ES modules, CommonJS and bundlers:
 
-- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html). For draft 4, [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04).
-- For a `format`, such as `date`, [ajv-formats](https://github.com/ajv-validator/ajv-formats).
+```ts
+import {Ajv2020} from 'ajv/dist/2020.js' // for draft 2019-09: {Ajv2019} from 'ajv/dist/2019.js'
+import addFormats from 'ajv-formats'
+
+const ajv = new Ajv2020()
+addFormats.default(ajv)
+```
+
+For draft 4, use [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04).
 
 ## Many schemas, one output
 
