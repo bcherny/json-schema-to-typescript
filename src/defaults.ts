@@ -34,7 +34,7 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
     if (isPlainObject(properties)) {
       const found = new Map<string, Default>()
       for (const [key, value] of Object.entries(properties!)) {
-        if (isPlainObject(value) && ['$ref', 'allOf', 'anyOf'].some(_ => _ in value)) {
+        if (isPlainObject(value) && ('$ref' in value || 'allOf' in value || 'anyOf' in value)) {
           found.set(key, findDefault(value, targetOf))
         }
       }
@@ -43,7 +43,10 @@ export function readDefaults(roots: unknown[], targetOf: (schema: object) => unk
       }
     }
     for (const key of Object.keys(next)) {
-      pending.push((next as Record<string, unknown>)[key])
+      const held = (next as Record<string, unknown>)[key]
+      if (typeof held === 'object') {
+        pending.push(held)
+      }
     }
   }
 }

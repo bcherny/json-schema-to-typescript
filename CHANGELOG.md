@@ -4,19 +4,36 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## Unreleased
+## 18.1.0
 
-- **A definition that is a member of its own `anyOf` or `oneOf`** no longer crashes with "Maximum call stack size exceeded", which some did that also have a `type`.
+- **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
 
-## 18.0.0-rc.6
+  ```ts
+  import {defineConfig} from 'json-schema-to-typescript'
 
-A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
+  export default defineConfig([
+    {input: 'schemas', output: 'src/types', additionalProperties: false},
+    {input: () => schemaFromCode(), output: 'src/order.d.ts'},
+  ])
+  ```
 
-```sh
-npm install json-schema-to-typescript@18.0.0-rc.6
-```
+  Nothing changes in a project without such a file.
 
-If you tried 18.0.0-rc.5, what is new is in the entries that link to [#992](https://github.com/bcherny/json-schema-to-typescript/pull/992), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995), [#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015), [#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016) and [#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024). If you tried 18.0.0-rc.4, what is also new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
+
+- **Faster.** Compiling takes about 10% less time, and gives the same types.
+
+- **A definition that is a member of its own `anyOf` or `oneOf`** no longer crashes with "Maximum call stack size exceeded", which some did that also have a `type` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
+
+## 18.0.0
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
@@ -147,7 +164,7 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
-- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` requires `a` in one and `b` in the other ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` lists the same properties for all and only requires different ones ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
 
   ```ts
   // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}

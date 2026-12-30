@@ -40,6 +40,12 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 
 `compileToOneFile()` (several schemas and one output in the CLI) starts the same way. Then [src/oneFile.ts](src/oneFile.ts) drops what is there twice, and renames different types that have the same name.
 
+## The config file
+
+Without an input, [src/cli.ts](src/cli.ts) compiles what the config file lists. [src/config.ts](src/config.ts) finds that file and runs it. It hooks into how Node.js loads modules, for the config and what it imports only, so that TypeScript works whatever the project's `package.json` says, and so that `--watch` can load them again.
+
+The Vite plugin, [src/vite.ts](src/vite.ts), runs the command line in another process, and passes on what it prints.
+
 ## Watching for changes
 
 With `--watch`, [src/watch.ts](src/watch.ts) runs the whole command again after each change, so that new, moved and deleted schemas need no special cases. What makes it fast is that it keeps the types of each schema, with a hash of every file that was read for it, and only compiles those with a file that changed.

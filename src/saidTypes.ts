@@ -8,7 +8,7 @@
 
 import {JSONSchema4TypeName} from 'json-schema'
 import {isShapeless} from './typesOfSchema'
-import {LinkedJSONSchema} from './types/JSONSchema'
+import {isCompound, LinkedJSONSchema} from './types/JSONSchema'
 import {isPlainObject, narrowType, TYPE_NAMES, unwrapType} from './utils'
 
 type TypeName = JSONSchema4TypeName
@@ -27,11 +27,15 @@ export function saidTypes(schema: unknown): SaidTypes | undefined {
     return undefined
   }
   const known = schema as LinkedJSONSchema
-  if (!said.has(known)) {
-    said.set(known, undefined) // (what it says about itself, if it is in itself)
-    said.set(known, findSaidTypes(known))
+  let types = said.get(known)
+  if (types === undefined && !said.has(known)) {
+    if (isCompound(known)) {
+      said.set(known, undefined) // (what it says about itself, if it is in itself)
+    }
+    types = findSaidTypes(known)
+    said.set(known, types)
   }
-  return said.get(known)
+  return types
 }
 
 function findSaidTypes(schema: LinkedJSONSchema): SaidTypes | undefined {
@@ -42,6 +46,10 @@ function findSaidTypes(schema: LinkedJSONSchema): SaidTypes | undefined {
   if (types) {
     const isNullable = schema.type !== undefined && schema.nullable === true && !types.includes('null')
     return {types: isNullable ? [...types, 'null'] : types, isImplied: false}
+  }
+  if (!isCompound(schema) && !schema.required) {
+    const types = impliedTypes(schema)
+    return types.length ? {types, isImplied: true} : undefined
   }
   const implied: TypeName[] = [
     ...impliedTypes(schema),
@@ -57,6 +65,9 @@ function findSaidTypes(schema: LinkedJSONSchema): SaidTypes | undefined {
 
 /** The types that `schema` names, in its `type` or elsewhere */
 export function namedTypes(schema: LinkedJSONSchema): readonly TypeName[] | undefined {
+  if (typeof schema.type === 'string' && !schema.enum) {
+    return schema.type !== 'any' && TYPE_NAMES.has(schema.type) ? [schema.type] : undefined
+  }
   const type = unwrapType(schema.type)
   if (type !== undefined) {
     const types = [type].flat()
@@ -64,6 +75,9 @@ export function namedTypes(schema: LinkedJSONSchema): readonly TypeName[] | unde
     // (the normalizer takes `null` from a `type` that is next to an `enum` with a `null`)
     const hasNull = Array.isArray(schema.enum) && schema.enum.includes(null)
     return isReadable ? [...types, ...(hasNull && !types.includes('null') ? (['null'] as const) : [])] : undefined
+  }
+  if (!('const' in schema) && !schema.enum && !isCompound(schema)) {
+    return undefined // (as most schemas without a `type`)
   }
   const values: unknown = 'const' in schema ? [schema.const] : schema.enum
   const all = [
@@ -93,10 +107,11 @@ function typesOfAny(members: unknown, others: readonly TypeName[]): readonly Typ
 export function impliedTypes(schema: LinkedJSONSchema): TypeName[] {
   const rest = schema.additionalProperties
   const isObject =
-    [schema.properties, schema.patternProperties].some(_ => _ !== undefined) ||
+    schema.properties !== undefined ||
+    schema.patternProperties !== undefined ||
     (isPlainObject(rest) && !isShapeless(rest as LinkedJSONSchema))
   const isArray = schema.items !== undefined || schema.prefixItems !== undefined
-  return [...(isObject ? (['object'] as const) : []), ...(isArray ? (['array'] as const) : [])]
+  return isObject ? (isArray ? ['object', 'array'] : ['object']) : isArray ? ['array'] : []
 }
 
 function common(a: readonly TypeName[], b: readonly TypeName[]): readonly TypeName[] {

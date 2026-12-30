@@ -296,6 +296,13 @@ suite('references within a document', () => {
     }
   })
 
+  test('definitions that are all in the `anyOf` of each other, without a copy for each way through them', async () => {
+    const anyOf = Array.from({length: 12}, (_, i) => ({$ref: `#/definitions/D${i}`}))
+    const definitions = Object.fromEntries(anyOf.map((_, i) => [`D${i}`, {type: ['object', 'null'], anyOf}]))
+    const schema = {properties: {a: {type: 'object', anyOf}}, definitions}
+    expect(await compile(schema as JSONSchema, 'Root')).toContain('export type D11 =')
+  })
+
   test('an anchor in a nullable schema with a $ref', async () => {
     const schema = {
       properties: {a: {$ref: '#z'}},

@@ -104,6 +104,9 @@ export class Watcher {
   private readonly unwatchable = new Set<string>()
   private readonly warned = new Set<string>()
 
+  /** What was compiled before this was set to another value is compiled again */
+  generation = 0
+
   /** Whether the first run is over. From then on, it's fine if there are no schemas */
   isStarted = false
 
@@ -111,6 +114,7 @@ export class Watcher {
   private fingerprints = new Map<string, string>()
   private realPaths = new Map<string, string | undefined>()
   private used = new Map<string, Compiled>()
+  private claimed = new Set<string>()
   private current = new Set<string>()
 
   // Of all runs since a line was last printed
@@ -120,11 +124,19 @@ export class Watcher {
   /** What the run before threw */
   private thrownBefore: string | undefined
 
-  constructor(private readonly printError: (error: unknown) => void) {}
+  /**
+   * @param goesOn whether it goes on after an error in the first run, as `run` watches all that can be wrong
+   * @param onRun gets all that is wrong after a run, whether or not it was printed before
+   */
+  constructor(
+    private readonly printError: (error: unknown) => void,
+    private readonly goesOn = false,
+    private readonly onRun: (errors: unknown[]) => void = () => undefined,
+  ) {}
 
   /**
    * Calls `run` now and after each change, until it is killed. `run` tells this what it uses, with the methods below.
-   * If the first run throws, so does this: then the command is wrong, rather than a schema.
+   * If the first run throws, so does this, unless it `goesOn`: then the command is wrong, rather than a schema.
    */
   async start(run: () => Promise<void>): Promise<never> {
     let since = performance.now()
@@ -139,6 +151,7 @@ export class Watcher {
       this.fingerprints = new Map()
       this.realPaths = new Map()
       this.used = new Map()
+      this.claimed = new Set()
       this.current = new Set()
       this.wantedBefore = this.wanted
       this.wanted = new Map()
@@ -150,7 +163,7 @@ export class Watcher {
         this.compiled = this.used
         this.removeOldOutputs()
       } catch (error) {
-        if (!this.isStarted) {
+        if (!this.isStarted && !this.goesOn) {
           throw error
         }
         thrown = {error}
@@ -281,19 +294,26 @@ export class Watcher {
   /**
    * What `compile` gives for `files`, or gave the last time if nothing that it read has changed. Undefined if it
    * failed. It has to use the options that it is passed, which tell this what `$ref`s lead to.
+   *
+   * @param isOnline whether it may work the next time if it fails, though no file has changed
    */
   async compile<T>(
     files: Files,
     options: Partial<Options>,
     compile: (options: Partial<Options>) => Promise<T>,
+    isOnline = false,
   ): Promise<T | undefined> {
-    const key = JSON.stringify(files)
+    let key = JSON.stringify([this.generation, files])
+    while (this.claimed.has(key)) {
+      key += ' ' // (two entries of a config can have the same files, with other options)
+    }
+    this.claimed.add(key)
     const before = this.compiled.get(key)
     const isSame =
       before !== undefined &&
       !(before.isOnline && before.error !== undefined && this.hasChanged(before)) &&
       [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
-    const compiled = isSame ? before : await this.compileAgain(files, options, compile)
+    const compiled = isSame ? before : await this.compileAgain(files, options, compile, isOnline)
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
       compiled.isErrorTold = true // it was only tried again
     } else {
@@ -316,8 +336,9 @@ export class Watcher {
     files: Files,
     options: Partial<Options>,
     compile: (options: Partial<Options>) => Promise<unknown>,
+    isOnline: boolean,
   ): Promise<Compiled> {
-    const compiled: Compiled = {files, read: new Map(), isOnline: false, isErrorTold: false}
+    const compiled: Compiled = {files, read: new Map(), isOnline, isErrorTold: false}
     const onRead = (file: string) => {
       if (!compiled.read.has(file)) {
         compiled.read.set(file, this.fingerprint(file))
@@ -379,12 +400,14 @@ export class Watcher {
   }
 
   private tell(thrown: {error: unknown} | undefined, duration: number): void {
+    const failed = [...this.used.values()].filter(_ => _.error !== undefined)
+    const all = new Map(failed.map(_ => [String(_.error), _.error]))
+    this.onRun([...all.values(), ...(thrown ? [thrown.error] : [])])
     const thrownBefore = this.thrownBefore
     this.thrownBefore = thrown && String(thrown.error)
     if (this.isRecheck && this.thrownBefore === thrownBefore) {
       thrown = undefined // it's told already
     }
-    const failed = [...this.used.values()].filter(_ => _.error !== undefined)
     // (a file that many schemas refer to gives each of them the same error)
     const errors = new Map(failed.filter(_ => !_.isErrorTold).map(_ => [String(_.error), _.error]))
     errors.forEach(_ => this.printError(_))
@@ -404,7 +427,8 @@ export class Watcher {
         this.updated.size && `updated ${nameOrCount(this.updated, 'files')}`,
         this.removed.size && `removed ${nameOrCount(this.removed, 'files')}`,
       ].filter(Boolean)
-      const done = !this.isStarted ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
+      const done =
+        !this.isStarted && !thrown ? `compiled ${count(schemas, 'schema')}` : changes.join(', ') || 'no types changed'
       // (compiled together, none of them get types if one is wrong)
       const because =
         failed.length &&

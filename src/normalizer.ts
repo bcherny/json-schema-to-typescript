@@ -247,18 +247,9 @@ rules.set(
 // an inherited `array` like a declared one.
 //
 // A definition can be a member of itself, as `B` is in `{type: ['object', 'null'], anyOf: [{$ref: '#/$defs/B'}, …]}`. A
-// copy of it for objects holds it again, so `copiesOf` knows what each copy is of, for the member to be that copy.
-const copiesOf = new WeakMap<LinkedJSONSchema, {member: LinkedJSONSchema; type: string; holder: LinkedJSONSchema}>()
-
-/** The copy of `member` for the given `type` that `holder` is, or is in */
-function copyAround(holder: LinkedJSONSchema, member: LinkedJSONSchema, type: string): LinkedJSONSchema | undefined {
-  for (let copy = holder, of = copiesOf.get(copy); of; copy = of.holder, of = copiesOf.get(copy)) {
-    if (of.member === member && of.type === type) {
-      return copy
-    }
-  }
-  return undefined
-}
+// copy of it for objects holds it again. So all copies within a copy share a list of what is copied already: a member,
+// and the type that it is for. (One list for the whole document would give unrelated unions a type in common)
+const copiesWithin = new WeakMap<LinkedJSONSchema, Map<LinkedJSONSchema, Map<string, LinkedJSONSchema>>>()
 
 rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, _o, _k, _p, dereferencedPaths) => {
   const {type} = schema
@@ -279,13 +270,29 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }
     made.add(copy)
-    copiesOf.set(copy, {member, type: String(change?.type ?? type), holder})
+    copiesWithin.set(copy, copiesWithin.get(holder) ?? new Map())
     const limits = itemLimits.get(member)
     if (limits) {
       itemLimits.set(copy, limits)
     }
     return copy
   }
+  /** The copy of `member` for the given `type` that is in the same copy as `holder` */
+  const knownCopy = (member: LinkedJSONSchema, holder: LinkedJSONSchema, type: LinkedJSONSchema['type']) => {
+    const copy = copiesWithin.get(holder)?.get(member)?.get(String(type))
+    if (copy) {
+      markShared(copy)
+    }
+    return copy
+  }
+  const noteCopy = (copy: LinkedJSONSchema, member: LinkedJSONSchema, type: LinkedJSONSchema['type']) => {
+    const copies = copiesWithin.get(copy)!
+    copies.set(member, (copies.get(member) ?? new Map<string, LinkedJSONSchema>()).set(String(type), copy))
+    return copy
+  }
+  /** `member` with another `type` */
+  const retype = (member: LinkedJSONSchema, holder: LinkedJSONSchema, type: LinkedJSONSchema['type']) =>
+    knownCopy(member, holder, type) ?? noteCopy(copyOf(member, holder, {type}), member, type)
   const settle = (node: object) =>
     Object.values(node).forEach(held => {
       if ((Array.isArray(held) || isPlainObject(held)) && !made.has(held)) {
@@ -320,17 +327,17 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         // nothing to add (and its required-only members are the parser's to narrow).
         if (typeof type === 'string' && type !== 'object' && !hasOwnType(member) && !dereferenced) {
           changed = true
-          return [copyAround(owner, member, String(type)) ?? copyOf(member, owner, {type})]
+          return [retype(member, owner, type)]
         }
         if (dereferenced || !(member.anyOf || member.oneOf)) {
           return [member]
         }
         // The bound carries through a member that leaves the typing to an `anyOf`/`oneOf` of
         // its own: on the member itself when it is ours alone, on a copy when not
-        const around = copyAround(owner, member, String(type))
-        if (around) {
+        const known = knownCopy(member, owner, type)
+        if (known) {
           changed = true
-          return [around]
+          return [known]
         }
         const target = owned && !member[Shared] ? member : copyOf(member, owner)
         seen.add(member)
@@ -345,7 +352,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
           return [member]
         }
         changed = true
-        return [target]
+        return [noteCopy(target, member, type)]
       }
       const narrowed = narrowType(member, type)
       if (narrowed === false) {
@@ -356,7 +363,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         return [member]
       }
       changed = true
-      return [copyAround(owner, member, String(narrowed)) ?? copyOf(member, owner, {type: narrowed})]
+      return [retype(member, owner, narrowed)]
     })
     if (!changed) {
       return false

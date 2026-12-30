@@ -7,7 +7,7 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
-These docs describe version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
+Upgrading from version 17 or earlier? Your types will change: see [the upgrade guide](docs/upgrading.md).
 
 ## Example
 
@@ -68,6 +68,17 @@ npx json2ts -i schemas/ -o types/           # a directory
 npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
 ```
 
+To compile more than one thing, or to set options in code, run `npx json2ts init`. It writes a [config file](docs/cli.md#config-file) for you to edit:
+
+```js
+// json2ts.config.ts
+import {defineConfig} from 'json-schema-to-typescript'
+
+export default defineConfig({input: 'schemas', output: 'types'})
+```
+
+Then `npx json2ts` generates the types, `npx json2ts --watch` keeps them up to date, and `npx json2ts --check` checks them in CI. There is also a [Vite plugin](docs/cli.md#with-vite).
+
 From [code](docs/api.md):
 
 ```js
@@ -83,7 +94,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 
 ## Documentation
 
-- [Command line](docs/cli.md): directories, shared types, regenerating types when schemas change, checking data with Ajv
+- [Command line](docs/cli.md): config file, directories, shared types, regenerating types when schemas change, checking data with Ajv
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported

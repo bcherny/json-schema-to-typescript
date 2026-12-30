@@ -8,6 +8,8 @@
 
 const assert = require('assert')
 const {execFileSync} = require('child_process')
+const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
+const {tmpdir} = require('os')
 const {join, resolve} = require('path')
 
 const PACKAGE = resolve(process.argv[2] ?? join(__dirname, '..'))
@@ -30,14 +32,31 @@ async function main() {
   assert.match(fromSchema, /name: string/)
   assert.match(fromSchema, /age\?: number/)
 
+  // Loading this takes longer than most schemas do
+  const isYamlLoaded = () => Object.keys(require.cache).some(_ => /[\\/]js-yaml[\\/]/.test(_))
+  assert(!isYamlLoaded(), 'js-yaml is loaded for a schema that is not YAML')
+
   // Exercises js-yaml, which is where an old-node incompatibility would most
   // likely show up first.
   const fromYaml = await compileFromFile(YAML_SCHEMA)
   assert.match(fromYaml, /export interface ExampleSchema/)
   assert.match(fromYaml, /firstName: string/)
+  assert(isYamlLoaded())
 
   const fromCli = execFileSync(process.execPath, [CLI, YAML_SCHEMA], {encoding: 'utf-8'})
   assert.match(fromCli, /export interface ExampleSchema/)
+
+  // The config file is TypeScript, which Node runs by itself, and is loaded with hooks that are new in Node 22
+  const project = mkdtempSync(join(tmpdir(), 'json2ts-smoke-'))
+  writeFileSync(join(project, 'package.json'), '{"type": "commonjs"}')
+  writeFileSync(join(project, 'schema.ts'), "export const schema: object = {type: 'string'}")
+  writeFileSync(
+    join(project, 'json2ts.config.ts'),
+    "import {schema} from './schema'\nexport default {input: () => schema, output: 'name.d.ts'}",
+  )
+  execFileSync(process.execPath, [CLI], {cwd: project, stdio: ['ignore', 'pipe', 'inherit']})
+  assert.match(readFileSync(join(project, 'name.d.ts'), 'utf-8'), /export type Name = string/)
+  rmSync(project, {recursive: true})
 
   console.log(`smoke test passed on node ${process.version}`)
 }
