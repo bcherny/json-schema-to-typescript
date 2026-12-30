@@ -41,7 +41,11 @@ suite('the output is laid out like Prettier would', () => {
         return
       }
       for (const style of STYLES) {
-        const output = await compile(testCase.input, name, {...getOptions(testCase), style})
+        const output = await compile(testCase.input, name, {
+          ...getOptions(testCase),
+          exportSchema: name.length % 2 ? 'ajv' : true,
+          style,
+        })
         expect(output).toBe(await prettify(output, style))
       }
     })

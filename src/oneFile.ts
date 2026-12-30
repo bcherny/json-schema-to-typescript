@@ -1,10 +1,11 @@
 import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
 import {declareRepeatedItems, namesIn} from './items'
-import {declarationFinder, Declared, Module} from './modules'
+import {declarationFinder, Declared, Module, SchemaOfType, toModule} from './modules'
 import {groupBy, rootNameFromFile, typeName} from './names'
 import {Options} from './index'
-import {print, Style, toFile} from './layout'
+import {print, Style} from './layout'
+import {isDeepEqual} from './objects'
 import {path} from './node'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
@@ -23,7 +24,8 @@ import {stripExtension, UserError} from './utils'
  */
 export function generateOneFile(modules: Module[], withUnused: boolean): string {
   const {declarations, all, links, mentions, fileAliases, sameName, provided} = collect(modules, withUnused)
-  const {bannerComment, style} = modules[0].options
+  const {options} = modules[0]
+  const {bannerComment, style} = options
 
   forgetGeneratedTypes()
   const kept = mergeSame(all, links, mentions, modules[0])
@@ -68,7 +70,38 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
     ...declarations.types.filter(_ => isKept(_) && isEnumAlias(_)).map(_ => [_, fileAliases.get(_)!] as const),
     ...renamed.filter(_ => _.ast.type === 'ENUM').map(_ => [{standaloneName: names.get(_)!}, _.ast] as const),
   ].map(([alias, of]) => print(enumAlias(alias.standaloneName, of.standaloneName, style as Style), style as Style))
-  return toFile([bannerComment, ...text, ...(enumAliases.length ? [enumAliases.join('\n')] : [])], style)
+  const typeNameOf = (module: Module) => {
+    const other = renamed.find(_ => _.module === module)
+    if (other) {
+      return names.get(other)!
+    }
+    const root = [...all, ...sameName].find(_ => _.isRoot && _.module === module)!
+    return root.ast.standaloneName
+  }
+  const schemas = options.exportSchema ? schemasOf(modules, typeNameOf) : []
+  return toModule([...text, ...(enumAliases.length ? [enumAliases.join('\n')] : [])], [], schemas, options)
+}
+
+/**
+ * What to export for the files. Different schemas can have one type, as that doesn't have all of their rules. They are
+ * then named after their files, as types are: with a number, an import could mean another one once a file is added
+ */
+function schemasOf(modules: Module[], typeNameOf: (module: Module) => string): SchemaOfType[] {
+  const labels = labelFiles(modules.map(_ => _.file))
+  const all = modules.map((module, i) => ({schema: module.exportedSchema, typeName: typeNameOf(module), module, i}))
+  return [...groupBy(all, _ => _.typeName)].flatMap(([type, group]) => {
+    const different = group.filter((_, i) => group.findIndex(other => isDeepEqual(other.schema, _.schema)) === i)
+    return different.map(({schema, module, i}) => ({
+      schema,
+      typeName: type,
+      name: different.length > 1 ? nameInFile(type, module, labels[i]) : undefined,
+    }))
+  })
+}
+
+/** @param label what `labelFiles` calls the file */
+function nameInFile(name: string, {file}: Module, label: string): string {
+  return name === rootNameFromFile(stripExtension(file)) ? label : typeName(`${label} ${name}`)
 }
 
 interface Declaration extends Declared {
@@ -478,8 +511,7 @@ function nameAll(
   for (const rival of rivals.sort(compareFiles)) {
     const {ast, module, isRoot} = rival
     const label = labelOf.get(module)!
-    const isFileName = isRoot && ast.standaloneName === rootNameFromFile(stripExtension(module.file))
-    const wanted = isFileName ? label : typeName(`${label} ${ast.standaloneName}`)
+    const wanted = isRoot ? nameInFile(ast.standaloneName, module, label) : typeName(`${label} ${ast.standaloneName}`)
     let name = wanted
     for (let i = 1; taken.has(name); i++) {
       name = `${wanted}${i}`
