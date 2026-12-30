@@ -108,7 +108,7 @@ describe.skipIf(hasOnly())('json2ts says what it did', () => {
       cwd: directory,
       encoding: 'utf-8',
     })
-    expect(stdout).toStartWith('Wrote warned/name.d.ts with Name')
+    expect(stdout).toMatch(/^Wrote warned[\\/]name\.d\.ts with Name/)
     expect(stderr).toStartWith('warning: ')
     expect(stderr).not.toContain('Wrote')
   })
