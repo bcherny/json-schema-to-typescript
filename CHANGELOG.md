@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.3.0
+
+- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).
+
 ## 18.2.0
 
 ### Types for a whole API
@@ -30,7 +34,6 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validato
 - **Standard input can be YAML,** for schemas too: `cat openapi.yaml | npx json2ts > api.ts`.
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
-- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).
 - **The error "Maximum call stack size exceeded" names the likely cause** if that is a schema in its own `anyOf` or `oneOf`, such as `{"definitions": {"B": {"anyOf": [{"$ref": "#/definitions/B"}, …]}}}` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
 
 ## 18.1.0
