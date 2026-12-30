@@ -8,6 +8,7 @@ import {compile, compileFiles, compileFromFile, compileToOneFile, JSONSchema, Op
 import {isOneType} from '../src/typeText'
 import {hasOnly} from './e2eCases'
 import {loadValidators} from './loadValidators'
+import {STANDARD} from './standardSchema'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -57,6 +58,36 @@ const PERSON = {
   definitions: {
     Address: {type: 'object', properties: {city: {type: 'string'}}, required: ['city']},
   },
+}
+
+/** The type errors in files of a strict project, given by their names without `.ts` */
+function typeErrorsIn(codes: Record<string, string>): string[] {
+  // (TypeScript has forward slashes on Windows too)
+  const files = new Map(
+    Object.entries(codes).map(([name, code]) => [join(process.cwd(), `${name}.ts`).replace(/\\/g, '/'), code]),
+  )
+  const options: ts.CompilerOptions = {
+    declaration: true,
+    isolatedDeclarations: true,
+    isolatedModules: true,
+    lib: ['lib.es2020.d.ts'],
+    module: ts.ModuleKind.NodeNext,
+    noEmit: true,
+    noImplicitReturns: true,
+    noUncheckedIndexedAccess: true,
+    noUnusedLocals: true,
+    noUnusedParameters: true,
+    strict: true,
+    target: ts.ScriptTarget.ES2020,
+    types: [],
+    verbatimModuleSyntax: false,
+  }
+  const host = ts.createCompilerHost(options)
+  const {fileExists, readFile} = host
+  host.fileExists = _ => files.has(_) || fileExists(_)
+  host.readFile = _ => files.get(_) ?? readFile(_)
+  const program = ts.createProgram([...files.keys()], options, host)
+  return ts.getPreEmitDiagnostics(program).map(_ => ts.flattenDiagnosticMessageText(_.messageText, '\n'))
 }
 
 suite('validators', () => {
@@ -259,42 +290,17 @@ suite('the code of validators', () => {
   }
 
   test('has no type errors in a strict project', async () => {
-    // (TypeScript has forward slashes on Windows too)
-    const pathOf = (name: string) => join(process.cwd(), name).replace(/\\/g, '/')
-    const files = new Map<string, string>()
+    const files: Record<string, string> = {}
     for (const [name, schema] of Object.entries(SCHEMAS)) {
-      files.set(pathOf(`${name}.ts`), await generate(schema))
+      files[name] = await generate(schema)
+      files[`${name}_exported`] = await generate(schema, {exportSchema: true})
     }
-    files.set(
-      pathOf('use.ts'),
-      `import {Person} from './PERSON.js'
+    files.use = `import {Person} from './PERSON.js'
 export const name: string = Person.parse(null).name
 export function use(value: unknown): string | undefined {
   return Person.is(value) ? value.address?.city : undefined
-}`,
-    )
-    const options: ts.CompilerOptions = {
-      declaration: true,
-      isolatedDeclarations: true,
-      isolatedModules: true,
-      lib: ['lib.es2020.d.ts'],
-      module: ts.ModuleKind.NodeNext,
-      noEmit: true,
-      noImplicitReturns: true,
-      noUncheckedIndexedAccess: true,
-      noUnusedLocals: true,
-      noUnusedParameters: true,
-      strict: true,
-      target: ts.ScriptTarget.ES2020,
-      types: [],
-      verbatimModuleSyntax: false,
-    }
-    const host = ts.createCompilerHost(options)
-    const {fileExists, readFile} = host
-    host.fileExists = _ => files.has(_) || fileExists(_)
-    host.readFile = _ => files.get(_) ?? readFile(_)
-    const program = ts.createProgram([...files.keys()], options, host)
-    expect(ts.getPreEmitDiagnostics(program).map(_ => ts.flattenDiagnosticMessageText(_.messageText, '\n'))).toEqual([])
+}`
+    expect(typeErrorsIn(files)).toEqual([])
   })
 
   test('works whatever the types are called', async () => {
@@ -512,6 +518,164 @@ test('go together with exportSchema, whose constants have names of their own', a
     const {Person, PersonSchema} = loadValidators(code)
     expect([Person.is({a: {b: 'c'}}), PersonSchema.is({b: 'cd'})]).toEqual([false, true])
   }
+})
+
+suite('with exportSchema, the validator of the schema hands it over', () => {
+  const TOOL = `${STANDARD}
+export declare function tool<Input>(schema: Standard<unknown, Input>, execute: (input: Input) => void): void
+export declare function infer<T extends Standard<any, any>>(schema: T): NonNullable<T['~standard']['types']>['input']
+`
+  const DRAFTS = {
+    'draft-07': 'http://json-schema.org/draft-07/schema#',
+    'draft-2020-12': 'https://json-schema.org/draft/2020-12/schema',
+  }
+  const convert = async (schema: object, target: string, options: Partial<Options> = {}): Promise<any> => {
+    const root: any = await rootOf(schema, {exportSchema: true, ...options})
+    return root['~standard'].jsonSchema.input({target})
+  }
+
+  test('for either draft, as a copy', async () => {
+    const {Person, Address}: any = await validatorsOf(PERSON, {exportSchema: true})
+    const {input, output} = Person['~standard'].jsonSchema
+    for (const [target, $schema] of Object.entries(DRAFTS)) {
+      expect(input({target})).toEqual({$schema, ...PERSON})
+      expect(output({target})).toEqual({$schema, ...PERSON})
+    }
+    // (as the AI SDK does)
+    input({target: 'draft-07'}).definitions.Address.additionalProperties = false
+    expect(input({target: 'draft-07'}).definitions).toEqual(PERSON.definitions)
+    expect(Person['~standard'].validate({name: 'Ada'})).toEqual({value: {name: 'Ada'}})
+    expect(Person.parse({name: 'Ada'})).toEqual({name: 'Ada'})
+    expect(Address['~standard'].jsonSchema).toBeUndefined()
+  })
+
+  test('and says which draft it is for, whichever it was written for', async () => {
+    const schema = {$schema: DRAFTS['draft-07'], type: 'object', properties: {a: {type: 'string'}}}
+    const $schema = DRAFTS['draft-2020-12']
+    expect(await convert(schema, 'draft-2020-12')).toEqual({...schema, $schema})
+  })
+
+  test('not without exportSchema, nor if the schema is true or false', async () => {
+    expect(await generate(PERSON)).not.toMatch(/jsonSchema|onvertible/)
+    expect(await compile(PERSON as JSONSchema, 'Root', {exportSchema: true})).not.toMatch(/jsonSchema|onvertible/)
+    expect(await compile(true, 'Root', {exportSchema: true, validators: true})).not.toMatch(/jsonSchema|onvertible/)
+  })
+
+  test('or an error, for a draft that would read it in another way', async () => {
+    const old = 'draft-07'
+    const now = 'draft-2020-12'
+    const object = (a: object) => ({type: 'object', properties: {a}})
+    const cases: [object, string, string[]][] = [
+      [object({type: 'array', prefixItems: [{type: 'string'}]}), 'prefixItems', [old]],
+      [{type: 'object', dependentRequired: {a: ['b']}}, 'dependentRequired', [old]],
+      [{type: 'object', unevaluatedProperties: false}, 'unevaluatedProperties', [old]],
+      [object({type: 'array', items: [{type: 'string'}]}), 'items', [now]],
+      [{type: 'object', dependencies: {a: ['b']}}, 'dependencies', [now]],
+      [object({type: 'string', nullable: true}), 'nullable', [old, now]],
+      [object({type: 'number', minimum: 1, exclusiveMinimum: true}), 'exclusiveMinimum', [old, now]],
+      [{$ref: '#/x/a', x: {a: {type: 'object', dependencies: {a: ['b']}}}}, 'dependencies', [now]],
+      // What such a $ref leads to is only a schema because of that
+      [
+        {
+          $id: 'http://a.b/c',
+          type: 'object',
+          properties: {a: {$ref: 'http://a.b/c#/x/a'}},
+          x: {a: {type: 'array', items: [{type: 'string'}]}},
+        },
+        'items',
+        [now],
+      ],
+      // Draft 3 allows a name in place of a list
+      [{type: 'object', dependencies: {a: 'b'}}, 'dependencies', [old, now]],
+      [{type: 'object', properties: {a: {type: 'string'}}, required: 'a'}, 'required', [old, now]],
+      // In 2019-09, `contains` says nothing about which items are evaluated
+      [
+        {
+          $schema: 'https://json-schema.org/draft/2019-09/schema',
+          ...object({type: 'array', contains: {const: 'a'}, unevaluatedItems: false}),
+        },
+        'unevaluatedItems',
+        [old, now],
+      ],
+      // Later drafts have no `divisibleBy`, so nobody reads it
+      [object({type: 'number', divisibleBy: 2}), 'divisibleBy', [old, now]],
+      [{$schema: DRAFTS[now], ...object({type: 'number', divisibleBy: 2})}, '', []],
+      // A property that is called like a keyword, and data
+      [object({type: 'array', items: {type: 'string'}}), '', []],
+      [{type: 'object', properties: {prefixItems: {type: 'string'}, id: {type: 'string'}}}, '', []],
+      [object({const: {nullable: true}, default: {items: []}}), '', []],
+    ]
+    for (const [schema, keyword, failing] of cases) {
+      for (const target of [old, now]) {
+        const converted = convert(schema, target)
+        if (failing.includes(target)) {
+          await expect(converted).rejects.toThrow(
+            `The JSON Schema of Root isn't available as "${target}": that draft lacks "${keyword}", or reads it in another way`,
+          )
+        } else {
+          expect(await converted).toMatchObject({...schema, $schema: DRAFTS[target as 'draft-07']})
+        }
+      }
+    }
+    for (const target of ['openapi-3.0', 'draft-04', 'constructor']) {
+      await expect(convert(PERSON, target)).rejects.toThrow(
+        `The JSON Schema of Person isn't available as "${target}", only as "draft-07" or "draft-2020-12"`,
+      )
+    }
+  })
+
+  test('without the id of draft 4, unless a $ref needs it', async () => {
+    const schema = {id: 'http://a.b/person', type: 'object', properties: {a: {type: 'string'}}}
+    const {id, ...others} = schema
+    expect(await convert(schema, 'draft-07')).toEqual({$schema: DRAFTS['draft-07'], ...others})
+    const properties = {a: {$ref: `${id}#/definitions/A`}}
+    const used = {...schema, $schema: 'http://json-schema.org/draft-04/schema#', properties, definitions: {A: {}}}
+    await expect(convert(used, 'draft-07')).rejects.toThrow('that draft lacks "id"')
+  })
+
+  test('and only then does it need a name of its own in the file', async () => {
+    const bannerComment = "import {convertible} from './cars.js'"
+    await expect(generate(PERSON, {bannerComment})).resolves.toContain('Person')
+    await expect(generate(PERSON, {bannerComment, exportSchema: true})).rejects.toThrow('"convertible"')
+  })
+
+  test('with what $refs to other files lead to', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'json2ts-tools-'))
+    try {
+      writeFileSync(join(directory, 'city.json'), '{"title": "City", "type": "string", "minLength": 1}')
+      const schema = {type: 'object', properties: {city: {$ref: 'city.json'}}}
+      const converted = await convert(schema, 'draft-2020-12', {cwd: directory})
+      expect(converted.properties).toEqual({city: {$ref: '#/definitions/city'}})
+      expect(converted.definitions.city).toEqual({title: 'City', type: 'string', minLength: 1})
+    } finally {
+      rmSync(directory, {recursive: true, force: true})
+    }
+  })
+
+  test('also if types have the names that this needs', async () => {
+    const titles = ['ConvertibleValidator', 'Validator', 'Error', 'JSON', 'Object', 'RootSchema']
+    const properties = Object.fromEntries(
+      titles.map((title, i) => [`p${i}`, {title, type: 'object', properties: {[title]: {type: 'string'}}}]),
+    )
+    const code = await generate({type: 'object', properties}, {exportSchema: true})
+    expect(typeErrorsIn({code})).toEqual([])
+    const {Root}: any = loadValidators(code)
+    expect(Root['~standard'].jsonSchema.input({target: 'draft-07'}).properties).toEqual(properties)
+  })
+
+  test('and libraries know the type of the data from it', async () => {
+    for (const exportSchema of [true, 'ajv'] as const) {
+      const code = (await generate(PERSON, {exportSchema})).replace(/^import type .*$/m, 'type JSONSchemaType<T> = T')
+      const use = `tool(Person, input => [input.name satisfies string, input satisfies Person])
+export const name: string = infer(Person).name
+`
+      expect(typeErrorsIn({use: code + TOOL + use})).toEqual([])
+      expect(typeErrorsIn({use: `${code}${TOOL}tool(Person, input => input.nmae)`}).join()).toContain(
+        "'nmae' does not exist",
+      )
+      expect(typeErrorsIn({use: `${code}${TOOL}tool(Address, () => {})`}).join()).toContain('jsonSchema')
+    }
+  })
 })
 
 suite('formats', () => {

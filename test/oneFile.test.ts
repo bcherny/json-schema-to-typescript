@@ -650,7 +650,7 @@ suite('one output on the command line', () => {
   }
   const run = (cwd: string, ...args: string[]) => {
     const {status, stdout, stderr} = spawnSync(process.execPath, [CLI, ...args], {cwd, encoding: 'utf-8'})
-    return {status, stdout, stderr: withoutSuccess(stderr)}
+    return {status, stdout: withoutSuccess(stdout), stderr}
   }
 
   test('takes a folder or a glob, and prints the same without an output', () =>

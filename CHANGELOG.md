@@ -6,7 +6,23 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.3.0
 
-- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).
+- **Use a generated validator as a tool for an AI model.** Pass `--validators` and `--exportSchema` together, and the [AI SDK](https://ai-sdk.dev) and version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) take `Person` as it is. They tell the model what the input looks like, check it, and know its type. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#tools-for-ai-models) ([#1042](https://github.com/bcherny/json-schema-to-typescript/pull/1042)).
+
+  ```sh
+  npx json2ts -i person.json -o person.ts --validators --exportSchema
+  ```
+
+  ```ts
+  import {tool} from 'ai'
+  import {Person} from './person.js'
+
+  const addPerson = tool({
+    inputSchema: Person,
+    execute: async person => `Added ${person.name}` // person is a Person
+  })
+  ```
+
+- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. If you don't pass an output path, it still prints only the types ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).
 
 ## 18.2.0
 

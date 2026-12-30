@@ -305,7 +305,7 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
     const written = new Set(results.flatMap(([, outputPath]) => outputPath || []))
     if (written.size) {
-      printSuccess(`Wrote ${describeFiles(written, results)}`, written, console.error) // (a script may use its stdout)
+      printSuccess(`Wrote ${describeFiles(written, results)}`, written)
     }
   } catch (e) {
     printError(e)
@@ -439,14 +439,15 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   } finally {
     process.off('exit', onExit)
   }
-  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
-  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated, print)
+  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
 
 /** Says what a run did, unless the types went to where this could go too, such as `/dev/stdout` */
-function printSuccess(change: string, written: Set<string>, print: (line: string) => void): void {
+function printSuccess(change: string, written: Set<string>): void {
+  // (in a file, it would be taken for types. On standard error, tools such as Rush take it for a failure)
+  const print = isFile(1) ? console.error : console.log
   if (isCheck) {
     print('The types are up to date')
   } else if (![...written].some(isDevice)) {
@@ -1277,6 +1278,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --exportSchema, --exportSchema=ajv
       Export the schema too, as a constant (PersonSchema for Person), to check data
       with. 'ajv' gives it the type that Ajv needs. The output is a .ts file then.
+      With --validators, Person then works as the schema of a tool for an AI model.
   --inferStringEnumKeysFromValues
       Create enums from JSON enums instead of union types
   --formatTypes.FORMAT=TYPE

@@ -6,7 +6,7 @@ import {dirname, join, posix, resolve} from 'path'
 import ts from 'typescript'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
-import {withoutSuccess} from './successLine'
+import {STANDARD} from './standardSchema'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -60,16 +60,38 @@ suite('the code in the docs has no type errors', () => {
   const PRELUDE = `import {compileFromFile} from 'json-schema-to-typescript'
 declare function loadSchema(url: string): Promise<string>
 `
+  /** What the examples use of packages that we don't install */
+  const PACKAGES = {
+    ai: `
+export declare function tool<Input, Output>(_: {
+  description: string
+  inputSchema: Standard<unknown, Input>
+  execute(input: Input): Promise<Output>
+}): Output`,
+    '@modelcontextprotocol/server': `
+export declare class McpServer {
+  constructor(_: {name: string; version: string})
+  registerTool<Input>(
+    name: string,
+    _: {inputSchema: Standard<unknown, Input>},
+    execute: (input: Input) => Promise<{content: {type: 'text'; text: string}[]}>,
+  ): void
+}`,
+  }
   const scripts = [...examples.values()].flat().filter(isProgram)
   const files = scripts.map(({place}) => resolve(`${place.replace(/\W/g, '-')}.mts`))
   const sources = new Map([
     ...scripts.map(({code}, i) => [files[i], code.includes('import ') ? code : PRELUDE + code] as const),
     [resolve('types/person.ts'), PERSON],
+    ...Object.entries(PACKAGES).map(([name, code]) => [resolve(`${name}.ts`), STANDARD + code] as const),
   ])
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
     noEmit: true,
-    paths: {'json-schema-to-typescript': [resolve('dist/src/index.d.ts')]},
+    paths: {
+      'json-schema-to-typescript': [resolve('dist/src/index.d.ts')],
+      ...Object.fromEntries(Object.keys(PACKAGES).map(_ => [_, [resolve(`${_}.ts`)]])),
+    },
     skipLibCheck: true,
     strict: true,
     types: ['node'],
@@ -81,7 +103,7 @@ declare function loadSchema(url: string): Promise<string>
   host.readFile = _ => sources.get(resolve(_)) ?? readFile(_)
   let program: ts.Program
   beforeAll(async () => {
-    sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {validators: true}))
+    sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {exportSchema: true, validators: true}))
     sources.set(resolve('api.ts'), await compile(API, 'Api', {validators: true}))
     program = ts.createProgram([...sources.keys()], options, host)
   })
@@ -137,7 +159,7 @@ function runCommand(command: string, inputs: Map<string, string>, outputs: strin
     }
     const cli = resolve('dist/src/cli.js')
     const {stderr} = spawnSync('node', [cli, ...args, '--bannerComment='], {cwd: directory, encoding: 'utf8'})
-    expect(withoutSuccess(stderr)).toBe('')
+    expect(stderr).toBe('')
     return new Map(outputs.map(_ => [_, readFileSync(join(directory, _), 'utf8')]))
   } finally {
     rmSync(directory, {recursive: true, force: true})

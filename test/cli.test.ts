@@ -40,7 +40,7 @@ async function run(command: string, input?: string, cwd?: string): Promise<Resul
   try {
     return await new Promise<Result>(done => {
       const child = exec(command, {encoding: 'utf-8', cwd}, (error, stdout, stderr) =>
-        done({error, stdout, stderr: withoutSuccess(stderr)}),
+        done({error, stdout: withoutSuccess(stdout), stderr}),
       )
       child.stdin!.end(input)
     })
@@ -1220,7 +1220,7 @@ suite('CLI', () => {
     const directory = mkdtempSync(join(tmpdir(), 'json2ts-check-'))
     const json2ts = (...args: string[]) => {
       const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
-      return {status, stdout, stderr: withoutSuccess(stderr)}
+      return {status, stdout: withoutSuccess(stdout), stderr}
     }
     const isFine = {status: 0, stdout: '', stderr: ''}
     try {

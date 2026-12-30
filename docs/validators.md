@@ -60,6 +60,44 @@ ValidationError: Not a valid Person:
 
 Libraries that support [Standard Schema](https://standardschema.dev), such as tRPC and TanStack Form, accept `Person` as it is.
 
+## Tools for AI models
+
+An AI model needs the JSON Schema of a tool's input. Pass `--exportSchema` too, and `Person` hands its schema over:
+
+```sh
+npx json2ts -i person.json -o person.ts --validators --exportSchema
+```
+
+The [AI SDK](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) then takes `Person` as it is:
+
+```ts
+import {tool} from 'ai'
+import {Person} from './person.js'
+
+export const addPerson = tool({
+  description: 'Add a person to the address book',
+  inputSchema: Person,
+  execute: async person => `Added ${person.name}` // person is a Person
+})
+```
+
+So does version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk):
+
+```ts
+import {McpServer} from '@modelcontextprotocol/server'
+import {Person} from './person.js'
+
+const server = new McpServer({name: 'address-book', version: '1.0.0'})
+server.registerTool('add-person', {inputSchema: Person}, async person => ({
+  content: [{type: 'text', text: `Added ${person.name}`}]
+}))
+```
+
+This works for any library that supports [Standard JSON Schema](https://standardschema.dev/json-schema).
+
+- Give each tool a schema file of its own. Only the main type of a file hands its schema over, not its `definitions`.
+- Libraries ask for draft 7 (the AI SDK) or 2020-12 (MCP). If that draft lacks a keyword in your schema, or reads it differently, you get an error with its name. For example, only draft 7 has `"items": [...]`, and only 2020-12 has `prefixItems`.
+
 ## Where the type and the check can differ
 
 The functions check exactly what the schema says. The type can say something else:

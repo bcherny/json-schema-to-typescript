@@ -5,6 +5,7 @@ import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
 import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
+import {findMisfits} from './schemaTargets'
 import {hasOwn, isPlainObject, UserError} from './utils'
 import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
@@ -91,7 +92,38 @@ const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?
   }
 }`
 
-/** The declarations to add to a file for the types in it */
+/** With `exportSchema`, the validator of the schema can also hand that over: https://standardschema.dev/json-schema */
+const CONVERTIBLE_INTERFACE = `interface ConvertibleValidator<T> extends Validator<T> {
+  "~standard": Validator<T>["~standard"] & {
+    /** The JSON Schema, for libraries that need one, such as for the tools of an AI model */
+    jsonSchema: {
+      input(options: {target: string}): {[keyword: string]: unknown}
+      output(options: {target: string}): {[keyword: string]: unknown}
+    }
+  }
+}`
+
+// (a copy each time, as the AI SDK changes what it gets)
+const CONVERTIBLE = `function convertible<T>(name: string, base: Validator<T>, schema: () => unknown, misfits: {[target: string]: string}): ConvertibleValidator<T> {
+  const convert = ({target}: {target: string}): {[keyword: string]: unknown} => {
+    const $schema =
+      target === "draft-07" ? "http://json-schema.org/draft-07/schema#" :
+      target === "draft-2020-12" ? "https://json-schema.org/draft/2020-12/schema" : ""
+    const start = "The JSON Schema of " + name + " isn't available as " + JSON.stringify(target)
+    if (!$schema) throw new Error(start + ", only as \\"draft-07\\" or \\"draft-2020-12\\"")
+    if (misfits[target]) throw new Error(start + ": that draft lacks " + JSON.stringify(misfits[target]) + ", or reads it in another way")
+    const copy = Object.assign({$schema}, JSON.parse(JSON.stringify(schema())), {$schema})
+    delete copy.id // (the $id of draft 4, which some validators refuse)
+    return copy
+  }
+  return {...base, "~standard": {...base["~standard"], jsonSchema: {input: convert, output: convert}}}
+}`
+
+/**
+ * The declarations to add to a file for the types in it
+ *
+ * @param exported the schema that the file exports, and the name of the constant
+ */
 export function printValidators(
   types: ASTWithStandaloneName[],
   documents: DereferencedDocuments,
@@ -103,6 +135,7 @@ export function printValidators(
   }: {bannerComment?: string; style: Partial<Style>; validateFormats?: boolean | null},
   /** What else is in the file */
   text: string,
+  exported?: {name: string; schema: unknown},
 ): string[] {
   const isApi = isOpenAPI(documents.root)
   const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
@@ -123,19 +156,23 @@ export function printValidators(
   if (!roots.length && !bodies.length) {
     return comments
   }
+  // (`true` and `false` are schemas too, but not for a library that wants an object)
+  const convertibleName = isPlainObject(exported?.schema) && own.length ? own[0].standaloneName : undefined
+  const isConvertible = roots.some(_ => _.name === convertibleName)
+  const isNeeded = (name: string) => isInternalName(name) || (isConvertible && name === 'convertible')
   const taken = new Set(types.map(_ => _.standaloneName))
   // (one letter is only a variable within our functions, which nothing in there needs)
   const code = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
   const imported = [...code.matchAll(/\bimport\s([^'"]*?)\bfrom\b/g)]
     .flatMap(([, names]) => namesIn(names.replace(/[^\s,{]+\s+as\s/g, '')))
     .filter(_ => _.length > 1)
-  const clash = imported.find(isInternalName)
+  const clash = imported.find(isNeeded)
   if (clash !== undefined) {
     throw new UserError(
       `The bannerComment can't have the name ${JSON.stringify(clash)} with the validators option: they need it. Import it by another name.`,
     )
   }
-  const internal = [...taken].find(isInternalName)
+  const internal = [...taken].find(isNeeded)
   if (internal !== undefined) {
     throw new UserError(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
@@ -147,8 +184,10 @@ export function printValidators(
     documents.root,
     new Set([...taken, ...imported]),
   )
-  const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, new Set([...taken, ...namesIn(text)])))
-  const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
+  const names = ['Issue', 'Validator', 'ConvertibleValidator']
+  const free = new Map(names.map(_ => [_, freeName(_, new Set([...taken, ...namesIn(text)]))]))
+  const [, validator, convertible] = names.map(_ => free.get(_)!)
+  const named = (code: string) => code.replace(/\b(?:Issue|(?:Convertible)?Validator)\b/g, _ => free.get(_)!)
   if (skipsFormats) {
     comments.push(
       "// Formats, such as date, aren't checked: from draft 2019-09 on, JSON Schema has that off by default. The option validateFormats turns it on.",
@@ -156,11 +195,15 @@ export function printValidators(
   }
   const start = limitsTries ? 'tries = 0' : ''
   const printed = [
-    ...roots.map(
-      ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
-    ),
+    ...roots.map(({name}, i) => {
+      const value = `/* @__PURE__ */ validator("${name}", ${checks[i]})`
+      return name === convertibleName
+        ? `export const ${name}: ${convertible}<${name}> = /* @__PURE__ */ convertible("${name}", ${value}, () => ${exported!.name}, ${JSON.stringify(findMisfits(exported!.schema))})`
+        : `export const ${name}: ${validator}<${name}> = ${value}`
+    }),
     ...(bodies.length ? [printBodies(bodies, validator, checks.slice(roots.length))] : []),
     ...named(INTERFACES).split('\n\n'),
+    ...(isConvertible ? [named(CONVERTIBLE_INTERFACE), withGlobals(named(CONVERTIBLE))] : []),
     withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
     ...declarations,
     // (their layout is for size and not for reading, whatever a project's style is)

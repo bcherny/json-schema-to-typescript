@@ -1,6 +1,6 @@
 import {afterAll, describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
-import {mkdtempSync, rmSync, writeFileSync} from 'fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join, resolve} from 'path'
 import {hasOnly} from './e2eCases'
@@ -26,14 +26,14 @@ const SCHEMAS = {
   },
 }
 
-/** What it says, on standard error */
+/** What it says. Nothing goes to standard error, as some build tools and scripts fail then */
 function run(...args: string[]): string {
   const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {
     cwd: directory,
     encoding: 'utf-8',
   })
-  expect({status, stdout}).toEqual({status: 0, stdout: ''})
-  return stderr.replace(/\d+ ms/, 'N ms').replace(/\\/g, '/')
+  expect({status, stderr}).toEqual({status: 0, stderr: ''})
+  return stdout.replace(/\d+ ms/, 'N ms').replace(/\\/g, '/')
 }
 
 describe.skipIf(hasOnly())('json2ts says what it did', () => {
@@ -92,6 +92,25 @@ describe.skipIf(hasOnly())('json2ts says what it did', () => {
     const command = `node "$0" name.json ${output} --no-bannerComment 2>&1 | cat`
     const {stdout} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
     expect(stdout).toBe('export type Name = string;\n')
+  })
+
+  test.skipIf(process.platform === 'win32')('not in a file of types', () => {
+    const command = '{ node "$0" name.json own.d.ts; echo "type A = 1"; } > all.d.ts; cat all.d.ts'
+    const {stdout, stderr} = spawnSync('sh', ['-c', command, CLI], {cwd: directory, encoding: 'utf-8'})
+    expect(stdout).toBe('type A = 1\n')
+    expect(stderr).toStartWith('Wrote own.d.ts')
+  })
+
+  test('a warning goes to standard error, and what it did does not', () => {
+    mkdirSync(join(directory, 'warned'))
+    writeFileSync(join(directory, 'warned/name.ts'), 'vendor: "json-schema-to-typescript"')
+    const {stdout, stderr} = spawnSync('node', [CLI, '-i', 'n*.json', '-o', 'warned'], {
+      cwd: directory,
+      encoding: 'utf-8',
+    })
+    expect(stdout).toMatch(/^Wrote warned[\\/]name\.d\.ts with Name/)
+    expect(stderr).toStartWith('warning: ')
+    expect(stderr).not.toContain('Wrote')
   })
 
   test.skipIf(process.platform === 'win32')('nothing, if the types go to standard error', () => {

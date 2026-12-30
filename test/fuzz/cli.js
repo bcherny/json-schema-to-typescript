@@ -355,7 +355,7 @@ async function runHere(args, cwd, stdin) {
     process.chdir(previousDirectory)
     watchdog.stop()
   }
-  const result = {...current, code: current.code ?? 0}
+  const result = {stdout: withoutTime(current.stdout), stderr: withoutTime(current.stderr), code: current.code ?? 0}
   current = undefined
   return result
 }
@@ -367,7 +367,7 @@ function runProcess(args, cwd, stdin) {
     encoding: 'utf-8',
     timeout: TIME_LIMIT,
   })
-  return {code: signal ?? status, stdout, stderr}
+  return {code: signal ?? status, stdout: withoutTime(stdout), stderr: withoutTime(stderr)}
 }
 
 /** Ends this process if a run takes too long: a loop that never ends can't be stopped from the inside */
@@ -440,8 +440,9 @@ function isSchema(path, content) {
 }
 
 /** The errors of several files are printed in the order that they are found, which can be any */
-const sorted = result => ({...result, stderr: withoutTime(result.stderr).split('\n').sort()})
-const withoutTime = stderr => stderr.replace(/^Wrote .* \(\d+ ms\)\n/m, '')
+const sorted = result => ({...result, stderr: result.stderr.split('\n').sort()})
+/** Without what json2ts says that it wrote, on standard error if standard output is a file */
+const withoutTime = text => text.replace(/^Wrote .* \(\d+ ms\)\n/m, '')
 
 class Broken extends Error {}
 function must(holds, rule, ...details) {
