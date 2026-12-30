@@ -74,7 +74,7 @@ export function generate(
       },
     },
   )
-  const unique = declareRepeatedItems(declarations, taken, options)
+  const unique = declarations.hasTuples ? declareRepeatedItems(declarations, taken, options) : declarations
   forgetGeneratedTypes() // (they lack the new names)
   return generateDeclarations(unique, options)
 }
@@ -107,6 +107,8 @@ export type Declarations = {
    * projects take the first declaration for the type of the whole schema.
    */
   items?: ASTWithStandaloneName[]
+  /** Whether there is any list with a length, which is all that can repeat its items */
+  hasTuples?: boolean
   types: ASTWithStandaloneName[]
 }
 
@@ -133,6 +135,7 @@ function collectDeclarations(ast: AST, scope: Scope, processed: Set<AST>, declar
     return
   }
   processed.add(ast)
+  declarations.hasTuples ||= ast.type === 'TUPLE'
 
   if (ast.type === 'ARRAY') {
     collectDeclarations(ast.params, scope, processed, declarations)
