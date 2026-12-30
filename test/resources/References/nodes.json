@@ -1,0 +1,11 @@
+{
+  "title": "Nodes",
+  "$dynamicAnchor": "node",
+  "type": "object",
+  "properties": {
+    "next": {
+      "$dynamicRef": "#node"
+    }
+  },
+  "additionalProperties": false
+}

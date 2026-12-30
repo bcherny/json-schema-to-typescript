@@ -1,0 +1,214 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`OpenAPI documents a whole document 1`] = `
+"export interface paths {
+  "/pets/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * One pet
+     */
+    get: operations["getPet"];
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": Pet;
+        };
+      };
+      responses: {
+        /**
+         * Done
+         */
+        204: {
+          headers: {
+            [k: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+}
+export interface Pet {
+  name: string;
+  age?: number;
+  /**
+   * @default "new"
+   */
+  tag?: string;
+}
+export interface webhooks {
+  [k: string]: never;
+}
+export interface components {
+  schemas: {
+    Pet: Pet;
+  };
+  responses: {
+    /**
+     * What went wrong
+     */
+    Problem: {
+      headers: {
+        [k: string]: unknown;
+      };
+      content: {
+        "application/json": {
+          message: string;
+        };
+      };
+    };
+  };
+  parameters?: never;
+  requestBodies?: never;
+  headers?: never;
+  pathItems?: never;
+}
+export interface $defs {
+  [k: string]: never;
+}
+export interface operations {
+  getPet: {
+    parameters: {
+      query?: {
+        fields?: string[];
+      };
+      header: {
+        "X-Trace": string;
+      };
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /**
+       * The pet
+       */
+      200: {
+        headers: {
+          [k: string]: unknown;
+        };
+        content: {
+          "application/json": Pet;
+        };
+      };
+      /**
+       * What went wrong
+       */
+      default: components["responses"]["Problem"];
+    };
+  };
+}
+"
+`;
+
+exports[`files a document in several files 1`] = `
+"export interface paths {
+  "/pets/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /**
+         * OK
+         */
+        200: {
+          headers: {
+            [k: string]: unknown;
+          };
+          content: {
+            "application/json": Pet;
+          };
+        };
+        /**
+         * Gone
+         */
+        404: {
+          headers: {
+            [k: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              id?: string;
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+}
+export interface Pet {
+  owner?: Owner;
+  friends?: Pet[];
+}
+/**
+ * Who owns it
+ */
+export interface Owner {
+  name?: string;
+}
+export interface webhooks {
+  [k: string]: never;
+}
+export interface components {
+  schemas: {
+    Pet: Pet;
+  };
+  responses?: never;
+  parameters?: never;
+  requestBodies?: never;
+  headers?: never;
+  pathItems?: never;
+}
+export interface $defs {
+  [k: string]: never;
+}
+export interface operations {
+  [k: string]: never;
+}
+"
+`;

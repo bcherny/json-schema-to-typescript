@@ -1,0 +1,14 @@
+{
+  "$id": "https://example.com/hidden.json",
+  "$defs": {
+    "Order": {"type": "object", "properties": {"item": {"$ref": "#/$defs/Cart/properties/item"}}},
+    "Cart": {"$ref": "#base"},
+    "Base": {
+      "$anchor": "base",
+      "type": "object",
+      "properties": {
+        "item": {"title": "Item", "type": "object", "properties": {"sku": {"title": "Sku", "type": "string"}}}
+      }
+    }
+  }
+}

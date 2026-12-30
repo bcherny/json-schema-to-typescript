@@ -52,8 +52,14 @@ CI also runs these. Run `bun run build:server` first.
 | Command | What it checks |
 |-|-|
 | `bun run corpus` | Large real-world schemas compile to valid TypeScript ([more](test/corpus/README.md)) |
-| `bun run conformance` | Generated types match the JSON Schema spec as well as before ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
+| `bun run conformance` | Generated types match the JSON Schema spec as well as before, and accept real files ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
+| `bun run schemastore` | Over 1,000 public schemas compile, and real files fit their types ([more](test/schemastore/README.md)). Record improvements with `bun run schemastore --update` |
+| `bun run browser` | The package runs in Chrome, bundled without any setup. Set `CHROME` to its path if it isn't found |
+| `bun run conformance:validators` | [Validators](docs/validators.md) give the right answers in the official JSON Schema tests |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
+| `bun run fuzz:cli` | 2,000 random commands do what they should ([more](test/fuzz/README.md#the-command-line)) |
+| `bun run fuzz:values` | The types of 1,000 random schemas accept valid values ([more](test/fuzz/README.md#values)) |
+| `bun run fuzz:validators` | Validators agree with Ajv on random schemas and values ([more](test/fuzz/README.md#validators)) |
 
 If your change affects speed, compare `node bench/bench.mjs` before and after it ([more](bench/README.md)). CI doesn't run this one.
 
@@ -64,6 +70,12 @@ To release, merge a pull request that:
 1. Bumps `version` in [package.json](package.json), following [semver](https://semver.org).
 2. Adds a `## <version>` section to [CHANGELOG.md](CHANGELOG.md), which becomes the GitHub release notes. Write it for someone who has never seen the code: say what changes for them and what to do about it.
 
-[publish.yml](.github/workflows/publish.yml) then tests the package, publishes it to npm, tags it and creates the GitHub release. Don't run `npm publish` yourself. Merges that don't change `version` publish nothing. Prereleases, and versions lower than the latest, can't be published this way.
+[publish.yml](.github/workflows/publish.yml) then tests the package, publishes it to npm, tags it and creates the GitHub release. Don't run `npm publish` yourself. Merges that don't change `version` publish nothing. A version lower than the latest can't be published this way.
 
-If `npm publish` fails with `E404`, npm no longer trusts the workflow. On npmjs.com, open the package's *Settings* → *Trusted publishing* and add a GitHub Actions publisher: user `bcherny`, repository `json-schema-to-typescript`, workflow `publish.yml`, environment `npm-publish`, with `npm publish` allowed. Then rerun the failed job within 2 days, or npm drops the new publisher. There is no npm token to set up: see [trusted publishing](https://docs.npmjs.com/trusted-publishers).
+To let people try a risky release first, give it a prerelease version, such as `18.0.0-rc.1`. It goes to npm's `next` tag, so only people who ask for it get it. Point them to the exact version, because `next` stays on the last prerelease after the final release:
+
+```sh
+npm install json-schema-to-typescript@18.0.0-rc.1
+```
+
+If `npm publish` fails with `E404`, npm no longer trusts the workflow. On npmjs.com, open the package's *Settings* → *Trusted publishing* and add a GitHub Actions publisher: user `bcherny`, repository `json-schema-to-typescript`, workflow `publish.yml`, environment `npm-publish`, with `npm publish` allowed. If that GitHub environment is gone, create it again under the repository's *Settings* → *Environments*, and allow deployments only from `master`: otherwise any branch could publish. Then rerun the failed job within 2 days, or npm drops the new publisher. There is no npm token to set up: see [trusted publishing](https://docs.npmjs.com/trusted-publishers).

@@ -12,7 +12,7 @@ function tangle(count: number) {
 
 test('merges `definitions` and `$defs` that refer to each other a lot without comparing along every path', async () => {
   const schema = {$ref: '#/$defs/D0', definitions: tangle(30), $defs: {...tangle(30), Other: {type: 'string' as const}}}
-  const output = await compile(schema as any, 'Root', {format: false, unreachableDefinitions: true})
+  const output = await compile(schema as any, 'Root', {unreachableDefinitions: true})
   expect(output).toContain('export type Other = string')
 }, 10_000)
 
@@ -64,7 +64,7 @@ test('names a definition by its `$defs` key rather than by an old alias', async 
       $defs: {New: {enum: ['x', 'y']}},
     } as any,
     'Root',
-    {format: false},
+    {},
   )
   expect(output).toContain('export type New = "x" | "y"')
   expect(output).not.toContain('Old')
@@ -80,7 +80,7 @@ test('merges the two when they meet in one schema only through a `$ref`', async 
       },
     } as any,
     'Root',
-    {format: false, unreachableDefinitions: true},
+    {unreachableDefinitions: true},
   )
   expect(output).toContain('export type Kind = "k"')
   expect(output).toContain('export type Bar = string')
@@ -106,7 +106,7 @@ test('compares through named anchors', async () => {
       $defs: {Same: same, Like: {type: 'array', items: {$ref: '#/$defs/Same'}}},
     } as any,
     'Root',
-    {format: false, unreachableDefinitions: true},
+    {unreachableDefinitions: true},
   )
   expect(output).not.toContain('Like1')
 })
@@ -141,5 +141,45 @@ describe('`$defs` keeps a name that both define', () => {
 })
 
 function compileBoth(properties: object, definitions: object, $defs: object): Promise<string> {
-  return compile({type: 'object', properties, definitions, $defs} as any, 'Root', {format: false})
+  return compile({type: 'object', properties, definitions, $defs} as any, 'Root')
 }
+
+test('declares the schemas of an OpenAPI document that are listed as `definitions`, as docs/api.md suggests', async () => {
+  const components = {
+    schemas: {
+      Pet: {
+        type: 'object',
+        required: ['properties'],
+        // names that are also keywords
+        properties: {
+          items: {type: 'array', items: {$ref: '#/components/schemas/Tag'}},
+          properties: {type: 'string', nullable: true},
+          parent: {$ref: '#/components/schemas/Pet'},
+        },
+      },
+      Tag: {type: 'string', enum: ['a', 'b']},
+      Link: {$ref: '#/paths/~1pets/get/responses/200/content/application~1json/schema'},
+      'Error.v1': {allOf: [{$ref: '#/components/schemas/Tag'}]},
+    },
+  }
+  const schema = {type: 'array', items: {$ref: '#/components/schemas/Pet'}}
+  const paths = {'/pets': {get: {responses: {200: {content: {'application/json': {schema}}}}}}}
+  const document = {openapi: '3.0.3', info: {title: 'Pets', version: '1'}, paths, components}
+  const definitions = Object.fromEntries(
+    Object.keys(components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
+  )
+  const options = {unreachableDefinitions: true, additionalProperties: false, bannerComment: ''}
+  expect(await compile({...document, definitions} as any, 'Api', options)).toMatchInlineSnapshot(`
+    "export type Api = unknown;
+    export type Tag = "a" | "b";
+    export type Schema = Pet[];
+    export type ErrorV1 = Tag;
+
+    export interface Pet {
+      items?: Tag[];
+      properties: string | null;
+      parent?: Pet;
+    }
+    "
+  `)
+})

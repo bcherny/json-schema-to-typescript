@@ -4,11 +4,341 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## Unreleased
+## 18.2.0
 
-- **A schema can have both `definitions` and `$defs`.** JSON Schema 2019-09 renamed `definitions` to [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4). A schema that had both failed with an error, unless they were identical. Now both are used, and a name they define differently becomes two types ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925)).
-- **A schema can have both `id` and `$id`.** JSON Schema draft 6 [replaced `id` with `$id`](https://json-schema.org/draft-06/json-schema-release-notes). A schema where the two differed failed with an error. Now the type is named after `$id` ([#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
-- **`additionalProperties: null` and `unevaluatedProperties: null` get a clear error.** They crashed with `Cannot read properties of null (reading 'readOnly')`.
+### Types for a whole API
+
+Pass an [OpenAPI](https://www.openapis.org) document, which describes a web API, and you get types for its paths, parameters, requests and responses. Until now, you only got a warning.
+
+```sh
+npx json-schema-to-typescript -i openapi.yaml -o api.ts
+```
+
+```ts
+import createClient from 'openapi-fetch'
+import type {paths} from './api.js'
+
+const client = createClient<paths>({baseUrl: 'https://example.com'})
+const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
+```
+
+It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validators`, it also checks requests and responses. If you use openapi-typescript, which [hasn't had an update since September](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+
+### Also in this version
+
+- **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+- **Standard input can be YAML,** for schemas too: `cat openapi.yaml | npx json2ts > api.ts`.
+- **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
+- **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
+- **The error "Maximum call stack size exceeded" names the likely cause** if that is a schema in its own `anyOf` or `oneOf`, such as `{"definitions": {"B": {"anyOf": [{"$ref": "#/definitions/B"}, …]}}}` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
+- **`additionalProperties: null` and `unevaluatedProperties: null` get a clear error.** They compiled as an open object (`[k: string]: unknown`).
+
+## 18.1.0
+
+- **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it, dates and emails included. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
+
+  ```sh
+  npx json2ts -i person.json -o person.ts --validators
+  ```
+
+  ```ts
+  import {Person} from './person.js'
+
+  const person = Person.parse(await request.json()) // a Person, or an error that says all that is wrong
+  ```
+
+  This is experimental, so tell us what you think.
+
+- **Or check it with Ajv.** If you already use it, or want another validator: With `--exportSchema=ajv`, each generated file also exports its schema, such as `PersonSchema` for `Person`. [Ajv](https://ajv.js.org) then knows the type of the data that it checked. `--exportSchema` alone is for any other validator. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#check-data-while-your-program-runs).
+
+  ```ts
+  import {Ajv} from 'ajv'
+  import {PersonSchema} from './types/person.js'
+
+  const isPerson = new Ajv().compile(PersonSchema)
+  if (isPerson(data)) {
+    console.log(data.name) // data is a Person here
+  }
+  ```
+
+- **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
+
+  ```ts
+  import {defineConfig} from 'json-schema-to-typescript'
+
+  export default defineConfig([
+    {input: 'schemas', output: 'src/types', additionalProperties: false},
+    {input: () => schemaFromCode(), output: 'src/order.d.ts'},
+  ])
+  ```
+
+  Nothing changes in a project without such a file.
+- **A draft 3 schema that [`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) others compiles in more cases where they disagree,** for example on whether a property is required ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)). TypeScript doesn't let an `interface` extend both, so it is a `type` now:
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
+  Types that compiled with `strictNullChecks` stay the same. If you use `skipLibCheck`, which hid the error, and add to such an `interface`, write `type Mine = C & {…}` instead.
+
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
+
+- **Faster.** `json2ts` takes about 10% less time, and gives the same types.
+
+## 18.0.0
+
+Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
+
+To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead, which is also in the package as `docs/upgrading.md`):
+
+1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
+2. Delete the old output and generate it again. Fix the mistakes that are now errors.
+3. Compile your code, and fix the imports of renamed types.
+
+What most people will see:
+
+```ts
+// Two schemas titled "Address" are named after their place, not numbered
+{home?: Address; server?: Address1}           // before
+{home?: HomeAddress; server?: ServerAddress}  // after
+
+// "patternProperties": {"^x-": {"type": "number"}} is only for the keys that match
+{name?: string; [k: string]: number | string | undefined}          // before
+{name?: string; [k: `x-${string}`]: number; [k: string]: unknown}  // after
+```
+
+Below is the complete list, to look things up in. All of it is breaking, except the last part.
+
+### The command line
+
+- **A glob keeps your folders.** With `-i 'schemas/**/*.json' -o out`, `schemas/v2/address.json` now goes to `out/v2/address.d.ts`, not `out/address.d.ts`. Update imports of the files that moved ([#360](https://github.com/bcherny/json-schema-to-typescript/issues/360), [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
+- **Several schemas without an output path are printed as one file.** `json2ts -i schemas/ > types.d.ts` gave the types of one after another, with some declared twice, which doesn't compile. Now each is there once ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
+- **An unknown flag is an error.** Before, a misspelled one was ignored. `json2ts --help` lists them all ([#906](https://github.com/bcherny/json-schema-to-typescript/issues/906) by @chessing234, [#922](https://github.com/bcherny/json-schema-to-typescript/issues/922)).
+- **`json2ts` never replaces a JSON or YAML file with types.** `json2ts a.json b.json`, which an unquoted `*.json` can turn into, used to overwrite `b.json`. It is now an error ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
+- **A folder or glob without any schemas is an error,** and so is an empty path, such as `json2ts a.json "$OUT"` with `OUT` unset. Leave the path out to print the types ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
+
+### New errors
+
+- **An invalid `type` or `properties`,** such as `"type": "strng"`. It used to accept any object ([#471](https://github.com/bcherny/json-schema-to-typescript/issues/471), [#893](https://github.com/bcherny/json-schema-to-typescript/issues/893) by @rishilifts, [#904](https://github.com/bcherny/json-schema-to-typescript/issues/904) by @chessing234, [#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **A malformed `description`, `enum` or `tsEnumNames`,** also where it didn't crash before. Definitions that nothing uses are only checked with `unreachableDefinitions`, `--imports` or `compileFiles()` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **A `$ref` in place of a whole `properties`, `patternProperties` or `required` that can't be followed,** for example because `$refOptions.resolve.external` is off. It gave a property called `$ref` ([#952](https://github.com/bcherny/json-schema-to-typescript/issues/952)).
+- **A malformed `tsEnumNames` or `deprecated` throws `UserError`,** not `ValidationError`. The package exports both ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+
+### The package
+
+- **Lodash is no longer installed with it.** If your code imports it, run `npm install lodash` ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+- **Prettier is no longer installed with it.** We lay out the output ourselves, and it looks the same, now also in browsers and on edge runtimes ([#189](https://github.com/bcherny/json-schema-to-typescript/issues/189), [#684](https://github.com/bcherny/json-schema-to-typescript/issues/684), [#954](https://github.com/bcherny/json-schema-to-typescript/pull/954)):
+  - If you run Prettier yourself, run `npm install --save-dev prettier`. The command line still follows your Prettier config if Prettier is installed.
+  - Remove `format: false` and `--no-format`. The output is always laid out. Without formatting, large schemas compiled up to a quarter faster than they do now.
+  - `style` only takes `bracketSpacing`, `endOfLine`, `objectWrap`, `printWidth`, `quoteProps`, `semi`, `singleQuote`, `tabWidth`, `trailingComma` and `useTabs`. Other options, such as `plugins`, have no effect.
+  - Your own code in `tsType`, `formatTypes` and `bannerComment` is printed as you wrote it, and not checked for mistakes. To format it, run `prettier --write` on the output.
+- **json-schema-ref-parser is no longer installed with it.** In [`$refOptions`](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md#refs-to-other-files) ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)):
+  - These are gone, and an error: `continueOnError`; `encoding` and `allowEmpty` in `parse`; `cloneReferences`, `excludedPathMatcher`, `mergeKeys`, `onCircular` and `preservedProperties` in `dereference`.
+  - Your own `read` and `parse` functions return a value or a promise, and get no callback. Their file has a `url`, `extension` and `data`, and no `hash`, `reference` or `baseUrl`. A local file's `url` is its path.
+  - A `$ref` that can't be followed throws `UserError`.
+- **The package no longer contains its source code, `src/`,** which nothing in it uses. If you import from `json-schema-to-typescript/src`, import from `json-schema-to-typescript` ([#997](https://github.com/bcherny/json-schema-to-typescript/pull/997)).
+- **The `cwd` option must be a string.** `null` and a repeated `--cwd` gave a path that doesn't exist ([#932](https://github.com/bcherny/json-schema-to-typescript/issues/932)).
+
+### Type names
+
+- **Types that want the same name are named after their place in the schema** ([the rules](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#type-names)). Enums too: `State1` is now, for example, `SpaceState`. Definitions keep their names. If you had both `Address` and `Address1`, also check your imports of `Address`: it can now be the other type. To choose a name, change the title or set [`customName`](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md) ([#935](https://github.com/bcherny/json-schema-to-typescript/issues/935)).
+- **Types are no longer named after a whole URL.** If a schema has a URL as its `$id` and no `title`, its type is now named after its file, or the name you pass to `compile()`. A type inside a schema is named after the last part of its URL, or after all of it if another type wants the same name. If a definition had the file's name, such as `Order` in `order.json`, that is now the type of the whole file, and the definition is `Order1` or named after its place. To keep an old name, set it as the `title` ([#998](https://github.com/bcherny/json-schema-to-typescript/pull/998)):
+
+  ```ts
+  // github-action.json: {"$id": "https://json.schemastore.org/github-action.json", …}
+  export interface HttpsJsonSchemastoreOrgGithubActionJson { // before
+  export interface GithubAction {                            // after
+  ```
+
+- **Identical schemas with the same title share one type,** also if their descriptions differ. Import `Point` instead of `Point1` ([#510](https://github.com/bcherny/json-schema-to-typescript/issues/510)).
+- **The title of a plain type, such as `string` or `string[]`, is a comment.** To keep a type that you can import, move the schema to `definitions` ([#373](https://github.com/bcherny/json-schema-to-typescript/issues/373)):
+
+  ```ts
+  // {"surname": {"type": "string", "title": "Family name"}}
+  surname?: FamilyName               // before, with `export type FamilyName = string`
+  /** Family name */ surname?: string // after
+  ```
+
+- **A dot no longer cuts off a name.** `compile(schema, 'user.v1')` and `compileFromFile('user.v1.json')` give `UserV1`, not `User` ([#898](https://github.com/bcherny/json-schema-to-typescript/issues/898) by @chessing234).
+- **Titles in any script are names.** `住所` was `NoName` ([#279](https://github.com/bcherny/json-schema-to-typescript/issues/279), [#891](https://github.com/bcherny/json-schema-to-typescript/issues/891) by @Premdakshin-NAVA).
+- **A definition with `allOf`, `anyOf` or `oneOf` next to other keywords is one type.** Before, it could be split into `Step` and `Step1`, or lose a part. If it has `tsEnumNames`, use `SizeEnum.Small` where you used `Size.Small` ([#894](https://github.com/bcherny/json-schema-to-typescript/issues/894) by @ramikg).
+
+### Types that change
+
+- **`patternProperties` only apply to the keys that match** ([#518](https://github.com/bcherny/json-schema-to-typescript/issues/518)). There is an example at the top.
+  - A pattern that lists its keys, such as `^(get|put)$`, gives properties: `{get?: Operation; put?: Operation}`.
+  - Other keys are `unknown`. For an error on them, add `"additionalProperties": false`.
+  - A pattern that TypeScript can't express, such as `^[a-z]+$`, still applies to more keys than it should.
+- **`dependentRequired`, and `dependencies` that are lists, are part of the type.** They were ignored. The type is now a union, so write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}` ([#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)):
+
+  ```ts
+  // {"title": "Payment", "properties": {"card": …, "address": …}, "dependentRequired": {"card": ["address"]}}
+  interface Payment {card?: number; address?: string}                                    // before
+  type Payment = ({card?: never} | {address: string}) & {card?: number; address?: string} // after
+  ```
+
+- **`properties` or `items` without a `type` no longer rule out the other types that a schema names** ([#962](https://github.com/bcherny/json-schema-to-typescript/pull/962)):
+
+  ```ts
+  // {"properties": {"a": {"type": "string"}}, "anyOf": [{"type": "string"}, {"type": "object"}]}
+  (string | {[k: string]: unknown}) & {a?: string; [k: string]: unknown} // before: `"x"` is an error
+  string | {a?: string; [k: string]: unknown}                            // after
+  ```
+
+- **`not` is part of the type.** It used to be ignored ([#967](https://github.com/bcherny/json-schema-to-typescript/pull/967)):
+
+  ```ts
+  // {"properties": {"id": …, "url": …}, "not": {"required": ["id", "url"]}}
+  {id?: string; url?: string}                                    // before
+  ({id?: never} | {url?: never}) & {id?: string; url?: string}   // after
+  ```
+
+  `{"not": {"required": ["id"]}}` is `{id?: never}`, and `{"not": {}}` is `never`. A `not` also takes types out of a `type` list, and values out of an `enum`. Other uses are still ignored.
+
+- **`if`, `then` and `else` are part of the type,** if the `if` tests a property for some of the values that the schema lists. They were ignored. The type is now a union, so write `type Mine = Delivery & {…}` instead of `interface Mine extends Delivery {…}` ([#426](https://github.com/bcherny/json-schema-to-typescript/issues/426), [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985)):
+
+  ```ts
+  // {"title": "Delivery", "properties": {"by": {"enum": ["email", "post"]}, "to": …}, "required": ["by"],
+  //  "if": {"properties": {"by": {"const": "email"}}}, "then": {"required": ["to"]}}
+  {by: 'email' | 'post'; to?: string}                                              // before
+  ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
+  ```
+
+  A `then` or `else` with `"additionalProperties": false` makes a closed object, so a wrong key no longer fits ([#992](https://github.com/bcherny/json-schema-to-typescript/pull/992)).
+
+  See [what is supported](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md).
+
+- **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref` or have a name, such as a `title` or one from `customName`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
+
+  ```ts
+  // {"properties": {"a": …, "b": …}, "additionalProperties": false, "anyOf": [{"properties": {"a": {}}, "required": ["a"]}, …]}
+  ({a: unknown; [k: string]: unknown} | …) & {a?: string; b?: string} // before: `{a: '', wrong: 1}` fits
+  ({a: unknown} | …) & {a?: string; b?: string}                       // after
+  ```
+
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` lists the same properties for all and only requires different ones ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
+
+  ```ts
+  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
+  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
+  {path: string; git?: never} | {git: string; path?: never}    // after
+  ```
+
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false` or `removeOptionalIfDefaultExists`, nothing changes.
+
+- **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
+
+  ```ts
+  // {"properties": {"name": {"type": "string"}, "extra": {"type": "object"}}}
+  {name?: string; extra?: {[k: string]: never}}   // before
+  {name?: string; extra?: {[k: string]: unknown}} // after
+  ```
+
+- **An object is no longer `unknown` if it has an `anyOf` or `oneOf` that says nothing about its keys** ([#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024)):
+
+  ```ts
+  // {"type": "object", "anyOf": [{"minProperties": 1}, {"description": "No keys"}]}
+  unknown                  // before
+  {[k: string]: unknown}   // after
+  ```
+
+- **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):
+
+  ```ts
+  // "Shell": {"anyOf": [{"enum": ["bash", "pwsh"]}, {"type": "string"}]}
+  type Shell = 'bash' | 'pwsh' | string        // before
+  type Shell = 'bash' | 'pwsh' | (string & {}) // after
+  ```
+
+- **`{"additionalProperties": true}` with nothing else is `unknown`,** as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.5.6) says. For an object, add `"type": "object"` ([#961](https://github.com/bcherny/json-schema-to-typescript/pull/961)).
+- **`propertyNames` with an `enum` or a `const` lists the keys:** `{monday?: number; tuesday?: number}`, not `{[k: string]: number}` ([#337](https://github.com/bcherny/json-schema-to-typescript/issues/337), thanks to @chessing234 for [#905](https://github.com/bcherny/json-schema-to-typescript/pull/905)).
+- **`unevaluatedItems` closes a tuple, or types the rest of it,** as `additionalItems` does ([#957](https://github.com/bcherny/json-schema-to-typescript/issues/957)).
+- **`@minItems` and `@maxItems` comments are left out where the type shows them,** as in `[string, string]` ([#536](https://github.com/bcherny/json-schema-to-typescript/issues/536), [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
+- **`$ref`s follow the `$id` around them,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. In a definition with an `$id`, `"$ref": "#"` is that definition, not the whole document. If you only want a name, use a `title` instead of an `$id` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
+- **[`$dynamicRef`](https://json-schema.org/draft/2020-12/json-schema-core#dynamic-ref) and [`$recursiveRef`](https://json-schema.org/draft/2019-09/json-schema-core#recursive-ref) have a type** where they can only lead to one. They were `unknown` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
+- **`const` values keep their exact type.** Keys in them such as `$ref` or `extends` were read as part of the schema ([#873](https://github.com/bcherny/json-schema-to-typescript/issues/873) by @lprnmns, [#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
+- **A tuple that would take more than about 100,000 characters has optional items:** `[A?, B?, ...unknown[]]` ([#929](https://github.com/bcherny/json-schema-to-typescript/issues/929)).
+- **[`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) in a type without a name is no longer lost.** With a single schema (`"extends": {…}`), `minItems`, `maxItems` and `"additionalProperties": false` in it now count too ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934), [#935](https://github.com/bcherny/json-schema-to-typescript/issues/935), [#937](https://github.com/bcherny/json-schema-to-typescript/issues/937), [#940](https://github.com/bcherny/json-schema-to-typescript/issues/940)).
+- **Schemas under other keys, as in OpenAPI's `components.schemas`, get no made-up `required` and `additionalProperties`** ([#934](https://github.com/bcherny/json-schema-to-typescript/issues/934)).
+
+If you use these options:
+
+- **`declareExternallyReferenced: false` leaves out only types from other files.** Before, it left out almost every type ([#311](https://github.com/bcherny/json-schema-to-typescript/issues/311), [#930](https://github.com/bcherny/json-schema-to-typescript/issues/930)):
+  - Types from the same file are declared. If you declared them yourself, for example in `bannerComment`, remove those lines.
+  - Enums from other files are no longer declared. Import them. If the other file's output lacks one, compile that file with `unreachableDefinitions: true`.
+  - A type from another file is still declared if that file's output never has a type of that name.
+- **`ignoreMinAndMaxItems` no longer rejects short tuples.** `[string, number, ...unknown[]]` is now `[] | [string] | [string, number, ...unknown[]]`, as [the specification](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.4.1) says. For the old type, add `minItems: 2` to the schema ([#926](https://github.com/bcherny/json-schema-to-typescript/issues/926)).
+- **`unknownAny: false` no longer rejects valid data.** `{a?: any; [k: string]: boolean}`, where `{a: 1}` is an error, is now `{a?: any; [k: string]: any}` ([#933](https://github.com/bcherny/json-schema-to-typescript/issues/933)).
+
+### Not breaking
+
+- **Many schemas can go into one file.** With `json2ts -i schemas/ -o types.d.ts`, a type that several schemas use is declared once, and different types with the same name are named after their files, such as `PersonKind` and `CompanyKind` ([#272](https://github.com/bcherny/json-schema-to-typescript/issues/272), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993)).
+- **Errors show the place in the file.** All mistakes in all files are listed at once, with the line and, for a misspelled type, definition, file or flag, what you may have meant:
+
+  ```
+  error: "strng" is not a type. Did you mean "string"?
+
+    person.json:4:22
+    3 |   "properties": {
+    4 |     "name": {"type": "strng"}
+      |                      ^^^^^^^
+  ```
+
+  The errors that `compileFromFile()` and `compileFiles()` throw say the same in their `message`. For a schema that breaks a rule, such as `minItems` above `maxItems`, they no longer print it to the console as well ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **Types for arrays with a `maxItems` can be far smaller.** `maxItems: 20` gives a union of 21 tuples, which had the array's items 210 times. If a name for them makes the output shorter, they are now declared once. One schema's types went from 435 KB to 36 KB. The name comes from the type and property that they are in, unless you give the items a `title` ([#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006)). These types come after the ones that use them, so if your code takes the first type in the output for the type of the whole schema, they don't change that ([#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015)):
+
+  ```ts
+  // "maxItems": 3 for the property "friends" of "Person"
+  friends?: [] | [{name: string; …}] | [{name: string; …}, {name: string; …}] | …  // before
+  friends?: [] | [PersonFriendsItem] | [PersonFriendsItem, PersonFriendsItem] | …  // after
+  ```
+
+- **Comments say what a property's `default` is,** so that your editor shows what happens if you leave it out. A default of more than 100 characters is left out. The types stay the same, but expect many changed lines when you generate them again (based on [#987](https://github.com/bcherny/json-schema-to-typescript/pull/987) by @Bres777, [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010)):
+
+  ```ts
+  // {"type": "number", "description": "In seconds", "default": 30}
+  /**
+   * In seconds
+   *
+   * @default 30
+   */
+  timeout?: number
+  ```
+
+- **`json2ts` takes half the time to start.** A small schema takes 60 ms instead of 110 ms. It only loads Prettier if there is a Prettier config, and [keeps its compiled code](https://nodejs.org/api/module.html#module-compile-cache) in your cache folder. To turn that off, set `NODE_DISABLE_COMPILE_CACHE=1` ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **`json2ts --version`** prints the version, and `json2ts` alone in a terminal prints the help instead of waiting for input ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990)).
+- **A warning for input that is no schema,** such as sample data, whose type would just be `unknown`. For an OpenAPI document, it links to [how to type the schemas in it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#openapi-documents) ([#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007)).
+- **A warning for an enum in a `.d.ts` file.** `tsEnumNames` makes one, and bundlers and `isolatedModules` can't read its values there. [Write it to a `.ts` file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md#choose-the-type-yourself) instead. The output hasn't changed ([#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005)).
+- **`--watch` updates your types whenever you save a schema.** Run `json2ts -i schemas -o types --watch` while you work. It only compiles what changed, which takes a few hundredths of a second, so you no longer need a tool such as nodemon ([how it works](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#keep-types-up-to-date), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991)).
+- **`--check` fails if your types are out of date,** for a project that commits them and wants CI to notice. It lists the files, and writes nothing ([#994](https://github.com/bcherny/json-schema-to-typescript/pull/994)).
+- **`compile()` takes a schema from a variable or an imported `.json` file.** In TypeScript, both were an error, `Type 'string' is not assignable to type 'JSONSchema4TypeName'`, so you needed a cast such as `as JSONSchema4`. A misspelled `type` is now reported when you run it, not in your editor. Inside a `not`, or a definition that nothing uses, it isn't reported ([#162](https://github.com/bcherny/json-schema-to-typescript/issues/162), [#253](https://github.com/bcherny/json-schema-to-typescript/issues/253), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008)):
+
+  ```ts
+  import person from './person.json'
+  const types = await compile(person, 'Person')
+  ```
+
+- **`compile` works in browsers without any setup.** Bundlers such as esbuild, Vite and webpack stopped at the Node.js modules that it imported, and it needed a `process`. If you added a polyfill or a plugin for that, you can remove it ([how to use it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#in-a-browser), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989)).
+- **A slow regular expression no longer hangs the compiler.** Some, such as `^(a+)+$` in `patternProperties` or in the `pattern` of an `if`, could take JavaScript forever to test against a key. If one still takes too long, the type is wider: `unknown`, for example ([#988](https://github.com/bcherny/json-schema-to-typescript/pull/988)).
+- **Large schemas compile up to twice as fast, with about a quarter less memory** ([#953](https://github.com/bcherny/json-schema-to-typescript/pull/953), [#954](https://github.com/bcherny/json-schema-to-typescript/pull/954)).
+- **A `$ref` can lead to an `$anchor` or an `$id`,** such as `{"$ref": "#address"}` ([#947](https://github.com/bcherny/json-schema-to-typescript/issues/947)).
+- **A relative `$ref` can lead to a URL next to the schema's `$id`,** as [the specification](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.1) says. It is downloaded only if there is no such file. To switch downloads off, use `$refOptions: {resolve: {http: false}}` ([#955](https://github.com/bcherny/json-schema-to-typescript/issues/955)).
+- **A schema can have both `definitions` and [`$defs`](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.4),** and both `id` and [`$id`](https://json-schema.org/draft-06/json-schema-release-notes) ([#925](https://github.com/bcherny/json-schema-to-typescript/issues/925), [#944](https://github.com/bcherny/json-schema-to-typescript/issues/944)).
+- **`deprecated` can be a text,** such as `"Use port instead"` ([#928](https://github.com/bcherny/json-schema-to-typescript/issues/928)).
+- **`unevaluatedProperties` next to a `$ref` and an `allOf` no longer rejects every property** ([#956](https://github.com/bcherny/json-schema-to-typescript/issues/956)).
+- **A folder of schemas can be its own output.** `json2ts -i schemas -o schemas` failed the second time, because it read the `.d.ts` files of the first run as schemas. It now skips them, and stops with an error before it replaces one in there that lacks the default banner comment, as you may have written it yourself ([#972](https://github.com/bcherny/json-schema-to-typescript/pull/972)).
+- **More paths and files work with `json2ts`:** links to folders, folders with a name like `(group)`, and schemas that start with a byte order mark. Mistakes such as a missing file are one line, without a stack trace ([#974](https://github.com/bcherny/json-schema-to-typescript/pull/974)).
+- **A recursive type that allows anything is declared once.** `unreachableDefinitions` could declare it twice, and the output didn't compile ([#976](https://github.com/bcherny/json-schema-to-typescript/pull/976)).
 
 ## 17.0.2
 
@@ -16,6 +346,7 @@ Better comments in the generated code. The types stay the same.
 
 - **Deprecated type aliases keep their `@deprecated` tag.** Before, `{"type": "string", "deprecated": true}` in `definitions` lost it, and got an empty comment if it had no description. The tag now comes after the description, so editors show the description again instead of taking it for the reason ([#897](https://github.com/bcherny/json-schema-to-typescript/issues/897) by @chessing234, [#914](https://github.com/bcherny/json-schema-to-typescript/issues/914)).
 - **Comments no longer mention `undefined`.** Types from `patternProperties` could say that they were "referenced by `undefined`", if the type they are in has no name ([#161](https://github.com/bcherny/json-schema-to-typescript/issues/161), [#841](https://github.com/bcherny/json-schema-to-typescript/issues/841) by @terminalchai, [#936](https://github.com/bcherny/json-schema-to-typescript/issues/936)).
+
 ## 17.0.1
 
 Bug fixes. The types generated for schemas that already compiled stay the same.
@@ -221,7 +552,7 @@ These don't change any types, with one exception: two members of a union that ea
 
 ### New
 
-- **Share types between files.** `--imports` in the CLI and `compileFiles()` in code compile several schemas together. Each output file imports the types it shares instead of declaring them again. This is experimental. See [the README](https://github.com/bcherny/json-schema-to-typescript#compiling-a-directory-of-schemas-that-reference-each-other-experimental) ([#812](https://github.com/bcherny/json-schema-to-typescript/issues/812), closes [#258](https://github.com/bcherny/json-schema-to-typescript/issues/258)).
+- **Share types between files.** `--imports` in the CLI and `compileFiles()` in code compile several schemas together. Each output file imports the types it shares instead of declaring them again. This is experimental. See [how to use it](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#share-types-between-files) ([#812](https://github.com/bcherny/json-schema-to-typescript/issues/812), closes [#258](https://github.com/bcherny/json-schema-to-typescript/issues/258)).
 - **The CLI uses your Prettier config.** It formats the output with the closest `.prettierrc` or `prettier.config.js`. `--style.*` flags still win. A config that can't be loaded is an error ([#832](https://github.com/bcherny/json-schema-to-typescript/issues/832), continues [#729](https://github.com/bcherny/json-schema-to-typescript/issues/729) by @hafzism, closes [#217](https://github.com/bcherny/json-schema-to-typescript/issues/217)).
 - **`compile()` accepts schemas typed as `JSONSchema6` or `JSONSchema7`,** as well as `JSONSchema4` ([#801](https://github.com/bcherny/json-schema-to-typescript/issues/801), [#720](https://github.com/bcherny/json-schema-to-typescript/issues/720), fixes [#359](https://github.com/bcherny/json-schema-to-typescript/issues/359)).
 - **Six new options.** Without them, output doesn't change:

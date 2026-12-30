@@ -10,8 +10,7 @@ const VARIANTS = {
   // One at a time
   'additionalProperties=false': {additionalProperties: false}, // on purpose: rejects undeclared keys the spec allows
   'declarationStyle=type': {declarationStyle: 'type'},
-  // on purpose for types from other files, which the caller declares. Types from the same file are
-  // left out too: https://github.com/bcherny/json-schema-to-typescript/issues/311
+  // on purpose for types from other files, which the caller declares
   'declareExternallyReferenced=false': {declareExternallyReferenced: false},
   'enableConstEnums=false': {enableConstEnums: false},
   // on purpose: a schema with a mapped `format` and no `type` becomes the mapped type. `string` keeps
@@ -21,7 +20,6 @@ const VARIANTS = {
       ['date', 'date-time', 'email', 'hostname', 'ipv4', 'ipv6', 'time', 'uri', 'uuid'].map(f => [f, 'string']),
     ),
   },
-  // a known bug, to be fixed in 18.0.0: requires every item of a tuple
   ignoreMinAndMaxItems: {ignoreMinAndMaxItems: true},
   inferStringEnumKeysFromValues: {inferStringEnumKeysFromValues: true},
   'maxItems=-1': {maxItems: -1},
@@ -66,8 +64,8 @@ const VARIANTS = {
   },
 }
 
-/** Options that say how to read the schema or lay out the file, not what the types are */
-const NOT_COVERED = ['$refOptions', 'bannerComment', 'cwd', 'format', 'style']
+/** Options that say how to read the schema or lay out the file, not what the types are. (validators.js tests `validators`) */
+const NOT_COVERED = ['$refOptions', 'bannerComment', 'cwd', 'exportSchema', 'format', 'style', 'validateFormats', 'validators']
 
 /** Throws if `defaults` (the library's DEFAULT_OPTIONS) has an option that no option set turns on */
 function assertCovered(defaults) {

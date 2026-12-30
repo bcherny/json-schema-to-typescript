@@ -137,6 +137,49 @@ suite('compileFiles', () => {
     expect(again).toEqual(forward)
   })
 
+  test('the names of items that would be written many times are not for other files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jstt-'))
+    try {
+      const properties = {name: {type: 'string'}, address: {type: 'string'}, language: {type: 'string'}}
+      const friends = {type: 'array', maxItems: 5, items: {type: 'object', properties}}
+      const schemas = {
+        person: {title: 'Person', type: 'object', properties: {friends}},
+        // a definition that is one of those items keeps its name
+        team: {
+          title: 'Team',
+          type: 'object',
+          properties: {lead: {$ref: '#/definitions/Member'}, members: {$ref: 'person.json#/properties/friends'}},
+          definitions: {Member: {$ref: 'person.json#/properties/friends/items'}},
+        },
+        // a name that is imported, even if only for a definition that nothing uses, is taken
+        company: {
+          title: 'Company',
+          type: 'object',
+          properties: {staff: friends},
+          definitions: {Boss: {$ref: 'other.json#/definitions/CompanyStaffItem'}},
+        },
+        other: {title: 'Other', type: 'object', definitions: {CompanyStaffItem: {type: 'object', properties}}},
+        // its index signature repeats the types of what it inherits
+        group: {title: 'Group', extends: {$ref: 'person.json'}, additionalProperties: {type: 'string'}},
+      }
+      const inputs = Object.entries(schemas).map(([name, schema]) => {
+        const filename = join(dir, `${name}.json`)
+        writeFileSync(filename, JSON.stringify(schema))
+        return {filename, outputPath: join(dir, `${name}.d.ts`)}
+      })
+      const [person, team, company, , group] = await compileFiles(inputs, OPTIONS)
+      expect(person).toContain('export type PersonFriendsItem = {')
+      expect(team).toContain('export interface Member {')
+      expect(team).not.toContain('import')
+      expect(company).toMatch(/^import type \{CompanyStaffItem\} /m)
+      expect(company).toContain('export type CompanyStaffItem1 = {')
+      expect(group).toContain('import type {Person} from "./person.js";')
+      expect(group).not.toContain('PersonFriendsItem')
+    } finally {
+      rmSync(dir, {recursive: true, force: true})
+    }
+  })
+
   test('filenames and output paths are relative to `cwd`; no options needed', async () => {
     const fromCwd = await compileFiles(inputsOf(SETS.memo, ''), {cwd: resolve('test/resources')})
     const absolute = await compileFiles(
@@ -174,7 +217,7 @@ suite('compileFiles', () => {
   })
 
   test('the other files of the set are served from memory, not read again through $ref', async () => {
-    // With the $ref parser's own file resolver switched off, a.json's $refs to b.json and
+    // With the file resolver switched off, a.json's $refs to b.json and
     // common.json can only resolve because compileFiles already holds their contents
     const inputs = inputsOf(SETS.memo)
     expect(await compileFiles(inputs, {...OPTIONS, $refOptions: {resolve: {file: false}}})).toEqual(

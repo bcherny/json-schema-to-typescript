@@ -1,0 +1,373 @@
+import type {Style} from './layout'
+import type {DereferencedDocuments} from './resolver'
+import type {AST, ASTWithStandaloneName} from './types/AST'
+import {namesIn} from './items'
+import {ANNOTATION_KEYWORDS} from './keywords'
+import {isDeepEqual} from './objects'
+import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
+import {hasOwn, isPlainObject, UserError} from './utils'
+import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
+
+/*
+ * With the `validators` option, a file has a value next to each type, with the same name:
+ *
+ *   import {Person} from './person.js'
+ *   const person = Person.parse(data)
+ *
+ * It needs nothing at run time, and has only those helpers that its schemas need.
+ */
+
+/** `Issue` and `Validator` stand for names that no type in the file has */
+const INTERFACES = `interface Issue {
+  /** Such as "must be a string" or "is required" */
+  message: string
+  /** The keys that lead to what is wrong */
+  path: (string | number)[]
+}
+
+interface Validator<T> {
+  /** Whether a value is valid */
+  is(value: unknown): value is T
+  /** Returns a valid value as it is. Otherwise throws an error that says all that is wrong, also in its \`issues\` */
+  parse(value: unknown): T
+  /** All that is wrong with a value: nothing, if it is valid */
+  errors(value: unknown): Issue[]
+  /** For libraries that take any validator: https://standardschema.dev */
+  "~standard": {
+    version: 1
+    vendor: string
+    validate(value: unknown): {value: T; issues?: undefined} | {issues: Issue[]}
+    types?: {input: T; output: T}
+  }
+}`
+
+// (also in src/cli.ts, which knows our output by the `vendor`)
+const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?: any) => boolean): Validator<T> {
+  // (the stack is full if a value from a stranger has very many lists in lists, or with some patterns for a very long text)
+  const assertFull = (error: unknown): void => {
+    if (!(error instanceof RangeError)) throw error
+  }
+  const check = (value: unknown): boolean => {
+    try {
+      return run(value)
+    } catch (error) {
+      assertFull(error)
+      return false
+    }
+  }
+  const errors = (value: unknown): Issue[] => {
+    const found: any[] = []
+    try {
+      if (run(value)) return []
+      /* start */
+      run(value, found, [])
+    } catch (error) {
+      assertFull(error)
+      return [{message: "is too long or nested too deeply to check", path: []}]
+    }
+    return found.map(({message, path}) => ({message, path}))
+  }
+  const show = ({message, path}: Issue): string =>
+    path.reduce<string>(
+      (at, key) => at + (/^[A-Za-z_$][\\w$]*$/.test(key + "") ? (at && ".") + key : "[" + JSON.stringify(key) + "]"),
+      ""
+    ) + (path.length ? " " : "The value ") + message
+  return {
+    is: (value): value is T => check(value),
+    errors,
+    parse(value) {
+      if (check(value)) return value as T
+      const issues = errors(value)
+      const shown = issues.slice(0, 20).map(show)
+      if (issues.length > 20) shown.push("and " + (issues.length - 20) + " more")
+      const message = "Not a valid " + name + ":" + (shown.length > 1 ? "\\n- " : " ") + shown.join("\\n- ")
+      throw Object.assign(new Error(message), {name: "ValidationError", issues})
+    },
+    "~standard": {
+      version: 1,
+      vendor: "json-schema-to-typescript",
+      validate: value => (check(value) ? {value: value as T} : {issues: errors(value)})
+    }
+  }
+}`
+
+/** The declarations to add to a file for the types in it */
+export function printValidators(
+  types: ASTWithStandaloneName[],
+  documents: DereferencedDocuments,
+  root: AST,
+  {
+    bannerComment,
+    style: {semi = true},
+    validateFormats,
+  }: {bannerComment?: string; style: Partial<Style>; validateFormats?: boolean | null},
+  /** What else is in the file */
+  text: string,
+): string[] {
+  const isApi = isOpenAPI(documents.root)
+  const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
+  const [own, others] = [typed.filter(_ => _ === root), typed.filter(_ => _ !== root)]
+  const $schema = isApi ? dialectOf(documents.root) : (documents.root as {$schema?: unknown} | undefined)?.$schema
+  documents = {...documents, linked: {...documents.linked, validateFormats, $schema}}
+  const roots: (ValidatorRoot & {name: string})[] = []
+  const comments: string[] = []
+  for (const type of [...own, ...others]) {
+    const schema = schemaFor(type, documents, type === root)
+    if (schema instanceof Error) {
+      comments.push(`// No validator for ${type.standaloneName}: ${schema.message}`)
+    } else {
+      roots.push({name: type.standaloneName, schema: schema.schema})
+    }
+  }
+  const bodies = isApi ? bodiesOf(documents.root, documents.linked.links) : []
+  if (!roots.length && !bodies.length) {
+    return comments
+  }
+  const taken = new Set(types.map(_ => _.standaloneName))
+  // (one letter is only a variable within our functions, which nothing in there needs)
+  const code = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
+  const imported = [...code.matchAll(/\bimport\s([^'"]*?)\bfrom\b/g)]
+    .flatMap(([, names]) => namesIn(names.replace(/[^\s,{]+\s+as\s/g, '')))
+    .filter(_ => _.length > 1)
+  const clash = imported.find(isInternalName)
+  if (clash !== undefined) {
+    throw new UserError(
+      `The bannerComment can't have the name ${JSON.stringify(clash)} with the validators option: they need it. Import it by another name.`,
+    )
+  }
+  const internal = [...taken].find(isInternalName)
+  if (internal !== undefined) {
+    throw new UserError(
+      `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
+    )
+  }
+  const {declarations, checks, limitsTries, skipsFormats, withGlobals} = generateValidators(
+    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, documents.linked)}))],
+    documents.linked,
+    documents.root,
+    new Set([...taken, ...imported]),
+  )
+  const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, new Set([...taken, ...namesIn(text)])))
+  const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
+  if (skipsFormats) {
+    comments.push(
+      "// Formats, such as date, aren't checked: from draft 2019-09 on, JSON Schema has that off by default. The option validateFormats turns it on.",
+    )
+  }
+  const start = limitsTries ? 'tries = 0' : ''
+  const printed = [
+    ...roots.map(
+      ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
+    ),
+    ...(bodies.length ? [printBodies(bodies, validator, checks.slice(roots.length))] : []),
+    ...named(INTERFACES).split('\n\n'),
+    withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
+    ...declarations,
+    // (their layout is for size and not for reading, whatever a project's style is)
+  ]
+  return [
+    ...comments,
+    ...printed.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
+  ]
+}
+
+/**
+ * A value next to the type `operations`, with a validator where that has the type of a JSON body:
+ * `operations.getPet.responses[200].content["application/json"]`
+ */
+function printBodies(bodies: Body[], validator: string, checks: string[]): string {
+  type Tree = Map<string, Tree | string>
+  const tree: Tree = new Map()
+  bodies.forEach(({name, keys}, i) => {
+    let at = tree
+    for (const key of keys.slice(0, -1)) {
+      at.set(key, at.get(key) ?? new Map())
+      at = at.get(key) as Tree
+    }
+    const path = (keys: string[]) =>
+      keys.map(_ => `[${/^(0|[1-9]\d{0,14})$/.test(_) ? _ : JSON.stringify(_)}]`).join('')
+    // (which may be left out)
+    const type =
+      keys[1] === 'requestBody'
+        ? `NonNullable<operations${path(keys.slice(0, 2))}>${path(keys.slice(2))}`
+        : `operations${path(keys)}`
+    // (`as` tells the type also to `isolatedDeclarations`)
+    at.set(
+      keys[keys.length - 1],
+      `/* @__PURE__ */ validator(${JSON.stringify(name)}, ${checks[i]}) as ${validator}<${type}>`,
+    )
+  })
+  const print = (tree: Tree, indent: string): string =>
+    `{\n${[...tree]
+      .map(
+        ([key, _]) =>
+          `${indent}  ${key === '__proto__' ? '["__proto__"]' : JSON.stringify(key)}: ${typeof _ === 'string' ? _ : print(_, `${indent}  `)}`,
+      )
+      .join(',\n')}\n${indent}}`
+  return `export const operations = ${print(tree, '')}`
+}
+
+/** The schema that a type is for, as it was written, or why (also in src/cli.ts, which knows our output by this) there is none */
+function schemaFor(
+  ast: ASTWithStandaloneName,
+  {find, linked, root}: DereferencedDocuments,
+  isRoot: boolean,
+): {schema: unknown} | Error {
+  if (ast.type === 'ENUM') {
+    return new Error('an enum is a value already, so the name is taken')
+  }
+  if (isRoot) {
+    return {schema: root}
+  }
+  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
+  if (schema === undefined || ast.isSourceUnknown) {
+    return new Error('no schema is just for it')
+  }
+  if (isUseOf(schema, ast.standaloneName, linked)) {
+    return new Error('its schema is only used with more beside the $ref')
+  }
+  // (these can say more than the type: that a string has a pattern, for example)
+  return others.every(_ => isSameSchema(_, schema, linked))
+    ? {schema}
+    : new Error('it is the type of several schemas that allow different values')
+}
+
+/** Whether a schema adds to what it refers to, but has the name of that */
+function isUseOf(schema: unknown, name: string, linked: Linked): boolean {
+  const {links, pointerOf} = linked
+  if (!isPlainObject(schema) || typeof (schema as {$ref?: unknown}).$ref !== 'string') {
+    return false
+  }
+  const {$id, $ref, title} = schema as Record<string, string | undefined>
+  const target = links.get($ref!)?.target?.node as {$ref?: string; title?: unknown} | undefined
+  if (title !== undefined || $id !== undefined || !isPlainObject(target)) {
+    return false
+  }
+  const rest = Object.entries(schema as object).filter(
+    ([_, held]) => _ !== '$ref' && !isSilent(_, schema, linked) && !(held === true && OPEN.has(_)),
+  )
+  const targets = new Set<{$ref?: string; title?: unknown}>()
+  for (let next: typeof target = target; isPlainObject(next) && !targets.has(next!);) {
+    targets.add(next!)
+    next = typeof next!.$ref === 'string' ? (links.get(next!.$ref)?.target?.node as typeof target) : undefined
+  }
+  const letters = (_: unknown) =>
+    String(_)
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .toLowerCase()
+  // (a definition has its own name, unless what it refers to has a title)
+  const [parent, holder, key] = [undefined, undefined, ...(pointerOf(schema as object) ?? [])].slice(-3)
+  const isNamed =
+    (/^(?:definitions|\$defs)$/.test(holder ?? '') || (parent === 'components' && holder === 'schemas')) &&
+    (letters(key) === letters(name) || [...targets].every(_ => _.title === undefined))
+  if (!rest.length || isNamed) {
+    return false
+  }
+  const normalize = (_: unknown) => letters(_).replace(/\d+$/, '')
+  const names = [...targets].flatMap(_ => [_.title, pointerOf(_)?.slice(-1)[0]])
+  return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
+}
+
+/** What a schema that is only a `$ref` leads to */
+function follow(schema: unknown, linked: Linked): unknown {
+  const seen = new Set<unknown>()
+  while (isPlainObject(schema) && !seen.has(schema)) {
+    seen.add(schema)
+    const {$ref, type} = schema as {$ref?: string; type?: unknown}
+    const target = linked.links.get($ref!)?.target
+    const isSame = (key: string) =>
+      key === '$ref' || (key === 'type' && isDeepEqual(type, (target?.node as {type?: unknown} | undefined)?.type))
+    if (!target || !Object.keys(schema as object).every(_ => isSame(_) || isSilent(_, schema, linked))) {
+      break
+    }
+    schema = target.node
+  }
+  return schema
+}
+
+function isSilent(key: string, schema: unknown, linked: Linked): boolean {
+  return SILENT.has(key) && !(key === 'format' && isFormatChecked(schema as object, linked))
+}
+
+/** Keywords that no value is checked by (except for some a `format`) */
+const SILENT = new Set([
+  ...ANNOTATION_KEYWORDS,
+  'title',
+  'default',
+  'format',
+  'tsEnumNames',
+  '$id',
+  'id',
+  '$schema',
+  '$anchor',
+  '$comment',
+  'definitions',
+  '$defs',
+])
+
+/** Keywords that refuse no value if they are `true` (`required: true` is about the object with the property) */
+const OPEN = new Set([
+  'additionalItems',
+  'additionalProperties',
+  'items',
+  'nullable',
+  'propertyNames',
+  'required',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+])
+
+/** Keywords with a schema for each of the names that a schema chooses */
+const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentRequired', 'dependentSchemas'])
+
+/** Whether two schemas allow the same values, as far as that is plain to see */
+function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Map<unknown, Set<unknown>>()): boolean {
+  ;[a, b] = [follow(a, linked), follow(b, linked)]
+  if (a === b || comparing.get(a)?.has(b)) {
+    return true
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((_, i) => isSameSchema(_, b[i], linked, comparing))
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) {
+    return isDeepEqual(a, b)
+  }
+  if ([a, b].some(_ => hasOwn(_ as object, '$dynamicRef') || hasOwn(_ as object, '$recursiveRef'))) {
+    return false // (the same words mean something else in another place)
+  }
+  comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
+  const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)
+  const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(key => !isSilent(key, _, linked)))
+  return (
+    keys.length === otherKeys.length &&
+    keys.every(key => {
+      if (!otherKeys.includes(key)) {
+        return false
+      }
+      const [x, y] = [some[key], others[key]]
+      if (key === '$ref') {
+        const [target, other] = [x, y].map(_ => linked.links.get(_ as string)?.target)
+        return target !== undefined && other !== undefined && isSameSchema(target.node, other.node, linked, comparing)
+      }
+      if (key === 'required' && Array.isArray(x) && Array.isArray(y)) {
+        return isDeepEqual([...x].sort(), [...y].sort())
+      }
+      if (!MAPS.has(key) || !isPlainObject(x) || !isPlainObject(y)) {
+        return key === 'const' || key === 'enum' ? isDeepEqual(x, y) : isSameSchema(x, y, linked, comparing)
+      }
+      const [xs, ys] = [x, y] as Record<string, unknown>[]
+      return (
+        Object.keys(xs).length === Object.keys(ys).length &&
+        Object.keys(xs).every(_ => hasOwn(ys, _) && isSameSchema(xs[_], ys[_], linked, comparing))
+      )
+    })
+  )
+}
+
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name
+  for (let i = 1; taken.has(free); i++) {
+    free = `${name}${i}`
+  }
+  return free
+}

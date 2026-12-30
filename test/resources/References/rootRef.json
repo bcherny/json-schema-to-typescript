@@ -1,0 +1,7 @@
+{
+  "$ref": "address.json",
+  "$defs": {
+    "inner": {"$anchor": "inner", "title": "Deep", "type": "object", "properties": {"x": {"$ref": "#/$defs/y"}}},
+    "y": {"title": "Y", "type": "string"}
+  }
+}

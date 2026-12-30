@@ -1,6 +1,6 @@
 /**
- * The name an enum gets from the array around it makes way for a schema that has that name for its own,
- * if there is a type for it: not for a definition that nothing uses, or a title in an example.
+ * The name an enum gets from the array around it makes way for a schema that has that name for its own.
+ * That includes a definition that nothing uses yet, but not a title in an example.
  */
 export const input = {
   title: 'EnumInArrayNamedLikeADefinition',
