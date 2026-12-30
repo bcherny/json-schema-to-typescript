@@ -654,7 +654,7 @@ suite('one output on the command line', () => {
 
   test('takes a folder or a glob, and prints the same without an output', () =>
     withFiles(FILES, dir => {
-      expect(run(dir, '-i', 'schemas', '-o', 'new/types.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+      expect(run(dir, '-i', 'schemas', '-o', 'new/types.d.ts')).toMatchObject({status: 0, stderr: ''})
       const types = readFileSync(join(dir, 'new/types.d.ts'), 'utf-8')
       expect(types.match(/interface Bee/g)).toHaveLength(1)
       expect(types.match(/DO NOT MODIFY/g)).toHaveLength(1)
@@ -666,8 +666,8 @@ suite('one output on the command line', () => {
   test('can be next to the schemas, and be made again', () =>
     withFiles(FILES, dir => {
       for (let i = 0; i < 2; i++) {
-        expect(run(dir, 'schemas', 'schemas/index.d.ts')).toEqual({status: 0, stdout: '', stderr: ''})
-        expect(run(dir, 'schemas', 'schemas/types.ts')).toEqual({status: 0, stdout: '', stderr: ''})
+        expect(run(dir, 'schemas', 'schemas/index.d.ts')).toMatchObject({status: 0, stderr: ''})
+        expect(run(dir, 'schemas', 'schemas/types.ts')).toMatchObject({status: 0, stderr: ''})
       }
     }))
 

@@ -743,9 +743,9 @@ suite('CLI', () => {
       const write = (type: string) => writeFileSync(join(dir, 'schemas/v2/a.json'), JSON.stringify({title: 'A', type}))
       const compile = () => run(`node "${CLI}" -i schemas -o schemas`, undefined, dir)
       write('string')
-      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      expect(await compile()).toMatchObject({error: null, stderr: ''})
       write('number')
-      expect(await compile()).toEqual({error: null, stdout: '', stderr: ''})
+      expect(await compile()).toMatchObject({error: null, stderr: ''})
       expect(readFileSync(join(dir, 'schemas/v2/a.d.ts'), 'utf-8')).toContain('export type A = number')
 
       // One that no schema leads to is skipped too, but not in silence. And a schema is a schema, whatever its name
@@ -1191,7 +1191,7 @@ suite('CLI', () => {
       const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
       return {status, stdout, stderr}
     }
-    const isFine = {status: 0, stdout: '', stderr: ''}
+    const isFine = {status: 0, stderr: ''}
     try {
       mkdirSync(join(directory, 'schemas'))
       // (half of an emoji, which a file can't have)
@@ -1200,13 +1200,13 @@ suite('CLI', () => {
       expect(json2ts('schemas', 'types', '--check').stderr).toContain(`types/b.d.ts (missing)`)
       expect(readdirSync(directory)).toEqual(['schemas'])
 
-      expect(json2ts('schemas', 'types')).toEqual(isFine)
-      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+      expect(json2ts('schemas', 'types')).toMatchObject(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toMatchObject(isFine)
 
       // Git may have changed the line endings
       const types = readFileSync(join(directory, 'types/a.d.ts'), 'utf-8')
       writeFileSync(join(directory, 'types/a.d.ts'), types.replace(/\n/g, '\r\n'))
-      expect(json2ts('schemas', 'types', '--check')).toEqual(isFine)
+      expect(json2ts('schemas', 'types', '--check')).toMatchObject(isFine)
 
       writeFileSync(join(directory, 'schemas/b.json'), '{"const": 3}')
       expect(json2ts('schemas', 'types', '--check')).toEqual({
@@ -1216,12 +1216,12 @@ suite('CLI', () => {
       })
       expect(readFileSync(join(directory, 'types/b.d.ts'), 'utf-8')).toContain('2')
 
-      expect(json2ts('schemas', 'types.d.ts')).toEqual(isFine)
-      expect(json2ts('schemas', 'types.d.ts', '--check')).toEqual(isFine)
+      expect(json2ts('schemas', 'types.d.ts')).toMatchObject(isFine)
+      expect(json2ts('schemas', 'types.d.ts', '--check')).toMatchObject(isFine)
       const amongSchemas = ['schemas', 'schemas/types.ts', '--bannerComment=// mine']
-      expect(json2ts(...amongSchemas)).toEqual(isFine)
-      expect(json2ts(...amongSchemas, '--check')).toEqual(isFine)
-      expect(json2ts(...amongSchemas)).toEqual(isFine)
+      expect(json2ts(...amongSchemas)).toMatchObject(isFine)
+      expect(json2ts(...amongSchemas, '--check')).toMatchObject(isFine)
+      expect(json2ts(...amongSchemas)).toMatchObject(isFine)
       writeFileSync(join(directory, 'schemas/types.ts'), '// mine')
       expect(json2ts(...amongSchemas, '--check').stderr).toContain('types.ts" would be replaced')
       expect(json2ts('schemas/a.json', '--check').stderr).toContain('--check needs an output path')

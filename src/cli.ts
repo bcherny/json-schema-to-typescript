@@ -285,9 +285,11 @@ async function main(argv: minimist.ParsedArgs) {
       process.exit(1)
     }
     const compile = inputCompiler(argIn, argOut, argv as Partial<Options>)
+    let results: Compiled['results'] = []
     const run = async () => {
-      const {results, inputs} = await compile()
-      writeResults(results, inputs)
+      const compiled = await compile()
+      results = compiled.results
+      writeResults(results, compiled.inputs)
     }
     if (argv.watch) {
       assertWatchable(argIn, argOut)
@@ -295,6 +297,10 @@ async function main(argv: minimist.ParsedArgs) {
       await watcher.start(run)
     }
     await run()
+    const written = new Set(results.flatMap(([, outputPath]) => outputPath || []))
+    if (written.size) {
+      printSuccess(`Wrote ${describeFiles(written, results)}`, written)
+    }
   } catch (e) {
     printError(e)
     // (once it is all written: `process.exit` drops what a pipe hasn't taken yet)
@@ -380,6 +386,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     )
   }
   let entries: Config[] | undefined
+  let results: Compiled['results'] = []
   const run = async () => {
     const loaded = await loadConfig(config)
     isConfigNew = loaded !== entries
@@ -388,7 +395,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     }
     const compiled = await allOrMistakes(loaded.map(async _ => configCompiler(_, config.name)()))
     config.files.forEach(_ => watcher?.watchPath(_)) // (a function can import more)
-    const results = compiled.flatMap(_ => _.results)
+    results = compiled.flatMap(_ => _.results)
     assertDistinctOutputs(results, config.name)
     writeResults(
       results,
@@ -421,13 +428,72 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   } finally {
     process.off('exit', onExit)
   }
-  const [file] = updated
-  const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
-  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
-  print(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
+  printSuccess(updated.size ? `Updated ${describeFiles(updated, results)}` : 'No types changed', updated)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
+
+/** Says what a run did, unless the types themselves went to the same place, through a path such as `/dev/stdout` */
+function printSuccess(change: string, written: Set<string>): void {
+  const descriptor = isFile(1) ? 2 : 1 // (in a file it would be taken for types)
+  const print = descriptor === 2 ? console.error : console.log
+  if (isCheck) {
+    print('The types are up to date')
+  } else if (![...written].some(_ => leadsTo(_, descriptor))) {
+    print(`${change} (${Math.round(performance.now())} ms)`)
+  }
+}
+
+function leadsTo(path: string, descriptor: number): boolean {
+  try {
+    const {dev, ino} = fstatSync(descriptor, {bigint: true})
+    return idOf(path) === `${dev}:${ino}`
+  } catch {
+    return false // (it is closed)
+  }
+}
+
+/** How many files, or the one and the types in it: `person.d.ts with Person and Address` */
+function describeFiles(paths: Set<string>, results: Compiled['results']): string {
+  if (paths.size > 1) {
+    return `${paths.size} files`
+  }
+  const [path] = paths
+  const names = exportedNames(results.find(([, outputPath]) => outputPath === path)![0])
+  const shown = names.length > MAX_NAMES ? [...names.slice(0, MAX_NAMES), `${names.length - MAX_NAMES} more`] : names
+  const list = [shown.slice(0, -1).join(', '), ...shown.slice(-1)].filter(Boolean).join(' and ')
+  return path + (list && ` with ${list}`)
+}
+
+const MAX_NAMES = 3
+
+/**
+ * The types that no other type uses come first, as that of the schema itself is most likely one of them, and aliases
+ * last. (Types that refer to each other are all used)
+ */
+function exportedNames(types: string): string[] {
+  const kinds = new Map([...types.matchAll(EXPORTED_TYPE)].map(([, kind, name]) => [name, kind]))
+  const names = [...kinds.keys()]
+  if (names.length <= MAX_NAMES) {
+    return names
+  }
+  const ranks = new Map(names.map(_ => [_, 0]))
+  // Lines of comments, and what `exportSchema` and `validators` add, which starts with a constant or function
+  const others =
+    /^ *\/?\*.*|^(?:export )?(?:const (?!enum )|function )[^]*?(?=^export (?:const enum|interface|type|enum) |(?![^]))/gm
+  const declarations = types.replace(others, '').split(/^(?=export )/m)
+  for (const declaration of declarations) {
+    const [own] = [...declaration.matchAll(EXPORTED_TYPE)].map(_ => _[2])
+    for (const [word] of declaration.matchAll(/[\w$\u0080-\uffff]+/g)) {
+      if (word !== own && ranks.has(word)) {
+        ranks.set(word, kinds.get(word) === 'interface' ? 1 : 2)
+      }
+    }
+  }
+  return names.sort((a, b) => ranks.get(a)! - ranks.get(b)!)
+}
+
+const EXPORTED_TYPE = /^export (?:const )?(interface|type|enum) ([^\s<={]+)/gm
 
 /** What the Vite plugin gets to know, if that started this process */
 export type Message = {outputs: string[]} | {mistakes: string[]}

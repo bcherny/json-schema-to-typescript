@@ -17,6 +17,13 @@ npx json2ts -i 'schemas/**/*.json' -o types/
 npx json2ts -i schemas/ -o types.d.ts
 ```
 
+It tells you what it wrote, and the names to import:
+
+```
+$ npx json2ts -i person.json -o person.d.ts
+Wrote person.d.ts with Person and Address (95 ms)
+```
+
 To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
 
 ## Config file

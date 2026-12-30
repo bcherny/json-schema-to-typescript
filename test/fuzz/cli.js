@@ -440,7 +440,13 @@ function isSchema(path, content) {
 }
 
 /** The errors of several files are printed in the order that they are found, which can be any */
-const sorted = result => ({...result, stderr: result.stderr.split('\n').sort()})
+// (what it wrote, and how long that took. It says so on stderr if stdout, here that of this process, is a file)
+const withoutTime = output => output.replace(/^Wrote .* \(\d+ ms\)\n/m, '')
+const sorted = result => ({
+  ...result,
+  stdout: withoutTime(result.stdout),
+  stderr: withoutTime(result.stderr).split('\n').sort(),
+})
 
 class Broken extends Error {}
 function must(holds, rule, ...details) {
@@ -629,7 +635,9 @@ async function check(scenario, run = runHere) {
     }
     const {code, stdout, stderr} = await run(other.args, other.cwd, stdin)
     must(
-      code === result.code && stdout === result.stdout && isDeepStrictEqual(snapshot(other.project), after),
+      code === result.code &&
+        withoutTime(stdout) === withoutTime(result.stdout) &&
+        isDeepStrictEqual(snapshot(other.project), after),
       'The same command written in another way does the same',
       ...told,
       {args: other.args, code, stdout, stderr},
