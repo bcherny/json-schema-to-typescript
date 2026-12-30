@@ -355,6 +355,21 @@ suite('keywords as older drafts and OpenAPI have them', () => {
     expect(await valid({extends: [A, {$ref: '#/definitions/B'}], definitions: {B}}, values)).toEqual([{a: '', b: ''}])
   })
 
+  test('schemas in a list of types', async () => {
+    const type = ['string', {type: 'object', properties: {a: {type: 'number', required: true}}}]
+    for (const $schema of ['http://json-schema.org/draft-03/schema#', undefined]) {
+      expect(await valid({$schema, type}, ['a', 1, {a: 1}, {}])).toEqual(['a', {a: 1}])
+      const inRequired = {$schema, type: 'object', properties: {p: {type}}, required: ['p']}
+      expect(await valid(inRequired, [{p: 'a'}, {p: 1}, {}])).toEqual([{p: 'a'}])
+    }
+  })
+
+  test('a dynamic reference that leads nowhere is only an error if it is used', async () => {
+    const lost = {$dynamicRef: '#missing'}
+    expect(await valid({$defs: {lost}, type: 'string'}, ['a', 1])).toEqual(['a'])
+    await expect(rootOf({properties: {lost}})).rejects.toThrow('#missing')
+  })
+
   test('divisibleBy and disallow', async () => {
     expect(await valid({divisibleBy: 2}, [2, 3, 'a'])).toEqual([2, 'a'])
     expect(await valid({disallow: 'string'}, ['a', 1])).toEqual([1])
@@ -813,6 +828,40 @@ suite('which types get a validator', () => {
     expect(await generate({title: 'Color', enum: ['r', 'g'], tsEnumNames: ['Red', 'Green']})).toContain(
       '// No validator for Color: an enum is a value already, so the name is taken',
     )
+  })
+
+  test('what the banner imports', async () => {
+    const schema = {type: 'array', uniqueItems: true, items: {enum: [...'abcdefghijk']}}
+    const code = await generate(schema, {bannerComment: "// a size\nimport {Set, z} from 'size'"})
+    expect(code).toContain('new globalThis.Set<any>(')
+    expect(code).not.toMatch(/new Set\b/)
+    await generate(schema, {
+      bannerComment: "import * as size1 from 'a'; import {size as sizeOf} from 'lodash'\nsize1.size",
+    })
+    await expect(generate(schema, {bannerComment: "import {validator} from 'a'"})).rejects.toThrow(
+      `can't have the name "validator"`,
+    )
+  })
+
+  test('a type called Math', async () => {
+    const schema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $defs: {m: {title: 'Math', type: 'string'}},
+      anyOf: [{prefixItems: [{$ref: '#/$defs/m'}]}, {items: {type: 'number'}}],
+      unevaluatedItems: false,
+    }
+    expect((await rootOf(schema)).is(['a'])).toBe(true)
+    expect((await rootOf(schema)).is(['a', 'b'])).toBe(false)
+  })
+
+  test('one type of several schemas, of which one is only a copy', async () => {
+    const code = await generate({
+      properties: {
+        a: {type: 'string', anyOf: [{title: 'Code', minLength: 5}, {maxLength: 2}]},
+        b: {anyOf: [{title: 'Code', type: 'string', pattern: '^x'}, {type: 'number'}]},
+      },
+    })
+    expect(code).toContain('// No validator for Code: ')
   })
 
   test('names of our own give way to those that the file has', async () => {

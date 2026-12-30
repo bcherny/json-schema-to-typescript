@@ -653,6 +653,7 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
         keepDefinitions(kept, all)
       }
       kept.mergedSources = sources
+      kept.isSourceUnknown = all.some(_ => !_.source || _.isSourceUnknown)
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       for (const ast of all.filter(_ => _ !== kept)) {
         replacements.set(ast, kept)

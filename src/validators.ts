@@ -6,7 +6,7 @@ import {hasOwn, isPlainObject, UserError} from './utils'
 /** What `linkReferences` found, with `isDynamicKept` */
 export interface Linked {
   links: Links
-  dynamicLinks: ReadonlyMap<object, DynamicLink>
+  dynamicLinks: ReadonlyMap<object, DynamicLink | Error>
   resourceOf: (node: unknown) => Resource | undefined
   pointerOf: PointerOf
   /** Whether to check each `format`. By default, the draft of the schema says so */
@@ -434,7 +434,7 @@ class ValidatorGenerator {
     /** What to call the functions for some schemas */
     private readonly rootNames: Map<unknown, string>,
   ) {
-    this.isDynamic = [...linked.dynamicLinks.values()].some(_ => _.anchor !== undefined)
+    this.isDynamic = [...linked.dynamicLinks.values()].some(_ => !(_ instanceof Error) && _.anchor !== undefined)
   }
 
   /** Whether there is a `format` that isn't checked, as the draft says so */
@@ -692,6 +692,11 @@ class ValidatorGenerator {
       if (typeof schema.divisibleBy === 'number') {
         schema.multipleOf ??= schema.divisibleBy
       }
+      if (Array.isArray(schema.type) && (schema.type as unknown[]).some(isPlainObject)) {
+        const anyOf = (schema.type as unknown[]).map(_ => (isPlainObject(_) ? _ : {type: _}))
+        schema.allOf = [...listOf(schema.allOf), {anyOf}] as Schema['allOf']
+        delete schema.type
+      }
       const refused: unknown[] = [schema.disallow].flat()
       const isKnown = refused.every(
         _ => isPlainObject(_) || (typeof _ === 'string' && (_ === 'any' || hasOwn(TYPE_TESTS, _))),
@@ -767,6 +772,9 @@ class ValidatorGenerator {
       targets.push(link.target.node)
     }
     const dynamic = this.linked.dynamicLinks.get(schema)
+    if (dynamic instanceof Error) {
+      throw dynamic
+    }
     if (dynamic) {
       targets.push(dynamic.anchor === undefined ? dynamic.node : (scope.get(dynamic.anchor) ?? dynamic.node))
     }
@@ -1034,7 +1042,7 @@ class ValidatorGenerator {
       const isTypeEnough =
         isRequired &&
         isPlainObject(property) &&
-        typesOf(property as Schema) &&
+        typesOf(this.read(property as object)) &&
         !hasReference(property) &&
         this.isInlined(property as Schema, x)
       const inner = this.check(property, x, keys, scope, undefined, {
@@ -1169,7 +1177,7 @@ class ValidatorGenerator {
         inner && `for (let ${i} = ${first.length}; ${i} < ${v}.length; ${i}++) {\n${declare(x, `${v}[${i}]`, inner)}}\n`
     }
     if (u && (first.length || rest !== undefined)) {
-      code += `${u}.count = ${rest === undefined ? `Math.max(${u}.count, ${first.length})` : '1 / 0'}\n`
+      code += `${u}.count = ${rest === undefined ? `${this.global('Math')}.max(${u}.count, ${first.length})` : '1 / 0'}\n`
     }
     if (contains !== undefined) {
       this.revisiting.add(this.current)

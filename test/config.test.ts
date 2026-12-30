@@ -219,17 +219,28 @@ suite('json2ts with a config file', () => {
     p.config("{input: 'schemas', output: 'types'}")
     const input = '{"title": "FromInput"}'
     expect(p.run(['-'], {input}).stdout).toContain('FromInput')
-    // (`spawnSync` of Bun hands over a file)
-    const piped = spawn('node', [CLI], {cwd: p.top})
-    piped.stderr.on('data', data => (p.output += data))
-    piped.stdin.end(input)
-    expect(await new Promise<number | null>(_ => piped.once('close', _))).toBe(1)
-    expect(p.output).toContain('run json2ts - (with a dash)')
-    expect(p.read('types/address.d.ts')).toBeUndefined()
     const file = openSync(join(p.top, 'a.json'), 'r')
     const {stdout} = spawnSync('node', [CLI], {cwd: p.top, stdio: [file, 'pipe', 'pipe'], encoding: 'utf-8'})
     closeSync(file)
     expect(stdout).toContain('FromInput')
+  })
+
+  test('leaves what is on standard input to others, and says so where it may be a schema', () => {
+    const p = project({...SCHEMAS, 'a.json': '{"title": "FromInput"}'})
+    p.config("{input: 'schemas', output: 'types'}")
+    const sh = (command: string) =>
+      spawnSync('sh', ['-c', command.replace(/json2ts/g, `node '${CLI}'`)], {cwd: p.top, encoding: 'utf-8'})
+    if (process.platform !== 'win32') {
+      expect(sh('printf "a\\nb\\n" | while read x; do echo $x; json2ts --check >&2 || json2ts >&2; done').stdout).toBe(
+        'a\nb\n',
+      )
+      const {status, stderr} = sh('cat a.json | json2ts > out.ts')
+      expect(status).toBe(1)
+      expect(stderr).toContain('run json2ts - (with a dash)')
+      expect(p.read('out.ts')).toBe('')
+    }
+    p.succeed()
+    expect(p.run(['--check'], {input: 'a.json\n'})).toMatchObject({status: 0, stderr: ''})
   })
 
   test('fails if a promise never resolves, and ends if something is left open', () => {
@@ -405,6 +416,25 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
       await Bun.sleep(150)
     }
     await p.until(() => !!p.read('a.d.ts')?.includes('v4'))
+  }, 60_000)
+
+  test('the schemas of one entry are deleted', async () => {
+    const p = project({...SCHEMAS, 'other/a.json': '{"title": "A", "type": "string"}', 'b.json': '{"title": "B"}'})
+    p.config(`[
+      {input: 'schemas', output: 'types'},
+      {input: 'other', output: 'others', imports: true},
+      {input: 'b.json', output: 'b.d.ts'},
+    ]`)
+    await p.watch()
+    rmSync(join(p.top, 'other'), {recursive: true})
+    rmSync(join(p.top, 'b.json'))
+    await p.until(() => p.output.includes('There is no "other" any more') && p.output.includes('no "b.json" any more'))
+    await p.until(() => p.read('others/a.d.ts') === undefined)
+    p.write('schemas/address.json', ADDRESS.replace('city', 'town'))
+    await p.until(() => !!p.read('types/address.d.ts')?.includes('town'))
+    p.write('other/a.json', '{"title": "A", "type": "number"}')
+    p.write('b.json', '{"title": "B", "type": "number"}')
+    await p.until(() => !!p.read('others/a.d.ts')?.includes('number') && !!p.read('b.d.ts')?.includes('number'))
   }, 60_000)
 
   test('two entries go on to have one output', async () => {

@@ -144,7 +144,8 @@ export interface Linked {
   /** The part of a document with an `$id` of its own, or the whole, that a schema is in */
   resourceOf: (node: unknown) => Resource | undefined
   /** Only with `isDynamicKept` */
-  dynamicLinks: Map<object, DynamicLink>
+  /** An error for one that leads nowhere, which only matters if it is used */
+  dynamicLinks: Map<object, DynamicLink | Error>
   /** What an object in a document was found to be, if it was looked at. (An enum's values are not) */
   kindOf: (node: unknown) => Kind | undefined
   /** Where the dynamic reference that is left in a schema leads, if the document being compiled is always the outermost */
@@ -898,12 +899,13 @@ export async function linkReferences(
   }
   links.forEach(_ => lead(_.resource, _.target))
   dynamicRefs.forEach(({node, resource}) => lead(resource, follow((node.$dynamicRef ?? node.$recursiveRef)!, resource)))
-  const dynamicLinks = new Map<object, DynamicLink>()
+  const dynamicLinks = new Map<object, DynamicLink | Error>()
   for (const {node, resource} of dynamicRefs.splice(0, isDynamicKept ? Infinity : 0)) {
     const $ref = (node.$dynamicRef ?? node.$recursiveRef) as string
     const target = follow($ref, resource)
     if (!target) {
-      throw new RefError(`Unable to follow the reference ${JSON.stringify($ref)}`)
+      dynamicLinks.set(node, new RefError(`Unable to follow the reference ${JSON.stringify($ref)}`))
+      continue
     }
     const {recursive, dynamicAnchors} = {
       recursive: isObject(target.node) && (target.node as JSONSchema).$recursiveAnchor === true,

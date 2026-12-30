@@ -84,7 +84,7 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. If you use opena
   export default defineConfig({plugins: [json2ts()]})
   ```
 
-- **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
+- **Faster.** `json2ts` takes about 10% less time, and gives the same types.
 
 ## 18.0.0
 

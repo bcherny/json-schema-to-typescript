@@ -352,6 +352,26 @@ suite('the exported schema is what was written', () => {
 })
 
 suite('what a validator could not find is put into the definitions', () => {
+  test('not from a file of another draft where a keyword means something else', async () => {
+    const [OLD, SEVEN, NEW] = ['draft-04', 'draft-07', 'draft/2020-12'].map(_ => `https://json-schema.org/${_}/schema#`)
+    const link = (from: string, to: string, b: object) =>
+      exportedFromFile({
+        'a.json': {$schema: from, properties: {b: {$ref: 'b.json#/definitions/b'}}},
+        'b.json': {$schema: to, definitions: {b: {properties: {c: b}}}},
+      })
+    const cases: [string, string, object][] = [
+      [SEVEN, OLD, {minimum: 1, exclusiveMinimum: true}],
+      [OLD, SEVEN, {exclusiveMinimum: 1}],
+      [NEW, SEVEN, {items: [{type: 'string'}]}],
+    ]
+    for (const [from, to, b] of cases) {
+      await expect(link(from, to, b)).rejects.toThrow(/b\.json", which a \$ref leads to, is written for another draft/)
+      expect((await link(to, to, b)).properties.b.$ref).toBeDefined()
+    }
+    expect((await link(NEW, SEVEN, {items: {const: 1}, exclusiveMinimum: 1})).$defs.b).toBeDefined()
+    expect((await link(OLD, SEVEN, {const: 1})).properties.b.$ref).toBeDefined()
+  })
+
   test('files, definitions in them, and files that lead back', async () => {
     const files = {
       'person.json': {
@@ -786,6 +806,15 @@ suite('exportSchema on the command line', () => {
       expect(again).toMatchObject({status: 0, stderr: ''})
       expect(again.texts[0]).toContain('minLength')
     }
+  })
+
+  test("a config file without a banner does not get types in place of somebody's code", async () => {
+    const mine = 'export const isSchema: boolean = check()\n'
+    const config = "export default {input: 'schemas', output: 'src', exportSchema: true}"
+    const files = {...FILES, 'json2ts.config.mjs': config, 'src/person.ts': mine}
+    const {status, texts} = await run(files, [], ['src/person.ts'])
+    expect(status).toBe(1)
+    expect(texts).toEqual([mine])
   })
 
   test('a schema called .d.json gets a .ts file too', async () => {
