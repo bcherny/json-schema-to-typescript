@@ -22,6 +22,19 @@ const person = Person.parse(await request.json()) // a Person, or an error that 
 
 You need no other package. This is experimental, so tell us what you think. See [Validators](docs/validators.md).
 
+- **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
+
+  ```ts
+  import {defineConfig} from 'json-schema-to-typescript'
+
+  export default defineConfig([
+    {input: 'schemas', output: 'src/types', additionalProperties: false},
+    {input: () => schemaFromCode(), output: 'src/order.d.ts'},
+  ])
+  ```
+
+  Nothing changes in a project without such a file.
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

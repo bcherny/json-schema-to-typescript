@@ -361,8 +361,11 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
   return names.flatMap(_ => [path.resolve(_), path.resolve(cwd, _)])
 }
 
-/** @param file the path that `schema` was read from, if that is known */
-async function compileDocument(
+/**
+ * @param file the path that `schema` was read from, if that is known
+ * @internal
+ */
+export async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options>,
@@ -747,5 +750,7 @@ function optionsKey(options: Options): string | undefined {
   }
 }
 
+export {defineConfig} from './defineConfig'
+export type {Config, FileConfig, FunctionConfig} from './defineConfig'
 export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'
