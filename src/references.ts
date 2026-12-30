@@ -7,6 +7,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
+import {type ApiKind, isApiKind, isOpenAPI, kindIn} from './openapi'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
@@ -68,7 +69,7 @@ export interface Document {
 }
 
 /** What is expected somewhere: a schema (or a list of them), a map of them, or anything, under an unknown keyword */
-type Kind = 'schema' | 'map' | 'unknown' | 'data'
+type Kind = 'schema' | 'map' | 'unknown' | 'data' | ApiKind
 
 interface Reference {
   /** As it was written */
@@ -193,6 +194,7 @@ export async function linkReferences(
   pointerOf: PointerOf
   resourceOf: (node: unknown) => Resource | undefined
   dynamicLinks: Map<object, DynamicLink>
+  eachSchema: (visit: (schema: JSONSchema, key: string | undefined) => void) => void
 }> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
@@ -213,7 +215,8 @@ export async function linkReferences(
   const candidates = new Map<object, {resource: Resource; outer: Resource}>()
   const dynamicRefs: Array<{node: JSONSchema; resource: Resource}> = []
 
-  function addDocument(root: unknown, location: string): Document {
+  /** @param kind what the reference expects that leads to it, if that isn't a schema */
+  function addDocument(root: unknown, location: string, kind: Kind = 'schema'): Document {
     const document: Document = {
       root,
       location,
@@ -230,9 +233,23 @@ export async function linkReferences(
     const {$schema, definitions, $defs} = (isObject(root) ? root : {}) as JSONSchema
     // (without a `$schema`, by the spelling)
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
+    const isApi = isOpenAPI(root)
+    // (no version of OpenAPI has `id`)
     const draft =
-      typeof $schema === 'string' ? draftOf($schema) : {refOverridesSiblings, hasLegacyId: $defs === undefined}
-    visit(root, addResource(document, root, NO_BASE, draft), 'schema')
+      typeof $schema === 'string'
+        ? draftOf($schema)
+        : {refOverridesSiblings, hasLegacyId: $defs === undefined && !isApi && !isApiKind(kind)}
+    const resource = addResource(document, root, NO_BASE, draft)
+    if (isApi) {
+      // https://spec.openapis.org/oas/v3.2.0.html#oas-self
+      const {$self} = root as {$self?: unknown}
+      const uri = typeof $self === 'string' ? resolveUri($self, NO_BASE) : undefined
+      if (uri) {
+        resource.uri = uri
+        document.byUri.set(uri, resource)
+      }
+    }
+    visit(root, resource, isApi ? 'openapi:document' : kind)
     return document
   }
 
@@ -263,7 +280,9 @@ export async function linkReferences(
     let place = places.get(node)
     // (a file, or a definition, that turns out to be a map of schemas is read again: `default` is a name there)
     const isMap = kind === 'map' && place?.kind === 'schema'
-    if (place?.kind && (kind === 'unknown' || place.kind !== 'unknown') && !isMap) {
+    // (nor is it known of a file at first that all of it is a path of an OpenAPI document)
+    const isApiPart = isApiKind(kind) && !isApiKind(place?.kind)
+    if (place?.kind && (kind === 'unknown' || place.kind !== 'unknown') && !isMap && !isApiPart) {
       if (kind === 'schema' && isObject(node)) {
         readNames(node, resource) // (one JavaScript object in two places can have a name in both)
       }
@@ -322,6 +341,11 @@ export async function linkReferences(
       }
       if (Array.isArray(node)) {
         visit(value, resource, kind)
+      } else if (isApiKind(kind)) {
+        const kindOfValue = kindIn(kind, key)
+        if (kindOfValue) {
+          visit(value, resource, kindOfValue)
+        }
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
@@ -474,7 +498,7 @@ export async function linkReferences(
       return
     }
     const isNew = !reading.has(location)
-    await readOnce(location)
+    await readOnce(location, kindOfFile($ref, node))
     if (missingFiles.has(location)) {
       if (whereIs($ref, resource, node)?.location === location) {
         throw missingFiles.get(location)
@@ -496,7 +520,7 @@ export async function linkReferences(
       throw missingFile // (`{$id: "https://example.com/address", $ref: "address"}` is not itself)
     }
     if (!resourceAt(where, node)) {
-      await readOnce(where.location).catch(error => {
+      await readOnce(where.location, kindOfFile($ref, node)).catch(error => {
         throw missingFile
           ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
           : error
@@ -504,20 +528,26 @@ export async function linkReferences(
     }
   }
 
-  function readOnce(location: string): Promise<void> {
+  /** What a file is, going by the reference that it is read for */
+  function kindOfFile($ref: string, node: object): Kind {
+    const {kind} = referenceAt.get(node) ?? {}
+    return isApiKind(kind) && !splitRef($ref)[1] ? kind : 'schema'
+  }
+
+  function readOnce(location: string, kind?: Kind): Promise<void> {
     if (!reading.has(location)) {
-      reading.set(location, readDocument(location))
+      reading.set(location, readDocument(location, kind))
     }
     return reading.get(location)!
   }
 
-  async function readDocument(location: string): Promise<void> {
+  async function readDocument(location: string, kind?: Kind): Promise<void> {
     try {
       const root = await read(location)
       if (isMain(root, location)) {
         documents.set(location, main)
       } else {
-        addDocument(root, location)
+        addDocument(root, location, kind)
       }
     } catch (error) {
       if (!(error instanceof RefError && error.isMissing && isLocal(location))) {
@@ -536,7 +566,7 @@ export async function linkReferences(
   async function loadFileWithId(id: string): Promise<void> {
     if (!byId.has(id) && !findById(id)) {
       const locations = (await idsOfFiles?.())?.get(id) ?? []
-      await Promise.all(locations.filter(_ => !documents.has(_)).map(readOnce))
+      await Promise.all(locations.filter(_ => !documents.has(_)).map(_ => readOnce(_)))
     }
   }
 
@@ -659,6 +689,11 @@ export async function linkReferences(
       }
     }
     return {node}
+  }
+
+  /** Calls `visit` with each schema that was found, and the key that it is under */
+  function eachSchema(visit: (schema: JSONSchema, key: string | undefined) => void): void {
+    places.forEach(({kind, key}, node) => kind === 'schema' && isObject(node) && visit(node, key))
   }
 
   function pointerOf(node: object): string[] | undefined {
@@ -844,7 +879,7 @@ export async function linkReferences(
   for (const document of documents.values()) {
     document.isContextual = contextual.some(_ => leadsTo(document, _))
   }
-  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks}
+  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks, eachSchema}
 }
 
 export interface InlineOptions {

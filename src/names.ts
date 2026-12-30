@@ -1,6 +1,6 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
-import {NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {Api, NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
 import {SameTypes} from './defaults'
 import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
@@ -143,6 +143,10 @@ export function nameOf(
   options: Options,
 ): Wish | undefined {
   const {title, $id} = schema
+  const ownName = schema[Api]?.name
+  if (ownName !== undefined) {
+    return {name: ownName, source: 'customName'}
+  }
   // (the normalizer gives the target of a `$ref` an `$id` after it, and some an `$id` after their key)
   const sourceOfId = schema[Referenced]?.isId ? '$ref' : schema[NamedByKey] ? 'key' : '$id'
   const custom = options.customName?.(schema, definitionKey)

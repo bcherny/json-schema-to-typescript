@@ -1,0 +1,649 @@
+import {inDocumentPointerValue} from './pointer'
+import type {Links} from './references'
+import {quote} from './syntax'
+import type {Style} from './layout'
+import {Api, ApiMark, JSONSchema} from './types/JSONSchema'
+import {hasOwn, isPlainObject, setOwn} from './utils'
+
+/*
+ * OpenAPI documents: https://spec.openapis.org/oas/v3.2.0.html, and the same for v3.0.4 and v3.1.1.
+ *
+ * `describeApi` makes one schema of a document, whose types say what each path, operation and component is. So all the
+ * other phases need to know next to nothing about OpenAPI. The types have the shape that openapi-typescript 7 gives
+ * them, since openapi-fetch and other libraries read that:
+ *
+ *   paths["/pets/{id}"]["get"]               what the operation takes and returns
+ *   operations["getPet"]                     the same, by its operationId
+ *   components["schemas"]["Pet"]             a schema, which is also exported as `Pet`
+ */
+
+/** Something in an OpenAPI document that isn't a schema */
+type Node = Record<string, unknown>
+
+export function isOpenAPI(document: unknown): boolean {
+  if (!isPlainObject(document)) {
+    return false
+  }
+  const {openapi, info} = document as Node
+  // (an unquoted `openapi: 3.0` is a number in YAML)
+  return (
+    /^3\.\d/.test(['string', 'number'].includes(typeof openapi) ? String(openapi) : '') &&
+    isPlainObject(info) &&
+    ['paths', 'components', 'webhooks'].some(_ => isPlainObject((document as Node)[_])) &&
+    // (somebody who adds these wants the types of those: our docs once said to)
+    !['$defs', '$ref', 'definitions', 'properties', 'type'].some(_ => hasOwn(document as object, _))
+  )
+}
+
+////////////////////////////////////////////     where the schemas are
+
+/** What there can be in a document, by the name that the specification has for it */
+export type ApiKind = `openapi:${string}`
+
+/** What is in each kind, by key; `*` is for all other keys. What isn't listed holds no schemas */
+const KINDS: Record<ApiKind, Record<string, ApiKind | 'map' | 'schema'>> = {
+  'openapi:document': {
+    components: 'openapi:components',
+    paths: 'openapi:pathItems',
+    webhooks: 'openapi:pathItems',
+  },
+  'openapi:components': {
+    callbacks: 'openapi:callbacks',
+    headers: 'openapi:parameters',
+    mediaTypes: 'openapi:content', // 3.2
+    parameters: 'openapi:parameters',
+    pathItems: 'openapi:pathItems', // 3.1
+    requestBodies: 'openapi:bodies',
+    responses: 'openapi:bodies',
+    schemas: 'map',
+  },
+  'openapi:pathItems': {'*': 'openapi:pathItem'},
+  'openapi:pathItem': {
+    additionalOperations: 'openapi:operations', // 3.2
+    parameters: 'openapi:parameters',
+    servers: 'openapi:data',
+    '*': 'openapi:operation',
+  },
+  'openapi:operations': {'*': 'openapi:operation'},
+  'openapi:operation': {
+    callbacks: 'openapi:callbacks',
+    parameters: 'openapi:parameters',
+    requestBody: 'openapi:body',
+    responses: 'openapi:bodies',
+  },
+  'openapi:callbacks': {'*': 'openapi:pathItems'},
+  /** (a list of parameters is one of these, as is a map of them) */
+  'openapi:parameters': {'*': 'openapi:parameter'},
+  /** Or a header, which has the same in it */
+  'openapi:parameter': {content: 'openapi:content', schema: 'schema'},
+  'openapi:bodies': {'*': 'openapi:body'},
+  /** A request body or a response */
+  'openapi:body': {content: 'openapi:content', headers: 'openapi:parameters'},
+  'openapi:content': {'*': 'openapi:media'},
+  'openapi:media': {itemSchema: 'schema', schema: 'schema'},
+  'openapi:data': {},
+}
+
+export function isApiKind(kind: string | undefined): kind is ApiKind {
+  return kind !== undefined && kind.startsWith('openapi:')
+}
+
+/** What the value of `key` is, in something of this kind. Undefined for what has no schemas in it, such as an example */
+export function kindIn(kind: ApiKind, key: string): ApiKind | 'map' | 'schema' | undefined {
+  const kinds = KINDS[kind]
+  if (hasOwn(kinds, key) && key !== '*') {
+    return kinds[key]
+  }
+  // (a component can have any name)
+  return key.startsWith('x-') && ['openapi:pathItem', 'openapi:pathItems'].includes(kind) ? undefined : kinds['*']
+}
+
+////////////////////////////////////////////     what the schemas say
+
+/**
+ * The name of a schema in an OpenAPI document is its key in `components.schemas`, whatever its `title` or `$id`. Many
+ * tools write a title for every property, such as `Pet Name`, which is no name for a type.
+ */
+export function useTitlesAsComments(schema: JSONSchema, key: string | undefined): void {
+  delete schema.$id // (references to it are linked)
+  const {title, description} = schema
+  if (title === undefined) {
+    return
+  }
+  delete schema.title
+  const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+  if (typeof title !== 'string' || !title.trim() || lettersOf(title) === lettersOf(key ?? '')) {
+    return
+  }
+  if (description === undefined) {
+    schema.description = title
+  } else if (typeof description === 'string' && !lettersOf(description).startsWith(lettersOf(title))) {
+    schema.description = `${title}\n\n${description}`
+  }
+}
+
+/**
+ * A `discriminator` names a property whose value says which of several schemas applies. So the property gets that value
+ * in each of those schemas, which lets TypeScript narrow their union:
+ * https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
+ */
+export function readDiscriminators(document: unknown, links: Links): void {
+  const schemas = nodeIn(nodeIn(document as Node, 'components'), 'schemas')
+  const names = new Map<unknown, string>()
+  const linkOf = (node: unknown) => (isPlainObject(node) ? links.get((node as Node).$ref as string) : undefined)
+  /** What it is another name for, if that is all that it is */
+  const follow = (node: unknown): unknown => {
+    for (let hops = 0; hops < 100 && linkOf(node)?.target && Object.keys(node as object).length === 1; hops++) {
+      node = linkOf(node)!.target!.node
+    }
+    return node
+  }
+  Object.keys(schemas).forEach(_ => names.has(follow(schemas[_])) || names.set(follow(schemas[_]), _))
+
+  /** The schemas that have each one in their `allOf` */
+  const heirs = new Map<unknown, Set<Node>>()
+  const unions: {node: Node; discriminator: Node}[] = []
+  const seen = new Set<unknown>()
+  const visit = (node: unknown): void => {
+    if (typeof node !== 'object' || node === null || seen.has(node)) {
+      return
+    }
+    seen.add(node)
+    const {allOf, discriminator} = node as Node
+    if (Array.isArray(allOf)) {
+      for (const member of allOf) {
+        const parent = follow(linkOf(member)?.target?.node)
+        if (parent !== undefined) {
+          heirs.set(parent, (heirs.get(parent) ?? new Set()).add(node as Node))
+        }
+      }
+    }
+    if (isPlainObject(discriminator) && typeof (discriminator as Node).propertyName === 'string') {
+      unions.push({node: node as Node, discriminator: discriminator as Node})
+    }
+    Object.values(node).forEach(visit)
+    visit(linkOf(node)?.target?.node)
+  }
+  visit(document)
+  if (!unions.length) {
+    return
+  }
+
+  /** For each property, the schemas with the values that say that they apply */
+  const values = new Map<string, Map<Node, {values: Set<string>; isRequired: boolean}>>()
+  for (const {node, discriminator} of unions) {
+    const property = discriminator.propertyName as string
+    const ofProperty = values.get(property) ?? new Map<Node, {values: Set<string>; isRequired: boolean}>()
+    values.set(property, ofProperty)
+    const lists = [node.oneOf, node.anyOf].filter(Array.isArray)
+    const members = lists.flat().filter(_ => linkOf(_)) // (without the inline ones, which it isn't for)
+    const targets = new Map(members.map(_ => [follow(_), linkOf(_)!.$ref]))
+    const addHeirs = (parent: unknown) =>
+      heirs.get(parent)?.forEach(_ => {
+        if (!targets.has(_)) {
+          targets.set(_, '')
+          addHeirs(_)
+        }
+      })
+    if (!lists.length) {
+      addHeirs(node)
+    }
+    const hasMeaning = (value: unknown, target: unknown) =>
+      typeof value === 'string' &&
+      (value === targets.get(target) ||
+        (hasOwn(schemas, value) && follow(schemas[value]) === target) ||
+        (value.startsWith('#/') && follow(inDocumentPointerValue(document, value)) === target))
+    const mapping = Object.entries(nodeIn(discriminator, 'mapping'))
+    for (const [target, $ref] of targets) {
+      // (what is left for this one can have any value, or none)
+      if (!isPlainObject(target) || hasMeaning(discriminator.defaultMapping, target)) {
+        continue
+      }
+      const mapped = mapping.filter(([, _]) => hasMeaning(_, target)).map(([_]) => _)
+      const name = names.get(target) ?? nameIn($ref)
+      const own = mapped.length ? mapped : name ? [name] : []
+      if (own.length) {
+        const known = ofProperty.get(target as Node) ?? {values: new Set(), isRequired: true}
+        own.forEach(_ => known.values.add(_))
+        known.isRequired &&= discriminator.defaultMapping === undefined
+        ofProperty.set(target as Node, known)
+      }
+    }
+  }
+  for (const [property, ofProperty] of values) {
+    const allOf = (node: Node, passed = new Set<Node>()): string[] => {
+      if (passed.has(node)) {
+        return []
+      }
+      passed.add(node)
+      // (what extends it, with a value of its own, is one of it too)
+      return [...(ofProperty.get(node)?.values ?? []), ...[...(heirs.get(node) ?? [])].flatMap(_ => allOf(_, passed))]
+    }
+    const all = [...ofProperty].map(([node, {isRequired}]) => [node, [...new Set(allOf(node))], isRequired] as const)
+    all.forEach(([node, values, isRequired]) => setDiscriminator(node, property, values, isRequired))
+  }
+}
+
+/** `Cat` for `./schemas/Cat.yaml` and `pets.yaml#/Cat` */
+function nameIn($ref: string): string | undefined {
+  return /([^/#]+?)(?:\.(?:json|ya?ml))?$/i.exec($ref)?.[1]
+}
+
+function setDiscriminator(schema: Node, key: string, values: readonly string[], isRequired: boolean): void {
+  const properties = nodeIn(schema, 'properties')
+  if (hasOwn(properties, key)) {
+    const known = isPlainObject(properties[key]) ? (properties[key] as Node) : {}
+    if (hasOwn(known, 'const')) {
+      return
+    }
+    const listed: unknown = known.enum
+    const both = Array.isArray(listed) ? values.filter(_ => listed.includes(_)) : values
+    const {description, title, deprecated} = known
+    const texts = Object.entries({title, description, deprecated}).filter(([, _]) => _ !== undefined)
+    schema.properties = {...properties}
+    setOwn(schema.properties as object, key, {
+      ...Object.fromEntries(texts),
+      type: 'string',
+      enum: both.length ? both : values,
+    })
+    if (isRequired) {
+      const required = Array.isArray(schema.required) ? schema.required : []
+      schema.required = [...new Set([...required, key])]
+    }
+  } else if (!Array.isArray(schema.oneOf) && !Array.isArray(schema.anyOf)) {
+    const own = {type: 'object', properties: {}, ...(isRequired && {required: [key]})}
+    setOwn(own.properties, key, {type: 'string', enum: values})
+    if (Array.isArray(schema.allOf)) {
+      schema.allOf = [...schema.allOf, own]
+    } else if (isRequired && isPlainObject(schema.properties)) {
+      schema.properties = {...(schema.properties as Node), ...own.properties}
+      schema.required = [...(Array.isArray(schema.required) ? schema.required : []), key]
+    }
+  }
+}
+
+////////////////////////////////////////////     what the types say
+
+const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']
+
+/** Headers that the specification says to ignore as parameters, as something else in the document describes them */
+const IGNORED_HEADERS = new Set(['accept', 'authorization', 'content-type'])
+
+const NEVER: () => JSONSchema = () => ({tsType: 'never'})
+/** (not `Record<string, never>`, as a schema can be called `Record`) */
+const NOTHING = '{[k: string]: never}'
+
+/**
+ * One schema for all of a document, whose references are linked. The schemas in it are those of the document, and not
+ * copies, so the references in and to them stay right.
+ */
+export function describeApi(document: unknown, links: Links, style: Partial<Style>): JSONSchema {
+  return new ApiReader(document as Node, links, style as Style).describe()
+}
+
+class ApiReader {
+  private readonly operations: Record<string, JSONSchema> = {}
+  /** The operations that have a type in `operations`, by what they are in the document */
+  private readonly operationNames = new Map<unknown, string>()
+  /** How to refer to the types of what others refer to: `components["responses"]["Error"]` */
+  private readonly names = new Map<unknown, string>()
+  /** What is being read, which may lead back to itself */
+  private readonly reading = new Set<unknown>()
+
+  constructor(
+    private readonly document: Node,
+    private readonly links: Links,
+    private readonly style: Style,
+  ) {}
+
+  describe(): JSONSchema {
+    const {document} = this
+    const components = nodeIn(document, 'components')
+    for (const section of ['responses', 'parameters', 'requestBodies', 'headers', 'pathItems', 'callbacks']) {
+      this.nameAll(nodeIn(components, section), `components${this.at(section)}`)
+    }
+    this.nameAll(nodeIn(document, 'paths'), 'paths')
+
+    const schemas = nodeIn(components, 'schemas')
+    const sections: Record<string, JSONSchema> = {
+      schemas: object(mapValues(schemas, _ => _ as JSONSchema)),
+      responses: this.section(components.responses, _ => this.response(_)),
+      parameters: this.section(components.parameters, _ => this.parameter(_)),
+      requestBodies: this.section(components.requestBodies, _ => this.requestBody(_)),
+      headers: this.section(components.headers, _ => this.parameter(_)),
+      pathItems: this.section(components.pathItems, _ => this.pathItem(_)),
+      ...(isPlainObject(components.callbacks) && {
+        callbacks: this.section(components.callbacks, _ => this.callback(_)),
+      }),
+    }
+    const isEmpty = (_: JSONSchema) => !Object.keys(_.properties ?? {}).length
+    for (const key of Object.keys(sections)) {
+      if (isEmpty(sections[key])) {
+        sections[key] = NEVER()
+      }
+    }
+    const paths = object(this.pathItems(document.paths))
+    const webhooks = object(this.pathItems(document.webhooks))
+    const wrappers = {
+      webhooks,
+      components: object(
+        sections,
+        Object.keys(sections).filter(_ => sections[_].tsType === undefined),
+      ),
+      $defs: object({}),
+      operations: object(this.operations),
+    }
+    const definitions: Record<string, unknown> = {}
+    // (no component can be called that)
+    for (const [name, schema] of Object.entries(wrappers)) {
+      definitions[`openapi:${name}`] = named(name, isEmpty(schema) ? {tsType: NOTHING} : schema)
+    }
+    Object.keys(schemas).forEach(_ => setOwn(definitions, _, schemas[_]))
+    return {definitions, ...named('paths', isEmpty(paths) ? {tsType: NOTHING} : paths)} as JSONSchema
+  }
+
+  private nameAll(map: Node, prefix: string): void {
+    for (const [key, value] of Object.entries(map)) {
+      if (isPlainObject(value) && !this.isReference(value) && !this.names.has(value)) {
+        this.names.set(value, prefix + this.at(key))
+      }
+    }
+  }
+
+  /** `["key"]`, in the project's quotes */
+  private at(key: string): string {
+    return `[${quote(key, this.style)}]`
+  }
+
+  private section(map: unknown, read: (_: Node) => JSONSchema): JSONSchema {
+    return object(this.map(map, _ => this.read(_, read, true)))
+  }
+
+  /** (without what isn't an object, which would be a mistake) */
+  private map(map: unknown, read: (value: Node, key: string) => JSONSchema): Record<string, JSONSchema> {
+    const entries = Object.entries(isPlainObject(map) ? (map as Node) : {})
+    const result: Record<string, JSONSchema> = {}
+    for (const [key, value] of entries) {
+      if (isPlainObject(value)) {
+        setOwn(result, key, read(value as Node, key))
+      }
+    }
+    return result
+  }
+
+  private isReference(node: unknown): boolean {
+    return typeof (node as Node).$ref === 'string'
+  }
+
+  /** What a reference leads to, if `node` is one. In 3.1, a `summary` and `description` beside it replace those of its target */
+  private follow(node: Node): {target: Node; beside: Node} {
+    const beside: Node = {}
+    const passed = new Set<unknown>()
+    while (this.isReference(node)) {
+      const link = this.links.get(node.$ref as string)
+      if (link?.error) {
+        throw link.error
+      }
+      const {$ref: _, ...rest} = node
+      Object.keys(rest).forEach(_ => hasOwn(beside, _) || setOwn(beside, _, rest[_]))
+      passed.add(node)
+      node = link?.target?.node as Node
+      if (!isPlainObject(node) || passed.has(node)) {
+        return {target: {}, beside}
+      }
+    }
+    return {target: node, beside}
+  }
+
+  /** What is there, with `read`, or the name of what a reference leads to. `isDeclaration` if this is where it has that name */
+  private read(node: Node, read: (_: Node) => JSONSchema, isDeclaration = false): JSONSchema {
+    const {target, beside} = this.follow(node)
+    const name = isDeclaration && target === node ? undefined : this.names.get(target)
+    if (name !== undefined) {
+      return describe({tsType: name}, {...target, ...beside})
+    }
+    if (this.reading.has(target)) {
+      return {} // (in circles, and with no name to refer to)
+    }
+    this.reading.add(target)
+    const schema = describe(read(target), {...target, ...beside})
+    this.reading.delete(target)
+    return schema
+  }
+
+  private pathItems(map: unknown): Record<string, JSONSchema> {
+    return this.map(withoutExtensions(map), _ => {
+      const {target, beside} = this.follow(_)
+      // A path item can have more beside a `$ref`
+      return Object.keys(beside).some(_ => kindIn('openapi:pathItem', _) !== 'openapi:data' && !DESCRIPTIVE.has(_))
+        ? this.pathItem({...target, ...beside})
+        : withoutDescription(this.read(_, _ => this.pathItem(_), true))
+    })
+  }
+
+  private pathItem(item: Node): JSONSchema {
+    const parameters = this.parametersIn(item)
+    const properties: Record<string, JSONSchema> = {parameters: this.parameters(parameters)}
+    const required = ['parameters']
+    const add = (method: string, value: unknown) => {
+      if (isPlainObject(value)) {
+        setOwn(properties, method, this.operation(value as Node, parameters))
+        required.push(method)
+      }
+    }
+    for (const method of METHODS) {
+      properties[method] = NEVER()
+      add(method, item[method])
+    }
+    // Both new in 3.2: https://spec.openapis.org/oas/v3.2.0.html#path-item-object
+    add('query', item.query)
+    Object.entries(nodeIn(item, 'additionalOperations')).forEach(([method, value]) => add(method, value))
+    return object(properties, required)
+  }
+
+  private operation(operation: Node, shared: Map<string, Node>): JSONSchema {
+    const {operationId} = operation
+    const known = this.operationNames.get(operation)
+    if (known !== undefined) {
+      return describe({tsType: known}, operation)
+    }
+    // (two that share an id are a mistake, but one that many documents have)
+    if (typeof operationId !== 'string' || hasOwn(this.operations, operationId)) {
+      if (this.reading.has(operation)) {
+        return {}
+      }
+      this.reading.add(operation)
+      const schema = describe(this.describeOperation(operation, shared), operation)
+      this.reading.delete(operation)
+      return schema
+    }
+    const name = `operations${this.at(operationId)}`
+    this.operationNames.set(operation, name)
+    setOwn(this.operations, operationId, {}) // (its place in the list)
+    setOwn(this.operations, operationId, this.describeOperation(operation, shared))
+    return describe({tsType: name}, operation)
+  }
+
+  private describeOperation(operation: Node, shared: Map<string, Node>): JSONSchema {
+    const parameters = this.parametersIn(operation, shared)
+    const {requestBody} = operation
+    const hasBody = isPlainObject(requestBody)
+    const responses = this.map(withoutExtensions(operation.responses), _ => this.read(_, _ => this.response(_)))
+    const required = ['parameters', 'responses']
+    const properties: Record<string, JSONSchema> = {
+      parameters: this.parameters(parameters),
+      requestBody: hasBody ? this.read(requestBody as Node, _ => this.requestBody(_)) : NEVER(),
+      responses: object(responses, undefined, {hasNumericKeys: true}),
+    }
+    if (hasBody && this.follow(requestBody as Node).target.required === true) {
+      required.push('requestBody')
+    }
+    if (isPlainObject(operation.callbacks)) {
+      properties.callbacks = object(this.map(operation.callbacks, _ => this.read(_, _ => this.callback(_))))
+      required.push('callbacks')
+    }
+    return object(properties, required)
+  }
+
+  private callback(callback: Node): JSONSchema {
+    return object(this.pathItems(callback))
+  }
+
+  /** Those of an operation replace those of its path that have the same place and name */
+  private parametersIn({parameters}: Node, shared?: Map<string, Node>): Map<string, Node> {
+    const all = new Map(shared)
+    for (const parameter of Array.isArray(parameters) ? parameters : []) {
+      if (isPlainObject(parameter)) {
+        const {target} = this.follow(parameter as Node)
+        all.set(JSON.stringify([target.in, target.name]), parameter as Node)
+      }
+    }
+    return all
+  }
+
+  private parameters(parameters: Map<string, Node>): JSONSchema {
+    const properties: Record<string, JSONSchema> = {}
+    const required: string[] = []
+    for (const place of ['query', 'header', 'path', 'cookie']) {
+      const inPlace: Record<string, JSONSchema> = {}
+      const requiredInPlace: string[] = []
+      for (const parameter of parameters.values()) {
+        const {target} = this.follow(parameter)
+        const name = String(target.name)
+        if (target.in !== place || target.name === undefined) {
+          continue
+        }
+        setOwn(
+          inPlace,
+          name,
+          this.read(parameter, _ => this.parameter(_)),
+        )
+        const isIgnored = place === 'header' && IGNORED_HEADERS.has(name.toLowerCase())
+        if (place === 'path' || (target.required === true && !isIgnored)) {
+          requiredInPlace.push(name)
+        }
+      }
+      properties[place] = Object.keys(inPlace).length
+        ? object(inPlace, requiredInPlace, {isDefaultOptional: true})
+        : NEVER()
+      if (requiredInPlace.length) {
+        required.push(place)
+      }
+    }
+    // One for the whole of it, instead of any `query`: https://spec.openapis.org/oas/v3.2.0.html#parameter-locations
+    for (const parameter of parameters.values()) {
+      const {target} = this.follow(parameter)
+      if (target.in !== 'querystring') {
+        continue
+      }
+      // (a form is the same as a `query` with those names, which is where clients look for it)
+      const place = hasOwn(nodeIn(target, 'content'), 'application/x-www-form-urlencoded') ? 'query' : 'querystring'
+      properties[place] = this.read(parameter, _ => this.parameter(_))
+      if (target.required === true) {
+        required.push(place)
+      }
+    }
+    return object(properties, required)
+  }
+
+  /** The type of a parameter or a header */
+  private parameter({schema, content}: Node): JSONSchema {
+    if (schema !== undefined) {
+      return schema as JSONSchema
+    }
+    const [media] = Object.values(isPlainObject(content) ? (content as Node) : {})
+    return isPlainObject(media) ? this.media(media as Node) : {}
+  }
+
+  private requestBody({content}: Node): JSONSchema {
+    return object({content: this.content(content)})
+  }
+
+  private response({headers, content}: Node): JSONSchema {
+    const known = this.map(headers, _ => this.read(_, _ => this.parameter(_)))
+    const required = Object.entries(isPlainObject(headers) ? (headers as Node) : {})
+      .filter(([, _]) => isPlainObject(_) && this.follow(_ as Node).target.required === true)
+      .map(([_]) => _)
+    const hasContent = isPlainObject(content) && Object.keys(content as object).length > 0
+    return object(
+      {
+        headers: {...object(known, required), additionalProperties: {tsType: 'unknown'}},
+        content: hasContent ? this.content(content) : NEVER(),
+      },
+      hasContent ? undefined : ['headers'],
+    )
+  }
+
+  private content(content: unknown): JSONSchema {
+    return object(this.map(content, _ => this.media(this.follow(_).target)))
+  }
+
+  private media({schema, itemSchema}: Node): JSONSchema {
+    if (itemSchema === undefined) {
+      return (schema as JSONSchema) ?? {}
+    }
+    // A stream is like a list: https://spec.openapis.org/oas/v3.2.0.html#sequential-media-types
+    const items = {type: 'array', items: itemSchema} as JSONSchema
+    return schema === undefined ? items : {allOf: [schema as JSONSchema, items]}
+  }
+}
+
+/** Those that say something about what they are in, in every kind */
+const DESCRIPTIVE = new Set(['description', 'summary'])
+
+function withoutDescription(schema: JSONSchema): JSONSchema {
+  const {description: _, ...rest} = schema
+  return copyMark(schema, rest)
+}
+
+/** The same schema, with what the document says about the place that it is in */
+function describe(schema: JSONSchema, {summary, description, deprecated}: Node): JSONSchema {
+  const texts = [summary, description].filter((_): _ is string => typeof _ === 'string' && _.trim() !== '')
+  if (!isPlainObject(schema) || (!texts.length && deprecated !== true)) {
+    return schema
+  }
+  const described = {...schema}
+  if (texts.length) {
+    described.description = [...new Set(texts.map(_ => _.trim()))].join('\n\n')
+  }
+  if (deprecated === true) {
+    described.deprecated = true
+  }
+  return copyMark(schema, described)
+}
+
+/** An object with these properties and no others. All of them are required if it isn't said which */
+function object(properties: Record<string, unknown>, required = Object.keys(properties), mark?: ApiMark): JSONSchema {
+  const schema = {type: 'object', properties, required, additionalProperties: false} as JSONSchema
+  return mark ? setMark(schema, mark) : schema
+}
+
+function named(name: string, schema: JSONSchema): JSONSchema {
+  return setMark(schema, {...schema[Api], name})
+}
+
+/** (enumerable, so that a copy has it too) */
+function setMark(schema: JSONSchema, mark: ApiMark): JSONSchema {
+  schema[Api] = mark
+  return schema
+}
+
+function copyMark(from: JSONSchema, to: JSONSchema): JSONSchema {
+  return from[Api] ? setMark(to, from[Api]) : to
+}
+
+function nodeIn(node: Node, key: string): Node {
+  return hasOwn(node, key) && isPlainObject(node[key]) ? (node[key] as Node) : {}
+}
+
+function mapValues<T, U>(map: Record<string, T>, change: (value: T) => U): Record<string, U> {
+  const result: Record<string, U> = {}
+  Object.keys(map).forEach(_ => setOwn(result, _, change(map[_])))
+  return result
+}
+
+function withoutExtensions(map: unknown): Node {
+  return Object.fromEntries(
+    Object.entries(isPlainObject(map) ? (map as Node) : {}).filter(([_]) => !_.startsWith('x-')),
+  )
+}

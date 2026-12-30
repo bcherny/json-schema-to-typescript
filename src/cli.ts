@@ -45,11 +45,12 @@ import {
   UserError,
 } from './utils'
 import {isEditorFile, Watcher} from './watch'
+import {isOpenAPI} from './openapi'
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
 // flags are applied afterwards, so they still take precedence.
-const {cwd, style, ...defaultOptions} = DEFAULT_OPTIONS
+const {cwd, style, additionalProperties, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
@@ -121,7 +122,8 @@ main(
       'validators',
       'watch',
     ],
-    default: defaultOptions,
+    // (what it is without the flag depends on the input: `false` for an OpenAPI document)
+    default: {...defaultOptions, additionalProperties: null},
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
     // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
@@ -180,6 +182,9 @@ function joinNegativeNumberValues(args: string[]): string[] {
 }
 
 async function main(argv: minimist.ParsedArgs) {
+  if (argv.additionalProperties === null) {
+    delete argv.additionalProperties
+  }
   if (argv.help) {
     printHelp()
     process.exit(0)
@@ -1046,6 +1051,9 @@ const OPENAPI_HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/
 
 /** For somebody who passes sample data, or an OpenAPI document: all they get is `unknown` */
 function warnIfNoSchema(input: string, schema: unknown, options: Partial<Options>): void {
+  if (isOpenAPI(schema)) {
+    return
+  }
   if (isUntypedOpenAPI(schema, options.unreachableDefinitions)) {
     console.error(
       `warning: ${input} is an OpenAPI document, not a schema, so its type is "unknown". For the schemas in it, see ${OPENAPI_HELP}`,

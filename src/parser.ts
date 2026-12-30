@@ -15,6 +15,7 @@ import {
 } from './types/AST'
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
+  Api,
   DefinitionKey,
   ExternalOrigin,
   Intersection,
@@ -1500,6 +1501,7 @@ function newInterface(
     ...naming,
     superTypes,
     type: 'INTERFACE',
+    ...(schema[Api]?.hasNumericKeys && {hasNumericKeys: true}),
   }
 }
 
@@ -1548,7 +1550,10 @@ function parseSchema(
     isReadOnly: isReadOnly(value),
     isRequired:
       isRequired(schema, key, value) ||
-      (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
+      (options.removeOptionalIfDefaultExists &&
+        !isBoolean(value) &&
+        'default' in value &&
+        !schema[Api]?.isDefaultOptional),
     isUnreachableDefinition: false,
     defaultText: defaultTextOf(schema.properties!, key),
     siblingPatterns,

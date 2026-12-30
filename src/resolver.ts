@@ -1,6 +1,8 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
+import {describeApi, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
+import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {locationOf, splitRef} from './pointer'
 import type {Linked} from './validators'
@@ -63,7 +65,7 @@ export interface DereferencedDocuments {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
+  {cwd, $refOptions, style}: {cwd: string; $refOptions: RefOptions; style?: Partial<Style>},
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * known under its own path rather than under `cwd` -- so a `$ref`
@@ -156,7 +158,8 @@ export async function dereference(
   if (written !== undefined) {
     stampSource(schema, fileKey(location))
   }
-  const {links, documents, pointerOf} = await linkReferences(
+  const isApi = isOpenAPI(schema)
+  const {links, documents, pointerOf, eachSchema} = await linkReferences(
     schema,
     location,
     read,
@@ -180,11 +183,19 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
+  /** An OpenAPI document as it was written, of which `schema` describes the types then */
+  const api = isApi ? schema : undefined
+  if (api) {
+    readDiscriminators(api, links)
+    eachSchema(useTitlesAsComments)
+    schema = describeApi(api, links, style ?? {})
+    documents.find(_ => _.root === api)!.root = schema
+  }
   if (set?.isOneFile) {
     documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
   }
   const externalTags = new ExternalTags(pointerOf)
-  for (const {root} of documents) {
+  for (const root of [...documents.map(_ => _.root), ...(api ? [api] : [])]) {
     prenormalizeDocument(root)
   }
   const origins = new Origins()
@@ -259,6 +270,9 @@ async function linkWritten(
   })
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
+  if (isOpenAPI(root)) {
+    readDiscriminators(root, linked.links)
+  }
   return {
     linked,
     root,

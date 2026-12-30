@@ -27,6 +27,17 @@ export type JSONSchemaType = JSONSchema4Type
 
 export const DefinitionKey = Symbol('DefinitionKey')
 
+/** On a schema that `describeApi` made for a part of an OpenAPI document (see src/openapi.ts): what there is to know about it */
+export const Api = Symbol('Api')
+export interface ApiMark {
+  /** The name for its type, to be taken as it is: `paths` */
+  name?: string
+  /** Whether keys such as `200` are written as numbers, for `keyof` to give those */
+  hasNumericKeys?: boolean
+  /** Whether a property with a `default` stays optional whatever the options are: one can leave out a parameter */
+  isDefaultOptional?: boolean
+}
+
 export interface JSONSchema extends JSONSchema4 {
   /**
    * schema extension to support numeric enums
@@ -55,6 +66,7 @@ export interface JSONSchema extends JSONSchema4 {
    * `file.json#/definitions/X` pointer), so this is how such an entry keeps its name (#143).
    */
   [DefinitionKey]?: string
+  [Api]?: ApiMark
   /** @see DefinitionKeywords */
   [DefinitionKeywords]?: Set<'definitions' | '$defs'>
 }
