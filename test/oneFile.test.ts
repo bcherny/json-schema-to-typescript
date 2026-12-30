@@ -5,6 +5,7 @@ import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import {compileFromFile, compileToOneFile, Options} from '../src'
 import {getTestCases, hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -649,7 +650,7 @@ suite('one output on the command line', () => {
   }
   const run = (cwd: string, ...args: string[]) => {
     const {status, stdout, stderr} = spawnSync(process.execPath, [CLI, ...args], {cwd, encoding: 'utf-8'})
-    return {status, stdout, stderr}
+    return {status, stdout, stderr: withoutSuccess(stderr)}
   }
 
   test('takes a folder or a glob, and prints the same without an output', () =>

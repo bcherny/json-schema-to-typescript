@@ -6,6 +6,7 @@ import {dirname, join, posix, resolve} from 'path'
 import ts from 'typescript'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -136,7 +137,7 @@ function runCommand(command: string, inputs: Map<string, string>, outputs: strin
     }
     const cli = resolve('dist/src/cli.js')
     const {stderr} = spawnSync('node', [cli, ...args, '--bannerComment='], {cwd: directory, encoding: 'utf8'})
-    expect(stderr).toBe('')
+    expect(withoutSuccess(stderr)).toBe('')
     return new Map(outputs.map(_ => [_, readFileSync(join(directory, _), 'utf8')]))
   } finally {
     rmSync(directory, {recursive: true, force: true})

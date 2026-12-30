@@ -142,7 +142,7 @@ suite('json2ts with a config file', () => {
   test('names a type after its output if nothing else names it', () => {
     const p = project()
     p.config("{input: () => ({type: 'string'}), output: 'types/order-line.d.ts'}")
-    p.succeed()
+    expect(p.succeed()).toBe('Updated types/order-line.d.ts with OrderLine (N ms)\n')
     expect(p.read('types/order-line.d.ts')).toContain('export type OrderLine = string')
   })
 

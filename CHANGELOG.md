@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.3.0
+
+- **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).
+
 ## 18.2.0
 
 ### Types for a whole API
