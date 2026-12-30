@@ -1,5 +1,5 @@
 import {DESCRIPTIVE_KEYWORDS, SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS} from './keywords'
-import {findParts, hasName, isClosedObject, membersOf} from './members'
+import {findParts, hasName, hasOwnKeys, isClosedObject, membersOf} from './members'
 import {requiredKeysOf} from './not'
 import {Options} from './'
 import {type Patterns, patternsFor} from './patterns'
@@ -34,10 +34,14 @@ interface Case {
   excluded: string[]
   /** What to say of some of them: a schema, or that it's `unknown` */
   properties: [name: string, schema: Schema][]
+  /** Whether it can only have the properties that some schema lists */
+  isClosed: boolean
 }
 
 interface Demands {
   required: Set<string>
+  /** The `properties` with the only ones there can be, for each `additionalProperties: false` */
+  allowed: object[]
   excluded: Set<string>
   properties: Map<string, Set<Schema>>
 }
@@ -62,10 +66,11 @@ interface Union {
  *     }
  *     ({by: 'email'; to: string} | {by: 'post' | 'fax'}) & {by: 'email' | 'post' | 'fax'; to?: string}
  *
- * A member says which properties there are, and what is in them only if nothing else does. So it repeats what other schemas
- * say, or adds to `unknown`. Any other type may not go with theirs in TypeScript, though both schemas can hold: a
- * `string & Date` fits nothing, and `{a: string; [k: string]: unknown}` would open a closed object. What a `then` says
- * beyond that is left out, so the type is wider than the schema there.
+ * A member says which properties there are, and is a closed object if its branch has `additionalProperties: false`. It says
+ * what is in them only if nothing else does. So it repeats what other schemas say, or adds to `unknown`. Any other type may
+ * not go with theirs in TypeScript, though both schemas can hold: a `string & Date` fits nothing, and
+ * `{a: string; [k: string]: unknown}` would open a closed object. What a `then` says beyond that is left out, so the type is
+ * wider than the schema there.
  *
  * Returns the change, as the schemas have to be read before `applyNots` changes them.
  *
@@ -81,19 +86,21 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
   const parts = findParts(rootSchema, schemas, isClosed)
   const isAlone = findAlone(schemas)
   const unions = new Map<Schema, Union[]>()
+  /** Without closed branches, which tell more cases apart, for where there would be too many */
+  const simpler = new Map<Schema, Union[]>()
   for (const schema of schemas) {
     const own = [schema, ...listOf(schema.allOf)].filter(_ => conditional.has(_))
     if (own.length) {
-      const found = findUnions(
-        schema,
-        own,
-        isClosed(schema) || parts.has(schema),
-        isAlone(schema),
-        conditional,
-        options,
-      )
+      const isPartClosed = isClosed(schema) || parts.has(schema)
+      const find = (isSimple: boolean) =>
+        findUnions(schema, own, isPartClosed, isAlone(schema), conditional, options, isSimple)
+      const simple = find(true)!
+      // (with `unknownAny: false`, an `any` in one part of an intersection undoes what the others say)
+      const hasClosed = options.unknownAny && [...withBranches(own)].some(_ => _.additionalProperties === false)
+      const found = (hasClosed && find(false)) || simple
       if (found.length) {
         unions.set(schema, found)
+        simpler.set(schema, simple)
       }
     }
   }
@@ -103,10 +110,17 @@ export function readConditions(rootSchema: Schema, schemas: Schema[], options: O
         unions.delete(schema)
       }
     }
-    leaveOutTooMany(schemas, unions)
+    leaveOutTooMany(schemas, unions, simpler)
     for (const [schema, own] of unions) {
-      const members = own.map(union => ({anyOf: union.cases.map(_ => toMember(union, _))}) as Schema)
+      const closing = own.filter(_ => _.cases.some(_ => _.isClosed))
+      const members = own.map(
+        union => ({anyOf: union.cases.map(_ => toMember(union, _, closing.includes(union)))}) as Schema,
+      )
       schema.allOf = [...(schema.allOf ?? []), ...members]
+      if (closing.length) {
+        schema.additionalProperties = false // (the members for the other cases allow more)
+        delete schema.minProperties // (it would count the `properties` here as all there can be)
+      }
     }
   }
 }
@@ -181,6 +195,18 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
   together.forEach(one => heldBy.get(one)?.forEach(_ => together.add(_)))
   return _ => !together.has(_)
 }
+
+/** Whether `schema` says nothing of the properties that it doesn't list. (One that it types would become `unknown`) */
+function isUntyped(schema: Schema): boolean {
+  return (
+    schema.patternProperties === undefined &&
+    schema.extends === undefined &&
+    [schema.additionalProperties, schema.unevaluatedProperties].every(
+      _ => !isPlainObject(_) || isShapeless(_ as Schema),
+    )
+  )
+}
+
 const MAY_HOLD_ONE = new Set(['allOf', 'anyOf', 'oneOf', 'type'])
 const HELD_OTHERWISE = new Set<string>([
   ...['allOf', 'anyOf', 'oneOf', 'properties', 'extends'],
@@ -191,6 +217,13 @@ const HELD_OTHERWISE = new Set<string>([
 function everythingIn(schema: Schema): Set<Schema> {
   const all = new Set([schema])
   all.forEach(one => membersOf(one).forEach(_ => all.add(_)))
+  return all
+}
+
+/** The schemas, their members, and what is in their `then` and `else`, at any depth */
+function withBranches(schemas: Iterable<Schema>): Set<Schema> {
+  const all = new Set(schemas)
+  all.forEach(_ => [...membersOf(_), ...listOf([_.then, _.else])].forEach(_ => all.add(_)))
   return all
 }
 
@@ -205,21 +238,29 @@ function findUnions(
   isAlone: boolean,
   conditional: ReadonlySet<Schema>,
   options: Options,
-): Union[] {
+  /** Whether to leave `additionalProperties: false` out. If not, and there would be too much to exclude, returns nothing */
+  isSimple: boolean,
+): Union[] | undefined {
   const patterns = patternsFor(options)
   const wholes = allOfs(schema)
   const required = new Set([...wholes].flatMap(_ => (Array.isArray(_.required) ? _.required : [])))
-  const declared = memo((key: string) => declarationsOf(key, wholes))
-  // (a property that only `patternProperties` or the like type would become `unknown`)
-  const isUntyped = (_: Schema) =>
-    _.patternProperties === undefined &&
-    _.extends === undefined &&
-    [_.additionalProperties, _.unevaluatedProperties].every(_ => !isPlainObject(_) || isShapeless(_ as Schema))
+  const declared = declarationsIn(wholes)
   const canHaveOthers = !isClosed && [...wholes].every(isUntyped)
 
   const everywhere = everythingIn(schema)
+  // (an interface of its own says whether there can be others, and no other schema in it does)
+  const canClose =
+    canHaveOthers &&
+    hasOwnKeys(schema) &&
+    ![...wholes].some(_ => _ !== schema && isPlainObject(_.properties)) &&
+    // (what it says of others, such as a description, would be lost)
+    ![...wholes].some(
+      _ => [_.additionalProperties, _.unevaluatedProperties].some(isPlainObject) || _.propertyNames !== undefined,
+    ) &&
+    // (each member repeats properties, and one that others say is `readonly` has to be so there too)
+    (!options.readonlyKeyword || (isAlone && !hasReadOnly(withBranches(everywhere))))
   const isUntypedEverywhere = isAlone && [...everywhere].every(isUntyped)
-  const elsewhere = memo((key: string) => declarationsOf(key, everywhere))
+  const elsewhere = declarationsIn(everywhere)
   // With a `default`, a property that a valid object doesn't have is there in its type
   const isDefaulted = memo(
     (key: string) =>
@@ -242,9 +283,18 @@ function findUnions(
     return own.length || !options.readonlyKeyword ? ({tsType: ANYTHING, readOnly: isKept} as Schema) : false
   }
 
+  const names = namesIn(everywhere)
+  const ids = new Map<object, number>()
+  const idOf = (_: object) => ids.get(_) ?? ids.set(_, ids.size).get(_)!
+  /** The same for cases that get the same member */
+  const identify = ({required, excluded, properties, isClosed}: Case): string => {
+    const described = properties.map(([name, _]) => [name, _.tsType ?? (saysNothing(_) ? '' : idOf(_))])
+    return JSON.stringify([required, excluded, described, isClosed])
+  }
+  const keys = new Map<object, Set<string>>()
+  const keysOf = (_: object) => keys.get(_) ?? keys.set(_, new Set(Object.keys(_))).get(_)!
+
   const typed = new Set<string>()
-  const ids = new Map<Schema, number>()
-  const idOf = (_: Schema) => ids.get(_) ?? ids.set(_, ids.size).get(_)!
   const unions: Union[] = []
   for (const key of new Set(conditions.flatMap(_ => [...keysIn(_)]))) {
     const own = declared(key)
@@ -253,18 +303,31 @@ function findUnions(
     }
     // (a member that declares the property has a union of its own)
     const about = conditions.filter(_ => _ === schema || !declarationsOf(key, allOfs(_)).length)
-    const canType = [...everywhere].every(_ => !conditional.has(_) || about.includes(_))
     const values = own.map(_ => valuesOf(_, options)).find(_ => _ !== undefined)
     const states: State[] = [...(values ?? [PRESENT]), ...(required.has(key) ? [] : ([ABSENT] as const))]
+    const canType = [...everywhere].every(_ => !conditional.has(_) || about.includes(_))
     const relevant = groupByState(about, key, states)
     const found: Case[] = []
+    let countExcluded = 0
+    const counted = new Set<string>()
     const news = new Set<string>()
     for (const state of states) {
-      const demands: Demands = {required: new Set(), excluded: new Set(), properties: new Map()}
+      const demands: Demands = {required: new Set(), allowed: [], excluded: new Set(), properties: new Map()}
       if (!relevant(state).every(_ => readDemands(branchOf(_, key, state, patterns), key, state, demands, patterns))) {
         continue // (no object is in this state)
       }
       const isNews = (_: string) => _ !== key && (declared(_).length > 0 || canHaveOthers)
+      const allowed = isSimple ? [] : demands.allowed.map(keysOf)
+      const isAllowed = (name: string) => name === key || allowed.every(_ => _.has(name))
+      if (allowed.length) {
+        for (const name of new Set([...names, ...demands.properties.keys()])) {
+          // (one that is required and not allowed is a slip: see `valueType` in the parser. And every object in JavaScript
+          // has a `constructor`)
+          if (!isAllowed(name) && !required.has(name) && !demands.required.has(name) && !(name in Object.prototype)) {
+            demands.excluded.add(name)
+          }
+        }
+      }
       const excluded = [...demands.excluded].filter(
         _ => isNews(_) && !isDefaulted(_) && !declared(_).some(_ => (_ as unknown) === false),
       )
@@ -281,7 +344,14 @@ function findUnions(
           : [],
       )
       const isTyped = new Set([...excluded, ...properties.map(_ => _[0])])
-      const one: Case = {states: [state], required: [], excluded: excluded.sort(), properties}
+      const isClosed = canClose && allowed.length > 0
+      const one: Case = {
+        states: [state],
+        required: [],
+        excluded: excluded.sort(),
+        properties: [...properties],
+        isClosed,
+      }
       for (const name of [...demands.required].filter(_ => isNews(_) && !required.has(_)).sort()) {
         const description = isTyped.has(name) ? undefined : describe(name)
         if (description !== false) {
@@ -291,32 +361,53 @@ function findUnions(
           one.properties.push([name, description])
         }
       }
+      if (isClosed) {
+        // (else TypeScript wouldn't know those that nothing else is said of here)
+        const listed = new Set([key, ...excluded, ...one.required, ...one.properties.map(_ => _[0])])
+        for (const name of allowed[0]) {
+          if (isAllowed(name) && !listed.has(name) && !declared(name).length) {
+            one.properties.push([name, isUnknown(name) ? ({} as Schema) : {tsType: ANYTHING}])
+          }
+        }
+      }
+      if (!isSimple) {
+        // (once for all values that share a member)
+        const id = identify(one)
+        countExcluded += counted.has(id) ? 0 : excluded.length
+        counted.add(id)
+        if (countExcluded > MAX_EXCLUDED) {
+          return undefined
+        }
+      }
       found.push(one)
       properties.forEach(([name]) => news.add(name))
     }
-    if (found.reduce((all, _) => all + _.excluded.length, 0) > MAX_EXCLUDED) {
+    if (isSimple && found.reduce((all, _) => all + _.excluded.length, 0) > MAX_EXCLUDED) {
       found.forEach(_ => (_.excluded = []))
     }
-    const cases = new Map<string, Case>()
+    const byId = new Map<string, Case>()
     for (const one of found) {
-      const described = one.properties.map(([name, _]) => [name, _.tsType ?? idOf(_)])
-      const id = JSON.stringify([one.required, one.excluded, described])
-      if (cases.has(id)) {
-        cases.get(id)!.states.push(...one.states)
+      const id = identify(one)
+      if (byId.has(id)) {
+        byId.get(id)!.states.push(...one.states)
       } else {
-        cases.set(id, one)
+        byId.set(id, one)
       }
     }
+    const cases = [...byId.values()]
     news.forEach(_ => typed.add(_))
-    const all = [...cases.values()]
-    if (all.some(_ => _.required.length || _.excluded.length || _.properties.length)) {
-      if (all.length === 1 && all[0].states.length === states.length) {
-        all[0].states = [PRESENT, ABSENT] // (then it doesn't matter what the property is)
+    if (cases.some(saysSomething)) {
+      if (cases.length === 1 && cases[0].states.length === states.length) {
+        cases[0].states = [PRESENT, ABSENT] // (then it doesn't matter what the property is)
       }
-      unions.push({key, isReadOnly: own.every(isReadOnly), description: describe(key) || undefined, cases: all})
+      unions.push({key, isReadOnly: own.every(isReadOnly), description: describe(key) || undefined, cases})
     }
   }
   return unions
+}
+
+function saysSomething({required, excluded, properties, isClosed}: Case): boolean {
+  return required.length > 0 || excluded.length > 0 || properties.length > 0 || isClosed
 }
 
 /** `schema` and all in its `allOf`, at any depth */
@@ -331,6 +422,30 @@ function declarationsOf(key: string, schemas: Iterable<Schema>): Schema[] {
   return [...schemas].flatMap(({properties}) =>
     isPlainObject(properties) && hasOwn(properties!, key) ? [properties![key]] : [],
   )
+}
+
+/** The same for many keys: reads the schemas once */
+function declarationsIn(schemas: Iterable<Schema>): (key: string) => Schema[] {
+  const all = new Map<string, Schema[]>()
+  for (const {properties} of schemas) {
+    for (const [key, one] of Object.entries(isPlainObject(properties) ? properties! : {})) {
+      if (all.has(key)) {
+        all.get(key)!.push(one)
+      } else {
+        all.set(key, [one])
+      }
+    }
+  }
+  return key => all.get(key) ?? []
+}
+
+function hasReadOnly(schemas: Iterable<Schema>): boolean {
+  return [...schemas].some(({properties}) => isPlainObject(properties) && Object.values(properties!).some(isReadOnly))
+}
+
+/** The names in the `properties` of the schemas */
+function namesIn(schemas: Iterable<Schema>): Set<string> {
+  return new Set([...schemas].flatMap(({properties}) => (isPlainObject(properties) ? Object.keys(properties!) : [])))
 }
 
 function memo<T>(find: (key: string) => T): (key: string) => T {
@@ -401,6 +516,8 @@ function keysIn(schema: Schema): Set<string> {
   return keys
 }
 
+const NO_PROPERTIES = {}
+
 /** The `then` or the `else` of `schema`, if it is certain which one counts */
 function branchOf(schema: Schema, key: string, state: State, patterns: Patterns): unknown {
   const isMet = schema.if === undefined ? undefined : isValid(schema.if, state, patterns, key)
@@ -423,7 +540,10 @@ function readDemands(
     return true
   }
   seen.add(schema)
-  const {allOf, not, properties, required} = schema as Schema
+  const {additionalProperties, allOf, not, properties, required} = schema as Schema
+  if (additionalProperties === false && isUntyped(schema as Schema)) {
+    demands.allowed.push(isPlainObject(properties) ? properties! : NO_PROPERTIES)
+  }
   for (const name of Array.isArray(required) ? required : []) {
     demands.required.add(name)
   }
@@ -571,13 +691,18 @@ function valuesOf(schema: unknown, options: Options, seen: readonly unknown[] = 
 /** The schema of an object in that case, as `{properties: {by: {enum: ['email']}}, required: ['by', 'to']}` */
 function toMember(
   {key, isReadOnly: isKept, description}: Union,
-  {states, required, excluded, properties}: Case,
+  {states, required, excluded, properties, isClosed}: Case,
+  /** Whether other members say that there are no more properties than theirs, so that the schema itself does */
+  isAmongClosed: boolean,
 ): Schema {
   const values = states.filter(_ => typeof _ !== 'symbol')
   const isRequired = !states.includes(ABSENT)
+  // (an object without `properties` that is closed would be an empty one)
+  const isEmpty = !values.length && !isRequired && states.length > 1 && !properties.length && !excluded.length
   return {
     type: 'object',
     properties: Object.fromEntries<unknown>([
+      ...(isEmpty && !required.length ? [[key, {tsType: 'unknown', ...(isKept && {readOnly: true})}]] : []),
       // (a property of an intersection is only `readonly` if it is in every member)
       ...(values.length ? [[key, {enum: values, ...(isKept && {readOnly: true})}]] : []),
       ...(!isRequired && states.length === 1 ? [[key, false]] : []),
@@ -587,12 +712,12 @@ function toMember(
     ] as [string, unknown][]),
     // (the parser finds the types of those that aren't in `properties`)
     required: [...(isRequired ? [key] : []), ...required],
-    additionalProperties: false, // (whether others are allowed is for the schema itself to say)
+    additionalProperties: isAmongClosed && !isClosed, // (else that is for the schema itself to say)
   } as unknown as Schema
 }
 
-/** Removes unions that together, through `allOf`, `anyOf` and `oneOf`, have too many combinations */
-function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void {
+/** Takes the simpler unions, or none, where they have too many combinations together, through `allOf`, `anyOf` and `oneOf` */
+function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>, simpler: ReadonlyMap<Schema, Union[]>): void {
   if (!unions.size) {
     return
   }
@@ -629,9 +754,20 @@ function leaveOutTooMany(schemas: Schema[], unions: Map<Schema, Union[]>): void 
     const together = [...everythingIn(schema)].filter(_ => unions.has(_))
     // (a type with a name is there for others too)
     const isOwn = (_: Schema) => _ === schema || !hasName(_)
+    const own = together.filter(isOwn)
+    const named = together.filter(_ => !isOwn(_))
+    const simplify = (some: Schema[], max: number) => {
+      for (const one of isTooMany(schema, max) ? some : []) {
+        const simple = simpler.get(one)!
+        unions[simple.length ? 'set' : 'delete'](one, simple)
+      }
+      count = counter(unions)
+    }
+    simplify(own, MAX_COMBINATIONS)
+    simplify(named, own.some(_ => unions.has(_)) ? MAX_COMBINATIONS : MAX_COMBINATIONS_OF_NAMED)
     for (const [some, max] of [
-      [together.filter(isOwn), MAX_COMBINATIONS],
-      [together.filter(_ => !isOwn(_)), MAX_COMBINATIONS_OF_NAMED],
+      [own, MAX_COMBINATIONS],
+      [named, MAX_COMBINATIONS_OF_NAMED],
     ] as const) {
       // (more at a time each time, as there can be thousands)
       for (let from = 0, size = 1; from < some.length && isTooMany(schema, max); from += size, size *= 2) {
