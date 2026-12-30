@@ -289,6 +289,8 @@ suite('references within a document', () => {
       compile({properties: {b: B}, definitions: {B: definition, ...others}} as JSONSchema, 'Root')
     const fine = {type: 'object', anyOf: [B, {required: ['a']}]}
     expect(await compiled(fine)).toContain('b?: B;')
+    const list = {anyOf: [{type: 'object', anyOf: {$ref: '#/definitions/B/anyOf'}}, {required: ['a']}]}
+    expect(await compiled(list)).toContain('b?: B;')
 
     const cause = 'The cause may be a schema that is in its own "anyOf" or "oneOf", which has no end: '
     const endless = {type: ['object', 'null'], anyOf: [A, {type: 'object', oneOf: [A]}]}

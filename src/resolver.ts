@@ -329,7 +329,7 @@ async function linkWritten(
   }
 }
 
-/** See `endless`. `places` are those of all that a `$ref` leads to, as a circle always has one of these */
+/** See `endless`. `places` are those of all that a `$ref` leads to. A circle has one of these, unless a `$ref` stands in for a whole list */
 function findEndless(places: ReadonlyMap<unknown, string>): string[] {
   const membersOf = (schema: unknown) => {
     const {anyOf, oneOf} = (isPlainObject(schema) ? schema : {}) as Record<string, unknown>
@@ -358,8 +358,11 @@ function findEndless(places: ReadonlyMap<unknown, string>): string[] {
       }
       const next = members.pop()
       if (onPath.has(next)) {
-        const circle = path.slice(path.findIndex(_ => _.schema === next))
-        found.add(circle.flatMap(_ => places.get(_.schema) ?? [])[0])
+        const circle = path.slice(path.findIndex(_ => _.schema === next)).map(_ => places.get(_.schema))
+        const place = circle.find(_ => _ !== undefined)
+        if (place !== undefined) {
+          found.add(place)
+        }
       }
       enter(next)
     }
