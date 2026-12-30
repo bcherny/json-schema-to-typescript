@@ -339,13 +339,13 @@ export async function linkReferences(
       if (!places.has(value)) {
         places.set(value, placeOf(node, key))
       }
-      if (Array.isArray(node)) {
-        visit(value, resource, kind)
-      } else if (isApiKind(kind)) {
+      if (isApiKind(kind)) {
         const kindOfValue = kindIn(kind, key)
         if (kindOfValue) {
           visit(value, resource, kindOfValue)
         }
+      } else if (Array.isArray(node)) {
+        visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
       } else if (!JSON_DATA_KEYWORDS.has(key)) {

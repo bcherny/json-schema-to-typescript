@@ -4,7 +4,7 @@ All options are optional. Pass them as the last argument in [code](api.md), as f
 
 | key | type | default | description |
 |-|-|-|-|
-| additionalProperties | boolean | `true` | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown`. When `false`, only objects that say nothing about their keys do, such as a plain `{"type": "object"}` |
+| additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown`. When `false`, only objects that say nothing about their keys do, such as a plain `{"type": "object"}` |
 | bannerComment | string | a note that the file is generated, and `/* eslint-disable */` | Comment at the top of each file |
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the type name for a schema, or `undefined` to use the default. `keyNameFromDefinition` is the schema's key under `definitions` (for a TypeScript enum elsewhere, its property name). It can be missing, so fall back to `schema.$id` or `schema.title` |
 | cwd | string | `process.cwd()`, or the input file's directory | Directory that relative [`$ref`](https://json-schema.org/understanding-json-schema/structuring)s resolve from. For `compileFiles`: the directory that `filename` and `outputPath` are relative to |

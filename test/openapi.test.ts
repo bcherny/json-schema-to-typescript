@@ -1,0 +1,675 @@
+import {beforeAll, describe, expect, test} from 'bun:test'
+import {spawnSync} from 'child_process'
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'fs'
+import {tmpdir} from 'os'
+import {dirname, join, resolve} from 'path'
+import ts from 'typescript'
+import {compile, compileFiles, compileFromFile, compileToOneFile, JSONSchema, Options} from '../src'
+import {hasOnly} from './e2eCases'
+import {loadValidators} from './loadValidators'
+
+const suite = hasOnly() ? describe.skip : describe
+
+/*
+ * The specifications: https://spec.openapis.org/oas/v3.0.4.html, https://spec.openapis.org/oas/v3.1.1.html and
+ * https://spec.openapis.org/oas/v3.2.0.html. A link below is to the newest one that says it.
+ */
+
+const OK = {200: {description: 'OK'}}
+const JSON_OF = (schema: object) => ({content: {'application/json': {schema}}})
+const REF = (name: string, section = 'schemas') => ({$ref: `#/components/${section}/${name}`})
+
+const documentOf = (parts: object, openapi: unknown = '3.1.1') => ({
+  openapi,
+  info: {title: 'Pets', version: '1'},
+  ...parts,
+})
+
+const generate = (parts: object, options: Partial<Options> = {}, version?: unknown) =>
+  compile(documentOf(parts, version) as JSONSchema, 'Api', {bannerComment: '', ...options})
+
+/** What is in the output for a name: the text of its declaration */
+function declarationOf(output: string, name: string): string {
+  const file = ts.createSourceFile('a.ts', output, ts.ScriptTarget.Latest, true)
+  const found = file.statements.find(
+    _ => (ts.isInterfaceDeclaration(_) || ts.isTypeAliasDeclaration(_)) && _.name.text === name,
+  )
+  if (!found) {
+    throw new Error(`There is no ${name} in:\n${output}`)
+  }
+  return found.getText()
+}
+
+/** The errors in `code`, which can import the output from './api' */
+function errorsIn(output: string, code: string): string[] {
+  const dir = resolve(__dirname, 'openapi-virtual')
+  const files = new Map([
+    [join(dir, 'api.ts'), output],
+    [join(dir, 'use.ts'), code],
+  ])
+  const options: ts.CompilerOptions = {
+    lib: ['lib.esnext.d.ts', 'lib.dom.d.ts'],
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noEmit: true,
+    skipLibCheck: true,
+    strict: true,
+    target: ts.ScriptTarget.ESNext,
+    types: [],
+  }
+  const host = ts.createCompilerHost(options)
+  const {fileExists, getSourceFile, readFile} = host
+  host.directoryExists = _ => resolve(_) === dir || ts.sys.directoryExists(_)
+  host.fileExists = _ => files.has(resolve(_)) || fileExists(_)
+  host.readFile = _ => files.get(resolve(_)) ?? readFile(_)
+  host.getSourceFile = (name, ...rest) =>
+    files.has(resolve(name))
+      ? ts.createSourceFile(name, files.get(resolve(name))!, ts.ScriptTarget.ESNext)
+      : getSourceFile(name, ...rest)
+  const program = ts.createProgram([...files.keys()], options, host)
+  return ts.getPreEmitDiagnostics(program).map(_ => ts.flattenDiagnosticMessageText(_.messageText, '\n'))
+}
+
+async function withFiles<T>(files: Record<string, string>, use: (dir: string) => T | Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), {recursive: true})
+      writeFileSync(join(dir, name), text)
+    }
+    return await use(dir)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+}
+
+const CLI = resolve(__dirname, '../dist/src/cli.js')
+const run = (args: string[], cwd: string, input = '') => {
+  const {status, stderr, stdout} = spawnSync('node', [CLI, ...args], {cwd, encoding: 'utf8', input})
+  return {status, stderr, stdout}
+}
+
+const PETS = {
+  paths: {
+    '/pets/{id}': {
+      parameters: [{name: 'id', in: 'path', required: true, schema: {type: 'string'}}],
+      get: {
+        operationId: 'getPet',
+        summary: 'One pet',
+        parameters: [
+          {name: 'fields', in: 'query', schema: {type: 'array', items: {type: 'string'}}},
+          {name: 'X-Trace', in: 'header', required: true, schema: {type: 'string'}},
+        ],
+        responses: {
+          200: {description: 'The pet', ...JSON_OF(REF('Pet'))},
+          default: REF('Problem', 'responses'),
+        },
+      },
+      put: {
+        requestBody: {required: true, ...JSON_OF(REF('Pet'))},
+        responses: {204: {description: 'Done'}},
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Pet: {
+        type: 'object',
+        required: ['name'],
+        properties: {name: {type: 'string'}, age: {type: 'integer'}, tag: {type: 'string', default: 'new'}},
+      },
+    },
+    responses: {
+      Problem: {
+        description: 'What went wrong',
+        ...JSON_OF({type: 'object', required: ['message'], properties: {message: {type: 'string'}}}),
+      },
+    },
+  },
+}
+
+suite('OpenAPI documents', () => {
+  test('a whole document', async () => {
+    expect(await generate(PETS)).toMatchSnapshot()
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#openapi-object
+  test.each(['3.0.0', '3.0.4', '3.1.0', '3.1.1', '3.2.0', 3, 3.1])('version %p', async version => {
+    expect(await generate(PETS, {}, version)).toBe(await generate(PETS))
+  })
+
+  // In 3.1, a document needs one of `paths`, `components` and `webhooks`: https://spec.openapis.org/oas/v3.1.1.html#openapi-object
+  test('documents that have no paths', async () => {
+    const schemas = {Pet: {type: 'string'}}
+    expect(declarationOf(await generate({components: {schemas}}), 'Pet')).toBe('export type Pet = string;')
+    const output = await generate({webhooks: {added: {post: {responses: OK}}}})
+    expect(declarationOf(output, 'webhooks')).toContain('added: {')
+    expect(declarationOf(output, 'paths')).toBe('export interface paths {\n  [k: string]: never;\n}')
+  })
+
+  test('other documents and schemas are what they were', async () => {
+    const output = await compile({type: 'object', properties: {openapi: {type: 'string'}, info: {}, paths: {}}}, 'A')
+    expect(output).toContain('export interface A {\n  openapi?: string;')
+    // (our docs once said to add `definitions` for the types of the schemas alone)
+    const definitions = {Pet: REF('Pet')}
+    const old = await generate({...PETS, definitions}, {unreachableDefinitions: true})
+    expect(old).toContain('export type Api = unknown;')
+    expect(old).toContain('export interface Pet {')
+  })
+
+  test('the same output each time, and no change to the document', async () => {
+    const document = documentOf(PETS)
+    const before = JSON.stringify(document)
+    const output = await compile(document as JSONSchema, 'Api', {bannerComment: ''})
+    expect(JSON.stringify(document)).toBe(before)
+    expect(await compile(document as JSONSchema, 'Other', {bannerComment: ''})).toBe(output)
+  })
+})
+
+suite('operations', () => {
+  const operationOf = async (operation: object, more: object = {}, options?: Partial<Options>, version?: string) =>
+    declarationOf(
+      await generate({paths: {'/a': {post: {operationId: 'a', ...operation}}}, ...more}, options, version),
+      'operations',
+    )
+
+  // https://spec.openapis.org/oas/v3.2.0.html#path-item-object
+  test('a parameter of an operation replaces that of its path with the same name and place', async () => {
+    const id = (type: string, place = 'query') => ({name: 'id', in: place, schema: {type}})
+    const output = await generate({
+      paths: {
+        '/a': {
+          parameters: [id('string'), id('string', 'header')],
+          get: {parameters: [id('integer')], responses: OK},
+        },
+      },
+    })
+    expect(output).toContain('    get: {\n      parameters: {\n        query?: {\n          id?: number;\n        };')
+    expect(output).toContain('        header?: {\n          id?: string;\n        };')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#parameter-object
+  test('path parameters are always required', async () => {
+    const parameters = [{name: 'id', in: 'path', schema: {type: 'string'}}]
+    expect(await operationOf({parameters})).toContain('    path: {\n        id: string;')
+  })
+
+  test('Accept, Content-Type and Authorization are not asked for as headers, which the specification says to ignore', async () => {
+    const parameters = ['accept', 'Content-Type', 'Authorization', 'X-A'].map(name => ({
+      name,
+      in: 'header',
+      required: true,
+      schema: {type: 'string'},
+    }))
+    const output = await operationOf({parameters})
+    expect(output).toContain('accept?: string;\n        "Content-Type"?: string;\n        Authorization?: string;')
+    expect(output).toContain('"X-A": string;')
+  })
+
+  test('parameters with `content` in place of a `schema`', async () => {
+    const parameters = [{name: 'filter', in: 'query', ...JSON_OF({type: 'array', items: {type: 'number'}})}]
+    expect(await operationOf({parameters})).toContain('filter?: number[];')
+  })
+
+  test('schemas within parameters can refer to others', async () => {
+    const schema = {oneOf: [{type: 'array', items: REF('Id')}, {type: 'null'}]}
+    const output = await operationOf(
+      {parameters: [{name: 'ids', in: 'query', schema}]},
+      {components: {schemas: {Id: {type: 'string', pattern: '^a'}}}},
+    )
+    expect(output).toContain('ids?: Id[] | null;')
+  })
+
+  // One can leave it out, as the server knows what it is then
+  test('what one sends stays optional if it has a default, also with removeOptionalIfDefaultExists', async () => {
+    const schema = () => ({type: 'object', properties: {size: {type: 'number', default: 1}}})
+    const nullable = {...schema(), nullable: true}
+    const output = await operationOf(
+      {
+        parameters: [{name: 'page', in: 'query', schema: {type: 'number', default: 1}}],
+        requestBody: JSON_OF({type: 'object', properties: {deep: {type: 'array', items: schema()}, nullable}}),
+        responses: {200: {description: 'OK', ...JSON_OF(schema())}},
+      },
+      {},
+      {removeOptionalIfDefaultExists: true},
+      '3.0.4',
+    )
+    expect(output).toContain('page?: number;')
+    expect(output.match(/size\?: number;/g)).toHaveLength(2)
+    expect(output.match(/size: number;/g)).toHaveLength(1)
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#request-body-object
+  test('a request body is optional unless it says that it is required', async () => {
+    const body = JSON_OF({type: 'string'})
+    expect(await operationOf({requestBody: body})).toContain('requestBody?: {')
+    expect(await operationOf({requestBody: {...body, required: true}})).toContain('requestBody: {')
+    expect(await operationOf({})).toContain('requestBody?: never;')
+    const requestBodies = {Body: {...body, required: true}}
+    expect(await operationOf({requestBody: REF('Body', 'requestBodies')}, {components: {requestBodies}})).toContain(
+      'requestBody: components["requestBodies"]["Body"];',
+    )
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#responses-object
+  test('responses by their status', async () => {
+    const responses = {200: {description: 'a'}, '4XX': {description: 'b'}, default: {description: 'c'}, 'x-a': {}}
+    const output = await operationOf({responses})
+    // (openapi-fetch compares the keys with numbers)
+    expect(output.match(/^ {6}\S+: \{$/gm)).toEqual(['      200: {', '      "4XX": {', '      default: {'])
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#header-object
+  test('response headers', async () => {
+    const schema = {type: 'integer'}
+    const headers = {'X-Limit': {required: true, schema}, 'X-Left': REF('Left', 'headers')}
+    const components = {headers: {Left: {description: 'how many', schema}}}
+    const output = await operationOf({responses: {200: {description: 'OK', headers}}}, {components})
+    expect(output).toContain('"X-Limit": number;')
+    expect(output).toContain('"X-Left"?: components["headers"]["Left"];')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#callback-object
+  test('callbacks', async () => {
+    const callbacks = {done: {'{$request.body#/url}': {post: {requestBody: JSON_OF({type: 'string'}), responses: OK}}}}
+    const output = await operationOf({callbacks})
+    expect(output).toContain('callbacks: {\n      done: {\n        "{$request.body#/url}": {')
+  })
+
+  test('two operations with one id, which is a mistake, still have their own types', async () => {
+    const operation = (type: string) => ({operationId: 'a', requestBody: JSON_OF({type}), responses: OK})
+    const output = await generate({paths: {'/a': {get: operation('string'), post: operation('number')}}})
+    expect(output).toContain('get: operations["a"];')
+    expect(declarationOf(output, 'paths')).toContain('"application/json": number;')
+    expect(declarationOf(output, 'operations')).toContain('"application/json": string;')
+  })
+
+  test('comments say what the document says, and what is deprecated', async () => {
+    const output = await generate({
+      paths: {'/a': {get: {operationId: 'a', summary: 'Short', description: 'Long', deprecated: true, responses: OK}}},
+    })
+    expect(output).toContain('    /**\n     * Short\n     *\n     * Long\n     * @deprecated\n     */\n    get: ')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-6
+  test('the methods of 3.2: query, and additionalOperations', async () => {
+    const operation = {responses: OK}
+    const output = await generate(
+      {paths: {'/a': {query: operation, additionalOperations: {LINK: operation}}}},
+      {},
+      '3.2.0',
+    )
+    expect(declarationOf(output, 'paths')).toMatch(/\n {4}query: \{\n[^]*\n {4}LINK: \{\n/)
+    expect(await generate({paths: {'/a': {get: operation}}})).not.toContain('LINK')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#sequential-media-types
+  test('the itemSchema of 3.2, for streams', async () => {
+    const content = {'text/event-stream': {itemSchema: {type: 'object', properties: {data: {type: 'string'}}}}}
+    const output = await operationOf({responses: {200: {description: 'OK', content}}}, {}, {}, '3.2.0')
+    expect(output).toContain('"text/event-stream": {\n            data?: string;\n          }[];')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#parameter-locations
+  test('the querystring parameters of 3.2', async () => {
+    const schema = {type: 'object', required: ['q'], properties: {q: {type: 'string'}}}
+    const form = {'application/x-www-form-urlencoded': {schema}}
+    const parameters = (content: object) => [{name: 'any', in: 'querystring', required: true, content}]
+    const output = await operationOf({parameters: parameters(form)}, {}, {}, '3.2.0')
+    expect(output).toContain('query: {\n        q: string;\n      };')
+    const other = await operationOf({parameters: parameters(JSON_OF(schema).content)}, {}, {}, '3.2.0')
+    expect(other).toContain('querystring: {\n        q: string;\n      };')
+  })
+})
+
+suite('components', () => {
+  const schemasOf = (schemas: object, options?: Partial<Options>, version?: string) =>
+    generate({components: {schemas}}, options, version)
+
+  test('each schema has a type of its own, by its key', async () => {
+    const output = await schemasOf({
+      'user-name': {type: 'string', title: 'Name of a user'},
+      Tree: {type: 'object', title: 'Tree', properties: {next: REF('Tree'), who: REF('user-name')}},
+      paths: {type: 'number'},
+      Error: {$id: 'https://example.com/problem', type: 'boolean'},
+    })
+    expect(declarationOf(output, 'components')).toContain(
+      'schemas: {\n    "user-name": UserName;\n    Tree: Tree;\n    paths: Paths;\n    Error: Error;\n  };',
+    )
+    // (a title is no name here: many tools write one for every property)
+    expect(output).toContain('/**\n * Name of a user\n */\nexport type UserName = string;')
+    expect(declarationOf(output, 'Tree')).toBe('export interface Tree {\n  next?: Tree;\n  who?: UserName;\n}')
+    expect(output).toContain('export type Paths = number;')
+    expect(output).toContain('export type Error = boolean;')
+  })
+
+  test('objects are closed unless the document or the options say otherwise', async () => {
+    const schemas = {
+      A: {type: 'object', properties: {a: {type: 'string'}}},
+      B: {type: 'object', properties: {a: {type: 'string'}}, additionalProperties: true},
+      C: {type: 'object'},
+    }
+    const output = await schemasOf(schemas)
+    expect(['A', 'B', 'C'].map(_ => declarationOf(output, _).includes('[k: string]: unknown;'))).toEqual([
+      false,
+      true,
+      true,
+    ])
+    expect(declarationOf(await schemasOf(schemas, {additionalProperties: true}), 'A')).toContain('[k: string]: unknown')
+  })
+
+  // https://spec.openapis.org/oas/v3.0.4.html#fixed-fields-20 and https://spec.openapis.org/oas/v3.1.1.html#schema-object
+  test('null in 3.0 and in 3.1', async () => {
+    const old = {A: {type: 'string', nullable: true}, B: {type: 'object', properties: {a: REF('A')}}}
+    expect(await schemasOf(old, {}, '3.0.4')).toContain('export type A = string | null;')
+    expect(await schemasOf({A: {type: ['string', 'null']}})).toContain('export type A = string | null;')
+  })
+
+  // https://spec.openapis.org/oas/v3.1.1.html#reference-object
+  test('references to every kind of component, and what is beside them', async () => {
+    const output = await generate({
+      paths: {
+        '/a': REF('Item', 'pathItems'),
+        '/b': {
+          post: {
+            parameters: [REF('Page', 'parameters')],
+            requestBody: REF('Body', 'requestBodies'),
+            responses: {200: {...REF('Done', 'responses'), description: 'Other words'}},
+            callbacks: {done: REF('Call', 'callbacks')},
+          },
+        },
+      },
+      components: {
+        parameters: {Page: {name: 'page', in: 'query', required: true, schema: {type: 'integer'}}},
+        requestBodies: {Body: JSON_OF({type: 'string'}), Same: REF('Body', 'requestBodies')},
+        responses: {Done: {description: 'Done'}},
+        pathItems: {Item: {get: {responses: OK}}},
+        callbacks: {Call: {'{$url}': {post: {responses: OK}}}},
+      },
+    })
+    const paths = declarationOf(output, 'paths')
+    expect(paths).toContain('"/a": components["pathItems"]["Item"];')
+    expect(paths).toContain('page: components["parameters"]["Page"];')
+    expect(paths).toContain('requestBody?: components["requestBodies"]["Body"];')
+    expect(paths).toContain('* Other words\n         */\n        200: components["responses"]["Done"];')
+    expect(paths).toContain('done: components["callbacks"]["Call"];')
+    expect(declarationOf(output, 'components')).toContain('Same: components["requestBodies"]["Body"];')
+    expect(errorsIn(output, 'export {}')).toEqual([])
+  })
+
+  test('all mistakes are reported at once, with their lines', () => {
+    const paths = {
+      '/a': {get: {parameters: [{name: 'a', in: 'query', schema: {type: 'strin'}}], responses: {200: REF('Nope')}}},
+    }
+    const schemas = {A: {type: 'array', minItems: 3, maxItems: 1}}
+    const {status, stderr} = run([], '.', JSON.stringify(documentOf({paths, components: {schemas}}), null, 2))
+    expect(status).toBe(1)
+    expect(stderr).toContain('Did you mean "string"?\n\n  <stdin>:15:23')
+    expect(stderr).toContain('leads nowhere: there is no "Nope" in "schemas".\n\n  <stdin>:21:21')
+    expect(stderr).toContain('maxItems must not be less than minItems\n\n  <stdin>:')
+  })
+
+  test('a reference to nowhere is an error', async () => {
+    const paths = {'/a': {get: {responses: {200: REF('Nope', 'responses')}}}}
+    await expect(generate({paths})).rejects.toThrow('#/components/responses/Nope')
+  })
+
+  test('a path that leads back to itself', async () => {
+    const callbacks = {again: {'{$url}': {$ref: '#/paths/~1a'}}}
+    const output = await generate({paths: {'/a': {post: {callbacks, responses: OK}}}})
+    expect(output).toContain('"{$url}": paths["/a"];')
+    expect(errorsIn(output, 'export {}')).toEqual([])
+  })
+})
+
+// https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
+suite('discriminators', () => {
+  const kind = (type: object = {type: 'string'}) => ({type: 'object', required: ['kind'], properties: {kind: type}})
+  const typesOf = (schemas: object, version?: string) => generate({components: {schemas}}, {}, version)
+
+  test('the names of the schemas, for a union', async () => {
+    const output = await typesOf({
+      Cat: kind(),
+      Dog: {type: 'object', properties: {kind: {type: 'string'}}},
+      Pet: {oneOf: [REF('Cat'), REF('Dog')], discriminator: {propertyName: 'kind'}},
+    })
+    expect(declarationOf(output, 'Cat')).toContain('kind: "Cat";')
+    expect(declarationOf(output, 'Dog')).toContain('kind: "Dog";')
+    expect(
+      errorsIn(
+        output,
+        `import type {Pet, Dog} from './api'\nexport const f = (_: Pet): Dog | 0 => _.kind === 'Dog' ? _ : 0`,
+      ),
+    ).toEqual([])
+  })
+
+  test('a mapping, by name or by reference', async () => {
+    const mapping = {cat: '#/components/schemas/Cat', kitten: 'Cat', dog: 'Dog'}
+    const output = await typesOf({
+      Cat: kind(),
+      Dog: kind(),
+      Pet: {anyOf: [REF('Cat'), REF('Dog')], discriminator: {propertyName: 'kind', mapping}},
+    })
+    expect(declarationOf(output, 'Cat')).toContain('kind: "cat" | "kitten";')
+    expect(declarationOf(output, 'Dog')).toContain('kind: "dog";')
+  })
+
+  test('schemas that extend the one with the discriminator', async () => {
+    const output = await typesOf({
+      Pet: {...kind(), discriminator: {propertyName: 'kind', mapping: {cat: '#/components/schemas/Cat'}}},
+      Cat: {allOf: [REF('Pet'), {type: 'object', properties: {lives: {type: 'integer'}}}]},
+      Lion: {allOf: [REF('Cat')]},
+    })
+    expect(
+      errorsIn(
+        output,
+        `import type {Cat, Lion} from './api'\nexport const c: Cat['kind'][] = ['cat', 'Lion'], l: Lion['kind'] = 'Lion'`,
+      ),
+    ).toEqual([])
+    expect(errorsIn(output, `import type {Lion} from './api'\nexport const l: Lion['kind'] = 'cat'`)).toHaveLength(1)
+  })
+
+  test('what a schema says itself comes first', async () => {
+    const output = await typesOf({
+      Const: kind({const: 'c'}),
+      Own: kind({type: 'string', enum: ['own', 'Shared', 'Const']}),
+      Shared: {allOf: [kind({const: 'shared'}), {type: 'object', properties: {a: {type: 'string'}}}]},
+      Number: kind({type: 'integer'}),
+      Pet: {
+        oneOf: [REF('Const'), REF('Own'), REF('Shared'), REF('Number')],
+        discriminator: {propertyName: 'kind'},
+      },
+    })
+    expect(declarationOf(output, 'Const')).toContain('kind: "c";')
+    expect(declarationOf(output, 'Own')).toContain('kind: "own";')
+    expect(declarationOf(output, 'Shared')).not.toContain('"Shared"')
+    expect(declarationOf(output, 'Number')).toContain('kind: number;')
+  })
+
+  // https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-21
+  test('the defaultMapping of 3.2, for what has another value or none', async () => {
+    const discriminator = {propertyName: 'kind', defaultMapping: 'Other'}
+    const other = {type: 'object', properties: {kind: {type: 'string'}}}
+    const output = await typesOf(
+      {Cat: kind(), Other: other, Pet: {oneOf: [REF('Cat'), REF('Other')], discriminator}},
+      '3.2.0',
+    )
+    expect(declarationOf(output, 'Cat')).toContain('kind: "Cat";')
+    expect(declarationOf(output, 'Other')).toContain('kind?: string;')
+  })
+})
+
+suite('clients', () => {
+  let output = ''
+  beforeAll(async () => {
+    output = await generate(PETS)
+  })
+  const errorsWith = (code: string) =>
+    errorsIn(
+      output,
+      `import createClient from 'openapi-fetch'
+       import type {components, operations, paths, Pet} from './api'
+       const client = createClient<paths>({baseUrl: 'https://example.com'})
+       const params = {path: {id: 'a'}, header: {'X-Trace': 'a'}}
+       export async function f() { ${code} }
+       export type {components, operations, Pet}`,
+    )
+
+  test('openapi-fetch knows what to send and what comes back', () => {
+    expect(
+      errorsWith(`
+        const {data, error} = await client.GET('/pets/{id}', {params: {...params, query: {fields: ['name']}}})
+        if (data) { const pet: Pet = data; const name: string = data.name }
+        else { const message: string = error.message }
+        await client.PUT('/pets/{id}', {params: {path: {id: 'a'}}, body: {name: 'a'}})
+        const schema: components['schemas']['Pet'] = {name: 'a'}
+        const status: keyof operations['getPet']['responses'] = 200`),
+    ).toEqual([])
+  })
+
+  test.each([
+    `await client.GET('/pets')`,
+    `await client.POST('/pets/{id}', {params})`,
+    `await client.GET('/pets/{id}', {params: {path: {id: 'a'}}})`,
+    `await client.GET('/pets/{id}', {params: {...params, query: {field: []}}})`,
+    `await client.PUT('/pets/{id}', {params: {path: {id: 'a'}}, body: {name: 'a', age: '1'}})`,
+    `await client.PUT('/pets/{id}', {params: {path: {id: 'a'}}})`,
+    `(await client.GET('/pets/{id}', {params})).data?.nope`,
+  ])('openapi-fetch finds the mistake in %s', code => {
+    expect(errorsWith(code)).not.toEqual([])
+  })
+})
+
+const FILES = {
+  'api.yaml': `
+    openapi: 3.0
+    info: {title: Pets, version: 1.0.0}
+    paths:
+      /pets/{id}: {$ref: paths/pet.yaml}
+    components:
+      schemas:
+        Pet: {$ref: schemas/Pet.yaml}`,
+  'paths/pet.yaml': `
+    parameters: [{$ref: ../shared.yaml#/Id}]
+    get:
+      responses:
+        200: {description: OK, content: {application/json: {schema: {$ref: ../schemas/Pet.yaml}}}}
+        404: {$ref: ../shared.yaml#/NotFound}`,
+  'schemas/Pet.yaml': `
+    type: object
+    properties: {owner: {$ref: Owner.yaml}, friends: {type: array, items: {$ref: Pet.yaml}}}`,
+  'schemas/Owner.yaml': 'type: object\ntitle: Who owns it\nproperties: {name: {type: string}}',
+  'shared.yaml': `
+    Id: {name: id, in: path, required: true, schema: {type: string}}
+    NotFound: {description: Gone, content: {application/json: {schema: {type: object, properties: {id: {type: string}}}}}}`,
+}
+
+suite('files', () => {
+  test('a document in several files', () =>
+    withFiles(FILES, async dir => {
+      const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+      expect(output).toMatchSnapshot()
+      expect(errorsIn(output, 'export {}')).toEqual([])
+    }))
+
+  // https://spec.openapis.org/oas/v3.2.0.html#oas-self
+  test('references by the $self of 3.2', async () => {
+    const parts = {
+      $self: 'https://example.com/api',
+      components: {
+        schemas: {
+          A: {type: 'string'},
+          B: {type: 'array', items: {$ref: 'https://example.com/api#/components/schemas/A'}},
+        },
+      },
+    }
+    expect(declarationOf(await generate(parts, {}, '3.2.0'), 'B')).toBe('export type B = A[];')
+  })
+
+  test('the command line and a config file', () =>
+    withFiles(FILES, async dir => {
+      const direct = run(['api.yaml'], dir)
+      expect(direct.stderr).toBe('')
+      expect(direct.stdout).toContain('"/pets/{id}": {')
+      expect(direct.stdout).not.toContain('friends?: Pet[];\n  [k: string]: unknown;')
+      expect(run(['api.yaml', '--additionalProperties'], dir).stdout).toContain(
+        'friends?: Pet[];\n  [k: string]: unknown;',
+      )
+      writeFileSync(join(dir, 'json2ts.config.js'), `module.exports = [{input: 'api.yaml', output: 'api.ts'}]`)
+      expect(run([], dir)).toMatchObject({status: 0, stderr: ''})
+      expect(readFileSync(join(dir, 'api.ts'), 'utf8')).toBe(direct.stdout)
+      expect(run(['--check'], dir).status).toBe(0)
+    }))
+
+  test('one of several schemas in one output only has its schemas in there', () =>
+    withFiles({...FILES, 'order.json': '{"properties": {"pet": {"$ref": "schemas/Pet.yaml"}}}'}, async dir => {
+      const files = ['api.yaml', 'order.json'].map(_ => join(dir, _))
+      const output = await compileToOneFile(files, {bannerComment: ''})
+      expect(output).toContain('export interface Order {')
+      expect(output).not.toContain('interface paths')
+      expect(run(['-i', '{api.yaml,order.json}', '-o', 'all.d.ts'], dir).stderr).toContain(
+        'To get types for its endpoints, give it an --output of its own.',
+      )
+    }))
+
+  test('other files can import its types', () =>
+    withFiles({...FILES, 'order.json': '{"properties": {"pet": {"$ref": "schemas/Pet.yaml"}}}'}, async dir => {
+      const names = ['api.yaml', 'order.json', 'schemas/Pet.yaml']
+      const files = names.map(_ => ({filename: join(dir, _), outputPath: join(dir, 'out', `${_}.ts`)}))
+      const [api] = await compileFiles(files, {additionalProperties: false, bannerComment: ''})
+      expect(api).toMatch(/import type \{.*\bPet\b.*\} from ".\/schemas\/Pet.yaml.js"/)
+      expect(api).toContain('export interface paths {')
+    }))
+})
+
+suite('validators', () => {
+  test('for the schemas, and for the JSON bodies of operations', async () => {
+    const text = await generate(
+      {
+        paths: {
+          '/a': {
+            post: {
+              operationId: '__proto__',
+              requestBody: JSON_OF({type: 'object', required: ['a'], properties: {a: {type: 'string', minLength: 2}}}),
+              responses: {
+                200: {description: 'OK', ...JSON_OF({type: 'array', items: REF('Pet')})},
+                default: REF('Problem', 'responses'),
+              },
+            },
+            get: {
+              operationId: 'none',
+              responses: {200: {description: 'OK', content: {'text/plain': {schema: {type: 'string'}}}}},
+            },
+            put: {
+              operationId: 'nullable',
+              responses: {200: {description: 'OK', ...JSON_OF({type: ['string', 'null']})}},
+            },
+          },
+        },
+        components: {
+          ...PETS.components,
+          responses: {Problem: {description: 'a', content: {'application/problem+json': {schema: REF('Pet')}}}},
+        },
+      },
+      {validators: true},
+    )
+    expect(
+      errorsIn(
+        text,
+        `import {operations, Pet} from './api'\nexport const s: string | null = operations.nullable.responses[200].content['application/json'].parse(''), p: Pet = Pet.parse('')`,
+      ),
+    ).toEqual([])
+    const {operations, Pet, ...others} = loadValidators(text) as any
+    expect(Object.keys(others)).toEqual([])
+    expect(Pet.is({name: 'Rex'})).toBe(true)
+    expect(Object.keys(operations)).toEqual(['nullable', '__proto__'])
+    const {requestBody, responses} = Object.getOwnPropertyDescriptor(operations, '__proto__')!.value
+    expect(() => requestBody.content['application/json'].parse({a: 'a'})).toThrow(
+      'Not a valid request body of __proto__: a must have at least 2 characters',
+    )
+    expect(responses[200].content['application/json'].errors([{name: 1}])).toEqual([
+      {message: 'must be a string', path: [0, 'name']},
+    ])
+    expect(responses.default.content['application/problem+json'].is({name: 'a'})).toBe(true)
+  })
+})

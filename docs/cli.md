@@ -15,6 +15,9 @@ npx json2ts -i 'schemas/**/*.json' -o types/
 
 # many schemas, one output
 npx json2ts -i schemas/ -o types.d.ts
+
+# an OpenAPI document
+npx json2ts -i openapi.yaml -o api.ts
 ```
 
 To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.

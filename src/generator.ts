@@ -805,10 +805,7 @@ function generateStandaloneEnum(ast: TEnum, options: Options): Doc {
     value:
       ast.type === 'LITERAL' && isPlainObject(ast.params) ? JSON.stringify(ast.params) : typeText(ast, options).doc,
   }))
-  return withComment(
-    ast,
-    syntax.enumDeclaration(ast.standaloneName, options.enableConstEnums, members, style),
-  )
+  return withComment(ast, syntax.enumDeclaration(ast.standaloneName, options.enableConstEnums, members, style))
 }
 
 /** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */

@@ -1,5 +1,5 @@
 import {typeName} from './names'
-import {DefinitionKeywords, Excluded, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {Api, DefinitionKeywords, Excluded, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {isLinked} from './references'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
@@ -66,6 +66,10 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   if (linked[Excluded]) {
     ;(inner as LinkedJSONSchema)[Excluded] = linked[Excluded] // (its lists have moved)
     delete linked[Excluded]
+  }
+  if (schema[Api]) {
+    inner[Api] = schema[Api]
+    delete schema[Api]
   }
   schema.anyOf = [inner, {type: 'null'}]
   return inner

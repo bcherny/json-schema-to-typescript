@@ -22,6 +22,26 @@ const person = Person.parse(await request.json()) // a Person, or an error that 
 
 You need no other package. This is experimental, so tell us what you think. See [Validators](docs/validators.md).
 
+### Types for a whole API
+
+Pass an [OpenAPI](https://www.openapis.org) document, which describes a web API, and you get types for its paths, parameters, requests and responses. Until now, you only got a warning.
+
+```sh
+npx json2ts -i openapi.yaml -o api.ts
+```
+
+```ts
+import createClient from 'openapi-fetch'
+import type {paths} from './api.js'
+
+const client = createClient<paths>({baseUrl: 'https://example.com'})
+const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
+```
+
+It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. If you use openapi-typescript, which [is no longer developed](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript).
+
+### Also new
+
 - **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
 
   ```ts

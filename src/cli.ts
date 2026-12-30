@@ -37,6 +37,7 @@ import {pathTransform} from './outputPath'
 import {styleFor} from './prettierConfig'
 import {
   error,
+  hasOwn,
   isStackOverflow,
   isUserError,
   throwNamed,
@@ -751,7 +752,7 @@ async function processFiles(
     const compileAll = async (argv: Partial<Options>) => {
       const configPath = argOut || join(base, 'stdin.d.ts')
       const result = await compileToOneFile(schemas, {...argv, style: await styleFor(configPath, argv)})
-      schemas.forEach(_ => warnIfNoSchema(`"${_}"`, parseFileAsJSONSchema(_, readSchemaFile(_)), argv))
+      schemas.forEach(_ => warnIfNoSchema(`"${_}"`, parseFileAsJSONSchema(_, readSchemaFile(_)), argv, true))
       return result
     }
     const compiled = await (watcher ? watcher.compile(files as [string, string][], argv, compileAll) : compileAll(argv))
@@ -1047,17 +1048,21 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   return result
 }
 
-const OPENAPI_HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/api.md#openapi-documents'
+const OPENAPI_HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#good-to-know'
 
 /** For somebody who passes sample data, or an OpenAPI document: all they get is `unknown` */
-function warnIfNoSchema(input: string, schema: unknown, options: Partial<Options>): void {
+function warnIfNoSchema(input: string, schema: unknown, options: Partial<Options>, isOneOfMany = false): void {
   if (isOpenAPI(schema)) {
+    if (isOneOfMany) {
+      warn(`${input} is an OpenAPI document. To get types for its endpoints, give it an --output of its own.`)
+    }
     return
   }
   if (isUntypedOpenAPI(schema, options.unreachableDefinitions)) {
-    console.error(
-      `warning: ${input} is an OpenAPI document, not a schema, so its type is "unknown". For the schemas in it, see ${OPENAPI_HELP}`,
-    )
+    const help = hasOwn(schema as object, 'swagger')
+      ? 'is an OpenAPI 2 (Swagger) document, so its type is "unknown". For the schemas in it, pass --unreachableDefinitions'
+      : 'is an OpenAPI document that has no paths or schemas, or is of a version that json2ts doesn\'t know, so its type is "unknown"'
+    console.error(`warning: ${input} ${help}. See ${OPENAPI_HELP}`)
   } else if (!options.unreachableDefinitions && hasNoKeywords(schema)) {
     console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
@@ -1123,6 +1128,7 @@ Usage: json2ts [--input, -i] [IN_FILE] [--output, -o] [OUT_FILE] [OPTIONS]
 
 With no IN_FILE and no json2ts.config.ts, or with -, read standard input.
 With no OUT_FILE, write to standard output.
+IN_FILE is a JSON Schema or an OpenAPI document, in JSON or YAML.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
 with --output DIR, one .d.ts file per schema is written under DIR, in the same
 folders as the schemas (below the part of the glob before its first wildcard);

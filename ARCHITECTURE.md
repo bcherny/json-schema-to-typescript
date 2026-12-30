@@ -32,6 +32,12 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 2. **Rewrite:** the [prenormalizer](src/prenormalizer.ts) makes the rewrites that have to see the `$ref`s. For example, `properties` next to a `$ref` becomes an `allOf` of the two. Links stay right, because they are to objects and not to paths.
 3. **Inline:** `inlineReferences()` puts the objects in place. A `$ref` with more beside it becomes one new object, however often it is reached, so recursive schemas have an end.
 
+## How OpenAPI documents are read
+
+[src/openapi.ts](src/openapi.ts) turns an [OpenAPI](https://spec.openapis.org/oas/v3.2.0.html) document into one schema, whose types are `paths`, `operations` and `components`. This happens between linking and rewriting (see above), so the phases after that know next to nothing about OpenAPI. The schemas in it are the objects of the document and not copies, which keeps the links right.
+
+The types have the shape that openapi-typescript 7 gives them, because clients such as openapi-fetch read that. [test/openapi.test.ts](test/openapi.test.ts) checks this with openapi-fetch.
+
 ## How validators are made
 
 With the `validators` option, [src/validators.ts](src/validators.ts) prints a function for each schema that checks a value, and [src/validatorFile.ts](src/validatorFile.ts) puts them in the output.

@@ -4,6 +4,7 @@ import type {AST, ASTWithStandaloneName} from './types/AST'
 import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
+import {API_TYPES, bodiesOf, type Body, isOpenAPI} from './openapi'
 import {hasOwn, isPlainObject, UserError} from './utils'
 import {generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
@@ -99,8 +100,10 @@ export function printValidators(
   /** What else is in the file */
   text: string,
 ): string[] {
-  const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
-  const roots: ValidatorRoot[] = []
+  const isApi = isOpenAPI(documents.root)
+  const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
+  const [own, others] = [typed.filter(_ => _ === root), typed.filter(_ => _ !== root)]
+  const roots: (ValidatorRoot & {name: string})[] = []
   const comments: string[] = []
   for (const type of [...own, ...others]) {
     const schema = schemaFor(type, documents, type === root)
@@ -110,7 +113,8 @@ export function printValidators(
       roots.push({name: type.standaloneName, schema: schema.schema})
     }
   }
-  if (!roots.length) {
+  const bodies = isApi ? bodiesOf(documents.root, documents.linked.links) : []
+  if (!roots.length && !bodies.length) {
     return comments
   }
   const taken = new Set(types.map(_ => _.standaloneName))
@@ -121,7 +125,7 @@ export function printValidators(
     )
   }
   const {declarations, checks, limitsTries, withGlobals} = generateValidators(
-    roots,
+    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, documents.linked)}))],
     documents.linked,
     documents.root,
     taken,
@@ -133,6 +137,7 @@ export function printValidators(
     ...roots.map(
       ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
     ),
+    ...(bodies.length ? [printBodies(bodies, validator, checks.slice(roots.length))] : []),
     ...named(INTERFACES).split('\n\n'),
     withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
     ...declarations,
@@ -142,6 +147,41 @@ export function printValidators(
     ...comments,
     ...code.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
   ]
+}
+
+/**
+ * A value next to the type `operations`, with a validator where that has the type of a JSON body:
+ * `operations.getPet.responses[200].content["application/json"]`
+ */
+function printBodies(bodies: Body[], validator: string, checks: string[]): string {
+  type Tree = Map<string, Tree | string>
+  const tree: Tree = new Map()
+  bodies.forEach(({name, keys}, i) => {
+    let at = tree
+    for (const key of keys.slice(0, -1)) {
+      at.set(key, at.get(key) ?? new Map())
+      at = at.get(key) as Tree
+    }
+    const path = (keys: string[]) => keys.map(_ => `[${/^\d+$/.test(_) ? _ : JSON.stringify(_)}]`).join('')
+    // (which may be left out)
+    const type =
+      keys[1] === 'requestBody'
+        ? `NonNullable<operations${path(keys.slice(0, 2))}>${path(keys.slice(2))}`
+        : `operations${path(keys)}`
+    // (`as` tells the type also to `isolatedDeclarations`)
+    at.set(
+      keys[keys.length - 1],
+      `/* @__PURE__ */ validator(${JSON.stringify(name)}, ${checks[i]}) as ${validator}<${type}>`,
+    )
+  })
+  const print = (tree: Tree, indent: string): string =>
+    `{\n${[...tree]
+      .map(
+        ([key, _]) =>
+          `${indent}  ${key === '__proto__' ? '["__proto__"]' : JSON.stringify(key)}: ${typeof _ === 'string' ? _ : print(_, `${indent}  `)}`,
+      )
+      .join(',\n')}\n${indent}}`
+  return `export const operations = ${print(tree, '')}`
 }
 
 /** The schema that a type is for, as it was written, or why (also in src/cli.ts, which knows our output by this) there is none */

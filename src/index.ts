@@ -490,7 +490,7 @@ async function parseDocument(
   }
 
   const _options = withDefaults(options)
-  if (isOpenAPI(schema)) {
+  if (!set?.isOneFile && isOpenAPI(schema)) {
     // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
     _options.additionalProperties = options.additionalProperties ?? false
     _options.unreachableDefinitions = true

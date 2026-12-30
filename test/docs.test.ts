@@ -37,6 +37,8 @@ const isProgram = ({language, code}: Example) =>
 const PERSON = examples.get('README.md')!.find(_ => _.language === 'ts')!.code
 // And `./person.js`, with validators
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
+// And `./api.js`
+const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
 
 // Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
 suite('the code in the docs has no type errors', () => {
@@ -66,6 +68,7 @@ declare function loadSchema(url: string): Promise<string>
   let program: ts.Program
   beforeAll(async () => {
     sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {validators: true}))
+    sources.set(resolve('api.ts'), await compile(API, 'Api', {validators: true}))
     program = ts.createProgram([...sources.keys()], options, host)
   })
 

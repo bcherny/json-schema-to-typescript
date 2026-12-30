@@ -158,7 +158,8 @@ export async function dereference(
   if (written !== undefined) {
     stampSource(schema, fileKey(location))
   }
-  const isApi = isOpenAPI(schema)
+  // (two APIs in one output would both have a type `paths`)
+  const isApi = !set?.isOneFile && isOpenAPI(schema)
   const {links, documents, pointerOf, eachSchema} = await linkReferences(
     schema,
     location,
