@@ -121,6 +121,19 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     {additionalProperties: false},
   ],
   [
+    'an object whose anyOf says nothing about its type',
+    {type: 'object', anyOf: [{description: 'any keys'}, {minProperties: 1}]},
+    [{}, {a: 1}],
+    ['x', 1, null],
+  ],
+  [
+    'an object or null whose anyOf says nothing about its type, with the option that closes objects',
+    {type: ['object', 'null'], anyOf: [{description: 'any keys'}, {maxProperties: 3}]},
+    [{}, {a: 1}, null],
+    ['x', 1],
+    {additionalProperties: false},
+  ],
+  [
     'dependentRequired of a property that its default makes required',
     {
       type: 'object',
