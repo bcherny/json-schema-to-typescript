@@ -17,7 +17,7 @@
 | `not: {type: "null"}` | the `type` next to it, without `null` |
 | `not: {enum: ["a"]}` | the `enum` next to it, without `"a"` |
 | `not: {}` | `never` |
-| `minItems`, `maxItems` | tuples, which are arrays with a fixed length: `[T] \| [T, T]` |
+| `minItems`, `maxItems` | `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (with `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
 | `anyOf`, `oneOf` | `A \| B`. If one of them doesn't allow a property of the other, it says so: `{path: string; git?: never} \| {git: string; path?: never}` |
@@ -59,7 +59,7 @@ export interface Config {
 }
 ```
 
-A list with `minItems` or `maxItems` repeats the type of its items. If that is long, the items get a type of their own, such as `PersonFriendsItem` for the `friends` of a `Person`. To choose the name, give the items a `title`.
+If a list with `minItems` or `maxItems` would repeat a long type, the items get their own, such as `PersonFriendsItem`. To choose the name, give the items a `title`.
 
 The title of a simple type, such as `string`, `string | null` or `number[]`, becomes a comment. To get a type with a name, put the schema in `definitions`.
 
@@ -87,8 +87,7 @@ export const enum Level {
 ```
 
 - Write the output to a `.ts` file, such as `-o level.ts`. With a `.d.ts` file, bundlers such as esbuild can't build code that uses `Level.High`.
-- Each value needs a different name. If a name looks like a number, it gets an underscore: `_1`.
-- This only works for strings and numbers. If the `enum` has other values, you get a union such as `1 | null`, without the names.
+- This only works for strings and numbers. With other values, you get a union.
 
 ## Newer drafts
 

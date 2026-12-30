@@ -1,6 +1,6 @@
 # Upgrading to version 18
 
-You can go to version 18 in one step, from any version. The generated types follow the JSON Schema specification more closely now, so your code may get type errors. This page says what to do about each.
+You can go to version 18 in one step, from any version. The generated types follow the JSON Schema specification more closely, so your code may get type errors.
 
 1. Update to Node.js 22.19 or later, and TypeScript 4.4 or later.
 2. Install version 18:
@@ -25,7 +25,7 @@ Also:
 |-|-|
 | `Unknown option: --no-format` | Remove it. `json2ts` always formats the output. |
 | `Unknown option`, for another flag | That flag never did anything. Look for the right name in the [list of options](options.md). |
-| `"strng" is not a type`, or another mistake in a schema | Fix the schema at the line that the error shows. Older versions didn't notice such mistakes. |
+| `"strng" is not a type`, or another mistake in a schema | Fix the schema. Older versions didn't notice such mistakes. |
 | `localhost:8080 is in a private network` | If you trust your schemas, [allow it](options.md#refs-to-localhost) with `$refOptions: {resolve: {http: {safeUrlResolver: false}}}`. |
 | `There is no option $refOptions.…` | Remove it. These are [the options that still exist](options.md#refs-to-other-files). |
 | `Cannot find module 'prettier'` or `'lodash'`, from your own code | Install it yourself. It used to come with this package. |

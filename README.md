@@ -7,11 +7,11 @@
 
 Generates TypeScript types from [JSON Schema](https://json-schema.org), a format that describes what JSON data looks like. It also reads [OpenAPI](https://www.openapis.org) files, which describe web APIs.
 
-Coming from an older version? Version 18 generates different types: see [Upgrading](docs/upgrading.md).
+Version 18 generates different types than older versions. See [Upgrading](docs/upgrading.md).
 
 ## Example
 
-This schema says that a person must have a name, and can have an age and a hair color:
+This schema:
 
 ```json
 {
@@ -27,7 +27,7 @@ This schema says that a person must have a name, and can have an age and a hair 
 }
 ```
 
-The generated type says the same:
+gives this type:
 
 ```ts
 export interface Person {
@@ -44,13 +44,13 @@ Try it with your own schema in the [playground](https://bcherny.github.io/json-s
 
 ## Installation
 
-Try it without installing. This prints the types for `person.json`:
+To try it without installing:
 
 ```sh
 npx json-schema-to-typescript person.json
 ```
 
-Install it in your project:
+To install it:
 
 ```sh
 npm install --save-dev json-schema-to-typescript
@@ -88,7 +88,7 @@ npx json2ts --check  # fail if they don't match the schemas, for CI
 
 If you use Vite, there is a [plugin](docs/cli.md#with-vite).
 
-You can also call it [from code](docs/api.md):
+[From code](docs/api.md):
 
 ```js
 import {compile, compileFromFile} from 'json-schema-to-typescript'
@@ -99,7 +99,7 @@ const fromObject = await compile({type: 'string'}, 'Name')
 
 ## Options
 
-JSON Schema allows an object to have properties that the schema doesn't list, so the types do too. To turn that off, pass `--no-additionalProperties`, or `{additionalProperties: false}` in code. See [all options](docs/options.md).
+By default, the types allow properties that the schema doesn't list, as JSON Schema does. To turn that off, pass `--no-additionalProperties`, or `{additionalProperties: false}` in code. See [all options](docs/options.md).
 
 ## Documentation
 
