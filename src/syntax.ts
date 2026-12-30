@@ -1,6 +1,6 @@
 import {JSONSchema4Object, JSONSchema4Type} from 'json-schema'
 import type {KeyTemplate} from './keyPatterns'
-import {align, Doc, fluid, group, hardline, ifBreak, indent, join, line, softline, Style} from './layout'
+import {align, Doc, fluid, group, hardline, ifBreak, indent, join, line, softline, Style, widthOf} from './layout'
 import {isPlainObject} from './objects'
 
 /**
@@ -225,9 +225,77 @@ export function literal(value: JSONSchema4Type, style: Style): TypeText {
     const members = entries.map(([, _], i) => ({head: names[i], type: literal(_ as JSONSchema4Type, style)}))
     return object(members.length ? members : [{head: indexSignature(), type: keyword('never')}], style, true)
   }
+  return keyword(scalar(value, style))
+}
+
+function scalar(value: unknown, style: Style): string {
   const json = String(JSON.stringify(value))
   // (`1e+21` is `1e21` to Prettier. A date, as from YAML, is a string in JSON.)
-  return keyword(json.startsWith('"') ? quote(JSON.parse(json), style) : json.replace('e+', 'e'))
+  return json.startsWith('"') ? quote(JSON.parse(json), style) : json.replace('e+', 'e')
+}
+
+/**
+ * `export const ASchema: T = {…}`
+ *
+ * @param ajvType the type for Ajv, if it is for that. The schema is cast to it, since it can't express all schemas
+ */
+export function schemaConstant(name: string, schema: unknown, ajvType: string | undefined, style: Style): Doc {
+  const type =
+    ajvType ??
+    (typeof schema === 'boolean'
+      ? 'boolean'
+      : object([{head: '[keyword: string]', type: keyword('any')}], style, true).doc)
+  const value = [jsonValue(schema, style), ajvType ? ' as any' : '', style.semi ? ';' : '']
+  return [`export const ${name}: `, type, ' =', type === 'boolean' ? [' ', value] : fluid(value)]
+}
+
+/** What `JSON.stringify` prints, written as code that gives that value */
+function jsonValue(value: unknown, style: Style): Doc {
+  if (Array.isArray(value)) {
+    return arrayValue(value, style)
+  }
+  if (!isPlainObject(value)) {
+    return scalar(value ?? null, style)
+  }
+  const entries = Object.entries(value as object).filter(([, _]) => JSON.stringify(_) !== undefined)
+  if (!entries.length) {
+    return '{}'
+  }
+  const names = propertyNames(
+    entries.map(([key]) => key),
+    style,
+  )
+  const docs = entries.map(([key, _], i) => {
+    // (without the brackets, it would set the prototype)
+    const name = key === '__proto__' ? `[${quote(key, style)}]` : names[i]
+    const doc = jsonValue(_, style)
+    // Prettier puts what doesn't fit on the next line, but no short values, or where that wins next to nothing
+    const isShort = key !== '__proto__' && widthOf(name) < style.tabWidth + 3
+    const mayMove = !isShort && typeof _ !== 'boolean' && !(typeof _ === 'number' && _ >= 0)
+    return [name, ':', mayMove ? fluid(doc) : [' ', doc]]
+  })
+  const edge = style.bracketSpacing ? line : softline
+  return group(['{', indent([edge, join([',', line], docs)]), trailingComma(style), edge, '}'])
+}
+
+function arrayValue(values: unknown[], style: Style): Doc {
+  if (!values.length) {
+    return '[]'
+  }
+  // TypeScript compares each object in a list with each other one, and gives up at about 1,000 of them. Not with an `any`
+  const isLong = values.length > 500 && values.some(_ => typeof _ === 'object' && _ !== null)
+  const docs = values.map((_, i) => [
+    jsonValue(_, style),
+    isLong && i === 0 ? ' as any' : '',
+    i < values.length - 1 ? ',' : '',
+  ])
+  // Prettier has as many numbers on a line as fit
+  const isFilled = values.length > 1 && values.every(_ => typeof _ === 'number')
+  const items = docs.map((_, i) => (i === 0 ? _ : isFilled ? group([line, _]) : [line, _]))
+  const sizeOf = (_: unknown) => (typeof _ === 'object' && _ !== null ? Object.keys(_).length : 0)
+  const mustBreak =
+    values.length > 1 && values.every(_ => sizeOf(_) > 1 && Array.isArray(_) === Array.isArray(values[0]))
+  return group(['[', indent([softline, items]), trailingComma(style), softline, ']'], mustBreak)
 }
 
 /** A string literal, in the quotes that take the fewest escapes */
@@ -246,9 +314,10 @@ export function quote(text: string, {singleQuote}: Style): string {
 const IDENTIFIER = /^(?!.*[\u{10000}-\u{10ffff}])[\p{L}\p{Nl}$_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}$]*$/u
 
 /** The names of an object's properties (or an enum's members) as they are written: bare if they can be, else quoted */
-export function propertyNames(names: string[], style: Style): string[] {
-  const quoteAll = style.quoteProps === 'consistent' && names.some(_ => !IDENTIFIER.test(_))
-  return names.map(_ => (IDENTIFIER.test(_) && !quoteAll ? _ : quote(_, style)))
+export function propertyNames(names: string[], style: Style, areNumbersBare = false): string[] {
+  const isNumber = (name: string) => areNumbersBare && /^(?:0|[1-9]\d{0,14})$/.test(name)
+  const quoteAll = style.quoteProps === 'consistent' && names.some(_ => !IDENTIFIER.test(_) && !isNumber(_))
+  return names.map(_ => (isNumber(_) || (IDENTIFIER.test(_) && !quoteAll) ? _ : quote(_, style)))
 }
 
 /** The block comment of these lines */

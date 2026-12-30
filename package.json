@@ -1,14 +1,16 @@
 {
   "name": "json-schema-to-typescript",
-  "version": "18.0.0",
-  "description": "compile json schema to typescript typings",
+  "version": "18.1.0",
+  "description": "Turn JSON Schema and OpenAPI into TypeScript types, and into validators that check data at run time",
   "main": "dist/src/index.js",
   "bin": {
+    "json-schema-to-typescript": "dist/src/cli.js",
     "json2ts": "dist/src/cli.js"
   },
   "typings": "dist/src/index.d.ts",
   "files": [
     "dist/src",
+    "docs",
     "CHANGELOG.md"
   ],
   "engines": {
@@ -23,10 +25,12 @@
     "fuzz:ci": "node test/fuzz/ci.js --start 1 --seeds 500 --out fuzz-report.json",
     "fuzz:cli": "node test/fuzz/cli.js",
     "fuzz:values": "node test/fuzz/values.js",
+    "fuzz:validators": "node test/fuzz/validators.js",
     "corpus": "node test/corpus/run.js --e2e",
     "schemastore": "node test/schemastore/run.js",
     "browser": "node test/browser/run.js",
     "conformance": "node test/conformance/run.js",
+    "conformance:validators": "node test/conformance/validators.js",
     "lint": "eslint src test/*.ts",
     "tdd": "bun test --watch",
     "test": "bun run pre-test && bun test --timeout 300000",
@@ -49,7 +53,8 @@
     "api",
     "interface",
     "typing",
-    "share"
+    "share",
+    "openapi"
   ],
   "author": "Boris Cherny <boris@borischerny.com> (https://borischerny.com)",
   "license": "MIT",
@@ -71,11 +76,13 @@
     "@typescript-eslint/parser": "^8.69.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.6",
     "fast-check": "^5.0.1",
+    "openapi-fetch": "^0.17.0",
     "prettier": "^3.9.6",
     "rimraf": "^6.1.3",
     "shx": "^0.4.0",

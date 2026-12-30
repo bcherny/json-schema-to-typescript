@@ -1,8 +1,8 @@
-import {describe, expect, test} from 'bun:test'
+import {beforeAll, describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
-import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
-import {dirname, join, resolve} from 'path'
+import {dirname, join, posix, resolve} from 'path'
 import ts from 'typescript'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
@@ -34,7 +34,24 @@ const isProgram = ({language, code}: Example) =>
   language === 'js' || (language === 'ts' && /^import (?!type )/m.test(code))
 
 // What `./types/person.js` is in the examples. (The test below checks that we generate it.)
-const PERSON = examples.get('README.md')!.find(_ => _.language === 'ts')!.code
+const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
+// And `./person.js`, with validators
+const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
+// And `./api.js`
+const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
+
+test('the docs only link to files that are in the npm package', () => {
+  const {files}: {files: string[]} = JSON.parse(readFileSync('package.json', 'utf8'))
+  // (npm adds the README itself. The others are for people who work on this library, and have the repository)
+  const packed = [...files, 'README.md', 'CONTRIBUTING.md', 'ARCHITECTURE.md']
+  const missing = DOCS.flatMap(file =>
+    [...readFileSync(file, 'utf8').matchAll(/\]\((?!\w+:|#)([^)#]+)/g)]
+      .map(_ => posix.join(posix.dirname(file), _[1]))
+      .filter(_ => !existsSync(_) || !packed.some(path => _ === path || _.startsWith(`${path}/`)))
+      .map(_ => `${file} links to ${_}`),
+  )
+  expect(missing).toEqual([])
+})
 
 // Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
 suite('the code in the docs has no type errors', () => {
@@ -46,7 +63,7 @@ declare function loadSchema(url: string): Promise<string>
   const files = scripts.map(({place}) => resolve(`${place.replace(/\W/g, '-')}.mts`))
   const sources = new Map([
     ...scripts.map(({code}, i) => [files[i], code.includes('import ') ? code : PRELUDE + code] as const),
-    [resolve('types/person.d.ts'), PERSON],
+    [resolve('types/person.ts'), PERSON],
   ])
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
@@ -61,7 +78,12 @@ declare function loadSchema(url: string): Promise<string>
   host.directoryExists = undefined // or it would not look in types/, which doesn't exist
   host.fileExists = _ => sources.has(resolve(_)) || fileExists(_)
   host.readFile = _ => sources.get(resolve(_)) ?? readFile(_)
-  const program = ts.createProgram([...sources.keys()], options, host)
+  let program: ts.Program
+  beforeAll(async () => {
+    sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {validators: true}))
+    sources.set(resolve('api.ts'), await compile(API, 'Api', {validators: true}))
+    program = ts.createProgram([...sources.keys()], options, host)
+  })
 
   test.each(scripts.map((_, i) => [_.place, files[i]]))('%s', (_, file) => {
     const errors = ts.getPreEmitDiagnostics(program, program.getSourceFile(file))

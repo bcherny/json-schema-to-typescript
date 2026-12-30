@@ -7,15 +7,16 @@
 // Usage: node test/smoke.cjs [package directory, by default this repository]
 
 const assert = require('assert')
-const {execFileSync} = require('child_process')
-const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
+const {execFileSync, spawnSync} = require('child_process')
+const {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
 const {tmpdir} = require('os')
 const {join, resolve} = require('path')
 
 const PACKAGE = resolve(process.argv[2] ?? join(__dirname, '..'))
 const {compile, compileFromFile} = require(PACKAGE)
 
-const CLI = join(PACKAGE, require(join(PACKAGE, 'package.json')).bin.json2ts)
+const {bin} = require(join(PACKAGE, 'package.json'))
+const CLI = join(PACKAGE, bin.json2ts)
 const YAML_SCHEMA = join(__dirname, 'resources', 'Schema.yaml')
 
 async function main() {
@@ -46,6 +47,10 @@ async function main() {
   const fromCli = execFileSync(process.execPath, [CLI, YAML_SCHEMA], {encoding: 'utf-8'})
   assert.match(fromCli, /export interface ExampleSchema/)
 
+  // The command's two names, and the docs that the README links to
+  assert.equal(bin['json-schema-to-typescript'], bin.json2ts)
+  assert.ok(existsSync(join(PACKAGE, 'docs', 'cli.md')))
+
   // The config file is TypeScript, which Node runs by itself, and is loaded with hooks that are new in Node 22
   const project = mkdtempSync(join(tmpdir(), 'json2ts-smoke-'))
   writeFileSync(join(project, 'package.json'), '{"type": "commonjs"}')
@@ -57,6 +62,14 @@ async function main() {
   execFileSync(process.execPath, [CLI], {cwd: project, stdio: ['ignore', 'pipe', 'inherit']})
   assert.match(readFileSync(join(project, 'name.d.ts'), 'utf-8'), /export type Name = string/)
   rmSync(project, {recursive: true})
+
+  // What most runs don't need would slow down all of them
+  const listModules = "process.on('exit', () => console.error(Object.keys(require.cache).join()))"
+  const run = `${listModules}; process.argv.splice(1, 0, 'json2ts'); require(${JSON.stringify(CLI)})`
+  const {stdout, stderr} = spawnSync(process.execPath, ['-e', run, YAML_SCHEMA], {encoding: 'utf-8'})
+  assert.equal(stdout, fromCli)
+  assert.match(stderr, /minimist/)
+  assert.doesNotMatch(stderr, /tinyglobby|watch\.js/)
 
   console.log(`smoke test passed on node ${process.version}`)
 }

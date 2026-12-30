@@ -32,6 +32,20 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 2. **Rewrite:** the [prenormalizer](src/prenormalizer.ts) makes the rewrites that have to see the `$ref`s. For example, `properties` next to a `$ref` becomes an `allOf` of the two. Links stay right, because they are to objects and not to paths.
 3. **Inline:** `inlineReferences()` puts the objects in place. A `$ref` with more beside it becomes one new object, however often it is reached, so recursive schemas have an end.
 
+## How OpenAPI documents are read
+
+[src/openapi.ts](src/openapi.ts) turns an [OpenAPI](https://spec.openapis.org/oas/v3.2.0.html) document into one schema, whose types are `paths`, `operations` and `components`. This happens between linking and rewriting (see above), so the phases after that know next to nothing about OpenAPI. The schemas in it are the objects of the document and not copies, which keeps the links right.
+
+The types have the shape that openapi-typescript 7 gives them, because clients such as openapi-fetch read that. [test/openapi.test.ts](test/openapi.test.ts) checks this with openapi-fetch.
+
+## How validators are made
+
+With the `validators` option, [src/validators.ts](src/validators.ts) prints a function for each schema that checks a value, and [src/validatorFile.ts](src/validatorFile.ts) puts them in the output.
+
+They are made from the schema as it was written, and not from the syntax tree, which has lost what TypeScript can't say, such as `minimum`. So the dereferencer links the documents a second time, and leaves these alone.
+
+Schemas may come from strangers. `literal()` is the only way for a text from one into the code. [test/validators.test.ts](test/validators.test.ts) tries to get code in at every keyword. A `tsType` is the exception: [src/typeText.ts](src/typeText.ts) reads it and refuses all that isn't one type.
+
 ## Compiling several files together
 
 `compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).
@@ -39,6 +53,10 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 [src/modules.ts](src/modules.ts) then runs the generator twice: first to learn the names that each file declares, then to print each file, with an `import type` for every type that another file declares.
 
 `compileToOneFile()` (several schemas and one output in the CLI) starts the same way. Then [src/oneFile.ts](src/oneFile.ts) drops what is there twice, and renames different types that have the same name.
+
+## Exporting the schema
+
+With `exportSchema`, [src/exportedSchema.ts](src/exportedSchema.ts) makes the schema that the output exports, between steps 1 and 2 [above](#how-refs-are-replaced): it is then still as it was written, and we know where each `$ref` leads. If they all lead somewhere in the same file, the schema stays as it is. If not, what they lead to is copied into its definitions.
 
 ## The config file
 

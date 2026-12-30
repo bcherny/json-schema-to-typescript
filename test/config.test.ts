@@ -1,16 +1,6 @@
 import {afterEach, describe, expect, test} from 'bun:test'
 import {ChildProcess, spawn, spawnSync} from 'child_process'
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'fs'
+import {closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import ts from 'typescript'
@@ -43,7 +33,15 @@ class Project {
     this.write(name, `import {defineConfig} from 'json-schema-to-typescript'\nexport default defineConfig(${code})\n`)
   }
   read(path: string): string | undefined {
-    return existsSync(join(this.top, path)) ? readFileSync(join(this.top, path), 'utf-8') : undefined
+    try {
+      return readFileSync(join(this.top, path), 'utf-8')
+    } catch (error) {
+      // (`--watch` may remove it at any time, also right after a look at whether it exists)
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return undefined
+      }
+      throw error
+    }
   }
   run(args: string[] = [], options: {cwd?: string; input?: string} = {}) {
     const cwd = join(this.top, options.cwd ?? '')
@@ -120,6 +118,25 @@ suite('json2ts with a config file', () => {
     expect(p.succeed()).toBe('No types changed (N ms)\n')
     p.write('schemas/address.json', ADDRESS.replace('string', 'number'))
     expect(p.succeed()).toBe('Updated 2 files (N ms)\n')
+  })
+
+  test('validators: true writes code that checks data, and not into a .d.ts file', () => {
+    const p = project(SCHEMAS)
+    const string = "input: () => ({type: 'string'}), validators: true"
+    p.config(`[{input: 'schemas', output: 'src', validators: true}, {${string}, output: 'code/order.ts'}]`)
+    p.succeed()
+    expect(p.read('src/person.ts')).toContain('export const Person: Validator<Person>')
+    expect(p.read('code/order.ts')).toContain('export const Order: Validator<Order>')
+    expect(p.succeed()).toBe('No types changed (N ms)\n')
+
+    p.write('src/person.ts', 'export const mine = 1')
+    expect(p.fail()).toContain('"src/person.ts" would be replaced')
+    for (const entry of [string, "input: 'schemas/person.json', validators: true"]) {
+      p.config(`{${entry}, output: 'order.d.ts'}`)
+      expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
+    }
+    p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
+    expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
   })
 
   test('names a type after its output if nothing else names it', () => {
@@ -202,17 +219,28 @@ suite('json2ts with a config file', () => {
     p.config("{input: 'schemas', output: 'types'}")
     const input = '{"title": "FromInput"}'
     expect(p.run(['-'], {input}).stdout).toContain('FromInput')
-    // (`spawnSync` of Bun hands over a file)
-    const piped = spawn('node', [CLI], {cwd: p.top})
-    piped.stderr.on('data', data => (p.output += data))
-    piped.stdin.end(input)
-    expect(await new Promise<number | null>(_ => piped.once('close', _))).toBe(1)
-    expect(p.output).toContain('run json2ts - (with a dash)')
-    expect(p.read('types/address.d.ts')).toBeUndefined()
     const file = openSync(join(p.top, 'a.json'), 'r')
     const {stdout} = spawnSync('node', [CLI], {cwd: p.top, stdio: [file, 'pipe', 'pipe'], encoding: 'utf-8'})
     closeSync(file)
     expect(stdout).toContain('FromInput')
+  })
+
+  test('leaves what is on standard input to others, and says so where it may be a schema', () => {
+    const p = project({...SCHEMAS, 'a.json': '{"title": "FromInput"}'})
+    p.config("{input: 'schemas', output: 'types'}")
+    const sh = (command: string) =>
+      spawnSync('sh', ['-c', command.replace(/json2ts/g, `node '${CLI}'`)], {cwd: p.top, encoding: 'utf-8'})
+    if (process.platform !== 'win32') {
+      expect(sh('printf "a\\nb\\n" | while read x; do echo $x; json2ts --check >&2 || json2ts >&2; done').stdout).toBe(
+        'a\nb\n',
+      )
+      const {status, stderr} = sh('cat a.json | json2ts > out.ts')
+      expect(status).toBe(1)
+      expect(stderr).toContain('run json2ts - (with a dash)')
+      expect(p.read('out.ts')).toBe('')
+    }
+    p.succeed()
+    expect(p.run(['--check'], {input: 'a.json\n'})).toMatchObject({status: 0, stderr: ''})
   })
 
   test('fails if a promise never resolves, and ends if something is left open', () => {
@@ -388,6 +416,25 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
       await Bun.sleep(150)
     }
     await p.until(() => !!p.read('a.d.ts')?.includes('v4'))
+  }, 60_000)
+
+  test('the schemas of one entry are deleted', async () => {
+    const p = project({...SCHEMAS, 'other/a.json': '{"title": "A", "type": "string"}', 'b.json': '{"title": "B"}'})
+    p.config(`[
+      {input: 'schemas', output: 'types'},
+      {input: 'other', output: 'others', imports: true},
+      {input: 'b.json', output: 'b.d.ts'},
+    ]`)
+    await p.watch()
+    rmSync(join(p.top, 'other'), {recursive: true})
+    rmSync(join(p.top, 'b.json'))
+    await p.until(() => p.output.includes('There is no "other" any more') && p.output.includes('no "b.json" any more'))
+    await p.until(() => p.read('others/a.d.ts') === undefined)
+    p.write('schemas/address.json', ADDRESS.replace('city', 'town'))
+    await p.until(() => !!p.read('types/address.d.ts')?.includes('town'))
+    p.write('other/a.json', '{"title": "A", "type": "number"}')
+    p.write('b.json', '{"title": "B", "type": "number"}')
+    await p.until(() => !!p.read('others/a.d.ts')?.includes('number') && !!p.read('b.d.ts')?.includes('number'))
   }, 60_000)
 
   test('two entries go on to have one output', async () => {

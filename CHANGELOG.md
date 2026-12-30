@@ -4,7 +4,59 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.2.0
+
+### Types for a whole API
+
+Pass an [OpenAPI](https://www.openapis.org) document, which describes a web API, and you get types for its paths, parameters, requests and responses. Until now, you only got a warning.
+
+```sh
+npx json-schema-to-typescript -i openapi.yaml -o api.ts
+```
+
+```ts
+import createClient from 'openapi-fetch'
+import type {paths} from './api.js'
+
+const client = createClient<paths>({baseUrl: 'https://example.com'})
+const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
+```
+
+It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validators`, it also checks requests and responses. If you use openapi-typescript, which [hasn't had an update since September](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+
+### Also in this version
+
+- **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+- **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
+- **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
+
 ## 18.1.0
+
+- **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it, dates and emails included. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
+
+  ```sh
+  npx json2ts -i person.json -o person.ts --validators
+  ```
+
+  ```ts
+  import {Person} from './person.js'
+
+  const person = Person.parse(await request.json()) // a Person, or an error that says all that is wrong
+  ```
+
+  This is experimental, so tell us what you think.
+
+- **Or check it with Ajv.** If you already use it, or want another validator: With `--exportSchema=ajv`, each generated file also exports its schema, such as `PersonSchema` for `Person`. [Ajv](https://ajv.js.org) then knows the type of the data that it checked. `--exportSchema` alone is for any other validator. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#check-data-while-your-program-runs).
+
+  ```ts
+  import {Ajv} from 'ajv'
+  import {PersonSchema} from './types/person.js'
+
+  const isPerson = new Ajv().compile(PersonSchema)
+  if (isPerson(data)) {
+    console.log(data.name) // data is a Person here
+  }
+  ```
 
 - **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
 
@@ -18,6 +70,15 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
   Nothing changes in a project without such a file.
+- **A draft 3 schema that [`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) others compiles in more cases where they disagree,** for example on whether a property is required ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)). TypeScript doesn't let an `interface` extend both, so it is a `type` now:
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
+  Types that compiled with `strictNullChecks` stay the same. If you use `skipLibCheck`, which hid the error, and add to such an `interface`, write `type Mine = C & {…}` instead.
 
 - **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
 
@@ -29,7 +90,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   export default defineConfig({plugins: [json2ts()]})
   ```
 
-- **Faster.** Compiling takes about 10% less time, and gives the same types.
+- **Faster.** `json2ts` takes about 10% less time, and gives the same types.
 
 - **The error "Maximum call stack size exceeded" names the likely cause** if that is a schema in its own `anyOf` or `oneOf`, such as `{"definitions": {"B": {"anyOf": [{"$ref": "#/definitions/B"}, …]}}}` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
 
@@ -37,7 +98,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
-To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
+To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead, which is also in the package as `docs/upgrading.md`):
 
 1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
 2. Delete the old output and generate it again. Fix the mistakes that are now errors.

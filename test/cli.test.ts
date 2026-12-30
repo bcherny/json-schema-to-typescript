@@ -626,6 +626,30 @@ suite('CLI', () => {
     '{"type": "array", "minItems": -1}',
   )
 
+  for (const width of [20, 120]) {
+    cliTest(
+      `sample data in place of a schema gets a warning, in lines of ${width} characters too`,
+      `node ${CLI} --style.printWidth ${width}`,
+      ({stdout, stderr}) => {
+        expect(stdout).toContain(width === 20 ? 'NoName =\n  unknown;' : 'NoName = unknown;')
+        expect(stderr).toContain("has none of JSON Schema's keywords")
+      },
+      '{"foo": 1}',
+      STDIN_CWD,
+    )
+  }
+
+  cliTest(
+    'sample data in place of a schema gets a warning with --exportSchema too',
+    `node ${CLI} --exportSchema`,
+    ({stdout, stderr}) => {
+      expect(stdout).toContain('NoNameSchema')
+      expect(stderr).toContain("has none of JSON Schema's keywords")
+    },
+    '{"foo": 1}',
+    STDIN_CWD,
+  )
+
   cliFailTest(
     'invalid JSON on stdin names standard input, not a file called "null"',
     'node dist/src/cli.js',
@@ -1423,6 +1447,62 @@ suite('CLI', () => {
     'node dist/src/cli.js -i ./test/resources/Imports/memo --imports',
     '--imports needs an output directory',
   )
+
+  cliErrorTest(
+    '--validators with a .d.ts output is an error',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json ./test/resources/Validators.d.ts --validators',
+    `"./test/resources/Validators.d.ts" can't hold the code that validators adds, as a .d.ts file has no values. Use "./test/resources/Validators.ts" instead.`,
+  )
+
+  test('--validateFormats is up to the schema, unless it is given', async () => {
+    const generate = async (schema: string, flags = '') =>
+      (await run(`node ${CLI} --validators ${flags}`, schema)).stdout
+    const [older, newer] = ['draft-07', 'draft/2020-12'].map(
+      _ => `{"$schema": "https://json-schema.org/${_}/schema", "type": "string", "format": "date"}`,
+    )
+    expect(await generate(older)).toContain('isDate(')
+    expect(await generate(newer)).not.toContain('isDate(')
+    expect(await generate(newer, '--validateFormats')).toContain('isDate(')
+    expect(await generate(older, '--no-validateFormats')).not.toContain('isDate(')
+  })
+
+  test('--validators writes .ts files to a directory, and replaces none that somebody wrote', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+    try {
+      mkdirSync(join(directory, 'schemas'))
+      writeFileSync(join(directory, 'schemas/person.json'), '{"title": "Person", "type": "object"}')
+      const output = join(directory, 'out/person.ts')
+      const generate = (flags = '') => run(`node ${CLI} -i schemas -o out --validators ${flags}`, '', directory)
+      expect((await generate()).stderr).toBe('')
+      expect(readFileSync(output, 'utf-8')).toContain('export const Person: Validator<Person> =')
+      expect(readdirSync(join(directory, 'out'))).toEqual(['person.ts'])
+      // (its own, also with a banner that doesn't say so)
+      expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
+      expect((await generate()).stderr).toBe('')
+      // (nor has one with only an enum a validator to know it by)
+      writeFileSync(
+        join(directory, 'schemas/person.json'),
+        '{"title": "Color", "enum": ["r", "g"], "tsEnumNames": ["Red", "Green"]}',
+      )
+      expect((await generate('--bannerComment ""')).stderr).toBe('')
+      expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
+      writeFileSync(join(directory, 'schemas/env.d.ts'), 'declare const a: 1')
+      expect((await generate()).stderr).toMatch(/skipped "schemas[\\/]+env.d.ts"/)
+      writeFileSync(join(directory, 'schemas/env.d.ts'), '{"title": "Env"}')
+      writeFileSync(join(directory, 'schemas/a.d.json'), '{}')
+      expect((await generate()).stderr).toBe('')
+      expect(readdirSync(join(directory, 'out')).sort()).toEqual(['a.ts', 'env.ts', 'person.ts'])
+      rmSync(join(directory, 'schemas/env.d.ts'))
+      rmSync(join(directory, 'schemas/a.d.json'))
+      writeFileSync(output, '// No validator for dates yet\n')
+      expect((await generate()).stderr).toContain('would be replaced')
+      writeFileSync(output, 'export class Person {}')
+      expect((await generate()).stderr).toContain('would be replaced')
+      expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')
+    } finally {
+      rmSync(directory, {recursive: true})
+    }
+  })
 
   cliErrorTest(
     '--imports with --cwd is an error',

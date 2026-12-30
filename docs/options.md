@@ -4,13 +4,14 @@ All options are optional. Pass them as the last argument in [code](api.md), as f
 
 | key | type | default | description |
 |-|-|-|-|
-| additionalProperties | boolean | `true` | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown`. When `false`, only objects that say nothing about their keys do, such as a plain `{"type": "object"}` |
+| additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Value of `additionalProperties` for schemas that don't set it. When `true`, objects get an index signature: `[k: string]: unknown`. When `false`, only objects that say nothing about their keys do, such as a plain `{"type": "object"}` |
 | bannerComment | string | a note that the file is generated, and `/* eslint-disable */` | Comment at the top of each file |
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the type name for a schema, or `undefined` to use the default. `keyNameFromDefinition` is the schema's key under `definitions` (for a TypeScript enum elsewhere, its property name). It can be missing, so fall back to `schema.$id` or `schema.title` |
 | cwd | string | `process.cwd()`, or the input file's directory | Directory that relative [`$ref`](https://json-schema.org/understanding-json-schema/structuring)s resolve from. For `compileFiles`: the directory that `filename` and `outputPath` are relative to |
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Declare objects as `interface B extends A {…}` or as `type B = A & {…}` |
 | declareExternallyReferenced | boolean | `true` | Declare types that come from other files too. With `false`, you provide them, for example by importing them in `bannerComment`. Compile those files with `unreachableDefinitions: true`, so that their output has every type |
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
+| exportSchema | `boolean \| 'ajv'` | `false` | Export the schema too, as a constant: `PersonSchema` for the type `Person`. With `'ajv'`, [Ajv knows its type](cli.md#check-data-while-your-program-runs). Needs a `.ts` output, not `.d.ts` |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). For example, `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`). Others stay `string`. `tsType`, `enum` and `const` win over it |
 | ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples. A schema that is already a tuple (`items: [A, B]`) keeps its `minItems` |
 | inferStringEnumKeysFromValues | boolean | `false` | Turn string `enum`s into TypeScript enums whose keys are their values, instead of unions |
@@ -23,6 +24,8 @@ All options are optional. Pass them as the last argument in [code](api.md), as f
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |
+| validateFormats | boolean | up to `$schema` | With `validators`: whether they check a `format`, such as `date`. By default, they do unless `$schema` is draft 2019-09 or later, or it is an OpenAPI document. See [Formats](validators.md#formats) |
+| validators | boolean | `false` | Also generate code that checks data, such as `Person.parse(data)`. Experimental: see [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read the files and URLs that `$ref`s lead to. See [below](#refs-to-other-files) |
 
 ## Large schemas

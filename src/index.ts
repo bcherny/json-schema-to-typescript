@@ -4,7 +4,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
-import {Style, toFile} from './layout'
+import type {Style} from './layout'
 import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
@@ -12,7 +12,16 @@ import {optimize} from './optimizer'
 import type {RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
-import {dereference, describeValue, CompiledFiles, ExternalDocuments, fileKey, SchemaSet} from './resolver'
+import {
+  CompiledFiles,
+  dereference,
+  DereferencedDocuments,
+  describeValue,
+  ExternalDocuments,
+  fileKey,
+  SchemaSet,
+} from './resolver'
+import {isOpenAPI} from './openapi'
 import {isUrl} from './references'
 import {
   cloneDeepPlain,
@@ -30,13 +39,14 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {validateOptions} from './optionValidator'
+import {assertCanHoldCode, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
-import {generateModules, Module} from './modules'
+import {generateModules, Module, toModule} from './modules'
 import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
+import {printValidators} from './validatorFile'
 
 // These are all interfaces, so re-export them as types -- transpilers that
 // compile a file at a time (bun, esbuild) can't tell on their own, and fail to
@@ -84,6 +94,13 @@ export interface Options {
    * Create enums from JSON enums with eponymous keys
    */
   inferStringEnumKeysFromValues: boolean
+  /**
+   * Export the schema too, as a constant that is called after its type: `PersonSchema` for `Person`. It includes what
+   * `$ref`s to other files lead to. With `'ajv'`, its type tells [Ajv](https://ajv.js.org) which type it checks for.
+   *
+   * The output is then more than types, so it belongs in a `.ts` file, not in a `.d.ts` one.
+   */
+  exportSchema: boolean | 'ajv'
   /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
@@ -140,6 +157,16 @@ export interface Options {
    * Generate unknown type instead of any
    */
   unknownAny: boolean
+  /**
+   * Also generate code that checks whether a value has a type, as a value with the same name:
+   * `Person.is(value)`, `Person.parse(value)` and `Person.errors(value)`. The output is then a `.ts` file.
+   */
+  validators: boolean
+  /**
+   * With `validators`: whether they check a string's `format`, such as `date`. By default, that is up to the JSON Schema
+   * draft in `$schema`: they do, unless it is 2019-09 or later.
+   */
+  validateFormats?: boolean
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -156,6 +183,7 @@ export const DEFAULT_OPTIONS: Options = {
   declareExternallyReferenced: true,
   enableConstEnums: true,
   inferStringEnumKeysFromValues: false,
+  exportSchema: false,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
   maxItems: 20,
@@ -178,6 +206,8 @@ export const DEFAULT_OPTIONS: Options = {
   unreachableDefinitions: false,
   undefinedOptionalProperties: false,
   unknownAny: true,
+  validators: false,
+  validateFormats: undefined,
 }
 
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
@@ -223,6 +253,8 @@ export async function compileFiles(
   options: Partial<Options> = {},
 ): Promise<string[]> {
   validateOptions(options)
+  rejectValidators(options)
+  files.forEach(_ => assertCanHoldCode(_.outputPath, options))
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -245,6 +277,7 @@ export async function compileFiles(
  */
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
+  rejectValidators(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
   return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
 }
@@ -284,10 +317,26 @@ function compileSet(
         isOneFile && !options.unreachableDefinitions
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
-      const {ast, unreachableDefinitions, options: full, reservedNames} = await compiled
-      return {file, outputPath, ast, unreachableDefinitions, options: full, reservedNames: [...reservedNames.keys()]}
+      const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames} = await compiled
+      return {
+        file,
+        outputPath,
+        ast,
+        unreachableDefinitions,
+        exportedSchema,
+        options: full,
+        reservedNames: [...reservedNames.keys()],
+      }
     }),
   )
+}
+
+function rejectValidators(options: Partial<Options>): void {
+  if (options.validators) {
+    throw new UserError(
+      'The validators option needs a file of its own for each schema: it works with a directory as the output, and without imports.',
+    )
+  }
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -365,11 +414,20 @@ export async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, reservedNames, time}) => {
-    const generated = toFile(
-      [options.bannerComment, ...generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())],
-      options.style,
-    )
+  ).then(({ast, unreachableDefinitions, exportedSchema, options, reservedNames, written, time}) => {
+    const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
+    const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
+    const validators = written
+      ? printValidators(
+          [...types, ...interfaces, ...enums.flat()],
+          written,
+          ast,
+          options,
+          [options.bannerComment, ...declarations].join('\n'),
+        )
+      : []
+    const schemas = [{schema: exportedSchema, typeName: ast.standaloneName!}]
+    const generated = toModule(declarations, [], schemas, options, validators)
     log('magenta', 'generator', time(), '✅ Result:', generated)
     return generated
   })
@@ -415,6 +473,10 @@ interface Compiled {
   reservedNames: ReturnType<typeof definitionNames>
   /** The files that were loaded for it, only with `declareExternallyReferenced: false` */
   externalDocuments?: ExternalDocuments
+  /** Only with the `validators` option */
+  written?: DereferencedDocuments
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
   time(): string
 }
 
@@ -456,6 +518,11 @@ async function parseDocument(
   }
 
   const _options = withDefaults(options)
+  if (!set?.isOneFile && isOpenAPI(schema)) {
+    // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
+    _options.additionalProperties = options.additionalProperties ?? false
+    _options.unreachableDefinitions = true
+  }
 
   readVerbose()
   const start = Date.now()
@@ -472,12 +539,14 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById, endlessRef} = await dereference(
-    schema,
-    _options,
-    set,
-    _options.declareExternallyReferenced ? undefined : compiledFiles,
-  )
+  const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, endless, externalDocuments, written} =
+    await dereference(
+      schema,
+      _options,
+      set,
+      _options.declareExternallyReferenced ? undefined : compiledFiles,
+      _options.validators && set === undefined,
+    )
   if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -505,9 +574,10 @@ async function parseDocument(
     // any other kind of root they are parsed here and handed to the generator.
     parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   } catch (e) {
-    if (isStackOverflow(e) && endlessRef !== undefined) {
+    if (isStackOverflow(e) && endless.length) {
       // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
-      e.message = `${e.message.replace(/\.$/, '')}. This may be because ${JSON.stringify({$ref: endlessRef})} leads to a schema that is in its own "anyOf" or "oneOf", which has no end`
+      const places = [...endless.slice(0, 5), ...(endless.length > 5 ? ['…'] : [])].join(', ')
+      e.message = `${e.message.replace(/\.$/, '')}. The cause may be a schema that is in its own "anyOf" or "oneOf", which has no end: ${places}`
     }
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
@@ -517,8 +587,10 @@ async function parseDocument(
     unreachableDefinitions: parsedDefinitions,
     reservedNames: definitionNames(normalized, _options),
     documentsById,
+    exportedSchema,
     options: _options,
     externalDocuments,
+    written,
     time,
   }
 }

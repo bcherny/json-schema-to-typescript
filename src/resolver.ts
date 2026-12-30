@@ -1,8 +1,12 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
+import {describeApi, dropSharedDefaults, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
+import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
+import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
+import type {Linked} from './validators'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
@@ -21,7 +25,16 @@ import {
 import {memoize} from './memoize'
 import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, stripExtension, UserReferenceError} from './utils'
+import {
+  cloneDeepPlain,
+  hasOwn,
+  isPlainObject,
+  log,
+  RefError,
+  stripExtension,
+  UserError,
+  UserReferenceError,
+} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -51,9 +64,30 @@ export interface CompiledFiles {
   areKnown: boolean
 }
 
+/** The documents as they were written, for what needs more than their types: see `validators.ts` */
+export interface DereferencedDocuments {
+  linked: Linked
+  /** The one being compiled */
+  root: unknown
+  /** The schema that a `Source` is about */
+  find(source: SchemaSource): unknown
+}
+
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
+  {
+    cwd,
+    exportSchema: isExported = false,
+    $refOptions,
+    removeOptionalIfDefaultExists = false,
+    style,
+  }: {
+    cwd: string
+    exportSchema?: boolean | string
+    $refOptions: RefOptions
+    removeOptionalIfDefaultExists?: boolean
+    style?: Partial<Style>
+  },
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * known under its own path rather than under `cwd` -- so a `$ref`
@@ -68,14 +102,19 @@ export async function dereference(
    * their `ExternalOrigin`.
    */
   compiledFiles?: CompiledFiles,
+  areDocumentsKept = false,
 ): Promise<{
+  /** Only with `areDocumentsKept` */
+  written?: DereferencedDocuments
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
-  /** A `$ref`, as it was written, to a schema that is in its own `anyOf` or `oneOf`, or in that of a member */
-  endlessRef?: string
+  /** Where the schemas are that are in their own `anyOf` or `oneOf`, or in that of a member. One for each such circle */
+  endless: string[]
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -84,6 +123,7 @@ export async function dereference(
   const nonSchemaTargets: NonSchemaTarget[] = []
   /** The `$ref`s that led to something, as they were written, for errors */
   const writtenRefs = new Map<unknown, string>()
+  const places = new Map<unknown, string>()
   const onInline: InlineOptions['onInline'] = ({$ref, path, alias, value}, holder, key) => {
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
@@ -96,6 +136,7 @@ export async function dereference(
       }
     }
     writtenRefs.set(value, $ref)
+    places.set(value, path)
     if (!isSchema(value)) {
       nonSchemaTargets.push({$ref, holder, key, value}) // fine or not depending on where it sits: see below
     }
@@ -113,15 +154,24 @@ export async function dereference(
       read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
     }
     resolve = {...resolve, set: inMemory}
+  } else if (areDocumentsKept) {
+    prepareSource = (document, location) => stampSource(document, fileKey(location))
   }
+  const written = areDocumentsKept ? cloneDeepPlain(schema) : undefined
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   const documentsById = new Map<string, string[]>()
   const downloads = {left: MAX_DOWNLOADS}
 
+  /** Only with `areDocumentsKept`: what `read` gave, for the second time that it is needed */
+  const contents = new Map<string, unknown>()
+
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve}, downloads)
+    if (areDocumentsKept) {
+      contents.set(location, cloneDeepPlain(document))
+    }
     if (compiledFiles && document !== undefined) {
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
@@ -130,12 +180,26 @@ export async function dereference(
   }
 
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
-  const {links, documents, pointerOf} = await linkReferences(
+  const location = toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
+  const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
+  const base = externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined
+  if (written !== undefined) {
+    stampSource(schema, fileKey(location))
+  }
+  const writtenSchema = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
+  // (two APIs in one output would both have a type `paths`)
+  const isApi = !set?.isOneFile && isOpenAPI(schema)
+  if (isApi && isExported) {
+    throw new UserError(
+      'The option exportSchema is for a JSON Schema, and this is an OpenAPI document, which is no schema. To check requests and responses, use the option validators.',
+    )
+  }
+  const linked = await linkReferences(
     schema,
-    toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/')),
+    location,
     read,
-    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
-    externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
+    isExternalAllowed,
+    base,
     set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
       idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
@@ -148,11 +212,27 @@ export async function dereference(
       },
     },
   )
+  const writtenDocuments =
+    written === undefined
+      ? undefined
+      : await linkWritten(written, location, contents, _ =>
+          linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
+        )
+  const {links, documents, pointerOf, nodeAt, eachSchema} = linked
+  const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
+  /** An OpenAPI document as it was written, of which `schema` describes the types then */
+  const api = isApi ? schema : undefined
+  if (api) {
+    readDiscriminators(api, links, nodeAt)
+    eachSchema(useTitlesAsComments)
+    schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
+    documents.find(_ => _.root === api)!.root = schema
+  }
   if (set?.isOneFile) {
     documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
   }
   const externalTags = new ExternalTags(pointerOf)
-  for (const {root} of documents) {
+  for (const root of [...documents.map(_ => _.root), ...(api ? [api] : [])]) {
     prenormalizeDocument(root)
   }
   const origins = new Origins()
@@ -168,6 +248,9 @@ export async function dereference(
     documents.map(_ => _.root),
     _ => links.get((_ as JSONSchema).$ref!)?.target?.node,
   )
+  if (api && removeOptionalIfDefaultExists) {
+    dropSharedDefaults(links, pointerOf)
+  }
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }
@@ -208,38 +291,80 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
     documentsById,
-    endlessRef: findEndlessRef(writtenRefs),
+    endless: findEndless(places).map(_ => {
+      const [location, pointer] = _.split('#')
+      return `${fileKey(location) === fileKey(documents[0].location) ? '' : fileKey(location)}#${pointer ?? ''}`
+    }),
+    exportedSchema,
+    written: writtenDocuments,
   }
 }
 
-/** See `endlessRef`. `refs` are by what they lead to */
-function findEndlessRef(refs: ReadonlyMap<unknown, string>): string | undefined {
+/** Links the documents once more, without a change to what they say */
+async function linkWritten(
+  root: unknown,
+  location: string,
+  contents: ReadonlyMap<string, unknown>,
+  link: (read: (location: string) => Promise<unknown>) => ReturnType<typeof linkReferences>,
+): Promise<DereferencedDocuments> {
+  const linked = await link(async location => {
+    if (!contents.has(location)) {
+      throw new RefError(`Unable to read ${location}`, location, undefined, true)
+    }
+    return contents.get(location)
+  })
+  const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
+  roots.set(fileKey(location), root)
+  if (isOpenAPI(root)) {
+    readDiscriminators(root, linked.links, linked.nodeAt)
+  }
+  return {
+    linked,
+    root,
+    find: ({file, pointer}) =>
+      pointer
+        .split('/')
+        .slice(1)
+        .reduce<any>((node, _) => node?.[_.replace(/~1/g, '/').replace(/~0/g, '~')], roots.get(file)),
+  }
+}
+
+/** See `endless`. `places` are those of all that a `$ref` leads to, as a circle always has one of these */
+function findEndless(places: ReadonlyMap<unknown, string>): string[] {
   const membersOf = (schema: unknown) => {
     const {anyOf, oneOf} = (isPlainObject(schema) ? schema : {}) as Record<string, unknown>
     return [anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? (_ as unknown[]) : []))
   }
+  const found = new Set<string>()
   const seen = new Set<unknown>()
-  for (const target of refs.keys()) {
+  for (const target of places.keys()) {
     // (no recursion, as this may be too deep for it)
-    const path = [{schema: target, members: membersOf(target)}]
-    const onPath = new Set([target])
-    while (path.length) {
-      const next = path[path.length - 1].members.pop()
-      if (next === undefined) {
-        onPath.delete(path.pop()!.schema)
-        continue
-      }
-      if (onPath.has(next)) {
-        return path.slice(path.findIndex(_ => _.schema === next)).flatMap(_ => refs.get(_.schema) ?? [])[0]
-      }
-      if (!seen.has(next)) {
-        seen.add(next)
-        onPath.add(next)
-        path.push({schema: next, members: membersOf(next)})
+    const path: {schema: unknown; members: unknown[]}[] = []
+    const onPath = new Set<unknown>()
+    const enter = (schema: unknown) => {
+      if (!seen.has(schema)) {
+        seen.add(schema)
+        onPath.add(schema)
+        path.push({schema, members: membersOf(schema)})
       }
     }
+    enter(target)
+    while (path.length) {
+      const {schema, members} = path[path.length - 1]
+      if (!members.length) {
+        onPath.delete(schema)
+        path.pop()
+        continue
+      }
+      const next = members.pop()
+      if (onPath.has(next)) {
+        const circle = path.slice(path.findIndex(_ => _.schema === next))
+        found.add(circle.flatMap(_ => places.get(_.schema) ?? [])[0])
+      }
+      enter(next)
+    }
   }
-  return undefined
+  return [...found]
 }
 
 // (once for a set, as each of its files needs them)

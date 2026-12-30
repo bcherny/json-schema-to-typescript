@@ -27,7 +27,7 @@ import {
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
-import {hasTag, log, testPattern, toSafeString} from './utils'
+import {hasTag, log, testPattern} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -213,7 +213,7 @@ function generateTypeText(ast: AST, options: Options): TypeText {
   log('magenta', 'generator', ast)
 
   if (hasStandaloneName(ast)) {
-    return syntax.reference(toSafeString(ast.standaloneName))
+    return syntax.reference(ast.standaloneName)
   }
 
   switch (ast.type) {
@@ -667,6 +667,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
+    ast.hasNumericKeys,
   )
 
   function propertyType(param: TInterfaceParam): TypeText {
@@ -807,10 +808,7 @@ function generateStandaloneEnum(ast: TEnum, options: Options): Doc {
     value:
       ast.type === 'LITERAL' && isPlainObject(ast.params) ? JSON.stringify(ast.params) : typeText(ast, options).doc,
   }))
-  return withComment(
-    ast,
-    syntax.enumDeclaration(toSafeString(ast.standaloneName), options.enableConstEnums, members, style),
-  )
+  return withComment(ast, syntax.enumDeclaration(ast.standaloneName, options.enableConstEnums, members, style))
 }
 
 /** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
@@ -860,8 +858,8 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
   return (
     hasStandaloneName(ast) &&
     options.declarationStyle !== 'type' &&
-    ast.superTypes.every(_ => isExtendable(_)) &&
-    !contradictsBases(ast)
+    ast.superTypes.every(_ => isExtendable(_, options)) &&
+    !contradictsBases(ast, options)
   )
 }
 
@@ -873,8 +871,9 @@ function isDeclaredAsInterface(ast: TInterface, options: Options): boolean {
  * - because of a property that a base has as well, and requires or gives another type (TS2430)
  * - because of a property that two bases have, with types that accept the same but aren't identical (TS2320): `string` and
  *   `"a" | (string & {})`
+ * - because they disagree on which values a property has, or on whether it is required (TS2320, TS2430)
  */
-function findContradiction(ast: TInterface): boolean {
+function findContradiction(ast: TInterface, options: Options): boolean {
   const membersOf = (_: TInterface) => _.params.filter(isPrinted)
   const membersOfBase = (base: TNamedInterface, all = new Set<TInterface>()): TInterfaceParam[] => {
     if (all.has(base) || base.type !== 'INTERFACE') {
@@ -890,7 +889,7 @@ function findContradiction(ast: TInterface): boolean {
   if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
-  if (disagreeOnEnum(ast)) {
+  if (disagreeOnEnum(ast) || disagreeOnValues(ast, options)) {
     return true
   }
   return sources.some((members, i) =>
@@ -912,30 +911,175 @@ function disagreeOnEnum(ast: TInterface): boolean {
   if (ast.superTypes.length < 2) {
     return false
   }
-  const own = new Set(ast.params.filter(isProperty).map(_ => _.keyName))
+  const own = ownPropertiesOf(ast)
   const found = new Map<string, AST>()
   return ast.superTypes.some(base =>
-    [...propertiesOf(base)].some(([key, type]) => {
+    [...propertiesOf(base)].some(([key, {ast: type}]) => {
       const other = found.get(key) ?? type
       found.set(key, other)
-      // (a `$ref` with a description of its own is another node, but the same type)
-      const [a, b] = [setOperationMember(type), setOperationMember(other)]
-      const isSame = a === b || (hasStandaloneName(a) && a.standaloneName === b.standaloneName)
-      return !isSame && !own.has(key) && (hasOpenUnion(other) || hasOpenUnion(type))
+      return !own.has(key) && !isSameNode(type, other) && (hasOpenUnion(other) || hasOpenUnion(type))
     }),
   )
 }
 
-/** The types of the properties of `ast`. Its own replace those of its bases */
-function propertiesOf(ast: TInterface, seen = new Set<AST>()): Map<string, AST> {
+/**
+ * Whether `ast` and its bases, or two of these, surely disagree on a property, in a way that an intersection settles: one
+ * requires it, or allows only some of the values. This leaves alone what is hard to tell, or of no more use as an
+ * intersection than as an `interface` with an error: one with a `tsType`, for example, or with no value left.
+ */
+function disagreeOnValues(ast: TInterface, options: Options): boolean {
+  if (hasTypedRest(ast) || extendsItself(ast)) {
+    return false
+  }
+  const own = ownPropertiesOf(ast)
+  const found = new Map(own)
+  const left = new Map<string, Set<string>>()
+  let isDisagreement = false
+  for (const base of ast.superTypes) {
+    for (const [key, param] of propertiesOf(base)) {
+      const other = found.get(key) ?? param
+      found.set(key, other)
+      if (param === other) {
+        continue
+      }
+      if (
+        isReadonly(param.isReadOnly, options) !== isReadonly(other.isReadOnly, options) ||
+        // (`any & string` is `any`)
+        isAny(param.ast) !== isAny(other.ast)
+      ) {
+        return false
+      }
+      const isSame = isSameValue(param.ast, other.ast)
+      const [values, others] = [valuesOf(param.ast), valuesOf(other.ast)]
+      if (values && others) {
+        const common = inBoth(values, left.get(key) ?? others)
+        if (!common.size) {
+          return false
+        }
+        left.set(key, common)
+      } else if (!isSame) {
+        return false
+      }
+      isDisagreement ||= own.has(key)
+        ? !isSame && !haveAll(values!, others!)
+        : !isSame || param.isRequired !== other.isRequired
+    }
+  }
+  return isDisagreement
+}
+
+function extendsItself(ast: TInterface): boolean {
+  const bases = new Set<TInterface>(ast.superTypes)
+  for (const base of bases) {
+    if (base.type === 'INTERFACE') {
+      base.superTypes.forEach(_ => bases.add(_))
+    }
+  }
+  return bases.has(ast)
+}
+
+/** Whether `ast` or one of its bases has a type for all other properties */
+function hasTypedRest(ast: TInterface, seen = new Set<AST>()): boolean {
   if (ast.type !== 'INTERFACE' || seen.has(ast)) {
-    return new Map()
+    return false
   }
   seen.add(ast)
-  return new Map([
-    ...ast.superTypes.flatMap(_ => [...propertiesOf(_, seen)]),
-    ...ast.params.filter(isProperty).map(_ => [_.keyName, _.ast] as const),
-  ])
+  return (
+    ast.params.some(_ => isPrinted(_) && _.isIndexSignature && !isAny(_.ast) && !isUnknown(_.ast)) ||
+    ast.superTypes.some(_ => hasTypedRest(_, seen))
+  )
+}
+
+/** All values of `ast`, such as `string` and `null`, or `"a"` and `"b"`. Undefined if there is more to it than that */
+function valuesOf(ast: AST): Set<string> | undefined {
+  const values = new Set<string>()
+  const members = new Set([ast])
+  for (const member of members) {
+    if (isAny(member) || isUnknown(member)) {
+      values.add('unknown')
+      continue
+    }
+    switch (member.type) {
+      case 'BOOLEAN':
+        values.add('true').add('false')
+        break
+      case 'LITERAL':
+        if (typeof member.params === 'object' && member.params !== null) {
+          return undefined
+        }
+        values.add(JSON.stringify(member.params))
+        break
+      case 'NULL':
+      case 'NUMBER':
+      case 'STRING':
+        values.add(member.type.toLowerCase())
+        break
+      case 'UNION':
+        member.params.forEach(_ => members.add(_))
+        break
+      default:
+        return undefined
+    }
+  }
+  return values
+}
+
+function has(values: Set<string>, value: string): boolean {
+  return (
+    values.has('unknown') ||
+    values.has(value) ||
+    (value.startsWith('"') && values.has('string')) ||
+    (/^-?\d/.test(value) && values.has('number'))
+  )
+}
+
+function haveAll(values: Set<string>, others: Set<string>): boolean {
+  return [...others].every(_ => has(values, _))
+}
+
+function inBoth(values: Set<string>, others: Set<string>): Set<string> {
+  return new Set([...[...values].filter(_ => has(others, _)), ...[...others].filter(_ => has(values, _))])
+}
+
+/** Whether both surely have the same values */
+function isSameValue(a: AST, b: AST, seen = new Set<AST>()): boolean {
+  const [values, others] = [valuesOf(a), valuesOf(b)]
+  return (
+    isSameNode(a, b) ||
+    (values !== undefined && others !== undefined && haveAll(values, others) && haveAll(others, values)) ||
+    (a.type === 'ARRAY' &&
+      b.type === 'ARRAY' &&
+      a.isReadOnly === b.isReadOnly &&
+      !seen.has(a) &&
+      isSameValue(a.params, b.params, seen.add(a)))
+  )
+}
+
+/** (A `$ref` with a description of its own is another node, but the same type) */
+function isSameNode(first: AST, second: AST): boolean {
+  const [a, b] = [setOperationMember(first), setOperationMember(second)]
+  return a === b || (hasStandaloneName(a) && a.standaloneName === b.standaloneName)
+}
+
+function ownPropertiesOf(ast: TInterface): Map<string, TInterfaceParam> {
+  return new Map(ast.params.filter(isProperty).map(_ => [_.keyName, _] as const))
+}
+
+/** The properties of `ast`. Its own replace those of its bases */
+function propertiesOf(
+  ast: TInterface,
+  found = new Map<string, TInterfaceParam>(),
+  seen = new Set<AST>(),
+): Map<string, TInterfaceParam> {
+  if (ast.type === 'INTERFACE' && !seen.has(ast)) {
+    seen.add(ast)
+    ownPropertiesOf(ast).forEach((_, key) => found.has(key) || found.set(key, _))
+    ast.superTypes
+      .slice()
+      .reverse()
+      .forEach(_ => propertiesOf(_, found, seen))
+  }
+  return found
 }
 
 function isProperty(param: TInterfaceParam): boolean {
@@ -982,10 +1126,10 @@ function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolea
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {
-  const name = toSafeString(ast.standaloneName)
+  const name = ast.standaloneName
   const isInterface = isDeclaredAsInterface(ast, options)
   const body = generateInterface(ast, options, isInterface)
-  const bases = ast.superTypes.map(superType => toSafeString(superType.standaloneName))
+  const bases = ast.superTypes.map(superType => superType.standaloneName)
   return withComment(
     ast,
     isInterface
@@ -1002,7 +1146,7 @@ function generateStandaloneInterface(ast: TNamedInterface, options: Options): Do
  * guards `extends` cycles). The parser casts `extends` schemas to TNamedInterface unchecked,
  * hence the checks.
  */
-function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
+function isExtendable(superType: AST, options: Options, seen = new Set<AST>()): boolean {
   if (seen.has(superType)) {
     return true
   }
@@ -1012,8 +1156,8 @@ function isExtendable(superType: AST, seen = new Set<AST>()): boolean {
     hasStandaloneName(superType) &&
     !superType.isRepeatedItem &&
     !isClosedEmptyObject(superType) &&
-    superType.superTypes.every(_ => isExtendable(_, seen)) &&
-    !contradictsBases(superType)
+    superType.superTypes.every(_ => isExtendable(_, options, seen)) &&
+    !contradictsBases(superType, options)
   )
 }
 
@@ -1025,5 +1169,5 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): Doc {
   const type = typeText(omitStandaloneName(ast), options)
-  return withComment(withItemsComment(ast), syntax.typeAlias(toSafeString(ast.standaloneName), type, styleOf(options)))
+  return withComment(withItemsComment(ast), syntax.typeAlias(ast.standaloneName, type, styleOf(options)))
 }

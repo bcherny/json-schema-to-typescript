@@ -15,6 +15,9 @@ npx json2ts -i 'schemas/**/*.json' -o types/
 
 # many schemas, one output
 npx json2ts -i schemas/ -o types.d.ts
+
+# an OpenAPI document
+npx json2ts -i openapi.yaml -o api.ts
 ```
 
 To run it without installing, use `npx json-schema-to-typescript` in place of `npx json2ts`.
@@ -139,15 +142,50 @@ It doesn't notice types that are left over from a schema you deleted. Delete tho
 
 ## Check data while your program runs
 
-Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. [Ajv](https://ajv.js.org), a separate package, can, with the same schema. Give `compile` the generated type, and data that passes the check has that type:
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, which is experimental, `json2ts` [writes code that can](validators.md), and you need no other package.
+
+Or use [Ajv](https://ajv.js.org), a separate package, with the same schema. With `--exportSchema=ajv`, each generated file has the schema too, next to its type:
+
+```json
+// schemas/person.json
+{
+  "title": "Person",
+  "type": "object",
+  "properties": {"name": {"type": "string", "minLength": 1}},
+  "required": ["name"],
+  "additionalProperties": false
+}
+```
+
+```sh
+npx json2ts -i schemas/ -o types/ --exportSchema=ajv
+```
+
+```ts
+// types/person.ts
+import type {JSONSchemaType} from "ajv";
+
+export interface Person {
+  name: string;
+}
+
+export const PersonSchema: JSONSchemaType<Person> = {
+  title: "Person",
+  type: "object",
+  properties: {name: {type: "string", minLength: 1}},
+  required: ["name"],
+  additionalProperties: false
+} as any;
+```
+
+Ajv takes the type from it, so data that passes the check is a `Person`:
 
 ```ts
 import {readFileSync} from 'node:fs'
 import {Ajv} from 'ajv'
-import type {Person} from './types/person.js'
+import {PersonSchema} from './types/person.js'
 
-const schema = JSON.parse(readFileSync('schemas/person.json', 'utf8'))
-const isPerson = new Ajv().compile<Person>(schema)
+const isPerson = new Ajv().compile(PersonSchema)
 
 const data: unknown = JSON.parse(readFileSync('ada.json', 'utf8'))
 if (isPerson(data)) {
@@ -157,19 +195,28 @@ if (isPerson(data)) {
 }
 ```
 
+- The output is a `.ts` file, because a `.d.ts` file can't hold a value.
+- Schemas that a `$ref` leads to in other files are included, so there is nothing to load.
+- For another validator, or to use the schema in some other way, `--exportSchema` alone does the same without Ajv's type.
+- It needs [`strictNullChecks`](https://www.typescriptlang.org/tsconfig/#strictNullChecks), which `strict` turns on. For the few types that Ajv can't infer, write `compile<Person>(PersonSchema)`.
+
 Where the type and the check can differ:
 
-- TypeScript can't tell whether the type belongs to the schema, so keep the two lines together.
 - Say `"type": "object"` in the schema. Without it, `null` and strings pass the check too.
 - Ajv doesn't convert data. If [`tsType`](json-schema.md) or [`formatTypes`](options.md) makes a date a `Date`, it is still a string.
 - With `removeOptionalIfDefaultExists`, use `new Ajv({useDefaults: true})`, which fills in the defaults.
 
-What Ajv needs for some schemas:
+For draft 2020-12, Ajv has [another class](https://ajv.js.org/json-schema.html), and it needs [ajv-formats](https://github.com/ajv-validator/ajv-formats) to check a `format`, such as `date`. These imports work in ES modules, CommonJS and bundlers:
 
-- For draft 2019-09 or 2020-12, one of its [other classes](https://ajv.js.org/json-schema.html).
-- For a `format`, such as `date`, [ajv-formats](https://github.com/ajv-validator/ajv-formats).
-- For our own keywords, `new Ajv({keywords: ['tsType', 'tsEnumNames']})`.
-- For a `$ref` to another file, [that schema too](https://ajv.js.org/guide/combining-schemas.html).
+```ts
+import {Ajv2020} from 'ajv/dist/2020.js' // for draft 2019-09: {Ajv2019} from 'ajv/dist/2019.js'
+import addFormats from 'ajv-formats'
+
+const ajv = new Ajv2020()
+addFormats.default(ajv)
+```
+
+For draft 4, use [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04).
 
 ## Many schemas, one output
 

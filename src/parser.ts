@@ -15,6 +15,7 @@ import {
 } from './types/AST'
 import type {EnumJSONSchema, LinkedJSONSchema, NormalizedJSONSchema, SchemaSchema, SchemaType} from './types/JSONSchema'
 import {
+  Api,
   DefinitionKey,
   ExternalOrigin,
   Intersection,
@@ -36,6 +37,8 @@ import {
 import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
+import {isOneType} from './typeText'
+import {hasCode} from './optionValidator'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -49,6 +52,7 @@ import {
   narrowType,
   testPattern,
   UserReferenceError,
+  UserError,
 } from './utils'
 import {checkKeywords, MalformedKeywordError, throwIfUnresolved} from './validator'
 
@@ -453,6 +457,11 @@ function parseNonLiteral(
         type: 'BOOLEAN',
       }
     case 'CUSTOM_TYPE':
+      if (hasCode(options) && !isOneType(schema.tsType!)) {
+        throw new UserError(
+          `The tsType ${JSON.stringify(schema.tsType)} is not a type that the option ${options.validators ? 'validators' : 'exportSchema'} takes. The output is then code that runs, so only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`,
+        )
+      }
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -1493,6 +1502,7 @@ function newInterface(
     ...naming,
     superTypes,
     type: 'INTERFACE',
+    ...(schema[Api]?.hasNumericKeys && {hasNumericKeys: true}),
   }
 }
 
@@ -1541,7 +1551,10 @@ function parseSchema(
     isReadOnly: isReadOnly(value),
     isRequired:
       isRequired(schema, key, value) ||
-      (options.removeOptionalIfDefaultExists && !isBoolean(value) && 'default' in value),
+      (options.removeOptionalIfDefaultExists &&
+        !isBoolean(value) &&
+        'default' in value &&
+        !schema[Api]?.isDefaultOptional),
     isUnreachableDefinition: false,
     defaultText: defaultTextOf(schema.properties!, key),
     siblingPatterns,

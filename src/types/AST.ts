@@ -51,6 +51,8 @@ export interface AbstractAST {
   source?: SchemaSource
   /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
   mergedSources?: SchemaSource[]
+  /** Whether it also stands for a type that has no source */
+  isSourceUnknown?: boolean
   /** Where the schema is from, if from another file: see `ExternalOrigin` */
   externalOrigin?: JSONSchemaOrigin
   /** What `comment` was before it said which `patternProperties` the type is of */
@@ -171,6 +173,8 @@ export interface TInterface extends AbstractAST {
   type: 'INTERFACE'
   params: TInterfaceParam[]
   superTypes: TNamedInterface[]
+  /** Whether keys such as `200` are written as numbers, for `keyof` to give those */
+  hasNumericKeys?: boolean
   /**
    * The types of its `patternProperties`, which are in `params` as part of an index signature. `isInKeyType`: the
    * index signature or property is for the keys that match the pattern and no others

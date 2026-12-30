@@ -55,9 +55,11 @@ CI also runs these. Run `bun run build:server` first.
 | `bun run conformance` | Generated types match the JSON Schema spec as well as before, and accept real files ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
 | `bun run schemastore` | Over 1,000 public schemas compile, and real files fit their types ([more](test/schemastore/README.md)). Record improvements with `bun run schemastore --update` |
 | `bun run browser` | The package runs in Chrome, bundled without any setup. Set `CHROME` to its path if it isn't found |
+| `bun run conformance:validators` | [Validators](docs/validators.md) give the right answers in the official JSON Schema tests |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
 | `bun run fuzz:cli` | 2,000 random commands do what they should ([more](test/fuzz/README.md#the-command-line)) |
 | `bun run fuzz:values` | The types of 1,000 random schemas accept valid values ([more](test/fuzz/README.md#values)) |
+| `bun run fuzz:validators` | Validators agree with Ajv on random schemas and values ([more](test/fuzz/README.md#validators)) |
 
 If your change affects speed, compare `node bench/bench.mjs` before and after it ([more](bench/README.md)). CI doesn't run this one.
 

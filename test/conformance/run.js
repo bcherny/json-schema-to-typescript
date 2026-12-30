@@ -107,13 +107,13 @@ function fetchRepository(url, commit) {
   return dir
 }
 
-/** Every top-level test file of every draft, or those in OPTIONAL, one entry per group, in a stable order. */
-function loadSuite(suite, optional = false) {
+/** Every top-level test file of every draft, or those of the optional ones in a list, one entry per group, in a stable order. */
+function loadSuite(suite, optional) {
   const groups = []
   for (const draft of DRAFTS) {
     const dir = join(suite, 'tests', draft)
     const files = optional
-      ? OPTIONAL.map(name => `optional/${name}.json`).filter(f => existsSync(join(dir, f)))
+      ? optional.map(name => `optional/${name}.json`).filter(f => existsSync(join(dir, f)))
       : readdirSync(dir).filter(f => f.endsWith('.json'))
     for (const file of files.sort()) {
       JSON.parse(readFileSync(join(dir, file), 'utf8')).forEach((g, index) =>
@@ -252,7 +252,7 @@ async function main() {
   const suite = loadSuite(args.suite)
   const {mutate} = require('./mutate')
   const mutations = mutate(suite, {seed: MUTATION_SEED, count: MUTATION_COUNT})
-  const optional = loadSuite(args.suite, true)
+  const optional = loadSuite(args.suite, OPTIONAL)
   const metaschemas = loadMetaschemas([...suite, ...optional])
   const documents = loadDocuments()
   const files = loadFiles()
@@ -765,6 +765,7 @@ function typeChecker(ts) {
 
 // for bench/compare, test/schemastore and test/fuzz/values.js
 module.exports = {
+  $SCHEMAS,
   checkRejections,
   compare,
   fetchRepository,
