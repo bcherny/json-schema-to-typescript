@@ -1,0 +1,13 @@
+{
+  "title": "Grove",
+  "type": "object",
+  "properties": {"leaf": {"$ref": "#leaf"}},
+  "definitions": {
+    "leaf": {
+      "$id": "#leaf",
+      "title": "Leaf",
+      "type": "object",
+      "properties": {"up": {"$ref": "#"}, "self": {"$ref": "#leaf"}}
+    }
+  }
+}

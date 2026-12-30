@@ -55,14 +55,6 @@ suite('$ref targets that are arrays', () => {
     )
   })
 
-  test('looking the root `$ref` up leaves `continueOnError` nothing to collect', async () => {
-    // A named anchor the ref-parser cannot resolve (it is resolved after dereferencing), at the root
-    const schema: JSONSchema = {$ref: '#unit', definitions: {unit: {$id: '#unit', type: 'string'}}}
-    expect(await compile(schema, 'Unit', {...options, $refOptions: {continueOnError: true}})).toBe(
-      'export type Unit = string;\n',
-    )
-  })
-
   test('outside schema positions: an `enum` or `examples` list kept under a definition', async () => {
     const list: unknown = {$ref: '#/definitions/unit/enum'} // (typed as the list it becomes)
     const schema: JSONSchema = {

@@ -1,6 +1,5 @@
-// A base whose `never` index signature comes from `patternProperties: {…: false}` beside a declared
-// property is not the closed empty object: the generator widens that signature with the property
-// types (`never | string | undefined`), so the base is extendable and the child keeps its `extends`.
+// A closed base with a pattern whose keys are not allowed (`false`) is not the closed empty object: it has a
+// property. So the child keeps its `extends`. The pattern adds nothing, as no other keys are allowed either.
 export const input = {
   title: 'Child',
   type: 'object',

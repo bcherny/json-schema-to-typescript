@@ -1,0 +1,15 @@
+{
+  "title": "Numbers",
+  "type": "object",
+  "properties": {
+    "list": {
+      "$ref": "defaultList.json"
+    }
+  },
+  "$defs": {
+    "item": {
+      "$dynamicAnchor": "item",
+      "type": "number"
+    }
+  }
+}
