@@ -1404,6 +1404,9 @@ suite('if, then and else', () => {
       additionalProperties: undefined,
     }
     expect(await compileWith({oneOf: [pattern, other]})).not.toContain('undefined')
+    const formatted = {type: 'object', properties: {a: text}, required: ['a'], additionalProperties: {format: 'uri'}}
+    const options = {formatTypes: {uri: 'string'}}
+    expect(await compileWith({oneOf: [formatted, other]}, options)).not.toContain('undefined')
     const base = {title: 'Base', type: 'object'}
     const card = {
       description: 'By card',

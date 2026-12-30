@@ -1005,9 +1005,9 @@ function isUnknown(ast: AST, known = new Map<AST, boolean>()): boolean {
     return ast.type === 'UNKNOWN' || ast.type === 'ANY'
   }
   if (!known.has(ast)) {
-    known.set(ast, false) // (for one that leads to itself)
+    known.set(ast, false) // (for one that leads to itself. Without members, it is still being parsed)
     const isOne = (_: AST) => isUnknown(_, known)
-    known.set(ast, ast.type === 'UNION' ? ast.params.some(isOne) : ast.params.every(isOne))
+    known.set(ast, ast.type === 'UNION' ? ast.params.some(isOne) : ast.params.length > 0 && ast.params.every(isOne))
   }
   return known.get(ast)!
 }

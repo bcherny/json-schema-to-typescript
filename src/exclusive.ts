@@ -115,11 +115,11 @@ function readMember(schema: unknown, options: Options): Member {
     required,
     keys: new Set([...listed, ...required]),
     closed: own.filter(isClosed).map(_ => new Set(Object.keys(propertiesOf(_)))),
-    typed: own.flatMap(typedKeys),
+    typed: own.flatMap(_ => typedKeys(_, options)),
     canExclude:
       own.length > 0 &&
       parts.every(_ => _.tsType === undefined) &&
-      own.every(_ => hasNoTypedRest(_) && canRead(_, options) && !hasNoKeys(_, options)),
+      own.every(_ => hasNoTypedRest(_, options) && canRead(_, options) && !hasNoKeys(_, options)),
   }
 }
 
@@ -206,21 +206,26 @@ function canRead(schema: Schema, options: Options): boolean {
 }
 
 /** Whether other properties don't have a type of their own. (With a `never`, that would also be `undefined`) */
-function hasNoTypedRest({additionalProperties, unevaluatedProperties}: Schema): boolean {
-  return !hasType(additionalProperties) && !hasType(unevaluatedProperties)
+function hasNoTypedRest({additionalProperties, unevaluatedProperties}: Schema, options: Options): boolean {
+  return !hasType(additionalProperties, options) && !hasType(unevaluatedProperties, options)
 }
 
 /** The keys that get a type from `patternProperties`, for which the same goes */
-function typedKeys({additionalProperties, patternProperties}: Schema): KeyTemplate[] {
+function typedKeys({additionalProperties, patternProperties}: Schema, options: Options): KeyTemplate[] {
   return Object.entries(patternProperties ?? {}).flatMap(([pattern, _]) => {
     const {keys, isExact} = keysOfPattern(pattern)
     // (if TypeScript can't tell which keys match, all of them may get the type: see `typeOfOtherKeys`)
-    return !hasType(_) ? [] : isExact || additionalProperties !== undefined ? keys : [[ANYTHING]]
+    return !hasType(_, options) ? [] : isExact || additionalProperties !== undefined ? keys : [[ANYTHING]]
   })
 }
 
-function hasType(schema: unknown): boolean {
-  return isPlainObject(schema) && !isShapeless(schema as Schema)
+function hasType(schema: unknown, options: Options): boolean {
+  if (!isPlainObject(schema)) {
+    return false
+  }
+  // (the normalizer makes a string of one with a `format` that has a type, and `applyNots` an object of a `not`)
+  const {not} = schema as Schema
+  return !isShapeless(schema as Schema) || not !== undefined || formatTypeOf(schema as Schema, options) !== undefined
 }
 
 /** Gives each value a number of its own */
