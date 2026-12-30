@@ -6,7 +6,7 @@ An [OpenAPI](https://www.openapis.org) file describes a web API: its paths, and 
 npx json-schema-to-typescript -i openapi.json -o api.ts
 ```
 
-It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML. For example, this API has one request:
+After you [install](../README.md#installation) the package, use `npx json2ts` instead. It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML. For example, this API has one request:
 
 ```json
 {

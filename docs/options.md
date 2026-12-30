@@ -6,7 +6,7 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 |-|-|-|-|
 | additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Whether objects can have properties that the schema doesn't list, if the schema doesn't say. `true` adds `[k: string]: unknown` to the type. `false` only does so for schemas that say nothing about properties, such as `{"type": "object"}` |
 | bannerComment | string | a note not to edit the file, and `/* eslint-disable */` | The comment at the top of each file |
-| customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the name for a type, or `undefined` for the usual name. `keyNameFromDefinition` is the schema's key in `definitions`, if it has one |
+| customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the name for a type, or `undefined` for the usual name. `keyNameFromDefinition` is the schema's key in `definitions` (for a TypeScript enum elsewhere, the property's name), if it has one |
 | cwd | string | `process.cwd()`, or the input file's directory | The directory where the paths in a [`$ref`](https://json-schema.org/understanding-json-schema/structuring) start. For `compileFiles`, `filename` and `outputPath` start there too |
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Write objects as `interface B extends A {…}` or as `type B = A & {…}` |
 | declareExternallyReferenced | boolean | `true` | Include types from other files that the schema refers to. With `false`, import them yourself, for example in `bannerComment`, and compile the other files with `unreachableDefinitions: true` |

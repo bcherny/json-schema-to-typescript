@@ -19,7 +19,7 @@ For this schema:
 }
 ```
 
-this command:
+this command (after you [install](../README.md#installation) the package):
 
 ```sh
 npx json2ts -i person.json -o person.ts --validators
