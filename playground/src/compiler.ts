@@ -1,5 +1,4 @@
-import type {Options} from './options'
-import type {Request, Response, ToWorker, FromWorker} from './protocol'
+import type {ExampleRequest, FromWorker, Request, Response, SchemaRequest, ToWorker} from './protocol'
 
 declare const COMMIT: string
 
@@ -95,8 +94,8 @@ export function createCompiler(onResponse: (response: Response) => void) {
     startClock()
   }
 
-  return (text: string, options: Options, hosts: string[]) => {
-    const request: Request = {id: ++id, text, options, hosts}
+  return (what: SchemaRequest | ExampleRequest) => {
+    const request: Request = {id: ++id, ...what}
     if (!running) {
       run(request)
       return

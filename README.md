@@ -40,7 +40,7 @@ export interface Person {
 }
 ```
 
-Try your own schema in the [playground](https://bcherny.github.io/json-schema-to-typescript/).
+Edit this example and others [on the website](https://bcherny.github.io/json-schema-to-typescript/), or try your own schema in the [playground](https://bcherny.github.io/json-schema-to-typescript/playground/).
 
 ## Installation
 
@@ -94,6 +94,8 @@ const fromObject = await compile({type: 'string'}, 'Name')
 By default, objects allow extra properties unless the schema says otherwise. To change that, pass `--no-additionalProperties`, or `{additionalProperties: false}` in code. See [all options](docs/options.md).
 
 ## Documentation
+
+Also [on the website](https://bcherny.github.io/json-schema-to-typescript/docs/), where you can edit the examples.
 
 - [Command line](docs/cli.md): config file, directories, shared types, regenerating types when schemas change, checking data with Ajv
 - [API](docs/api.md): the functions, and running in a browser

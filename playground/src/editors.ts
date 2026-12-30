@@ -7,7 +7,6 @@ import {
   ensureSyntaxTree,
   foldGutter,
   foldKeymap,
-  HighlightStyle,
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language'
@@ -24,16 +23,9 @@ import {
   placeholder,
   ViewPlugin,
 } from '@codemirror/view'
-import {tags} from '@lezer/highlight'
+import {colors} from './colors'
 import {isYAML} from './language'
 import type {Problem} from './protocol'
-
-const colors = HighlightStyle.define([
-  {tag: [tags.propertyName, tags.typeName, tags.definition(tags.typeName)], color: 'var(--key)'},
-  {tag: [tags.string, tags.special(tags.string)], color: 'var(--string)'},
-  {tag: [tags.keyword, tags.number, tags.bool, tags.null, tags.modifier], color: 'var(--value)'},
-  {tag: tags.comment, color: 'var(--quiet)'},
-])
 
 /** Tells style.css how far each line in sight is indented, for where long lines wrap */
 const indented = ViewPlugin.define(
@@ -75,41 +67,57 @@ const longLine = EditorView.editorAttributes.compute(['doc'], ({doc}) => {
   return {class: ''}
 })
 
-const common: Extension = [
-  indented,
+const common: Extension = [indented, drawSelection(), bracketMatching(), syntaxHighlighting(colors)]
+
+/** For the playground. On a page with more than an editor, the browser's own search has to work */
+const large: Extension = [
   lineNumbers(),
   foldGutter(),
-  drawSelection(),
-  bracketMatching(),
   highlightSelectionMatches(),
   search({top: true}),
-  syntaxHighlighting(colors),
+  keymap.of([...foldKeymap, ...searchKeymap]),
 ]
+
+interface Settings {
+  /** Whether it is one of the examples on a page of the docs, instead of the playground */
+  isExample?: boolean
+  /** For screen readers */
+  label?: string
+  /** What is there at first */
+  text?: string
+}
 
 export interface Input {
   text(): string
   /** @param isEdit whether undoing brings back what was there */
   setText(text: string, isEdit?: boolean): void
+  /** Replaces the first `from`, and shows it. False if it isn't there */
+  replace(from: string, to: string): boolean
   /** Scrolls to it, if this has the focus */
   showCursor(): void
   /** Marks where a problem is, if that is known, or nothing */
   mark(problem?: Problem): void
 }
 
-export function createInput(parent: HTMLElement, onChange: () => void): Input {
+export function createInput(
+  parent: HTMLElement,
+  onChange: () => void,
+  {isExample = false, label = 'JSON Schema', text: first = ''}: Settings = {},
+): Input {
   const language = new Compartment()
-  let yamlNow = false
+  let yamlNow = isYAML(first)
   const languageOf = () => (yamlNow ? yaml() : json())
   const extensions = [
     common,
     longLine,
     history(),
     indentOnInput(),
-    lintGutter(),
-    placeholder('Paste a JSON Schema here, or pick an example'),
-    language.of(json()),
-    keymap.of([...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap, indentWithTab]),
-    EditorView.contentAttributes.of({'aria-label': 'JSON Schema', spellcheck: 'false'}),
+    // (on a page, Tab has to lead out of the editor)
+    isExample ? [] : [large, lintGutter(), keymap.of([indentWithTab])],
+    placeholder(isExample ? 'Empty' : 'Paste a JSON Schema here, or pick an example'),
+    language.of(languageOf()),
+    keymap.of([...defaultKeymap, ...historyKeymap]),
+    EditorView.contentAttributes.of({'aria-label': label, spellcheck: 'false'}),
     EditorView.updateListener.of(({docChanged}) => {
       if (!docChanged) {
         return
@@ -123,7 +131,7 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
       onChange()
     }),
   ]
-  const view = new EditorView({parent, extensions})
+  const view = new EditorView({parent, extensions, doc: first})
   return {
     text: () => view.state.doc.toString(),
     setText(text, isEdit = false) {
@@ -136,6 +144,13 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
       yamlNow = isYAML(text)
       view.dispatch({effects: language.reconfigure(languageOf())})
       onChange()
+    },
+    replace(from, to) {
+      const at = view.state.sliceDoc().indexOf(from)
+      if (at >= 0) {
+        view.dispatch({changes: {from: at, to: at + from.length, insert: to}})
+      }
+      return at >= 0
     },
     showCursor() {
       if (view.hasFocus) {
@@ -151,11 +166,13 @@ export function createInput(parent: HTMLElement, onChange: () => void): Input {
 }
 
 /** Where to point: at the syntax error, or at the key or `$ref` that is named, if there is only one */
-function placeOf(state: EditorState, {offset, key, $ref}: Problem): {from: number; to: number} | undefined {
+function placeOf(state: EditorState, {offset, length = 1, key, $ref}: Problem): {from: number; to: number} | undefined {
   const at = (from: number) => {
     const start = Math.min(from, state.doc.length)
     const line = state.doc.lineAt(start)
-    return start < line.to ? {from: start, to: start + 1} : {from: Math.max(line.from, line.to - 1), to: line.to}
+    return start < line.to
+      ? {from: start, to: Math.min(start + length, line.to)}
+      : {from: Math.max(line.from, line.to - 1), to: line.to}
   }
   if (offset !== undefined && offset >= 0) {
     return at(offset)
@@ -230,16 +247,20 @@ const MOST_CHANGED = 4000
 export interface Output {
   text(): string
   setText(text: string, showChange: boolean): void
+  /** Scrolls its first line that has this to the top, but not the page */
+  scrollTo(text: string): void
 }
 
-export function createOutput(parent: HTMLElement): Output {
+export function createOutput(parent: HTMLElement, {isExample = false, text: first = ''}: Settings = {}): Output {
   const view = new EditorView({
     parent,
+    doc: first,
     extensions: [
       common,
+      isExample ? [] : large,
       changedLines,
       javascript({typescript: true}),
-      keymap.of([...defaultKeymap, ...foldKeymap, ...searchKeymap]),
+      keymap.of(defaultKeymap),
       EditorState.readOnly.of(true),
       // (else a tap brings up the keyboard, for text that can't be changed)
       EditorView.editable.of(!matchMedia('(pointer: coarse)').matches),
@@ -247,7 +268,18 @@ export function createOutput(parent: HTMLElement): Output {
     ],
   })
   let timer: ReturnType<typeof setTimeout> | undefined
+  const scrollTo = (position: number, margin: number) =>
+    view.requestMeasure({
+      read: () => view.lineBlockAt(position),
+      write({top, bottom}) {
+        const {scrollTop, clientHeight} = view.scrollDOM
+        if (top < scrollTop || bottom > scrollTop + clientHeight || !margin) {
+          view.scrollDOM.scrollTop = view.documentPadding.top + top - margin
+        }
+      },
+    })
   return {
+    scrollTo: text => scrollTo(Math.max(0, view.state.sliceDoc().indexOf(text)), 0),
     text: () => view.state.doc.toString(),
     setText(text, showChange) {
       const old = view.state.doc.toString()
@@ -270,11 +302,15 @@ export function createOutput(parent: HTMLElement): Output {
         changes: {from, to: old.length - same, insert: text.slice(from, to)},
         effects: [
           setChanged.of(isShown ? {from, to} : undefined),
-          ...(isShown ? [EditorView.scrollIntoView(from, {yMargin: 60})] : []),
+          // (that would scroll the page as well)
+          ...(isShown && !isExample ? [EditorView.scrollIntoView(from, {yMargin: 60})] : []),
         ],
       })
       if (!showChange) {
         view.scrollDOM.scrollTop = 0
+      }
+      if (isExample && isShown) {
+        scrollTo(from, 60)
       }
       clearTimeout(timer)
       timer = setTimeout(() => view.dispatch({effects: setChanged.of(undefined)}), 1200)

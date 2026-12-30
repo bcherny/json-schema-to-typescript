@@ -1,0 +1,198 @@
+/* What the playground (style.css) and the other pages (site.css) share: colors, code and the bar at the top */
+
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('font.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #14171c);
+  --ink: light-dark(#14171c, #e8ebf0);
+  --quiet: light-dark(#5b6472, #98a2b3);
+  --line: light-dark(#dfe3ea, #2a303a);
+  --hover: light-dark(#eef1f6, #232933);
+  --key: light-dark(#0f4c9c, #8cbcff);
+  --string: light-dark(#8a3b00, #f0b480);
+  --value: light-dark(#7a1f8f, #d9a2ea);
+  --error: light-dark(#b3261e, #ff8a80);
+  --select: light-dark(#cfe0fb, #2c4469);
+  --ui: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+/* TypeScript's side is blue in both themes, so its colors don't depend on them */
+.types {
+  color-scheme: dark;
+  --paper: #10315f;
+  --ink: #f3f7fd;
+  --quiet: #afc6e6;
+  --line: #2b568e;
+  --hover: #23508a;
+  --key: #9fd0ff;
+  --string: #ffd9a3;
+  --value: #ffc2dd;
+  --error: #ffd0cb;
+  --select: #33639f;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
+}
+
+.space {
+  flex: 1;
+}
+
+.top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  font: 15px/1.4 var(--ui);
+}
+
+.top a {
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.top a:hover {
+  background: var(--hover);
+}
+
+.top a[aria-current] {
+  color: var(--key);
+  font-weight: 600;
+}
+
+.top .name {
+  overflow: hidden;
+  margin-left: -10px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+}
+
+/* Code, in an editor or not */
+.c-key {
+  color: var(--key);
+}
+
+.c-string {
+  color: var(--string);
+}
+
+.c-value {
+  color: var(--value);
+}
+
+.c-quiet {
+  color: var(--quiet);
+}
+
+/* The editors */
+.cm-editor {
+  height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-editor .cm-scroller {
+  font: 14px/1.55 var(--code);
+}
+
+.cm-editor .cm-gutters {
+  border: 0;
+  background: var(--paper);
+  color: var(--quiet);
+}
+
+.cm-editor .cm-content {
+  caret-color: var(--ink);
+}
+
+.cm-editor .cm-cursor {
+  border-left-color: var(--ink);
+}
+
+.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLineGutter {
+  background: transparent;
+}
+
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--select);
+}
+
+.cm-editor .cm-tooltip,
+.cm-editor .cm-panels {
+  border-color: var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.cm-editor .cm-textfield,
+.cm-editor .cm-button {
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink);
+  font: 14px var(--ui);
+}
+
+.cm-editor .cm-searchMatch {
+  background: var(--select);
+}
+
+.cm-editor .cm-searchMatch-selected {
+  outline: 2px solid var(--key);
+}
+
+.cm-editor .cm-diagnostic {
+  max-width: 480px;
+  white-space: pre-wrap;
+}
+
+/* What the last edit changed */
+.cm-line.changed {
+  animation: changed 1.2s ease-out;
+}
+
+@keyframes changed {
+  from {
+    background: var(--select);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-line.changed {
+    animation: none;
+    background: var(--select);
+  }
+}

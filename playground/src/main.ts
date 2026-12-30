@@ -9,8 +9,8 @@ import type {Problem, Response} from './protocol'
 declare const COMMIT: string
 declare const VERSION: string
 
-/** The page's address, which GitHub redirects to `REDIRECTED`, over http */
-const ADDRESS = 'https://bcherny.github.io/json-schema-to-typescript/'
+/** The page's address, which GitHub redirects to `REDIRECTED` */
+const ADDRESS = 'https://bcherny.github.io/json-schema-to-typescript/playground/'
 const REDIRECTED = 'borischerny.com'
 const REPOSITORY = 'https://github.com/bcherny/json-schema-to-typescript'
 
@@ -46,7 +46,7 @@ function update() {
   picker.value = example?.id ?? ''
   $('format').hidden = isYAML(text)
   $('command').textContent = toCommand(options, isYAML(text))
-  compile(text, options, hosts)
+  compile({text, options, hosts})
   saveLater()
 }
 
@@ -394,9 +394,5 @@ screen?.addEventListener('scroll', fit)
 fit()
 
 $('version').textContent = VERSION
-if (location.protocol === 'http:' && location.hostname === REDIRECTED) {
-  location.protocol = 'https:' // (browsers allow no copying over http)
-} else {
-  addEventListener('hashchange', load)
-  load()
-}
+addEventListener('hashchange', load)
+load()

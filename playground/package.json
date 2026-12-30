@@ -18,6 +18,9 @@
     "@codemirror/search": "^6.5.11",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.40.0",
-    "@lezer/highlight": "^1.2.1"
+    "@fontsource-variable/schibsted-grotesk": "^6.0.2",
+    "@lezer/highlight": "^1.2.1",
+    "marked": "^18.4.5",
+    "sucrase": "^3.35.1"
   }
 }

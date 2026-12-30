@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Quickest: paste the schema into the [playground](https://bcherny.github.io/json-schema-to-typescript/) and click **Report on GitHub** there. It fills in most of this form.
+        Quickest: paste the schema into the [playground](https://bcherny.github.io/json-schema-to-typescript/playground/) and click **Report on GitHub** there. It fills in most of this form.
   - type: input
     id: playground
     attributes:

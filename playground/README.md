@@ -1,27 +1,46 @@
-# Playground
+# Website
 
-The page at [bcherny.github.io/json-schema-to-typescript](https://bcherny.github.io/json-schema-to-typescript/): JSON Schema on the left, our types on the right as you type.
+[bcherny.github.io/json-schema-to-typescript](https://bcherny.github.io/json-schema-to-typescript/): the docs, with examples that you can edit, and the [playground](https://bcherny.github.io/json-schema-to-typescript/playground/). Both run the library in the browser.
 
 ```sh
-bun install && bun run build:server   # in the folder above: the page runs the library from its dist/
+bun install && bun run build:server   # in the folder above: the pages run the library from its dist/
 cd playground
 bun install
-bun start                             # http://localhost:8080, built again each time you load it
+bun start                             # http://localhost:8080, built again each time you load a page
 ```
-
-| File | What it does |
-|-|-|
-| [main.ts](src/main.ts) | The page: controls, examples, errors |
-| [editors.ts](src/editors.ts) | The two [CodeMirror](https://codemirror.net) editors |
-| [compiler.ts](src/compiler.ts), [worker.ts](src/worker.ts) | Compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), so that typing never waits. One that hangs is replaced |
-| [link.ts](src/link.ts) | Keeps the schema and the options in the address |
-| [options.ts](src/options.ts) | The options that have a control. Add one here |
-| [playground.test.ts](playground.test.ts) | Tests, which `bun run test` in the folder above runs too |
 
 [playground.yml](../.github/workflows/playground.yml) puts it on GitHub Pages with each change to master. GitHub [redirects](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/about-custom-domains-and-github-pages) that address to the account's own domain, but always link to github.io.
 
-## Links come from strangers
+## The docs
+
+To change a page, change its file in [docs/](../docs), or the [README](../README.md) for "Get started". What makes an example editable is its Markdown:
+
+- **A `json` block with the `ts` that it gives below it.** If the blocks name their files (`// schemas/person.json`), the last command above says which options to use.
+- **A `json` block with a `ValidationError: …` below it.** That is data, for the schema above it.
+- **A row of the tables of options and keywords.** Its example is in [tryouts.ts](pages/tryouts.ts). A new row needs one, or the tests fail.
+
+| File | What it does |
+|-|-|
+| [pages/docs.ts](pages/docs.ts), [pages/home.ts](pages/home.ts) | Make the pages, when the site is built |
+| [src/live.ts](src/live.ts) | Brings the examples to life |
+| [src/search.ts](src/search.ts) | The search |
+| [src/memoryFiles.ts](src/memoryFiles.ts) | Lets the library read files in a browser, for examples with several schemas |
+| [site.test.ts](site.test.ts) | Tests: `bun test site.test.ts` |
+
+## The playground
+
+| File | What it does |
+|-|-|
+| [src/main.ts](src/main.ts) | The page: controls, examples, errors |
+| [src/editors.ts](src/editors.ts) | The two [CodeMirror](https://codemirror.net) editors, which the docs use too |
+| [src/compiler.ts](src/compiler.ts), [src/worker.ts](src/worker.ts) | Compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), so that typing never waits. One that hangs is replaced |
+| [src/link.ts](src/link.ts) | Keeps the schema and the options in the address |
+| [src/options.ts](src/options.ts) | The options that have a control. Add one here |
+| [playground.test.ts](playground.test.ts) | Tests, which `bun run test` in the folder above runs too |
+
+### Links come from strangers
 
 - Show what is in a schema, or made from it, as text. Never as HTML, and never run it. The page's [Content-Security-Policy](src/index.html) is a second line of defense.
+- Only the docs run what is generated, [to check data](src/check.ts), since their links can't hold a schema. Keep it that way.
 - Opening a link sends no request to another site. A `$ref` to a URL is downloaded only after a click, for each site.
-- A link sets only the options in [options.ts](src/options.ts).
+- A link sets only the options in [src/options.ts](src/options.ts).

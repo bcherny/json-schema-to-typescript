@@ -1,6 +1,21 @@
 # Validators
 
-Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, the output also has the code that checks it:
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, the output also has the code that checks it. For this schema:
+
+```json
+// person.json
+{
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "name": {"type": "string"},
+    "age": {"type": "integer"},
+    "hairColor": {"enum": ["black", "brown", "blue"]}
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}
+```
 
 ```sh
 npx json2ts -i person.json -o person.ts --validators
@@ -16,7 +31,7 @@ import {Person} from './person.js'
 
 const data: unknown = JSON.parse(readFileSync('ada.json', 'utf8'))
 
-const person = Person.parse(data) // a Person, or an error that says all that is wrong
+const person = Person.parse(data) // a Person, or it throws
 if (Person.is(data)) {
   console.log(data.name) // data is a Person here
 }
@@ -25,7 +40,12 @@ for (const {path, message} of Person.errors(data)) {
 }
 ```
 
-`parse` returns the same object, and throws an error like this one, with the list in its `issues`:
+`parse` returns the same object. If the data is wrong, it throws an error that says all that is wrong, with the list in its `issues`:
+
+```json
+// ada.json
+{"age": 36.5, "hairColor": "red"}
+```
 
 ```
 ValidationError: Not a valid Person:

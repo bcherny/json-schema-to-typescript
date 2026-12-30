@@ -1,9 +1,16 @@
-import {compile} from '../../dist/src/index.js'
+import {setFiles} from './memoryFiles' // (first: the library looks for files as it loads)
+import * as library from '../../dist/src/index.js'
 import {isOpenAPI} from '../../dist/src/openapi.js'
 import {parseFileAsJSONSchema, parseYAML} from '../../dist/src/utils.js'
 import {isYAML} from './language'
 import {toLibraryOptions} from './options'
-import type {FromWorker, Problem, Request, Response, ToWorker} from './protocol'
+import type {Check, ExampleRequest, FromWorker, Problem, Response, SchemaRequest, ToWorker} from './protocol'
+
+const {compile, compileFiles, compileFromFile} = library
+/** What the command line does if the output is a file. (Internal, so the types of the package don't have it) */
+const {compileToOneFile} = library as unknown as {
+  compileToOneFile(filenames: string[], options: Partial<library.Options>): Promise<string>
+}
 
 /*
  * Compiles schemas away from the page's own thread, so that typing never waits for it.
@@ -18,10 +25,14 @@ addEventListener('message', async ({data}: MessageEvent<ToWorker>) => {
   const start = performance.now()
   let response: Response
   try {
-    const {typescript, isOpenAPI} = await toTypeScript(data)
-    response = {id: data.id, typescript, isOpenAPI, ms: performance.now() - start}
+    if ('files' in data) {
+      response = {id: data.id, ...(await runExample(data))}
+    } else {
+      const {typescript, isOpenAPI} = await toTypeScript(data)
+      response = {id: data.id, typescript, isOpenAPI, ms: performance.now() - start}
+    }
   } catch (error) {
-    response = {id: data.id, problem: toProblem(error, data)}
+    response = {id: data.id, problem: 'files' in data ? toProblemInFile(error, data) : toProblem(error, data)}
   }
   send(response)
 })
@@ -32,7 +43,7 @@ let refused: Problem | undefined
 /** Or to a file */
 let missing: Problem | undefined
 
-async function toTypeScript({text, options, hosts}: Request): Promise<{typescript: string; isOpenAPI: boolean}> {
+async function toTypeScript({text, options, hosts}: SchemaRequest): Promise<{typescript: string; isOpenAPI: boolean}> {
   refused = missing = undefined
   if (!text.trim()) {
     return {typescript: '', isOpenAPI: false}
@@ -48,6 +59,49 @@ async function toTypeScript({text, options, hosts}: Request): Promise<{typescrip
     },
   })
   return {typescript, isOpenAPI: isOpenAPI(schema)}
+}
+
+/** Does what the command line does with these files */
+async function runExample({files, outputs, mode, options, data}: ExampleRequest) {
+  setFiles(files)
+  const names = Object.keys(files)
+  // (only where it matters: with a resolver, the library doesn't look for what is wrong with a `$ref` to a file)
+  const hasURL = Object.values(files).some(_ => /(\$ref|\bid)\W+https?:/i.test(_))
+  const allOptions = {bannerComment: '', ...options, ...(hasURL && {$refOptions: {resolve: {http: refuseURLs}}})}
+  const compiled =
+    mode === 'one'
+      ? [await compileToOneFile(names, allOptions)]
+      : mode === 'imports'
+        ? await compileFiles(
+            names.map((filename, i) => ({filename, outputPath: outputs[i]!})),
+            allOptions,
+          )
+        : await Promise.all(names.map(_ => compileFromFile(_, allOptions)))
+  let checked: Check | undefined
+  if (data !== undefined) {
+    const {check} = await import('./check')
+    const type = /^export const (\w+): Validator</m.exec(compiled[0]!)?.[1]
+    checked = type === undefined ? {type: '', error: 'This schema has no validator.'} : check(compiled[0]!, type, data)
+  }
+  return {outputs: Object.fromEntries(outputs.map((_, i) => [_, compiled[i]!])), check: checked}
+}
+
+const refuseURLs = {
+  read({url}: {url: string}): never {
+    throw new Error(`examples here can’t download ${url}. The playground can`)
+  },
+}
+
+/** The library's message says where it is, such as `schemas/person.json:4:22` */
+function toProblemInFile(error: unknown, {files}: ExampleRequest): Problem {
+  const message = error instanceof Error ? error.message : String(error)
+  const [, file, line, column] = /^ *(\S+):(\d+):(\d+)$/m.exec(message) ?? []
+  if (file === undefined || files[file] === undefined) {
+    return {message}
+  }
+  const length = /^ +\| *(\^+)/m.exec(message)?.[1]?.length
+  const before = files[file].split('\n').slice(0, Number(line) - 1)
+  return {message, file, offset: before.join('\n').length + (before.length && 1) + Number(column) - 1, length}
 }
 
 /** A link can hold any schema, so opening one mustn't be enough to send a request to a site of its choice */
@@ -93,7 +147,7 @@ async function fetchText(url: string): Promise<string> {
   return response.text()
 }
 
-function toProblem(error: unknown, {text}: Request): Problem {
+function toProblem(error: unknown, {text}: SchemaRequest): Problem {
   if (refused) {
     return refused
   }

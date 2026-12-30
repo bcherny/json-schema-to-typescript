@@ -231,7 +231,7 @@ jobs:
     - name: Run it in Chrome
       run: bun run browser
 
-  # Build the playground as playground.yml does. The tests in `build` cover what it does.
+  # Build the website as playground.yml does. The tests in `build` cover the playground, but not the docs.
   playground:
     runs-on: ubuntu-latest
 
@@ -245,9 +245,9 @@ jobs:
       run: bun install --frozen-lockfile
     - name: Build the library
       run: bun run build:server
-    - name: Build and type-check the playground
+    - name: Build, type-check and test the website
       working-directory: playground
-      run: bun install --frozen-lockfile && bun run typecheck && bun run build
+      run: bun install --frozen-lockfile && bun run typecheck && bun run build && bun test
 
   # Aggregate check. Branch protection requires this one job instead of each
   # matrix job by name, so the matrix can change without editing the required
