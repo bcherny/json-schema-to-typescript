@@ -144,7 +144,6 @@ pre code {
 }
 
 .code pre {
-  overflow-x: auto;
   padding: 16px;
 }
 
@@ -234,6 +233,7 @@ pre code {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 1; /* above an output that is out of date */
   font-size: 14px;
 }
 
@@ -262,8 +262,14 @@ pre code {
   color: var(--ink);
 }
 
-.live .edits button:hover,
-.live .edits button[aria-pressed='true'] {
+@media (hover: hover) {
+  .live .edits button:hover:not(:disabled) {
+    background: var(--line);
+  }
+}
+
+.live .edits button[aria-pressed='true'],
+.live .edits button[aria-pressed='true']:hover {
   background: var(--select);
 }
 
@@ -312,8 +318,8 @@ pre code {
   padding: 0;
 }
 
-.pane .cm-editor .cm-line {
-  padding: 0 16px;
+.pane .cm-editor {
+  --side: 16px;
 }
 
 .live .problem {
@@ -599,6 +605,7 @@ footer a:not(.next) {
 /* iOS zooms in on anything smaller when it gets the focus. What comes out has the same size */
 @media (pointer: coarse) {
   .pane pre,
+  .result pre,
   .pane .cm-editor .cm-scroller {
     font-size: 16px;
   }

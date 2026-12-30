@@ -27,7 +27,7 @@ import {colors} from './colors'
 import {isYAML} from './language'
 import type {Problem} from './protocol'
 
-/** Tells style.css how far each line in sight is indented, for where long lines wrap */
+/** Tells base.css how far each line in sight is indented, for where long lines wrap */
 const indented = ViewPlugin.define(
   view => {
     const find = () => {

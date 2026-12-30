@@ -90,6 +90,10 @@ select:hover {
   background: var(--soft);
 }
 
+.cm-editor {
+  --side: 8px;
+}
+
 .editor {
   flex: 1;
   min-height: 0;
@@ -376,21 +380,8 @@ a:hover {
     display: none;
   }
 
-  .cm-editor .cm-content {
-    white-space: break-spaces;
-    overflow-wrap: anywhere;
-    flex-shrink: 1;
-  }
-
-  /* What wraps is indented further than its line (see `indented` in editors.ts) */
-  .cm-editor .cm-line {
-    --hang: calc((var(--indent, 0) + 2) * 1ch);
-    padding: 0 12px 0 calc(12px + var(--hang));
-    text-indent: calc(-1 * var(--hang));
-  }
-
-  .cm-editor .cm-placeholder {
-    text-indent: 0;
+  .cm-editor {
+    --side: 12px;
   }
 
   #options {

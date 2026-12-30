@@ -14,22 +14,30 @@ const LANGUAGES: Record<string, {parser: {parse(text: string): Parameters<typeof
   js: typescriptLanguage,
 }
 
-/** The code as HTML, in the colors of the editors */
+/** The code as HTML, in the colors of the editors. Each line says how far it is indented, for where it wraps */
 export function highlight(code: string, language: string): string {
-  const parser = LANGUAGES[language]?.parser
-  if (!parser) {
-    return escape(code)
-  }
   // (JSON has no comments, but the docs put the file's name in one)
   const [name] = language === 'json' ? (/^\/\/ .*\n/.exec(code) ?? ['']) : ['']
-  let html = name && `<span class="c-quiet">${escape(name)}</span>`
+  const lines = code.split('\n')
+  let html = name && `<span class="c-quiet">${escape(name.trimEnd())}</span>\n`
   code = code.slice(name.length)
-  highlightCode(
-    code,
-    parser.parse(code),
-    colors,
-    (text, classes) => (html += classes ? `<span class="${classes}">${escape(text)}</span>` : escape(text)),
-    () => (html += '\n'),
-  )
+  const parser = LANGUAGES[language]?.parser
+  if (parser) {
+    highlightCode(
+      code,
+      parser.parse(code),
+      colors,
+      (text, classes) => (html += classes ? `<span class="${classes}">${escape(text)}</span>` : escape(text)),
+      () => (html += '\n'),
+    )
+  } else {
+    html += escape(code)
+  }
   return html
+    .split('\n')
+    .map((line, i, {length}) => {
+      const indent = Math.min(/^ */.exec(lines[i]!)![0].length, 16)
+      return `<span class="line"${indent ? ` style="--indent: ${indent}"` : ''}>${line}${i < length - 1 ? '\n' : ''}</span>`
+    })
+    .join('')
 }

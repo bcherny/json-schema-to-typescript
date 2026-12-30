@@ -57,7 +57,7 @@ function start(live: HTMLElement): void {
   const outputs = new Map<string, Output>()
   for (const pane of live.querySelectorAll<HTMLElement>('.output')) {
     const pre = pane.querySelector('pre')!
-    const output = createOutput(pane, {isExample: true, text: `${pre.textContent}\n`})
+    const output = createOutput(pane, {isExample: true, text: pre.textContent!})
     outputs.set(pane.dataset['file']!, output)
     pre.remove()
     if (config.show) {
@@ -97,7 +97,7 @@ function start(live: HTMLElement): void {
     types.classList.toggle('stale', Boolean(wrong))
     if ('outputs' in response) {
       for (const [file, output] of outputs) {
-        output.setText(response.outputs[file]!, true)
+        output.setText(response.outputs[file]!.trimEnd(), true)
       }
       const {check} = response
       if (result && check) {

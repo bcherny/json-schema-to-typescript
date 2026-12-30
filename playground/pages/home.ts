@@ -59,7 +59,7 @@ export async function homePage(run: Run): Promise<string> {
   const body = `    <main id="content">
       <h1>JSON Schema in, TypeScript out</h1>
       <p>Turn your JSON Schema and OpenAPI files into TypeScript types, and into code that checks data against them.</p>
-      <div class="code"><pre class="shell"><code>npx json-schema-to-typescript person.json</code></pre></div>
+      <div class="code"><pre class="shell"><code>${highlight('npx json-schema-to-typescript person.json', 'sh')}</code></pre></div>
       ${types}
 
       <h2>Check data while your program runs</h2>

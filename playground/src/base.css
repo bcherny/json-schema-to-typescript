@@ -113,6 +113,30 @@
   color: var(--quiet);
 }
 
+/* Long lines wrap, indented further than where they start (see `indented` in editors.ts, and pages/html.ts) */
+.cm-editor .cm-line,
+.line {
+  --hang: calc((var(--indent, 0) + 2) * 1ch);
+  padding: 0 var(--side, 0) 0 calc(var(--side, 0px) + var(--hang));
+  text-indent: calc(-1 * var(--hang));
+  overflow-wrap: anywhere;
+  white-space: break-spaces;
+}
+
+.line {
+  display: block;
+}
+
+.cm-editor .cm-content {
+  flex-shrink: 1;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+.cm-editor .cm-placeholder {
+  text-indent: 0;
+}
+
 /* The editors */
 .cm-editor {
   height: 100%;

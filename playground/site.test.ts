@@ -135,6 +135,18 @@ suite('the docs', () => {
     }
   })
 
+  test('code keeps its text, and each line says how far it is indented', async () => {
+    const {highlight} = await import('./pages/html')
+    const code = '// a.json\n{\n\n  "a": [\n    1]\n}'
+    for (const language of ['json', 'sh']) {
+      const html = highlight(code, language)
+      expect(html.replace(/<[^>]+>/g, '').replaceAll('&quot;', '"')).toBe(code)
+      expect([...html.matchAll(/class="line"( style="--indent: (\d+)")?/g)].map(_ => _[2] ?? '0').join('')).toBe(
+        '000240',
+      )
+    }
+  })
+
   test('the search finds options, keywords and headings', () => {
     const sections = pages.flatMap(_ => _.sections)
     expect(find(sections, 'readonly')[0]!.url).toBe('docs/options/#readonly')
