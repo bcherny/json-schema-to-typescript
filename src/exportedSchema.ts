@@ -104,9 +104,9 @@ function kindTeller({kindOf}: Linked, targets: Map<Node, Target>): (value: unkno
 }
 
 function isOwnKeyword(key: string, node: Node, kind: Place): boolean {
-  // (what is under an unknown keyword can be anything, and a boolean can be a schema)
+  // (what is under an unknown keyword can be anything, and `true` is a definition that is called so)
   const canBeSchema = (kind === 'unknown' || kind === 'unknownList') && typeof node[key] !== 'boolean'
-  const isSchema = kind === 'schema' || (canBeSchema && looksLikeSchema(node))
+  const isSchema = (kind === 'schema' && node[key] !== true) || (canBeSchema && looksLikeSchema(node))
   return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key])
 }
 
@@ -119,7 +119,8 @@ function kindUnder(key: string, kind: Place, held: unknown): Place {
     case 'unknownMap':
       return 'unknown'
     case 'unknown':
-      if (JSON_DATA_KEYWORDS.has(key)) {
+    case 'unknownList':
+      if (holdsData(key)) {
         return 'data'
       }
       // As Ajv does, which looks for names under unknown keywords, but not in all lists
@@ -127,8 +128,6 @@ function kindUnder(key: string, kind: Place, held: unknown): Place {
         return 'unknownList'
       }
       return HOLDS.get(key) === 'map' ? 'unknownMap' : kind
-    case 'unknownList':
-      return JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
     default:
       return kind
   }
@@ -261,13 +260,10 @@ class Bundler {
   /** Whether that names the schema `node`, which then has no use. Where there are no schemas, `id` is most likely data */
   private isName(key: string, node: Node, kind: Place): boolean {
     const isPassed = this.passed.has(node)
-    if (key === '$id' && node[key] === true && isPassed && !isLookedAt(kind)) {
-      return true // (a schema that is called so, which Ajv would take for the name of the map, and crash)
-    }
     if (typeof node[key] !== (key === '$recursiveAnchor' ? 'boolean' : 'string')) {
       return false
     }
-    if (kind === 'schema' || (kind.startsWith('unknown') && kind !== 'unknownMap' && isPassed)) {
+    if (kind === 'schema' || (kind === 'unknown' && isPassed)) {
       return NAMES.has(key)
     }
     // (Ajv also looks for those under keywords that it doesn't know, and for an `$id` wherever a path leads through)

@@ -805,9 +805,9 @@ export async function linkReferences(
     if (!target) {
       continue
     }
-    const keyword = node.$dynamicRef === undefined ? ('$recursiveRef' as const) : ('$dynamicRef' as const)
+    const keyword = typeof node.$dynamicRef === 'string' ? '$dynamicRef' : '$recursiveRef'
     const $ref = node[keyword]!
-    const written = {keyword, $ref, target: follow($ref, resource)}
+    const written: Reference['written'] = {keyword, $ref, target: follow($ref, resource)}
     const reference: Reference = {$ref: target.path, resource, kind: 'schema', target, written}
     delete node.$dynamicRef
     delete node.$recursiveRef

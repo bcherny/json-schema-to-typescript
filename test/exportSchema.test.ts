@@ -293,6 +293,22 @@ suite('the exported schema is what was written', () => {
     })
   })
 
+  test('what is only called like our own keywords, or like names', async () => {
+    const schema = {
+      type: 'object',
+      properties: {a: {$ref: '#/definitions/models/tsType'}, b: {$ref: '#/x-examples/0/schema'}},
+      definitions: {models: {tsType: true, A: {type: 'string'}}},
+      'x-examples': [{id: 'first', schema: {type: 'string'}}],
+      'x-forms': [{properties: {type: 'Pick a type', tsType: 'Pick a TS type'}}],
+      firstOf: [{type: 'object', dependentRequired: {tsType: ['b']}}],
+    }
+    expect(await exported(schema as unknown as JSONSchema)).toEqual(schema)
+    const properties = {...schema.properties, c: {$ref: 'b.json'}}
+    const bundled = await exportedFromFile({'a.json': {...schema, properties}, 'b.json': {type: 'string'}})
+    const {type, properties: _, definitions, ...rest} = schema
+    expect(bundled).toMatchObject({type, definitions, ...rest})
+  })
+
   test('data that only an unknown keyword refers to', async () => {
     const color = {const: {id: 'red', tsType: 'a'}}
     const a = {properties: {color, b: {$ref: 'b.json'}}, 'x-example': {$ref: '#/properties/color/const'}}
@@ -488,6 +504,13 @@ suite('what a validator could not find is put into the definitions', () => {
     expect((await exported(whole as unknown as JSONSchema)).dependentRequired).toEqual({a: ['b']})
   })
 
+  test('a $recursiveRef next to an empty $dynamicRef, as YAML can have', async () => {
+    const $schema = 'https://json-schema.org/draft/2019-09/schema'
+    const child = {$recursiveRef: '#', $dynamicRef: null}
+    const schema = {$schema, type: 'object', properties: {child}} as unknown as JSONSchema
+    expect(await compile(schema, 'Root', {exportSchema: false})).toContain('child?: Root')
+  })
+
   test('what a $ref in data that is also used as a schema leads to', async () => {
     const schema = await exportedFromFile({
       'a.json': {default: {s: {properties: {q: {$ref: 'b.json'}}}}, properties: {a: {$ref: '#/default/s'}}},
@@ -583,10 +606,9 @@ suite('what a validator could not find is put into the definitions', () => {
       'x-owners': [{$id: 'team', title: 'A'}],
       components: {schemas: {id: true, tsType: true, A: {type: 'string'}}},
     }
-    const schemas = {...kept.components.schemas, $id: true}
     const [a, b] = ['id', 'A'].map(_ => ({$ref: `#/components/schemas/${_}`}))
     const schema = await exportedFromFile({
-      'a.json': {...kept, components: {schemas}, properties: {a, b, c: {$ref: 'b.json'}}},
+      'a.json': {...kept, properties: {a, b, c: {$ref: 'b.json'}}},
       'b.json': {type: 'number'},
     })
     expect(schema).toMatchObject(kept)
@@ -771,6 +793,18 @@ suite('exportSchema on the command line', () => {
     const {texts} = await run(files, ['-i', 'schemas', '-o', 'types', '--exportSchema'], ['types/a.ts', 'types/a.d.ts'])
     expect(texts[0]).toContain('PersonSchema')
     expect(texts[1]).toBeUndefined()
+  })
+
+  test('in a config file', async () => {
+    const entries = [
+      {input: 'schemas', output: 'types', exportSchema: 'ajv'},
+      {input: 'schemas', output: 'all.ts', exportSchema: true},
+    ]
+    const files = {...FILES, 'json2ts.config.mjs': `export default ${JSON.stringify(entries)}`}
+    const {status, texts} = await run(files, [], ['types/person.ts', 'all.ts'])
+    expect(status).toBe(0)
+    expect(texts[0]).toContain('export const PersonSchema: JSONSchemaType<Person> =')
+    expect(texts[1]).toContain('export const PersonSchema: {[keyword: string]: any} =')
   })
 
   test('tells of files that are left once it is turned off', async () => {
