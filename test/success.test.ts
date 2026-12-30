@@ -33,7 +33,7 @@ function run(...args: string[]): string {
     encoding: 'utf-8',
   })
   expect({status, stdout}).toEqual({status: 0, stdout: ''})
-  return stderr.replace(/\d+ ms/, 'N ms')
+  return stderr.replace(/\d+ ms/, 'N ms').replace(/\\/g, '/')
 }
 
 describe.skipIf(hasOnly())('json2ts says what it did', () => {

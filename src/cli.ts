@@ -434,17 +434,18 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   process.stdout.write('', () => process.exit(0))
 }
 
-/** Says what a run did, unless its types went to a pipe or the like, such as `/dev/stdout`, or to where this would go */
+/** Says what a run did, unless the types went to where this could go too, such as `/dev/stdout` */
 function printSuccess(change: string, written: Set<string>, print: (line: string) => void): void {
   if (isCheck) {
     print('The types are up to date')
-  } else if ([...written].every(isOrdinaryFile)) {
+  } else if (![...written].some(isDevice)) {
     print(`${change} (${Math.round(performance.now())} ms)`)
   }
 }
 
-function isOrdinaryFile(path: string): boolean {
-  return statSync(path).isFile() && ![1, 2].some(_ => statusOf(_) && idOf(path) === idOf(_))
+/** By its name: on macOS, `/dev/stderr` has another inode than the file that it leads to */
+function isDevice(path: string): boolean {
+  return /^\/(dev|proc)\//.test(resolve(path))
 }
 
 /** How many files, or the one and the types in it: `person.d.ts with Person and Address` */
@@ -680,8 +681,8 @@ function isDir(path: string): boolean {
 }
 
 /** Two paths to one file have the same. (Not `realpath`: what `/dev/stdin` leads to may have no path) */
-function idOf(file: string | number): string {
-  const {dev, ino} = typeof file === 'number' ? fstatSync(file, {bigint: true}) : statSync(file, {bigint: true})
+function idOf(path: string): string {
+  const {dev, ino} = statSync(path, {bigint: true})
   return `${dev}:${ino}`
 }
 
