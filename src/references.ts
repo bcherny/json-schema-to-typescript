@@ -201,6 +201,8 @@ export async function linkReferences(
 }> {
   /** Whether a document so far is an OpenAPI one, whose files don't say so themselves */
   let isOfApi = false
+  /** Where one of those had `null` for a schema */
+  const leftEmpty: {node: JSONSchema; key: string}[] = []
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -337,9 +339,12 @@ export async function linkReferences(
     if (kind === 'schema' && (typeof node.$dynamicRef === 'string' || typeof node.$recursiveRef === 'string')) {
       dynamicRefs.push({node, resource})
     }
-    for (const key of Object.keys(node)) {
+    // (what is in several places in YAML goes by its name in `components`)
+    const keys = Object.keys(node)
+    for (const key of kind === 'openapi:document' && node.components ? new Set(['components', ...keys]) : keys) {
       if (isOfApi && kind === 'map' && node[key] === null) {
         node[key] = {} // (a schema that was left empty in YAML)
+        leftEmpty.push({node, key})
       }
       const value = node[key] as JSONSchema
       if (!isContainer(value)) {
@@ -357,7 +362,7 @@ export async function linkReferences(
         visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
-      } else if (key === 'example' && isOfApi && looksLikeSchema(node)) {
+      } else if (key === 'example' && isOfApi && (kind === 'schema' || looksLikeSchema(node))) {
         continue // (a keyword of OpenAPI, for data)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
@@ -829,8 +834,17 @@ export async function linkReferences(
 
   const main = addDocument(root, location)
   // The document being compiled may lead back to itself by its path, or another one may
-  const isMain = (other: unknown, at: string) =>
-    locationOf('.', at) === locationOf('.', location) && isDeepEqual(other, root)
+  const isMain = (other: unknown, at: string) => {
+    if (locationOf('.', at) !== locationOf('.', location)) {
+      return false
+    }
+    // (as it was written)
+    const schemas = leftEmpty.map(({node, key}) => node[key])
+    leftEmpty.forEach(({node, key}) => (node[key] = null))
+    const isSame = isDeepEqual(other, root)
+    leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
+    return isSame
+  }
   await load()
   await followAll()
   if (dynamicRefs.length && set) {

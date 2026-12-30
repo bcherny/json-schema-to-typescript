@@ -256,6 +256,17 @@ suite('operations', () => {
     expect(errorsIn(output, 'export {}')).toEqual([])
   })
 
+  // (as YAML can have it: `schema: *Pet`)
+  test('a component keeps its name if a body has the same object', async () => {
+    const Pet = {type: 'object', properties: {size: {type: 'number', default: 1}}}
+    const post = (schema: object) => ({post: {requestBody: JSON_OF(schema), responses: OK}})
+    const output = await generate(
+      {paths: {'/a': post(Pet), '/b': post(REF('Pet'))}, components: {schemas: {Pet}}},
+      {removeOptionalIfDefaultExists: true},
+    )
+    expect(output.match(/"application\/json": Pet;/g)).toHaveLength(2)
+  })
+
   test('that also goes for parameters, streams, and what is beside a reference, but not for what comes back', async () => {
     const schema = {type: 'object', properties: {size: {type: 'number', default: 1}}}
     const output = await generate(
@@ -484,7 +495,9 @@ suite('components', () => {
   test('an example is data, whatever is in it', async () => {
     const example = {$ref: '#/nowhere', type: 1, properties: 'none'}
     const output = await generate({
-      components: {schemas: {A: {type: 'object', example, properties: {example: {type: 'string', example}}}}},
+      components: {
+        schemas: {A: {type: 'object', example, properties: {example: {type: 'string', example}}}, B: {example}},
+      },
     })
     expect(declarationOf(output, 'A')).toContain('example?: string;')
   })
@@ -643,6 +656,17 @@ suite('discriminators', () => {
     expect([{a: 1}, {}].map(_ => Cat.is({kind: 'Cat', lives: 9, ..._}))).toEqual([true, false])
   })
 
+  test('and what that has from another', async () => {
+    const output = await typesOf({
+      Base: {type: 'object', required: ['id'], properties: {id: {type: 'string'}}},
+      Pet: {...REF('Base'), oneOf: [REF('Cat')], discriminator: {propertyName: 'kind'}},
+      Cat: {allOf: [REF('Pet'), lives]},
+    })
+    const use = `import type {Cat} from './api'\nexport const c: Cat = `
+    expect(errorsIn(output, `${use}{id: 'a', kind: 'Cat', lives: 9}`)).toEqual([])
+    expect(errorsIn(output, `${use}{kind: 'Cat', lives: 9}`)).toHaveLength(1)
+  })
+
   test('one that lists the schemas that extend it', async () => {
     const output = await typesOf({
       Pet: {...kind(), oneOf: [REF('Cat'), REF('Lion')], discriminator: {propertyName: 'kind'}},
@@ -751,7 +775,7 @@ suite('files', () => {
           openapi: 3.1.0
           info: {title: Pets, version: 1.0.0}
           paths: {$ref: paths.yaml, /more: {get: {operationId: more, responses: {200: {description: OK}}}}}
-          components: {$ref: parts/components.yaml}`,
+          components: {$ref: parts/components.yaml, schemas: {Own: {type: string}, Empty: }}`,
         'paths.yaml': `
           /pets:
             parameters: {$ref: 'parts/lists.yaml#/parameters'}
@@ -760,7 +784,7 @@ suite('files', () => {
         'parts/components.yaml': 'schemas: {$ref: schemas.yaml}',
         'parts/lists.yaml': `
           parameters: [{name: page, in: query, schema: {type: integer}}]
-          responses: {200: {description: OK, content: {application/json: {schema: {$ref: schemas.yaml#/Pet}}}}}`,
+          responses: {200: {description: OK, content: {application/json: {schema: {$ref: '../api.yaml#/components/schemas/Own'}}}}}`,
         'parts/schemas.yaml': `
           Pet:
             oneOf: [{$ref: cat.yaml}, {$ref: dog.yaml}]
@@ -772,7 +796,9 @@ suite('files', () => {
         const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
         expect(output).toContain('page?: number;')
         expect(output).toContain('get: operations["more"];')
-        expect(output).toContain('"application/json": Pet;')
+        expect(output).toContain('"application/json": Own;')
+        expect(output).not.toContain('Own1')
+        expect(output).toContain('Pet: Pet;')
         expect(declarationOf(output, 'Cat')).toContain('kind: "meow";')
         expect(declarationOf(output, 'Dog')).toContain('kind: "woof";')
       },
@@ -802,6 +828,30 @@ suite('files', () => {
         const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
         expect(declarationOf(output, 'Cat')).toContain('kind: "meow";')
         expect(declarationOf(output, 'Dog')).toContain('kind: "Hound";')
+      },
+    ))
+
+  test('the names in a document that others share', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.1.0
+          info: {title: Pets, version: 1.0.0}
+          components:
+            schemas:
+              Pet: {$ref: 'common.yaml#/components/schemas/Pet'}
+              Kitty: {$ref: 'common.yaml#/components/schemas/Cat'}`,
+        'common.yaml': `
+          openapi: 3.1.0
+          info: {title: Common, version: 1.0.0}
+          components:
+            schemas:
+              Cat: {type: object, required: [kind], properties: {kind: {type: string}}}
+              Pet: {oneOf: [{$ref: '#/components/schemas/Cat'}], discriminator: {propertyName: kind}}`,
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(output).toContain('kind: "Cat";')
       },
     ))
 

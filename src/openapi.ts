@@ -135,7 +135,7 @@ export function readDiscriminators(
   links: Links,
   nodeAt: ($ref: string, from: object) => unknown,
 ): void {
-  const schemas = resolvedIn(resolvedIn(document as Node, 'components', links), 'schemas', links)
+  const schemas = resolvedIn(componentsOf(document as Node, links), 'schemas', links)
   const names = new Map<unknown, string>()
   const linkOf = (node: unknown) => (isPlainObject(node) ? links.get((node as Node).$ref as string) : undefined)
   /** What it is another name for, whatever it says about that */
@@ -226,8 +226,8 @@ export function readDiscriminators(
       const mapped = mapping.filter(_ => _.target === target).map(_ => _.value)
       // (a schema can have several names, and then it is the one in the reference)
       const nameBy = ($ref: string) => {
-        const key = decodeSegment(/#\/components\/schemas\/([^/]+)$/.exec($ref)?.[1] ?? '')
-        return hasOwn(schemas, key) && follow(schemas[key]) === target ? key : (names.get(target) ?? nameIn($ref))
+        const [, key] = /#\/components\/schemas\/([^/]+)$/.exec($ref) ?? []
+        return key === undefined ? (names.get(target) ?? nameIn($ref)) : decodeSegment(key)
       }
       const own = mapped.length
         ? mapped
@@ -285,7 +285,8 @@ function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member
       if (!left.length) {
         continue
       }
-      const isLeft = (key: string) => key === 'discriminator' || isDescribing(key) || left.includes(key)
+      const isLeft = (key: string) =>
+        key === 'discriminator' || (key !== '$ref' && isDescribing(key)) || left.includes(key)
       const copy = Object.fromEntries(Object.entries(parent as Node).filter(([_]) => !isLeft(_)))
       copies.push({copy, parent: parent as Node})
       const hasMore = Object.keys(copy).some(_ => _ !== 'type')
@@ -434,6 +435,7 @@ class ApiReader {
   private readonly names = new Map<unknown, string>()
   /** What each of those has from its path */
   private readonly sharedParameters = new Map<unknown, Map<string, Node>>()
+  private readonly componentSchemas = new Set<unknown>()
   /** The copies that `asSent` made */
   private readonly sent = new Map<object, unknown>()
   /** What is being read, which may lead back to itself */
@@ -448,13 +450,14 @@ class ApiReader {
 
   describe(): JSONSchema {
     const {document} = this
-    const components = this.in(document, 'components')
+    const components = componentsOf(document, this.links)
     for (const section of ['responses', 'parameters', 'requestBodies', 'headers', 'pathItems', 'callbacks']) {
       this.nameAll(this.in(components, section), `components${this.at(section)}`)
     }
     this.nameAll(this.in(document, 'paths'), 'paths')
 
     const schemas = this.in(components, 'schemas')
+    Object.values(schemas).forEach(_ => this.componentSchemas.add(_))
     const sections: Record<string, JSONSchema> = {
       schemas: object(mapValues(schemas, _ => _ as JSONSchema)),
       responses: this.section(components.responses, _ => this.response(_)),
@@ -779,7 +782,7 @@ class ApiReader {
    * This is a copy, as a response can have the same object, with a `$ref` or in YAML.
    */
   private asSent(value: unknown, isMap = false): unknown {
-    if (!this.isDefaultRequired || typeof value !== 'object' || value === null) {
+    if (!this.isDefaultRequired || typeof value !== 'object' || value === null || this.componentSchemas.has(value)) {
       return value
     }
     const known = this.sent.get(value)
@@ -842,6 +845,17 @@ function resolved(value: unknown, links: Links): unknown {
 
 function resolvedIn(node: Node, key: string, links: Links): Node {
   return nodeIn({value: hasOwn(node, key) ? resolved(node[key], links) : undefined}, 'value')
+}
+
+/** With what is beside a `$ref`, in each of its sections */
+function componentsOf(document: Node, links: Links): Node {
+  const {$ref, ...beside} = nodeIn(document, 'components')
+  if (typeof $ref !== 'string') {
+    return beside
+  }
+  const target = resolved({$ref}, links) as Node
+  const sections = Object.keys(beside).map(_ => [_, {...resolvedIn(target, _, links), ...resolvedIn(beside, _, links)}])
+  return {...target, ...Object.fromEntries(sections)}
 }
 
 /** The types that describe a whole document. No other type is called that, as the others start with a capital */
