@@ -43,6 +43,7 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
 | `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, such as the options of an ESLint rule, add `"additionalItems": false`. |
+| `Type 'unknown' is not assignable`, for what is in a plain `{"type": "object"}`, with the option `additionalProperties: false` | 18 | The schema doesn't say what is in the object. Its type used to be `{}`, which hid that, and is now `{[k: string]: unknown}`. Say more in the schema, or check the value in your code. |
 | `Property 'x' is missing` | 17, 18 | The schema requires `x`, in `required` without a place in `properties`, or in `dependentRequired` or `if`. Add it to your value. |
 | `missing the following properties from type 'Record<Shell, …>'` | 18 | `Shell` lists some values and also allows any other string, and is no longer just `string`. Write `Record<string, …>`, which is what it was. |
 | `Type 'null' is not assignable` | 16 | The schema says `nullable: true`. Handle `null`. |
