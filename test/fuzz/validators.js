@@ -136,7 +136,6 @@ class Cases {
       add(0.04, 'dependentRequired', () => ({[this.pick(KEYS)]: [this.pick(KEYS)]}))
       add(0.1, 'prefixItems', () => this.some(inner))
       add(0.2, 'items', inner)
-      add(0.1, 'unevaluatedProperties', () => (this.chance(0.7) ? false : inner()))
     } else {
       add(0.08, 'dependencies', () => (this.chance(0.5) ? map(KEYS)() : {[this.pick(KEYS)]: [this.pick(KEYS)]}))
       add(0.2, 'items', () => (this.chance(0.7) ? inner() : this.some(inner)))
@@ -160,6 +159,11 @@ class Cases {
     add(0.06, 'if', inner)
     add(0.06, 'then', inner)
     add(0.06, 'else', inner)
+    // (beside these, Ajv is wrong about some, too)
+    const applicators = ['$ref', 'dependentSchemas', 'allOf', 'anyOf', 'oneOf', 'not', 'if']
+    if (this.is2020 && !applicators.some(_ => _ in schema)) {
+      add(0.2, 'unevaluatedProperties', () => (this.chance(0.7) ? false : inner()))
+    }
     return schema
   }
 

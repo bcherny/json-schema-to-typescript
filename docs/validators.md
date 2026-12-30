@@ -50,10 +50,11 @@ A `format`, such as `email`, isn't checked, as the specification leaves that ope
 
 The output is code that runs, so nothing in a schema can add code to it. A `tsType` that isn't a single type is an error.
 
-A `pattern` runs as it is written. Some take very long for the wrong text, such as `^(a+)+$`. Give these a `maxLength` too: it is checked first.
+A `pattern` runs as it is written. Some take very long for the wrong text, such as `^(a+)+$`. Give these a `maxLength` in the same schema: it is checked first.
 
 ## What it can't do yet
 
 - It needs an output for each schema, so it can't be combined with `--imports`, or with [one output for many schemas](cli.md#many-schemas-one-output).
 - TypeScript enums (`tsEnumNames`) have no validator, since the name is taken. Types that contain them do.
+- A type has no validator if it stands for several schemas that allow different values, such as two strings of which one has a `pattern`. A comment in the output names each such type.
 - A `$ref` that leads back to itself for the same value, such as `{"anyOf": [{"$ref": "#"}]}`, is an error.

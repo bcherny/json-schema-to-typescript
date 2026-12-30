@@ -31,6 +31,10 @@ interface Said {
   isAllProperties: boolean
 }
 
+/** What a list or a map of schemas may be under: a `$ref` can also stand for the whole of one */
+const LISTS = ['allOf', 'anyOf', 'oneOf', 'prefixItems', 'enum', 'required']
+const MAPS = ['properties', 'patternProperties', 'dependencies', 'dependentRequired', 'dependentSchemas']
+
 const OBJECT = [
   'properties',
   'patternProperties',
@@ -64,6 +68,12 @@ const MAX_WEIGHT = 40
 /** An object with more properties than this is checked by several functions, for the same reason and TypeScript's sake */
 const MAX_PROPERTIES = 50
 
+/** A union with more members than this is a loop, for the same reasons */
+const MAX_MEMBERS = 50
+
+/** A schema with more in it than this has a function for each part */
+const MAX_INLINE = 400
+
 /** What the code around a check has seen to */
 interface Known {
   /** The check of the type is also the one for whether there is a value */
@@ -73,10 +83,10 @@ interface Known {
 }
 
 const TYPE_TESTS: Record<string, (v: string) => string> = {
-  string: v => `typeof ${v} === "string"`,
+  string: v => `isString(${v})`,
   number: v => `isNumber(${v})`,
   integer: v => `isInteger(${v})`,
-  boolean: v => `typeof ${v} === "boolean"`,
+  boolean: v => `isBoolean(${v})`,
   null: v => `${v} === null`,
   array: v => `isArray(${v})`,
   object: v => `typeof ${v} === "object" && ${v} !== null && !isArray(${v})`,
@@ -103,7 +113,10 @@ const HELPERS: Record<string, {code: string; needs?: string[]}> = {
   e.push({message, path: p.concat(keys)})
 }`,
   },
-  isArray: {code: `const isArray = Array.isArray`},
+  // (functions, since TypeScript takes what a variable was compared with into account, and refuses `x === 5` for a string)
+  isString: {code: `const isString = (v: any): boolean => typeof v === "string"`},
+  isBoolean: {code: `const isBoolean = (v: any): boolean => typeof v === "boolean"`},
+  isArray: {code: `const isArray: (v: any) => boolean = Array.isArray`},
   isInteger: {code: `const isInteger: (v: any) => boolean = Number.isInteger`},
   // (`NaN` and `Infinity` aren't JSON)
   isNumber: {code: `const isNumber: (v: any) => boolean = Number.isFinite`},
@@ -197,9 +210,10 @@ function closest(v: any, e: any[], p: any[], checks: any[]): void {
 }`,
   },
   evaluated: {
-    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set()})
-
-function addEvaluated(to: any, from: any): true {
+    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set()})`,
+  },
+  addEvaluated: {
+    code: `function addEvaluated(to: any, from: any): true {
   for (const _ of from.names) to.names.add(_)
   for (const _ of from.indexes) to.indexes.add(_)
   to.all = to.all || from.all
@@ -207,7 +221,37 @@ function addEvaluated(to: any, from: any): true {
   return true
 }`,
   },
+  // A small value can take very many calls if the schema leads to each part of it in several ways, at every level. After
+  // so many calls, each check runs only once for each part, and says no more than whether that is valid
+  recall: {
+    code: `let calls = 0
+
+let answers = new WeakMap()
+
+function recall(check: any, v: any, e: any, p: any): boolean {
+  if (++calls < 10000 || typeof v !== "object" || !v) return check(v, e, p)
+  let known = answers.get(v)
+  if (!known) answers.set(v, (known = new Map()))
+  let answer = known.get(check)
+  if (answer === undefined) known.set(check, (answer = check(v)))
+  if (e && !answer) fail(e, "is not valid", p)
+  return e || answer
+}`,
+    needs: ['fail'],
+  },
+  fresh: {
+    code: `function fresh(check: any) {
+  return (v: any, e?: any, p?: any): boolean => {
+    if (calls > 10000) answers = new WeakMap()
+    calls = 0
+    return check(v, e, p)
+  }
+}`,
+    needs: ['recall'],
+  },
 }
+
+const TWICE = '"matches more than one of the forms that exclude each other"'
 
 const PROTOTYPE_KEYS = new Set(Object.getOwnPropertyNames(Object.prototype))
 
@@ -223,6 +267,8 @@ type Path = string[]
 export function generateValidators(
   roots: ValidatorRoot[],
   linked: Linked,
+  /** The schema that the others are in */
+  root: unknown,
   /** The names of the types in the file */
   taken: ReadonlySet<string> = new Set(),
 ): {declarations: string[]; checks: string[]; limitsTries: boolean; withGlobals: (code: string) => string} {
@@ -231,11 +277,12 @@ export function generateValidators(
     taken,
     new Map(roots.flatMap(({name, schema}) => (taken.has(`check${name}`) ? [] : [[schema, `check${name}`] as const]))),
   )
-  const checks = roots.map(({schema}) => generator.functionFor(schema))
+  const checks = roots.map(({schema}) => generator.functionFor(schema, generator.enter(root)))
   generator.assertEnds()
+  const declarations = generator.print(checks)
   return {
-    declarations: generator.print(checks),
-    checks,
+    declarations,
+    checks: checks.map(_ => (generator.isRecalled(_) ? `/* @__PURE__ */ fresh(${_})` : _)),
     limitsTries: generator.uses('closest'),
     withGlobals: _ => generator.withGlobals(_),
   }
@@ -243,7 +290,9 @@ export function generateValidators(
 
 /** Whether a name that `generateValidators` may need is this one */
 export function isInternalName(name: string): boolean {
-  return hasOwn(HELPERS, name) || /^(?:[a-z]|check\d+|c\d+|big|power|digits|addEvaluated|tries|validator)$/.test(name)
+  return (
+    hasOwn(HELPERS, name) || /^(?:[a-z]|check\d+_*|c\d+|big|power|digits|tries|calls|answers|validator)$/.test(name)
+  )
 }
 
 class ValidatorGenerator {
@@ -258,6 +307,15 @@ class ValidatorGenerator {
   private readonly emptyScope: Scope = new Map()
   private readonly isDynamic: boolean
   private variables = 0
+  /** The schemas that `read` has seen */
+  private readonly read_ = new Set<unknown>()
+  private readonly said = new Map<unknown, Map<Scope, Said | undefined>>()
+  private readonly tagged = new Map<unknown, Map<Scope, Map<boolean, ReturnType<ValidatorGenerator['findLiterals']>>>>()
+
+  /** Functions that check a part of a value more than once */
+  private readonly revisiting = new Set<string>()
+  private readonly tracked = new Set<string>()
+  private recalled = new Set<string>()
 
   /** The function being printed, and which functions each one calls with the value that it got itself */
   private current = ''
@@ -278,15 +336,33 @@ class ValidatorGenerator {
     return this.helpers.has(helper)
   }
 
+  isRecalled(name: string): boolean {
+    return this.recalled.has(name)
+  }
+
   /** @param roots functions that the rest of the file calls */
   print(roots: string[]): string[] {
     // (some of what was made turned out not to be needed)
     const used = new Set(roots)
+    const callees = new Map<string, string[]>()
     let code = ''
     for (const name of used) {
       const body = withoutStrings(this.functions.get(name)!)
       code += body
-      body.match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g)?.forEach(_ => this.functions.has(_) && used.add(_))
+      const found = body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+      callees.set(
+        name,
+        [...new Set(found)].filter(_ => this.functions.has(_)),
+      )
+      callees.get(name)!.forEach(_ => used.add(_))
+    }
+    for (const cycle of cyclesIn(callees)) {
+      if (cycle.some(_ => this.revisiting.has(_))) {
+        cycle.filter(_ => !this.tracked.has(_)).forEach(_ => this.recalled.add(_))
+      }
+    }
+    if (this.recalled.size) {
+      code += roots.some(_ => this.recalled.has(_)) ? 'recall() fresh()' : 'recall()'
     }
     const constants = [...this.constants].filter(([, name]) => mentions(code, name))
     const useHelper = (name: string): void => {
@@ -300,13 +376,27 @@ class ValidatorGenerator {
     return [
       ...helpers.flatMap(([, {code}]) => this.withGlobals(code).split('\n\n')),
       ...constants.map(([code, name]) => `const ${name}: any = ${code}`),
-      ...[...this.functions].flatMap(([name, code]) => (used.has(name) ? code : [])),
+      ...[...this.functions].flatMap(([name, code]) => (used.has(name) ? this.printFunction(name, code) : [])),
+    ]
+  }
+
+  private printFunction(name: string, code: string): string[] {
+    if (!this.recalled.has(name)) {
+      return [code]
+    }
+    let inner = `${name}_`
+    while (this.functions.has(inner)) {
+      inner += '_'
+    }
+    return [
+      `function ${name}(v: any, e?: any, p?: any): boolean {\n  return recall(${inner}, v, e, p)\n}`,
+      code.replace(name, () => inner),
     ]
   }
 
   /** @param code of ours: in a schema's text the names may mean something else */
   withGlobals(code: string): string {
-    return code.replace(/(?<!\.)\b(?:Array|Error|JSON|Math|Number|Object|Set)\b(?=[.(])/g, _ => this.global(_))
+    return code.replace(/(?<!\.)\b(?:Array|Error|JSON|Math|Number|Object|Set|WeakMap)\b(?=[.(])/g, _ => this.global(_))
   }
 
   /** Throws if a schema leads back to itself for the same value, so that checking it would never end */
@@ -340,6 +430,9 @@ class ValidatorGenerator {
     names.set(isTracked, name)
     this.functions.set(name, '')
     this.schemas.set(name, schema)
+    if (isTracked) {
+      this.tracked.add(name)
+    }
     const [outerFunction, outerVariables] = [this.current, this.variables]
     this.variables = 0
     this.current = name
@@ -388,7 +481,7 @@ class ValidatorGenerator {
   }
 
   /** What dynamic references mean within a schema. The outermost schema with an anchor wins, so nothing is replaced */
-  private enter(schema: unknown, scope: Scope): Scope {
+  enter(schema: unknown, scope: Scope = this.emptyScope): Scope {
     const resource = this.isDynamic ? this.linked.resourceOf(schema) : undefined
     if (!resource) {
       return scope
@@ -407,6 +500,79 @@ class ValidatorGenerator {
 
   private idOf(node: unknown): number {
     return getOrSet(this.nodeIds, node, () => this.nodeIds.size)
+  }
+
+  /** A schema in the one form that the rest of this knows, whichever of those that the drafts allow it is written in */
+  private read(value: object): Schema {
+    const schema = value as Schema
+    if (this.read_.has(schema)) {
+      return schema
+    }
+    this.read_.add(schema)
+    for (const key of [...LISTS, ...MAPS, 'items', 'extends']) {
+      const held = this.follow(schema[key])
+      // (`items` and `extends` may be a schema too, with a `$ref` of its own)
+      if (held !== schema[key] && (Array.isArray(held) || (key !== 'items' && key !== 'extends'))) {
+        schema[key] = held
+      }
+    }
+    if (typeof schema.required === 'string') {
+      schema.required = [schema.required]
+    }
+    for (const key of [...LISTS, ...MAPS]) {
+      const held = schema[key]
+      const isList = LISTS.includes(key)
+      // (draft 3 has `required: true` in the property itself)
+      if (held !== undefined && !(isList ? Array.isArray(held) : isPlainObject(held)) && typeof held !== 'boolean') {
+        throw this.wrongForm(schema, key, isList)
+      }
+      if (typeof held === 'boolean' && key !== 'required') {
+        throw this.wrongForm(schema, key, isList)
+      }
+    }
+    if (schema.extends !== undefined) {
+      schema.allOf = [...listOf(schema.allOf), ...[schema.extends as unknown].flat()] as Schema['allOf']
+      delete schema.extends
+    }
+    const needed = Object.entries(mapOf(schema.properties)).filter(([, _]) => this.isMarkedRequired(_))
+    if (needed.length) {
+      schema.required = [...new Set([...listOf(schema.required), ...needed.map(([name]) => name)])] as string[]
+    }
+    for (const [name, needs] of Object.entries(mapOf(schema.dependencies))) {
+      const held = this.follow(needs)
+      if (typeof needs === 'string' || Array.isArray(held)) {
+        Object.defineProperty(schema.dependencies, name, {
+          configurable: true,
+          enumerable: true,
+          value: typeof needs === 'string' ? [needs] : held,
+          writable: true,
+        })
+      }
+    }
+    return schema
+  }
+
+  private wrongForm(schema: Schema, key: string, isList: boolean): UserError {
+    const pointer = [...(this.linked.pointerOf(schema) ?? []), key].map(_ => `/${_}`).join('')
+    return new UserError(`"#${pointer}" must be ${isList ? 'a list' : 'an object'}, so there is no validator for it`)
+  }
+
+  /** What a value is, if a `$ref` stands for it */
+  private follow(value: unknown): unknown {
+    const seen = new Set<unknown>()
+    while (isPlainObject(value) && typeof (value as Schema).$ref === 'string' && !seen.has(value)) {
+      seen.add(value)
+      const target = this.linked.links.get((value as Schema).$ref!)?.target
+      if (!target) {
+        break
+      }
+      value = target.node
+    }
+    return value
+  }
+
+  private isMarkedRequired(property: unknown): boolean {
+    return [property, this.follow(property)].some(_ => isPlainObject(_) && (_ as Schema).required === (true as unknown))
   }
 
   /** What a schema refers to, if anything */
@@ -437,7 +603,7 @@ class ValidatorGenerator {
     }
     this.weights.set(schema, MAX_WEIGHT) // (a schema that a program made may hold itself)
     let weight = 1
-    for (const child of childrenOf(schema as Schema)) {
+    for (const child of childrenOf(this.read(schema as object))) {
       weight += hasReference(child) ? 5 : this.weigh(child)
     }
     this.weights.set(schema, weight)
@@ -459,7 +625,7 @@ class ValidatorGenerator {
     if (!isPlainObject(value)) {
       return ''
     }
-    const schema = value as Schema
+    const schema = this.read(value as object)
     const scope = this.enter(schema, outer)
     if (v !== 'v' && this.weigh(schema) > MAX_WEIGHT) {
       return this.call(this.functionOn(v, schema, scope, u !== undefined), v, path, u)
@@ -467,11 +633,15 @@ class ValidatorGenerator {
 
     // What `unevaluated…` is about is what this schema says, and not what those around it say
     const hasUnevaluated = 'unevaluatedProperties' in schema || 'unevaluatedItems' in schema
-    const said = hasUnevaluated ? this.saidBy(schema, scope, true) : undefined
+    const said = hasUnevaluated ? this.findSaid(schema, scope, true) : undefined
     const own = hasUnevaluated && (u || !said) ? this.variable('u') : u
 
     let code = own && own !== u ? `const ${own} = evaluated()\n` : ''
-    for (const target of this.targetsOf(schema, scope)) {
+    const targets = this.targetsOf(schema, scope)
+    if (hasUnevaluated || (targets.length && ASSERTIONS.filter(_ => hasOwn(schema, _)).length > 1)) {
+      this.revisiting.add(this.current)
+    }
+    for (const target of targets) {
       code +=
         !hasReference(target) && this.weigh(target) <= 2
           ? this.check(target, v, path, scope, own, {given})
@@ -484,7 +654,18 @@ class ValidatorGenerator {
         code += `addEvaluated(${u}, ${own})\n`
       }
     }
-    return code
+    if (isLimited(schema)) {
+      code = `if (isString(${v}) && ${this.tooLong(schema, v, path)}else {\n${code}}\n`
+    }
+    // (`nullable` is from OpenAPI. As in the types, it adds null to all that the rest allows)
+    return schema.nullable === true && code ? `if (${v} !== null) {\n${code}}\n` : code
+  }
+
+  /** The rest of a condition, and what to do then */
+  private tooLong({maxLength}: Schema, v: string, path: Path): string {
+    // (a character is one or two in `length`, so counting them is seldom needed)
+    const failure = this.fail(`"must have at most ${count(maxLength!, 'character')}"`, path)
+    return `${v}.length > ${maxLength} && size(${v}) > ${maxLength}) ${failure}`
   }
 
   private fail(message: string, path: Path, extra = ''): string {
@@ -570,23 +751,26 @@ class ValidatorGenerator {
     if (typeof pattern === 'string') {
       code += `if (!${this.pattern(pattern)}.test(${v})) ${this.fail(literal(`must match the pattern ${pattern}`), path)}`
     }
-    // (a character is one or two in `length`, so counting them is seldom needed)
-    if (typeof maxLength === 'number') {
-      const isLong = `${v}.length > ${maxLength} && size(${v}) > ${maxLength}`
-      const failure = this.fail(`"must have at most ${count(maxLength, 'character')}"`, path)
-      // (a pattern may take long for a long text, so it only gets one that isn't)
-      code = `if (${isLong}) ${failure}${code && `else {\n${code}}\n`}`
+    // (a pattern may take long for a long text, so it only gets one that isn't)
+    if (typeof maxLength === 'number' && !isLimited(schema)) {
+      code = `if (${this.tooLong(schema, v, path)}${code && `else {\n${code}}\n`}`
     }
     return code
   }
 
   private pattern(pattern: string): string {
-    for (const flags of ['u', '']) {
+    // Without the `u` flag, `\p{L}` means something else and not an error. Many schemas have escapes that only that syntax
+    // allows, though, such as `\-`
+    const isUnicode = /\\(?:p\{|P\{|u\{)/.test(pattern)
+    for (const [source, flags] of [
+      [pattern, 'u'],
+      isUnicode ? [withoutNeedlessEscapes(pattern), 'u'] : [pattern, ''],
+    ]) {
       try {
-        new RegExp(pattern, flags)
-        return this.constant(`new ${this.global('RegExp')}(${literal(pattern)}, "${flags}")`)
+        new RegExp(source, flags)
+        return this.constant(`new ${this.global('RegExp')}(${literal(source)}, "${flags}")`)
       } catch {
-        // (many schemas have escapes that only the older syntax allows)
+        // (the next one may do)
       }
     }
     throw new UserError(`${JSON.stringify(pattern)} is not a regular expression that JavaScript knows`)
@@ -618,6 +802,9 @@ class ValidatorGenerator {
     const {additionalProperties, propertyNames, minProperties, maxProperties} = schema
     const required = new Set<string>(Array.isArray(schema.required) ? schema.required : [])
     const names = Object.keys(properties)
+    if (Object.keys(patterns).length > (names.length ? 0 : 1)) {
+      this.revisiting.add(this.current)
+    }
     const isSplit = names.length > MAX_PROPERTIES
     for (let i = 0; isSplit && i < names.length; i += MAX_PROPERTIES) {
       const some = names.slice(i, i + MAX_PROPERTIES)
@@ -717,6 +904,9 @@ class ValidatorGenerator {
       ...Object.entries(mapOf(schema.dependentRequired)),
       ...Object.entries(mapOf(schema.dependentSchemas)),
     ]) {
+      if (!Array.isArray(needs)) {
+        this.revisiting.add(this.current)
+      }
       const inner = Array.isArray(needs)
         ? needs
             .map(
@@ -758,6 +948,7 @@ class ValidatorGenerator {
       code += `${u}.count = ${rest === undefined ? `Math.max(${u}.count, ${first.length})` : 'Infinity'}\n`
     }
     if (contains !== undefined) {
+      this.revisiting.add(this.current)
       const minContains = typeof schema.minContains === 'number' ? schema.minContains : 1
       const maxContains = typeof schema.maxContains === 'number' ? schema.maxContains : undefined
       const [n, i] = [this.variable('n'), this.variable('i')]
@@ -792,8 +983,13 @@ class ValidatorGenerator {
     given: string[] | undefined,
   ): string {
     let code = ''
-    for (const member of listOf(schema.allOf)) {
-      code += this.check(member, v, path, scope, u, {given})
+    const isLarge = this.weigh(schema) > MAX_INLINE
+    const members = listOf(schema.allOf)
+    if (members.length || schema.not !== undefined || schema.if !== undefined) {
+      this.revisiting.add(this.current)
+    }
+    for (const member of members) {
+      code += isLarge ? this.part(member, v, path, scope, u) : this.check(member, v, path, scope, u, {given})
     }
     for (const key of ['anyOf', 'oneOf'] as const) {
       if (Array.isArray(schema[key])) {
@@ -812,6 +1008,11 @@ class ValidatorGenerator {
     return code
   }
 
+  /** A check of the same value by a function of its own */
+  private part(schema: unknown, v: string, path: Path, scope: Scope, u?: string): string {
+    return this.call(this.functionOn(v, schema, scope, u !== undefined), v, path, u)
+  }
+
   private choice(
     members: unknown[],
     key: 'anyOf' | 'oneOf',
@@ -822,12 +1023,13 @@ class ValidatorGenerator {
     given: string[] | undefined,
   ): string {
     const isObject = given?.length === 1 && given[0] === 'object'
+    const isLarge = members.length > MAX_MEMBERS
     const byTag = members.length > 1 ? this.tagsOf(members, scope, isObject) : undefined
     if (byTag) {
       const {name, tags} = byTag
       const cases = members.map((member, i) => {
         const labels = [...tags[i]].map(_ => `case ${literal(_)}: `).join('')
-        return `${labels}{\n${this.check(member, v, path, scope, u, {given: ['object']})}break\n}\n`
+        return `${labels}{\n${isLarge ? this.part(member, v, path, scope, u) : this.check(member, v, path, scope, u, {given: ['object']})}break\n}\n`
       })
       const message = `must be one of ${tags.flatMap(_ => [..._].map(show)).join(', ')}`
       const tag = this.variable('x')
@@ -846,9 +1048,27 @@ class ValidatorGenerator {
     const none = () => {
       const simple = members.map(_ => this.describe(_))
       if (simple.every(_ => _ !== undefined)) {
-        return this.fail(literal(`must be ${orList([...new Set(simple as string[])])}`), path)
+        const words = [...new Set(simple as string[])]
+        const shown = words.length > 20 ? `one of ${words.slice(0, 20).join(', ')}, …` : orList(words)
+        return this.fail(literal(`must be ${shown}`), path)
       }
       return `{ if (!e) return false; closest(${v}, e, ${at}, ${all()}) }\n`
+    }
+    const literals = members.map(_ => this.literalsOf(_))
+    const values = literals.flatMap(_ => _ ?? [])
+    if (literals.every(_ => _ !== undefined) && (key === 'anyOf' || new Set(values).size === values.length)) {
+      return `if (!(${this.isOneOf(values, v)})) ${none()}`
+    }
+    this.revisiting.add(this.current)
+    if (isLarge) {
+      const n = this.variable('n')
+      const functions = `[${members.map(_ => this.functionOn(v, _, scope, u !== undefined)).join(', ')}]`
+      const own = this.variable('u')
+      const each = u
+        ? `{ const ${own} = evaluated(); if (_(${v}, undefined, undefined, ${own})) { ${n}++; addEvaluated(${u}, ${own}) } }`
+        : `if (_(${v}) && ++${n} > ${key === 'anyOf' ? 0 : 1}) break`
+      const isTwice = key === 'oneOf' ? `else if (${n} > 1) ${this.fail(TWICE, path)}` : ''
+      return `let ${n} = 0\nfor (const _ of ${functions}) ${each}\nif (!${n}) ${none()}${isTwice}`
     }
     if (key === 'anyOf') {
       if (u) {
@@ -861,7 +1081,7 @@ class ValidatorGenerator {
     }
     const n = this.variable('n')
     const tries = members.map(_ => `if (${this.testTracked(_, v, scope, u)}) ${n}++\n`).join('')
-    return `let ${n} = 0\n${tries}if (${n} === 0) ${none()}else if (${n} > 1) ${this.fail('"matches more than one of the forms that exclude each other"', path)}`
+    return `let ${n} = 0\n${tries}if (${n} === 0) ${none()}else if (${n} > 1) ${this.fail(TWICE, path)}`
   }
 
   /** The property that says which of several schemas an object is for, if there is one, and its values for each */
@@ -884,21 +1104,26 @@ class ValidatorGenerator {
   }
 
   /** The properties that an object must have with one of a few values. Undefined if other values than objects are valid */
-  private requiredLiterals(
-    value: unknown,
-    outer: Scope,
-    isObject: boolean,
-    depth = 0,
-  ): Map<string, Set<unknown>> | undefined {
-    if (!isPlainObject(value) || depth > 5) {
+  private requiredLiterals(value: unknown, scope: Scope, isObject: boolean): Map<string, Set<unknown>> | undefined {
+    const byScope = getOrSet(this.tagged, value, () => new Map())
+    const known = getOrSet(byScope, scope, () => new Map())
+    if (!known.has(isObject)) {
+      known.set(isObject, undefined) // (for a schema that leads back to itself)
+      known.set(isObject, this.findLiterals(value, scope, isObject))
+    }
+    return known.get(isObject)
+  }
+
+  private findLiterals(value: unknown, outer: Scope, isObject: boolean): Map<string, Set<unknown>> | undefined {
+    if (!isPlainObject(value) || (!isObject && (value as Schema).nullable === true)) {
       return undefined
     }
-    const schema = value as Schema
+    const schema = this.read(value as object)
     const scope = this.enter(schema, outer)
     const found = new Map<string, Set<unknown>>()
     let isObjectHere = isObject || isObjectOnly(schema)
     for (const part of [...this.targetsOf(schema, scope), ...listOf(schema.allOf)]) {
-      const inner = this.requiredLiterals(part, scope, isObjectHere, depth + 1)
+      const inner = this.requiredLiterals(part, scope, isObjectHere)
       if (inner) {
         isObjectHere = true
         inner.forEach((values, name) => found.set(name, values))
@@ -910,10 +1135,10 @@ class ValidatorGenerator {
     const properties = mapOf(schema.properties)
     for (const name of Array.isArray(schema.required) ? schema.required : []) {
       const property = properties[name] as Schema
-      if (!hasOwn(properties, name) || !isPlainObject(property)) {
+      if (!hasOwn(properties, name) || !isPlainObject(property) || property.nullable === true) {
         continue
       }
-      const values: unknown[] | undefined = hasOwn(property, 'const') ? [property.const] : property.enum
+      const values = hasOwn(property, 'const') ? [property.const] : this.read(property).enum
       if (Array.isArray(values) && values.length && values.every(_ => _ === null || typeof _ !== 'object')) {
         found.set(name, new Set(values))
       }
@@ -921,14 +1146,25 @@ class ValidatorGenerator {
     return found
   }
 
+  /** All values of a schema that is no more than a list of a few, if they are no objects */
+  private literalsOf(value: unknown): unknown[] | undefined {
+    if (!isPlainObject(value) || (value as Schema).nullable === true) {
+      return undefined
+    }
+    const schema = this.read(value as object)
+    const [key, ...others] = ASSERTIONS.filter(_ => hasOwn(schema, _))
+    const values = key === 'const' ? [schema.const] : key === 'enum' ? schema.enum : undefined
+    return !others.length && values?.every(_ => _ === null || typeof _ !== 'object') ? values : undefined
+  }
+
   /** What a schema that is only a type or literals allows, in words */
   private describe(value: unknown): string | undefined {
     if (!isPlainObject(value)) {
       return undefined
     }
-    const schema = value as Schema
+    const schema = this.read(value as object)
     const keys = ASSERTIONS.filter(_ => hasOwn(schema, _))
-    if (keys.length !== 1) {
+    if (keys.length !== 1 || (schema.nullable === true && keys[0] !== 'type')) {
       return undefined
     }
     return keys[0] === 'type'
@@ -945,7 +1181,7 @@ class ValidatorGenerator {
     if (!isPlainObject(value)) {
       return String(value !== false)
     }
-    const schema = value as Schema
+    const schema = this.read(value as object)
     const keys = ASSERTIONS.filter(_ => hasOwn(schema, _))
     if (keys.every(_ => _ === 'type' || _ === 'enum' || _ === 'const')) {
       const types = typesOf(schema)
@@ -954,10 +1190,11 @@ class ValidatorGenerator {
         ...(hasOwn(schema, 'const') ? [this.isOneOf([schema.const], v)] : []),
         ...(Array.isArray(schema.enum) ? [this.isOneOf(schema.enum, v)] : []),
       ]
-      return tests.length ? `(${tests.map(_ => `(${_})`).join(' && ')})` : 'true'
+      const test = tests.map(_ => `(${_})`).join(' && ')
+      return !test ? 'true' : schema.nullable === true ? `(${v} === null || ${test})` : `(${test})`
     }
     const scope = this.enter(schema, outer)
-    const [target, ...others] = keys.length === 1 ? this.targetsOf(schema, scope) : []
+    const [target, ...others] = keys.length === 1 && schema.nullable !== true ? this.targetsOf(schema, scope) : []
     return target !== undefined && !others.length
       ? hasReference(target)
         ? `${this.functionOn(v, target, scope)}(${v})`
@@ -976,18 +1213,23 @@ class ValidatorGenerator {
     return `(() => { const ${own} = evaluated(); return ${name}(${v}, undefined, undefined, ${own}) && addEvaluated(${u}, ${own}) })()`
   }
 
+  private saidBy(value: unknown, scope: Scope): Said | undefined {
+    const byScope = getOrSet(this.said, value, () => new Map<Scope, Said | undefined>())
+    if (!byScope.has(scope)) {
+      byScope.set(scope, undefined) // (for a schema that leads back to itself)
+      byScope.set(scope, this.findSaid(value, scope))
+    }
+    return byScope.get(scope)
+  }
+
   /** @param isRoot whether to leave out the `unevaluated…` of `value` itself */
-  private saidBy(value: unknown, outer: Scope, isRoot = false, within = new Set<unknown>()): Said | undefined {
+  private findSaid(value: unknown, outer: Scope, isRoot = false): Said | undefined {
     const said: Said = {names: new Set(), patterns: new Set(), items: 0, isAllProperties: false}
     if (!isPlainObject(value)) {
       return said
     }
-    if (within.has(value)) {
-      return undefined
-    }
-    const schema = value as Schema
+    const schema = this.read(value as object)
     const scope = this.enter(schema, outer)
-    const inside = new Set(within).add(value)
     Object.keys(mapOf(schema.properties)).forEach(_ => said.names.add(_))
     Object.keys(mapOf(schema.patternProperties)).forEach(_ => said.patterns.add(_))
     said.isAllProperties =
@@ -1004,7 +1246,7 @@ class ValidatorGenerator {
       return undefined
     }
     for (const part of [...this.targetsOf(schema, scope), ...listOf(schema.allOf)]) {
-      const inner = this.saidBy(part, scope, false, inside)
+      const inner = this.saidBy(part, scope)
       if (!inner) {
         return undefined
       }
@@ -1021,7 +1263,7 @@ class ValidatorGenerator {
       ...Object.values(mapOf(schema.dependencies)),
     ]
     for (const part of sometimes) {
-      const inner = this.saidBy(part, scope, false, inside)
+      const inner = this.saidBy(part, scope)
       const isNew =
         !inner ||
         (!said.isAllProperties &&
@@ -1108,6 +1350,56 @@ function getOrSet<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   return value
 }
 
+/** The functions that call each other in a circle, for each such circle */
+function cyclesIn(callees: Map<string, string[]>): string[][] {
+  const found: string[][] = []
+  const order = new Map<string, number>()
+  const path: string[] = []
+  /** @returns the first function on the path that this one leads back to */
+  const visit = (name: string): number => {
+    const own = order.size
+    order.set(name, own)
+    path.push(name)
+    let first = own
+    for (const callee of callees.get(name)!) {
+      if (!order.has(callee)) {
+        first = Math.min(first, visit(callee))
+      } else if (path.includes(callee)) {
+        first = Math.min(first, order.get(callee)!)
+      }
+    }
+    if (first === own) {
+      const cycle = path.splice(path.lastIndexOf(name))
+      if (cycle.length > 1 || callees.get(name)!.includes(name)) {
+        found.push(cycle)
+      }
+    }
+    return first
+  }
+  callees.forEach((_, name) => order.has(name) || visit(name))
+  return found
+}
+
+/** A regular expression without the backslashes that only the older syntax allows, such as before a quote */
+function withoutNeedlessEscapes(pattern: string): string {
+  let isInClass = false
+  return pattern.replace(/\\([^])|[[\]]/g, (match, escaped?: string) => {
+    if (escaped === undefined) {
+      isInClass = match === '['
+      return match
+    }
+    return /[\w^$\\.*+?()[\]{}|/]/.test(escaped) || (isInClass && escaped === '-') ? match : escaped
+  })
+}
+
+/** Whether `maxLength` has to be checked before anything else, as there may be a pattern that takes long somewhere */
+function isLimited(schema: Schema): boolean {
+  return (
+    typeof schema.maxLength === 'number' &&
+    (hasReference(schema) || ['allOf', 'anyOf', 'oneOf', 'not', 'if'].some(_ => hasOwn(schema, _)))
+  )
+}
+
 function mapOf(value: unknown): Record<string, unknown> {
   return isPlainObject(value) ? (value as Record<string, unknown>) : {}
 }
@@ -1175,6 +1467,9 @@ function typeTest(types: string[], v: string): string {
 function literal(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(literal).join(', ')}]`
+  }
+  if (value instanceof Date) {
+    return literal(value.toJSON()) // (from YAML)
   }
   if (typeof value === 'object' && value !== null) {
     // (in brackets, `__proto__` is a key like any other)

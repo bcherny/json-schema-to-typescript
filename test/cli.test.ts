@@ -1443,6 +1443,13 @@ suite('CLI', () => {
       // (its own, also with a banner that doesn't say so)
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       expect((await generate()).stderr).toBe('')
+      // (nor has one with only an enum a validator to know it by)
+      writeFileSync(
+        join(directory, 'schemas/person.json'),
+        '{"title": "Color", "enum": ["r", "g"], "tsEnumNames": ["Red", "Green"]}',
+      )
+      expect((await generate('--bannerComment ""')).stderr).toBe('')
+      expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       writeFileSync(output, 'export class Person {}')
       expect((await generate()).stderr).toContain("doesn't look generated")
       expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')

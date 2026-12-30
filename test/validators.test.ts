@@ -243,12 +243,14 @@ suite('the code of validators', () => {
   }
 
   test('has no type errors in a strict project', async () => {
+    // (TypeScript has forward slashes on Windows too)
+    const pathOf = (name: string) => join(process.cwd(), name).replace(/\\/g, '/')
     const files = new Map<string, string>()
     for (const [name, schema] of Object.entries(SCHEMAS)) {
-      files.set(join(process.cwd(), `${name}.ts`), await generate(schema))
+      files.set(pathOf(`${name}.ts`), await generate(schema))
     }
     files.set(
-      join(process.cwd(), 'use.ts'),
+      pathOf('use.ts'),
       `import {Person} from './PERSON.js'
 export const name: string = Person.parse(null).name
 export function use(value: unknown): string | undefined {
@@ -297,6 +299,169 @@ export function use(value: unknown): string | undefined {
         expect(await format(code, {parser: 'typescript', ...options})).toBe(code)
       }
     }
+  })
+})
+
+/** Which values are valid */
+const valid = async (schema: object, values: unknown[], options?: Partial<Options>) => {
+  const validator = await rootOf(schema, options)
+  values.forEach(_ => expect(validator.errors(_).length === 0).toBe(validator.is(_)))
+  return values.filter(validator.is)
+}
+
+// (the official suite has no tests for these)
+suite('keywords as older drafts and OpenAPI have them', () => {
+  test('nullable allows null, whatever is beside it', async () => {
+    const values = [null, 'a', 'b', {}, 1]
+    expect(await valid({type: 'string', enum: ['a'], nullable: true}, values)).toEqual([null, 'a'])
+    expect(await valid({allOf: [{type: 'string'}], nullable: true}, values)).toEqual([null, 'a', 'b'])
+    expect(await valid({$ref: '#/definitions/A', nullable: true, definitions: {A: {type: 'object'}}}, values)).toEqual([
+      null,
+      {},
+    ])
+    expect(await valid({anyOf: [{const: 'a', nullable: true}, {type: 'number'}]}, values)).toEqual([null, 'a', 1])
+    const tagged = {
+      oneOf: ['a', 'b'].map(_ => ({
+        type: 'object',
+        nullable: _ === 'a',
+        properties: {kind: {const: _, nullable: _ === 'b'}},
+        required: ['kind'],
+      })),
+    }
+    const kinds = [null, {kind: 'a'}, {kind: 'b'}, {kind: null}, {kind: 'c'}]
+    expect(await valid(tagged, kinds)).toEqual(kinds.slice(0, 4))
+  })
+
+  test('extends is like allOf', async () => {
+    const [A, B] = ['a', 'b'].map(_ => ({type: 'object', properties: {[_]: {type: 'string'}}, required: [_]}))
+    const values = [{a: ''}, {b: ''}, {a: '', b: ''}, {a: '', b: 1}]
+    expect(await valid({extends: A}, values)).toEqual([{a: ''}, {a: '', b: ''}, {a: '', b: 1}])
+    expect(await valid({extends: [A, {$ref: '#/definitions/B'}], definitions: {B}}, values)).toEqual([{a: '', b: ''}])
+  })
+
+  test('required: true in a property makes it required', async () => {
+    const schema = {
+      type: 'object',
+      properties: {a: {type: 'string', required: true}, b: {$ref: '#/definitions/B'}, c: {}},
+      definitions: {B: {type: 'number', required: true}},
+    }
+    expect(await valid(schema, [{}, {a: ''}, {a: '', b: 1}])).toEqual([{a: '', b: 1}])
+  })
+
+  test('a $ref can stand for a list or a map', async () => {
+    const lists = {
+      names: ['a', 'b'],
+      schemas: [{type: 'string'}, {type: 'number'}],
+      map: {a: {type: 'string'}, b: {type: 'number'}},
+    }
+    const refTo = (name: keyof typeof lists) => ({$ref: `#/lists/${name}`})
+    expect(await valid({enum: refTo('names'), lists}, ['a', 'b', 'c'])).toEqual(['a', 'b'])
+    expect(await valid({anyOf: refTo('schemas'), lists}, ['a', 1, null])).toEqual(['a', 1])
+    expect(await valid({type: 'object', properties: refTo('map'), lists}, [{a: ''}, {a: 1}])).toEqual([{a: ''}])
+    expect(await valid({type: 'object', required: refTo('names'), lists}, [{a: 1}, {a: 1, b: 1}])).toEqual([
+      {a: 1, b: 1},
+    ])
+    expect(await valid({type: 'array', items: refTo('schemas'), lists}, [[1], ['a', 1]])).toEqual([['a', 1]])
+  })
+})
+
+suite('patterns', () => {
+  test('mean what they do with the u flag, also with escapes that need it off', async () => {
+    const values = ['é-', 'p{L}-', 'a']
+    expect(await valid({pattern: '^\\p{L}\\-$'}, values)).toEqual(['é-'])
+    expect(await valid({pattern: '^[\\p{L}\\-\\"]+$'}, values)).toEqual(['é-', 'a'])
+    expect(await valid({pattern: '^\\w\\-$'}, ['a-', 'a'])).toEqual(['a-'])
+    await expect(rootOf({pattern: '\\p{Nothing}'})).rejects.toThrow('is not a regular expression')
+  })
+})
+
+suite('large unions', () => {
+  const many = Array.from({length: 120}, (_, i) => i)
+
+  test('of literals', async () => {
+    const values = [0, 119, 120, '0']
+    expect(await valid({anyOf: many.map(_ => ({const: _}))}, values)).toEqual([0, 119])
+    expect(await valid({oneOf: [...many, 0].map(_ => ({const: _}))}, values)).toEqual([119])
+  })
+
+  test('of objects', async () => {
+    const members = many.map(_ => ({type: 'object', properties: {[`p${_}`]: {type: 'string'}}, required: [`p${_}`]}))
+    const values = [{p0: ''}, {p0: '', p1: ''}, {p0: 1}, {p119: ''}, {}]
+    expect(await valid({anyOf: members}, values)).toEqual([{p0: ''}, {p0: '', p1: ''}, {p119: ''}])
+    expect(await valid({oneOf: members}, values)).toEqual([{p0: ''}, {p119: ''}])
+    const $schema = 'https://json-schema.org/draft/2020-12/schema'
+    const closed = {$schema, anyOf: members, unevaluatedProperties: false}
+    expect(await valid(closed, [...values, {p0: '', x: 1}])).toEqual([{p0: ''}, {p0: '', p1: ''}, {p119: ''}])
+  })
+
+  test('with a tag', async () => {
+    const members = many.map(_ => ({
+      type: 'object',
+      properties: {kind: {const: _}, value: {type: _ % 2 ? 'string' : 'number'}},
+      required: ['kind', 'value'],
+    }))
+    const values = [
+      {kind: 0, value: 1},
+      {kind: 1, value: 1},
+      {kind: 119, value: ''},
+      {kind: 120, value: 1},
+    ]
+    expect(await valid({oneOf: members}, values)).toEqual([values[0], values[2]])
+  })
+})
+
+suite('which types get a validator', () => {
+  test('one with equal schemas in several places, but none with different ones', async () => {
+    const refs = (A: object, B: object) => ({
+      type: 'object',
+      properties: {a: {$ref: '#/definitions/A'}, b: {$ref: '#/definitions/B'}},
+      definitions: {A: {title: 'Thing', ...A}, B: {title: 'Thing', ...B}},
+    })
+    const thing = {type: 'object', properties: {title: {type: 'string', pattern: '^a'}}}
+    const same = await validatorsOf(refs({...thing, description: 'One'}, thing))
+    expect(same.Thing?.is({title: 'b'})).toBe(false)
+    const other = {type: 'object', properties: {title: {type: 'string', pattern: '^b'}}}
+    const code = await generate(refs(thing, other))
+    expect(code).toMatch(/validator\("Thing1?"|\/\/ No validator for Thing: /)
+  })
+
+  test('an enum has none, and the file says why', async () => {
+    expect(await generate({title: 'Color', enum: ['r', 'g'], tsEnumNames: ['Red', 'Green']})).toContain(
+      '// No validator for Color: an enum is a value already, so the name is taken',
+    )
+  })
+
+  test('names of our own give way to those that the file has', async () => {
+    const code = await generate(
+      {type: 'object', properties: {a: {tsType: 'Issue'}}},
+      {bannerComment: "import type {Issue} from './issue'"},
+    )
+    expect(code).toContain('interface Issue1 {')
+    expect(code).not.toContain('interface Issue {')
+  })
+
+  test('in a schema with dynamic references, each means what it does from the root', async () => {
+    const schema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: 'https://example.com/root',
+      title: 'Root',
+      type: 'object',
+      properties: {list: {$ref: 'list'}},
+      $defs: {
+        item: {$dynamicAnchor: 'item', type: 'string'},
+        list: {
+          $id: 'list',
+          title: 'List',
+          type: 'object',
+          properties: {items: {type: 'array', items: {$dynamicRef: '#item'}}},
+          $defs: {item: {$dynamicAnchor: 'item'}},
+        },
+      },
+    }
+    const {List, Root} = await validatorsOf(schema)
+    expect(Root.is({list: {items: [1]}})).toBe(false)
+    expect(List.is({items: [1]})).toBe(false)
+    expect(List.is({items: ['a']})).toBe(true)
   })
 })
 
@@ -381,6 +546,16 @@ suite('a hostile schema', () => {
     const slow = await rootOf({type: 'string', maxLength: 10, pattern: '^(a+)+$'})
     const long = 'a'.repeat(100_000) + '!'
     expect(slow.errors(long)).toEqual([{message: 'must have at most 10 characters', path: []}])
+    const parts = [
+      {$ref: '#/definitions/Slow'},
+      {allOf: [{$ref: '#/definitions/Slow'}]},
+      {anyOf: [{pattern: '^(a+)+$'}, {type: 'number'}]},
+    ]
+    for (const part of parts) {
+      const definitions = {Slow: {pattern: '^(a+)+$'}}
+      const $schema = 'https://json-schema.org/draft/2020-12/schema'
+      expect((await rootOf({$schema, ...part, maxLength: 10, definitions})).is(long)).toBe(false)
+    }
     // Unions in unions, where each value could be meant for any
     const tree = await rootOf({
       anyOf: ['a', 'b', 'c'].map(_ => ({
@@ -394,6 +569,40 @@ suite('a hostile schema', () => {
       value = {next: value}
     }
     expect(tree.errors(value)).not.toEqual([])
+    // The same value in several parts of a schema, on each level
+    const twice = {
+      type: 'object',
+      properties: {next: {$ref: '#/definitions/Node'}},
+      allOf: [{properties: {next: {$ref: '#/definitions/Node'}}}],
+    }
+    const deep = (end: unknown, levels = 60) => {
+      let value = end
+      for (let i = 0; i < levels; i++) {
+        value = {next: value}
+      }
+      return value
+    }
+    for (const keyword of ['anyOf', 'oneOf', 'allOf']) {
+      const other = {...twice, allOf: undefined, required: [keyword === 'oneOf' ? 'x' : 'next']}
+      const node = await rootOf({
+        $ref: '#/definitions/Node',
+        definitions: {Node: keyword === 'allOf' ? twice : {[keyword]: [other, twice, {type: 'null'}]}},
+      })
+      expect(node.is(deep({}))).toBe(true)
+      expect(node.is(deep(1))).toBe(false)
+      expect(node.is(deep({}))).toBe(true)
+      expect(node.errors(deep(1))).not.toEqual([])
+    }
+    // Generating the code
+    const chain = Array.from({length: 40}, (_, i) => [
+      `d${i}`,
+      {allOf: [1, 2].map(() => ({$ref: `#/definitions/d${i + 1}`}))},
+    ])
+    const definitions = {...Object.fromEntries(chain), d40: {type: 'object', properties: {a: {}}}}
+    const $schema = 'https://json-schema.org/draft/2019-09/schema'
+    expect(await generate({$schema, allOf: [definitions.d0], unevaluatedProperties: false, definitions})).toContain(
+      'is(',
+    )
     // A long list
     const unique = await rootOf({uniqueItems: true})
     expect(unique.is(Array.from({length: 50_000}, (_, id) => ({id})))).toBe(true)
@@ -412,16 +621,38 @@ test('isOneType', () => {
     '`first line\n  ${string}\nthird`',
     '`${`a${string}`}`',
     '{\n  a: 1\n  b(): void\n}',
-    'A\n  extends B\n  ? C\n  : D',
+    'A extends B\n  ? C\n  : D',
     '(value: any) => value is string',
     'readonly string[]',
+    '{toString(): string; valueOf: () => number}',
+    '{-readonly [K in keyof T]-?: T[K]}',
+    '{\n  [key: string]: unknown\n  readonly a?: 1,\n  new: 2}',
+    '[first: string, second?: number, ...rest: A[]]',
+    '[string, number?, ...A[]]',
+    '<T,>(this: X, ...a: T[]) => asserts a is T',
     'A /* x */ | B',
   ]
   const others = [
     ...['', ' ', '// x', 'string)', '(string', 'string /* x', '"\\', '`${evil'],
     ...['string; evil()', 'string\nevil()', 'string evil()', 'evil()', 'string |\n evil()', '{} evil()'],
     ...['string /*\n*/ evil()', 'string // \u2028evil()', "`${'`'}`;evil()//'", '"a\n";evil()', 'A = evil()'],
-    ...['A\n<T>evil()', 'A\n[evil()]', 'A\n(evil())', 'A\n`${evil()}`', 'A\n+evil()', 'A\n/evil/', 'A >\nevil()'],
+    ...[
+      'A\n<T>evil()',
+      'A\n[evil()]',
+      'A\n(evil())',
+      'A\n`${evil()}`',
+      'A\n+evil()',
+      'A\n/evil/',
+      'Array<string>(evil())',
+      '(string; evil())',
+      '(string /*)',
+      '{a: string /*}',
+      '{a = evil()}',
+      '(a = evil()) => 1',
+      'A ? evil() : 1',
+      'if',
+      'A >\nevil()',
+    ],
   ]
   expect(types.filter(_ => !isOneType(_))).toEqual([])
   expect(others.filter(isOneType)).toEqual([])

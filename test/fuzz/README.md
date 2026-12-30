@@ -117,7 +117,7 @@ bun run fuzz:validators                              # the 1,500 schemas that CI
 bun run fuzz:validators --start 5000 --seeds 1500    # others
 ```
 
-It leaves out the few things that Ajv gets wrong. The official test suite has those: `bun run conformance:validators`.
+It leaves out the few things that Ajv gets wrong, such as `unevaluatedProperties` beside a `oneOf`. The official test suite has those: `bun run conformance:validators`.
 
 ## Changing these scripts
 

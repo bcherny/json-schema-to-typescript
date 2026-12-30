@@ -38,7 +38,7 @@ With the `validators` option, [src/validators.ts](src/validators.ts) prints a fu
 
 They are made from the schema as it was written, and not from the syntax tree, which has lost what TypeScript can't say, such as `minimum`. So the dereferencer links the documents a second time, and leaves these alone.
 
-Schemas may come from strangers. `literal()` is the only way for a text from one into the code. [test/validators.test.ts](test/validators.test.ts) tries to get code in at every keyword.
+Schemas may come from strangers. `literal()` is the only way for a text from one into the code. [test/validators.test.ts](test/validators.test.ts) tries to get code in at every keyword. A `tsType` is the exception: [src/typeText.ts](src/typeText.ts) reads it and refuses all that isn't one type.
 
 ## Compiling several files together
 

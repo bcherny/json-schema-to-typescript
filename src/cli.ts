@@ -537,7 +537,7 @@ async function processFiles(
   })
   const outputs = new Set(files.map(([, out]) => out && existsSync(out) && realpathSync.native(out)))
   for (const file of declarations) {
-    if (readFileSync(file, 'utf-8').includes(GENERATED) || watcher?.hasWritten(file)) {
+    if (isGenerated(readFileSync(file, 'utf-8')) || watcher?.hasWritten(file)) {
       continue
     }
     if (outputs.has(realpathSync.native(file))) {
@@ -560,8 +560,10 @@ async function processFiles(
   )
 }
 
-/** What each file with validators has (see validatorFile.ts) */
-const VENDOR = 'vendor: "json-schema-to-typescript"'
+/** Whether we made a file. Without the default banner, only one with validators says so (see validatorFile.ts) */
+function isGenerated(text: string): boolean {
+  return [GENERATED, 'vendor: "json-schema-to-typescript"', '\n// No validator for '].some(_ => text.includes(_))
+}
 
 /** With `--validators`, `person.json` becomes `person.ts`, and a project may well have one that somebody wrote */
 function assertNotCode(outputPath: string, types: string): void {
@@ -569,7 +571,7 @@ function assertNotCode(outputPath: string, types: string): void {
     return
   }
   const text = readFileSync(outputPath, 'utf-8')
-  if (!text.includes(GENERATED) && !text.includes(VENDOR)) {
+  if (!isGenerated(text)) {
     throw new UsageError(
       `"${outputPath}" would be replaced, and it doesn't look generated, so it may be somebody's work. Delete or rename it, or choose another --output.`,
     )

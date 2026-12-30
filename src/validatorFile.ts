@@ -1,9 +1,11 @@
 import type {Style} from './layout'
 import type {DereferencedDocuments} from './resolver'
 import type {AST, ASTWithStandaloneName} from './types/AST'
+import {namesIn} from './items'
+import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
-import {UserError} from './utils'
-import {generateValidators, isInternalName, ValidatorRoot} from './validators'
+import {hasOwn, isPlainObject, UserError} from './utils'
+import {generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
 /*
  * With the `validators` option, a file has a value next to each type, with the same name:
@@ -77,11 +79,22 @@ export function printValidators(
   documents: DereferencedDocuments,
   root: AST,
   {semi = true}: Partial<Style>,
+  /** What else is in the file */
+  text: string,
 ): string[] {
   const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
-  const roots = [...own, ...others].flatMap(_ => rootFor(_, documents, _ === root) ?? [])
+  const roots: ValidatorRoot[] = []
+  const comments: string[] = []
+  for (const type of [...own, ...others]) {
+    const schema = schemaFor(type, documents, type === root)
+    if (schema instanceof Error) {
+      comments.push(`// No validator for ${type.standaloneName}: ${schema.message}`)
+    } else {
+      roots.push({name: type.standaloneName, schema: schema.schema})
+    }
+  }
   if (!roots.length) {
-    return []
+    return comments
   }
   const taken = new Set(types.map(_ => _.standaloneName))
   const internal = [...taken].find(isInternalName)
@@ -90,11 +103,16 @@ export function printValidators(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
     )
   }
-  const {declarations, checks, limitsTries, withGlobals} = generateValidators(roots, documents.linked, taken)
-  const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, taken))
+  const {declarations, checks, limitsTries, withGlobals} = generateValidators(
+    roots,
+    documents.linked,
+    documents.root,
+    taken,
+  )
+  const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, new Set([...taken, ...namesIn(text)])))
   const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
   const start = limitsTries ? 'tries = 0' : ''
-  return [
+  const code = [
     ...roots.map(
       ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
     ),
@@ -102,26 +120,88 @@ export function printValidators(
     withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `    ${start}\n`),
     ...declarations,
     // (their layout is for size and not for reading, whatever a project's style is)
-  ].map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`)
+  ]
+  return [
+    ...comments,
+    ...code.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
+  ]
 }
 
-/** The schema that a type is for, as it was written. None if there are several that differ: they can say more than the type */
-function rootFor(
+/** The schema that a type is for, as it was written, or why there is none */
+function schemaFor(
   ast: ASTWithStandaloneName,
-  {find, root}: DereferencedDocuments,
+  {find, linked, root}: DereferencedDocuments,
   isRoot: boolean,
-): ValidatorRoot | undefined {
-  // (an enum is a value already, so its name is taken)
+): {schema: unknown} | Error {
   if (ast.type === 'ENUM') {
-    return undefined
+    return new Error('an enum is a value already, so the name is taken')
   }
   if (isRoot) {
-    return {name: ast.standaloneName, schema: root}
+    return {schema: root}
   }
-  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(find)
-  return schema !== undefined && others.every(_ => isDeepEqual(_, schema))
-    ? {name: ast.standaloneName, schema}
-    : undefined
+  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
+  if (schema === undefined) {
+    return new Error('no schema is just for it')
+  }
+  // (these can say more than the type: that a string has a pattern, for example)
+  return others.every(_ => isSameSchema(_, schema, linked))
+    ? {schema}
+    : new Error('it is the type of several schemas that allow different values')
+}
+
+/** What a schema that is only a `$ref` leads to */
+function follow(schema: unknown, {links}: Linked): unknown {
+  const seen = new Set<unknown>()
+  while (isPlainObject(schema) && !seen.has(schema)) {
+    seen.add(schema)
+    const [key, ...others] = Object.keys(schema as object).filter(_ => !SILENT.has(_))
+    const target = key === '$ref' && !others.length ? links.get((schema as {$ref: string}).$ref)?.target : undefined
+    if (!target) {
+      break
+    }
+    schema = target.node
+  }
+  return schema
+}
+
+/** Keywords that no value is checked by */
+const SILENT = new Set([...ANNOTATION_KEYWORDS, '$id', 'id', '$schema', '$anchor', '$comment', 'definitions', '$defs'])
+
+/** Keywords with a schema for each of the names that a schema chooses */
+const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentSchemas'])
+
+/** Whether two schemas allow the same values, as far as that is plain to see */
+function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Map<unknown, Set<unknown>>()): boolean {
+  ;[a, b] = [follow(a, linked), follow(b, linked)]
+  if (a === b || comparing.get(a)?.has(b)) {
+    return true
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((_, i) => isSameSchema(_, b[i], linked, comparing))
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) {
+    return isDeepEqual(a, b)
+  }
+  comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
+  const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)
+  const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(_ => !SILENT.has(_)))
+  return (
+    keys.length === otherKeys.length &&
+    keys.every(key => {
+      if (!hasOwn(others, key)) {
+        return false
+      }
+      const [x, y] = [some[key], others[key]]
+      if (!MAPS.has(key) || !isPlainObject(x) || !isPlainObject(y)) {
+        return key === 'const' || key === 'enum' ? isDeepEqual(x, y) : isSameSchema(x, y, linked, comparing)
+      }
+      const [xs, ys] = [x, y] as Record<string, unknown>[]
+      return (
+        Object.keys(xs).length === Object.keys(ys).length &&
+        Object.keys(xs).every(_ => hasOwn(ys, _) && isSameSchema(xs[_], ys[_], linked, comparing))
+      )
+    })
+  )
 }
 
 function freeName(name: string, taken: ReadonlySet<string>): string {

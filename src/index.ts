@@ -389,7 +389,13 @@ async function compileDocument(
     const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
     const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
     const validators = written
-      ? printValidators([...types, ...interfaces, ...enums.flat()], written, ast, options.style)
+      ? printValidators(
+          [...types, ...interfaces, ...enums.flat()],
+          written,
+          ast,
+          options.style,
+          [options.bannerComment, ...declarations].join('\n'),
+        )
       : []
     const generated = toFile([options.bannerComment, ...declarations, ...validators], options.style)
     log('magenta', 'generator', time(), '✅ Result:', generated)
