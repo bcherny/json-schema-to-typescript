@@ -37,6 +37,9 @@ export function encodeSegment(key: string): string {
 // contain a literal, unescaped `%`), so fall back to the raw segment rather than
 // letting decodeURIComponent throw.
 export function decodePercent(segment: string): string {
+  if (!segment.includes('%')) {
+    return segment
+  }
   try {
     return decodeURIComponent(segment)
   } catch {

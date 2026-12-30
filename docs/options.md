@@ -1,6 +1,6 @@
 # Options
 
-All options are optional. Pass them as the last argument in [code](api.md), or as flags on the [command line](cli.md#options).
+All options are optional. Pass them as the last argument in [code](api.md), as flags on the [command line](cli.md#options), or in a [config file](cli.md#config-file).
 
 | key | type | default | description |
 |-|-|-|-|

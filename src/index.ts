@@ -211,7 +211,7 @@ export async function compileText(text: string, filename: string | null, options
     const schema = parseFileAsJSONSchema(filename, text)
     // (standard input has no name, so it gets the one that other schemas without one get)
     const name = filename === null ? 'NoName' : stripExtension(filename)
-    return await compileDocument(schema, name, allOptions, filename ?? undefined)
+    return await compileDocument(schema, name, allOptions, {file: filename ?? undefined})
   } catch (e) {
     throw explain(e, filename && path.resolve(filename), text, allOptions)
   }
@@ -361,12 +361,15 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
   return names.flatMap(_ => [path.resolve(_), path.resolve(cwd, _)])
 }
 
-/** @param file the path that `schema` was read from, if that is known */
-async function compileDocument(
+/**
+ * @param source where `schema` was read from, if it was: it is changed then, and otherwise copied, as it is the caller's
+ * @internal
+ */
+export async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options>,
-  file?: string,
+  source?: {file: string | undefined},
 ): Promise<string> {
   validateOptions(options)
 
@@ -375,7 +378,8 @@ async function compileDocument(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   // (not kept here, as it is no longer needed once it is parsed: see `compileToAST`)
-  const clone = () => cloneDeepPlain(schema) as JSONSchema4
+  const clone = () => (source ? schema : cloneDeepPlain(schema)) as JSONSchema4
+  const file = source?.file
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
@@ -747,5 +751,7 @@ function optionsKey(options: Options): string | undefined {
   }
 }
 
+export {defineConfig} from './defineConfig'
+export type {Config, FileConfig, FunctionConfig} from './defineConfig'
 export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'

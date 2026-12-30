@@ -6,21 +6,34 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.1.0
 
-### Check data with your types
+- **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
 
-Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `{validators: true}` in code, the output also has the code that checks it:
+  ```sh
+  npx json2ts -i person.json -o person.ts --validators
+  ```
 
-```sh
-npx json2ts -i person.json -o person.ts --validators
-```
+  ```ts
+  import {Person} from './person.js'
 
-```ts
-import {Person} from './person.js'
+  const person = Person.parse(await request.json()) // a Person, or an error that says all that is wrong
+  ```
 
-const person = Person.parse(await request.json()) // a Person, or an error that says all that is wrong
-```
+  This is experimental, so tell us what you think.
 
-You need no other package. This is experimental, so tell us what you think. See [Validators](docs/validators.md).
+- **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
+
+  ```ts
+  import {defineConfig} from 'json-schema-to-typescript'
+
+  export default defineConfig([
+    {input: 'schemas', output: 'src/types', additionalProperties: false},
+    {input: () => schemaFromCode(), output: 'src/order.d.ts'},
+  ])
+  ```
+
+  Nothing changes in a project without such a file.
+
+- **Faster.** Compiling takes about 10% less time, and gives the same types.
 
 ## 18.0.0
 

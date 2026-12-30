@@ -6,6 +6,8 @@ Types are gone when your program runs, so they can't tell whether a request or a
 npx json2ts -i person.json -o person.ts --validators
 ```
 
+In a [config file](cli.md#config-file) or in code, set `validators: true`.
+
 Each type then comes with a value of the same name. The file needs no package at run time, and is a `.ts` file, because a `.d.ts` file can't have code in it.
 
 ```ts
