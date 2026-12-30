@@ -8,66 +8,72 @@
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#choose-the-type-yourself)) |
-| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, and editors suggest `"a"` |
+| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, but your editor suggests `"a"` |
 | `required` | a property without `?` |
-| `additionalProperties` | an index signature: `[k: string]: T` |
-| `patternProperties` | an index signature for the keys that match: ``[k: `x-${string}`]: T`` for `^x-`. For patterns that TypeScript can't express, such as `^[a-z]+$`, it allows more keys, and a comment has the pattern |
+| `additionalProperties` | `[k: string]: T`, a type for all other properties |
+| `patternProperties` | a type for the properties whose names match: ``[k: `x-${string}`]: T`` for `^x-`. TypeScript can't express some patterns, such as `^[a-z]+$`. The type then allows more names, and a comment shows the pattern |
 | `items: {…}` | `T[]` |
-| `not: {required: ["a", "b"]}` | a union: `{a?: never} \| {b?: never}` |
-| `not: {type: "null"}` | leaves `null` out of the `type` next to it |
-| `not: {enum: ["a"]}` | leaves `"a"` out of the `enum` next to it |
+| `not: {required: ["a", "b"]}` | `{a?: never} \| {b?: never}`: not both |
+| `not: {type: "null"}` | the `type` next to it, without `null` |
+| `not: {enum: ["a"]}` | the `enum` next to it, without `"a"` |
 | `not: {}` | `never` |
-| `minItems`, `maxItems` | tuples: `[T] \| [T, T]` |
-| `items: [A, B]` or `prefixItems: [A, B]` | tuples: `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (next to `prefixItems`: `items: false`) |
+| `minItems`, `maxItems` | arrays with a fixed length, called tuples: `[T] \| [T, T]` |
+| `items: [A, B]` or `prefixItems: [A, B]` | `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (with `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
-| `anyOf`, `oneOf` | `A \| B`. A property that a member can't have is `never` in it: `{path: string; git?: never} \| {git: string; path?: never}` |
-| `$ref` | the referenced type, from the same file, another file or a URL |
-| [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A`, or `type B = A & {…}` where they disagree on the values of a property |
-| `description`, `deprecated` | JSDoc comment, `@deprecated` |
-| `default` | `@default 18` in the comment of the property, unless it is longer than 100 characters |
+| `anyOf`, `oneOf` | `A \| B`. If one of them doesn't allow a property of the other, it says so: `{path: string; git?: never} \| {git: string; path?: never}` |
+| `$ref` | the type of the schema that it points to, in the same file, another file or at a URL |
+| [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A`. If `A` and `B` have different types for a property: `type B = A & {…}` |
+| `description`, `deprecated` | a comment, with `@deprecated` |
+| `default` | `@default 18` in the property's comment. Left out if it is longer than 100 characters |
 
 ## Type names
 
-A type is named after its schema's `title`, else its `$id`, else its key in `definitions` or `$defs`, else its file. To choose names yourself, use [`customName`](options.md).
+A type gets its name from the first of these that the schema has:
 
-- **An `$id` that is a URL:** the type for a whole file is named after the file, or after the name you pass to `compile()`. Any other is named after the last part of the URL: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if another type wants that name.
-- **Same title, same type:** schemas that are identical share one type.
-- **Same title, different types:** each is named after the place it is in, so that adding one doesn't rename the others. A definition keeps its name if anything uses it as it is.
+1. its `title`
+2. its `$id`
+3. its key in `definitions` or `$defs`
+4. the name of its file
 
-  ```json
-  {
-    "title": "Config",
-    "properties": {
-      "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
-      "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
-    },
-    "additionalProperties": false
-  }
-  ```
+To choose the names yourself, use the option [`customName`](options.md).
 
-  ```ts
-  export interface Config {
-    home?: HomeAddress;
-    server?: ServerAddress;
-  }
-  ```
+If the `$id` is a URL, its last part is the name: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if `Order` is taken. The main schema of a file is named after the file instead, or after the name that you pass to `compile()`.
 
-- **Items without a name** get one if an array with `maxItems` or `minItems` would repeat them so often that it makes the output shorter: `PersonFriendsItem` for the property `friends` of `Person`. To choose the name, give the items a `title`.
-- **A title on a plain type** such as `string`, `string | null` or `number[]` is a comment. To get a named type, put the schema in `definitions`.
+Identical schemas with the same title become one type. If they are different, their names say where they are, as below. (A schema in `definitions` keeps its name if something uses it unchanged.)
+
+```json
+{
+  "title": "Config",
+  "properties": {
+    "home": {"title": "Address", "properties": {"street": {"type": "string"}}},
+    "server": {"title": "Address", "properties": {"host": {"type": "string"}}}
+  },
+  "additionalProperties": false
+}
+```
+
+```ts
+export interface Config {
+  home?: HomeAddress;
+  server?: ServerAddress;
+}
+```
+
+A list with `minItems` or `maxItems` repeats the type of its items. If that is long, the items get a type of their own, such as `PersonFriendsItem` for the `friends` of a `Person`. To choose the name, give the items a `title`.
+
+The title of a simple type, such as `string`, `string | null` or `number[]`, becomes a comment. To get a type with a name, put the schema in `definitions`.
 
 ## Choose the type yourself
 
-Two extra keywords in your schema control the output.
-
-**`tsType`** replaces the generated type with your own:
+To use your own type for a schema, write it as `tsType`:
 
 ```json
 {"type": "string", "tsType": "Date"}
 ```
 
-With the options `validators` and `exportSchema`, it has to be [a simple type](validators.md#schemas-that-you-didnt-write).
+With the options `validators` or `exportSchema`, only [simple types](validators.md#schemas-that-you-didnt-write) are allowed.
 
-**`tsEnumNames`** turns an `enum` into a TypeScript enum with these names:
+To get a TypeScript enum, give each value of an `enum` a name with `tsEnumNames`:
 
 ```json
 {"title": "Level", "enum": [1, 2], "tsEnumNames": ["Low", "High"]}
@@ -80,35 +86,35 @@ export const enum Level {
 }
 ```
 
-Write such types to a `.ts` file (`-o level.ts`), not a `.d.ts` file. An enum is also a value, and a `.d.ts` file has none, so bundlers such as esbuild can't build code that uses `Level.High`.
-
-Give one distinct name per value. A name that looks like a number gets a leading underscore (`_1`). If the `enum` holds anything besides strings and numbers, it becomes a union and the names are not used.
+- Write the output to a `.ts` file, such as `-o level.ts`. With a `.d.ts` file, bundlers such as esbuild can't build code that uses `Level.High`.
+- Each value needs a different name. If a name looks like a number, it gets an underscore: `_1`.
+- This only works for strings and numbers. If the `enum` has other values, you get a union such as `1 | null`, without the names.
 
 ## Newer drafts
 
-Versions of JSON Schema are called drafts. The table above covers draft 4 and the simpler keywords of later ones. These need more explanation. All of them work whatever your `$schema` says.
+JSON Schema has several versions, called drafts. These keywords are newer than draft 4. They work whatever version `$schema` says.
 
 | Keyword | Since | What it does |
 |-|-|-|
 | `true` or `false` as a schema | draft 6 | `unknown` or `never` |
-| `propertyNames` | draft 6 | The names in an `enum` or `const` become optional properties, and no others are allowed. Other rules for names are [ignored](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
-| `$id`, `$anchor` | draft 6, 2019-09 | `$ref`s can lead to them. A relative `$ref` that no `$id` matches leads to a file next to the one it is in. If there is none, and the `$id` around it is an HTTP URL, it is downloaded from there |
-| `readOnly` | draft 7 | A `readonly` property, with the [`readonlyKeyword` option](options.md) |
+| `propertyNames` | draft 6 | If it lists names, with `enum` or `const`, the object can only have those properties, and they are optional. Other rules for names are [ignored](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
+| `$id`, `$anchor` | draft 6, 2019-09 | A name that a `$ref` can point to. If no `$id` matches, the `$ref` is a path from the file that it is in. If there is no such file, and the `$id` around it is an HTTP URL, it is downloaded from there |
+| `readOnly` | draft 7 | A `readonly` property, if you set the option [`readonlyKeyword`](options.md) |
 | `$defs` | 2019-09 | Same as `definitions` |
-| `$ref` next to other keywords | 2019-09 | Keywords that add to the target, such as `properties` or `required`, give `Foo & {…}`. Keywords that adjust it, such as `type`, `enum` or `additionalProperties`, give a changed copy, which may get a name of its own |
-| `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`, but the type stays open where another keyword may allow more |
-| `dependentRequired` | 2019-09 | A union: `{card?: never} \| {address: string}` if a `card` needs an `address`. With more than five in a schema, they are ignored. Lists in draft 4's `dependencies` work the same way |
-| `if`, `then`, `else` | draft 7 | A union with a member for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list the values, as in an `enum`; otherwise, only whether the property is there counts. A member says which properties are required or not allowed, is a closed object if its `then` or `else` has `additionalProperties: false` (not with the option `unknownAny: false`), and gives a type to those that have none outside the `then` or `else`. The rest is ignored |
-| `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching anchor in the schema you compile, or else the only one there is. `unknown` if several match |
+| `$ref` next to other keywords | 2019-09 | Both apply. Keywords that add something, such as `properties` or `required`, give `Foo & {…}`. Keywords that change something, such as `type`, `enum` or `additionalProperties`, give a changed copy of `Foo`, which may have its own name |
+| `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`. If another keyword may allow more properties or items, the type allows any |
+| `dependentRequired` | 2019-09 | If there is a `card`, there must be an `address`: `{card?: never} \| {address: string}`. Ignored if a schema has more than five. Lists of names in `dependencies`, from draft 4, work the same way |
+| `if`, `then`, `else` | draft 7 | One type for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list those values, for example in an `enum`. Otherwise, only whether the property is there counts. Used from `then` and `else`: which properties are required or not allowed, `additionalProperties: false` (not with the option `unknownAny: false`), and types for properties that have none elsewhere |
+| `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching `$dynamicAnchor` or `$recursiveAnchor` in the schema that you compile, or else the only one there is. `unknown` if there are several |
 
 ## Not supported
 
-Ignored for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
+These keywords are ignored for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
 
-Ignored because a TypeScript type can't check them:
+These are ignored because a TypeScript type can't express them. To check most of them while your program runs, use [validators](validators.md) or [Ajv](cli.md#check-data-while-your-program-runs):
 
-- **Numbers:** `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
-- **Strings:** `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you use the [`formatTypes` option](options.md))
-- **Arrays:** `uniqueItems`, `contains`, `minContains`, `maxContains`
-- **Objects:** `maxProperties`, `writeOnly`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
-- **Combinations:** `disallow`, most uses of `not`, and the "exactly one" part of `oneOf` where it isn't about which properties there are
+- Numbers: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
+- Strings: `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you set the option [`formatTypes`](options.md))
+- Arrays: `uniqueItems`, `contains`, `minContains`, `maxContains`
+- Objects: `maxProperties`, `writeOnly`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
+- Combinations: `disallow`, and most uses of `not`. For `oneOf`, exactly one of the schemas has to match. The type only says so if they have different properties

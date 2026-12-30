@@ -1,30 +1,21 @@
 /* What the playground (style.css) and the other pages (site.css) share: colors, code and the bar at the top */
 
-@font-face {
-  font-family: 'Schibsted Grotesk';
-  src: url('font.woff2') format('woff2');
-  font-weight: 400 900;
-  font-display: swap;
-}
-
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#ffffff, #14171c);
-  --soft: light-dark(#f5f7fa, #1c2027);
-  --ink: light-dark(#14171c, #e8ebf0);
-  --quiet: light-dark(#5b6472, #98a2b3);
-  --line: light-dark(#e4e8ee, #2a303a);
-  --accent: light-dark(#0f4c9c, #8cbcff);
-  --warm: light-dark(#8a3b00, #f0b480);
-  --error: light-dark(#b3261e, #ff8a80);
-  --select: light-dark(#d9e6fa, #2c4469);
-  --ui: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-}
-
-/* What the library writes is on the grey that code has everywhere. What you write is on paper */
-.types {
-  --paper: var(--soft);
+  /* Only code has colors: those that TypeScript has in Visual Studio */
+  --keyword: light-dark(#0000ff, #569cd6);
+  --string: light-dark(#a31515, #ce9178);
+  --comment: light-dark(#008000, #6a9955);
+  --paper: light-dark(#ffffff, #1e1e1e);
+  --soft: light-dark(#f5f5f5, #282828);
+  --ink: light-dark(#000000, #dddddd);
+  --quiet: light-dark(#616161, #a0a0a0);
+  --line: light-dark(#cccccc, #4a4a4a);
+  --error: light-dark(#cd0000, #f48771);
+  --select: light-dark(#add6ff, #264f78);
+  --mark: light-dark(#fff3b0, #4b4420);
+  --ui: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --code: Menlo, Consolas, 'Liberation Mono', ui-monospace, monospace;
 }
 
 * {
@@ -37,7 +28,7 @@
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
@@ -50,7 +41,7 @@
   flex: none;
   align-items: center;
   gap: 24px;
-  height: 56px;
+  height: 48px;
   padding: 0 max(24px, (100% - 1216px) / 2); /* in line with the page below */
   border-bottom: 1px solid var(--line);
   background: var(--paper);
@@ -62,22 +53,24 @@
   padding: 8px 0;
   border: 0;
   background: none;
-  color: var(--quiet);
+  color: inherit;
   font: inherit;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.top :is(a, button):hover,
+.top :is(a, button):hover {
+  text-decoration: underline;
+}
+
 .top a[aria-current] {
-  color: var(--ink);
+  font-weight: 700;
 }
 
 .top .name {
   overflow: hidden;
-  color: var(--ink);
-  font-weight: 650;
+  font-weight: 700;
   text-overflow: ellipsis;
 }
 
@@ -100,17 +93,17 @@
   }
 }
 
-/* Code, in an editor or not. Two colors: names are plain */
+/* Code, in an editor or not */
 .c-string {
-  color: var(--accent);
+  color: var(--string);
 }
 
 .c-value {
-  color: var(--warm);
+  color: var(--keyword);
 }
 
 .c-quiet {
-  color: var(--quiet);
+  color: var(--comment);
 }
 
 /* Long lines wrap, indented further than where they start (see `indented` in editors.ts, and pages/html.ts) */
@@ -187,7 +180,6 @@
 .cm-editor .cm-button {
   height: 30px;
   border: 1px solid var(--line);
-  border-radius: 8px;
   background: var(--soft);
   color: var(--ink);
   font: 14px var(--ui);
@@ -198,7 +190,7 @@
 }
 
 .cm-editor .cm-searchMatch-selected {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
 }
 
 .cm-editor .cm-diagnostic {
@@ -213,13 +205,13 @@
 
 @keyframes changed {
   from {
-    background: var(--select);
+    background: var(--mark);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cm-line.changed {
     animation: none;
-    background: var(--select);
+    background: var(--mark);
   }
 }

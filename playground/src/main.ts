@@ -150,7 +150,7 @@ async function load() {
   } catch (error) {
     const reason =
       error instanceof TooLarge ? 'The schema in this link is too large' : 'This link is damaged or cut off'
-    warning = `${reason}, so here is an example instead.`
+    warning = `${reason}, so this is an example instead.`
   }
   await open(state ?? {example: EXAMPLES[0]!.id, options: {}}, {warning})
 }

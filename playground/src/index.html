@@ -5,7 +5,7 @@
     <!-- A link can hold anything, so nothing but the page's own files runs or loads here -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
@@ -15,11 +15,7 @@
       name="description"
       content="Paste a JSON Schema and see its TypeScript types as you type. Runs in your browser."
     />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23123a6e'/%3E%3Cpath d='M12 7c-4 0-1 8-5 9 4 1 1 9 5 9M17 11l6 5-6 5' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
-    />
-    <link rel="preload" href="../font.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="../icon.svg" />
     <link rel="stylesheet" href="../base.css?v=__COMMIT__" />
     <link rel="stylesheet" href="../style.css?v=__COMMIT__" />
     <script src="../start.js?v=__COMMIT__" data-root="../"></script>
@@ -82,13 +78,13 @@
     <form id="options" popover aria-label="Options">
       <button id="done" type="button" popovertarget="options" popovertargetaction="hide">Done</button>
       <div id="controls"></div>
-      <p>The same on the command line:</p>
+      <p>To do the same on the command line:</p>
       <div class="command">
         <code id="command"></code>
         <button id="copy-command" type="button">Copy</button>
       </div>
       <button id="reset" type="button">Reset options</button>
     </form>
-    <noscript>This page needs JavaScript: it runs the library in your browser.</noscript>
+    <noscript>This page needs JavaScript, because it generates the types in your browser.</noscript>
   </body>
 </html>

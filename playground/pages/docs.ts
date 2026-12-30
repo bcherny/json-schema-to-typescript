@@ -55,7 +55,12 @@ export function readmeSection(heading: string): string {
 
 /** What the README lists under "Documentation", and before it how to start, which is a part of the README itself */
 export const PAGES: Page[] = [
-  {file: 'README.md', path: 'docs/', title: 'Get started', description: 'Install it, and generate your first types'},
+  {
+    file: 'README.md',
+    path: 'docs/',
+    title: 'Get started',
+    description: 'How to install it and generate your first types',
+  },
   ...[...readmeSection('Documentation').matchAll(/^- \[(.+?)\]\(docs\/([\w-]+)\.md\)(?::? )(.+)$/gm)].map(
     ([, title, name, description]): Page => ({
       file: `docs/${name}.md`,
@@ -69,7 +74,7 @@ export const PAGES: Page[] = [
     file: 'docs/alternatives.md',
     path: 'docs/alternatives/',
     title: 'Alternatives',
-    description: 'How it compares with others',
+    description: 'How it compares with similar tools',
   },
 ]
 
@@ -101,9 +106,9 @@ export function llmsTxt(): string {
   const list = PAGES.map(_ => `- [${_.title}](${SITE}${markdownPath(_)}): ${unlink(_.description)}`)
   return `# json-schema-to-typescript
 
-> Turns JSON Schema and OpenAPI into TypeScript types, and into code that checks data against them.
+> Generates TypeScript types from JSON Schema and OpenAPI files, and functions that check data against them.
 
-If the package is installed, the docs of that version are in \`node_modules/json-schema-to-typescript/docs/\`.
+If the package is installed, the docs for that version are in \`node_modules/json-schema-to-typescript/docs/\`.
 
 ## Docs
 

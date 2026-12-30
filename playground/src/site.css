@@ -1,12 +1,13 @@
 /*
- * The pages of the site other than the playground.
+ * The pages of the site other than the playground. They look like a manual, because that is what they are: no landing
+ * page, no cards, no color except in code.
  *
- * Sizes: 14, 16, 20, 28 and 40px. Space: 4, 8, 16, 24, 48 and 80px. Two weights. Nothing else, so that pages stay even.
- * Text and code are as wide as is good to read (--text). Only what has two sides, examples and tables, is wider (--wide).
+ * Sizes: 14, 16, 20 and 28px. Space: 4, 8, 16, 24 and 48px. Text and code are as wide as is good to read (--text). Only
+ * what has two sides, examples and tables, is wider (--wide).
  */
 
 html {
-  scroll-padding-top: 80px;
+  scroll-padding-top: 64px;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -46,29 +47,28 @@ h1,
 h2,
 h3 {
   max-width: var(--text);
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-weight: 700;
   line-height: 1.2;
   text-wrap: balance;
 }
 
 h1 {
-  margin: 0 0 24px;
-  font-size: 40px;
-}
-
-h2 {
-  margin: 80px 0 16px;
+  margin: 0 0 16px;
   font-size: 28px;
 }
 
+h2 {
+  margin: 48px 0 16px;
+  font-size: 20px;
+}
+
 h1 + h2 {
-  margin-top: 48px;
+  margin-top: 24px;
 }
 
 h3 {
-  margin: 48px 0 8px;
-  font-size: 20px;
+  margin: 24px 0 8px;
+  font-size: 16px;
 }
 
 p,
@@ -86,22 +86,18 @@ li {
   margin-bottom: 8px;
 }
 
-li::marker {
-  color: var(--quiet);
-}
-
 strong {
-  font-weight: 650;
+  font-weight: 700;
 }
 
 a {
-  color: var(--accent);
-  text-decoration-color: color-mix(in srgb, currentColor 30%, transparent);
+  color: var(--ink);
+  text-decoration-color: var(--quiet);
   text-underline-offset: 3px;
 }
 
 a:hover {
-  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
 }
 
 code {
@@ -139,7 +135,6 @@ pre code {
   position: relative;
   max-width: var(--text);
   margin: 0 0 24px;
-  border-radius: 8px;
   background: var(--soft);
 }
 
@@ -154,16 +149,20 @@ pre code {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--ink);
   font: 14px/1.6 var(--ui);
   cursor: pointer;
 }
 
-.copy:hover,
+.try,
+.live .reset {
+  text-decoration: underline var(--quiet);
+  text-underline-offset: 3px;
+}
+
 .try:hover,
 .live .reset:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
 }
 
 .copy {
@@ -171,7 +170,6 @@ pre code {
   top: 8px;
   right: 8px;
   padding: 4px 8px;
-  border-radius: 8px;
   background: var(--soft);
   opacity: 0;
 }
@@ -187,7 +185,7 @@ pre code {
   }
 }
 
-/* An example to edit: what goes in is on paper, what comes out is on the same grey as other code */
+/* An example to edit, as a listing: what goes in on the left, what comes out on the right */
 .live {
   margin: 24px 0;
 }
@@ -195,9 +193,8 @@ pre code {
 .panes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: solid var(--line);
+  border-width: 1px 0;
 }
 
 .panes > section {
@@ -205,8 +202,18 @@ pre code {
   padding: 16px 0;
 }
 
-.panes > .types {
-  background: var(--paper);
+/* (what is on the left starts where the text does) */
+.panes > .schema {
+  --side: 0px;
+}
+
+.panes > :not(.schema) {
+  --side: 16px;
+  border-left: 1px solid var(--line);
+}
+
+.panes > .data {
+  border-bottom: 1px solid var(--line);
 }
 
 .with-data .panes {
@@ -220,7 +227,7 @@ pre code {
 .label {
   max-width: none;
   margin: 0 0 8px;
-  padding: 0 16px;
+  padding: 0 var(--side);
   color: var(--quiet);
   font-size: 14px;
 }
@@ -232,57 +239,28 @@ pre code {
 .actions {
   position: absolute;
   top: 16px;
-  right: 16px;
+  right: 0;
   z-index: 1; /* above an output that is out of date */
   font-size: 14px;
-}
-
-.actions a {
-  text-decoration: none;
-}
-
-.actions a:hover {
-  text-decoration: underline;
 }
 
 .bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 16px;
   margin-bottom: 16px;
-  color: var(--quiet);
   font-size: 14px;
 }
 
-.live .edits button {
-  padding: 4px 16px;
-  border-radius: 8px;
-  background: var(--soft);
-  color: var(--ink);
-}
-
-@media (hover: hover) {
-  .live .edits button:hover:not(:disabled) {
-    background: var(--line);
-  }
-}
-
-.live .edits button[aria-pressed='true'],
-.live .edits button[aria-pressed='true']:hover {
-  background: var(--select);
-}
-
-.live .edits button:disabled {
-  color: var(--quiet);
-  cursor: default;
+.schema .actions {
+  right: 16px;
 }
 
 .toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--ink);
+  gap: 4px;
   cursor: pointer;
 }
 
@@ -295,7 +273,6 @@ pre code {
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--accent);
 }
 
 /* The same before and after its editor is there */
@@ -306,10 +283,6 @@ pre code {
   font: 14px/1.6 var(--code);
 }
 
-.pane pre {
-  padding: 0 16px;
-}
-
 .pane .cm-editor {
   height: auto;
 }
@@ -318,12 +291,8 @@ pre code {
   padding: 0;
 }
 
-.pane .cm-editor {
-  --side: 16px;
-}
-
 .live .problem {
-  padding: 0 16px 16px;
+  padding: 0 var(--side) 16px;
   color: var(--error);
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -335,7 +304,7 @@ pre code {
 }
 
 .result pre {
-  padding: 0 16px;
+  padding: 0 var(--side);
   white-space: pre-wrap;
 }
 
@@ -357,7 +326,7 @@ table {
 
 th,
 td {
-  padding: 16px 24px 16px 0;
+  padding: 8px 24px 8px 0;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -375,8 +344,8 @@ tbody th {
 }
 
 tr:target > * {
-  background: var(--select);
-  box-shadow: -8px 0 var(--select);
+  background: var(--mark);
+  box-shadow: -8px 0 var(--mark);
 }
 
 .options tbody th {
@@ -384,7 +353,7 @@ tr:target > * {
 }
 
 .options tbody th > code {
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .type,
@@ -414,58 +383,20 @@ tr:target > * {
 }
 
 .tryout .live {
-  margin: 0 0 24px;
+  margin: 8px 0 24px;
 }
 
 tr:has(.try[aria-expanded='true']) > * {
   border-bottom: 0;
 }
 
-/* The front page */
-.home main {
-  max-width: 1264px;
-  margin: 0 auto;
-  padding: 80px 24px 24px;
-}
-
-.home h1 {
-  max-width: none;
-  margin-bottom: 16px;
-}
-
-.home h1 + p {
-  font-size: 20px;
-  line-height: 1.5;
-}
-
-.home .code + .live {
-  margin-top: 48px;
-}
-
-.docs {
-  max-width: var(--wide);
-  padding: 0;
-  list-style: none;
-}
-
-.docs li {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 0 24px;
-}
-
 footer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 24px;
-  margin-top: 80px;
+  margin-top: 48px;
   padding: 24px 0;
-  color: var(--quiet);
   font-size: 14px;
-}
-
-footer a:not(.next) {
-  color: inherit;
 }
 
 /* A page of the docs */
@@ -478,17 +409,17 @@ footer a:not(.next) {
   padding: 0 24px;
 }
 
-.doc main {
-  padding: 48px 0 0;
+.columns main {
+  padding: 24px 0 0;
 }
 
 .menu {
   position: sticky;
-  top: 56px;
+  top: 48px;
   align-self: start;
   overflow-y: auto;
-  max-height: calc(100dvh - 56px);
-  padding: 56px 0 24px;
+  max-height: calc(100dvh - 48px);
+  padding: 24px 0;
   font-size: 14px;
 }
 
@@ -509,17 +440,15 @@ footer a:not(.next) {
 .menu a {
   display: block;
   padding: 4px 0;
-  color: var(--quiet);
   text-decoration: none;
 }
 
 .menu a:hover {
-  color: var(--ink);
+  text-decoration: underline;
 }
 
 .menu a[aria-current] {
-  color: var(--ink);
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .menu ul ul {
@@ -531,13 +460,11 @@ footer a:not(.next) {
 #search {
   width: min(640px, calc(100vw - 32px));
   max-height: min(600px, calc(100dvh - 104px));
-  margin: 80px auto auto;
+  margin: 48px auto auto;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
   background: var(--paper);
   color: var(--ink);
-  box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
 }
 
 #search::backdrop {
@@ -637,41 +564,9 @@ footer a:not(.next) {
   .menu a {
     padding: 8px 0;
   }
-
-  .doc main {
-    padding-top: 24px;
-  }
-
-  .home main {
-    padding-top: 48px;
-  }
 }
 
 @media (max-width: 760px) {
-  h1 {
-    font-size: 28px;
-  }
-
-  h2 {
-    margin-top: 48px;
-    font-size: 20px;
-  }
-
-  h3 {
-    margin-top: 24px;
-    font-size: 16px;
-    letter-spacing: 0;
-  }
-
-  .home h1 + p {
-    font-size: 16px;
-  }
-
-  .home .code + .live {
-    margin-top: 24px;
-  }
-
-  .home main,
   .columns {
     padding-inline: 16px;
   }
@@ -689,18 +584,15 @@ footer a:not(.next) {
     grid-row: auto !important;
   }
 
+  .panes > :not(.schema) {
+    --side: 0px;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
   .pane pre,
   .pane .cm-editor .cm-scroller {
     max-height: 336px;
-  }
-
-  .docs li {
-    grid-template-columns: minmax(0, 1fr);
-    margin-bottom: 16px;
-  }
-
-  footer {
-    margin-top: 48px;
   }
 
   /* A row under the other: there is no room for cells beside each other */
@@ -721,7 +613,7 @@ footer a:not(.next) {
   }
 
   tr {
-    padding: 16px 0;
+    padding: 8px 0;
     border-bottom: 1px solid var(--line);
   }
 

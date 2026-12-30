@@ -15,22 +15,27 @@ bun start                             # http://localhost:8080, built again each 
 
 To change a page, change its file in [docs/](../docs), or the [README](../README.md) for "Get started". What makes an example editable is its Markdown:
 
-- **A `json` block with the `ts` that it gives below it.** If the blocks name their files (`// schemas/person.json`), the last command above says which options to use.
-- **A `json` block with a `ValidationError: …` below it.** That is data, for the schema above it.
-- **A row of the tables of options and keywords.** Its example is in [tryouts.ts](pages/tryouts.ts). A new row needs one, or the tests fail.
+- A `json` block with the `ts` that it gives below it. If the blocks name their files (`// schemas/person.json`), the last command above says which options to use.
+- A `json` block with a `ValidationError: …` below it. That is data, for the schema above it.
+- A row in the tables of options and keywords. Its example is in [tryouts.ts](pages/tryouts.ts). A new row needs one, or the tests fail.
 
 | File | What it does |
 |-|-|
 | [pages/docs.ts](pages/docs.ts), [pages/home.ts](pages/home.ts) | Make the pages, when the site is built |
 | [llms.txt](https://llmstxt.org), and each page as Markdown | For coding agents. [pages/docs.ts](pages/docs.ts) makes them from the same files |
-| [src/live.ts](src/live.ts) | Brings the examples to life |
+| [src/live.ts](src/live.ts) | Makes the examples editable |
 | [src/search.ts](src/search.ts) | The search |
 | [src/memoryFiles.ts](src/memoryFiles.ts) | Lets the library read files in a browser, for examples with several schemas |
 | [site.test.ts](site.test.ts) | Tests: `bun test site.test.ts` |
 
 ## Style
 
-Keep it plain: [site.css](src/site.css) lists the few sizes and spaces there are. Use one of those before you add another. One grey for code and output, one accent color, and a border only where two things meet.
+The site is a manual, and looks like one. The first page is a page of the manual too.
+
+- Only code has colors, the ones that TypeScript has in Visual Studio. Everything else is black, white or grey.
+- No rounded corners, shadows or boxes. Use a line where two things meet.
+- Use the sizes and spaces that are listed at the top of [site.css](src/site.css).
+- Write for a reader who has never heard of this library: short sentences, and an example where one says it better. Say what something does before you name it.
 
 ## The playground
 

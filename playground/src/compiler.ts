@@ -38,7 +38,7 @@ export function createCompiler(onResponse: (response: Response) => void) {
       if (++failures < 3) {
         replace()
       } else {
-        finish({id, problem: {message: 'The compiler couldn’t be loaded. Try to reload the page.'}})
+        finish({id, problem: {message: 'The compiler didn’t load. Try to reload the page.'}})
       }
     }
     return worker

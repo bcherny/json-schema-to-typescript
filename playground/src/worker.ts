@@ -108,14 +108,14 @@ function toProblemInFile(error: unknown, {files}: ExampleRequest): Problem {
 async function download(url: string, hosts: string[]): Promise<string | undefined> {
   if (!/^https?:/i.test(url)) {
     const file = url.replace(/^\//, '')
-    const message = `A $ref leads to another file, ${file}, but there is only one here. Move what it needs into $defs.`
+    const message = `This schema refers to another file, ${file}, but the playground has only one. Copy what it needs into $defs.`
     missing ??= {message, $ref: file}
     return undefined // (then it may be relative to the URL of an `$id`)
   }
   missing = undefined
   const {host} = new URL(url)
   if (!hosts.includes(host)) {
-    refused ??= {message: `A $ref leads to ${url}, which has to be downloaded.`, $ref: url, host}
+    refused ??= {message: `This schema refers to ${url}, which has to be downloaded.`, $ref: url, host}
     throw new Error(refused.message)
   }
   let text = downloads.get(url)
