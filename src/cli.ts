@@ -835,7 +835,7 @@ function assertNoOtherCode(types: string, outputPath: string, options: Partial<O
     statSync(path, {throwIfNoEntry: false})?.isFile() ? readFileSync(path, 'utf-8') : ''
   if (!hasCode(options)) {
     const other = outputPath.replace(/\.d\.ts$/, '.ts')
-    if (textOf(other).includes(GENERATED)) {
+    if (isGenerated(textOf(other))) {
       warn(
         `"${other}" is left from --exportSchema or --validators, and TypeScript uses it instead of "${outputPath}". Delete it.`,
       )

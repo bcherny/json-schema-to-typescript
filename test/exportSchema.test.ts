@@ -814,6 +814,21 @@ suite('exportSchema on the command line', () => {
     expect(stderr).toMatch(/^warning: "types\/+person.ts" is left from --exportSchema/)
   })
 
+  test('tells of a file with validators that is left, whatever its banner', async () => {
+    const old = await compile(PERSON, 'Person', {validators: true, bannerComment: ''})
+    const {stderr} = await run({...FILES, 'types/person.ts': old}, ['-i', 'schemas', '-o', 'types'], [])
+    expect(stderr).toMatch(/^warning: "types\/+person.ts" is left from/)
+  })
+
+  // The output is code that runs, and a schema may come from a stranger
+  test('a tsType can only be a simple type', async () => {
+    const withType = (tsType: string) => compile({type: 'object', properties: {a: {tsType}}}, 'A', {exportSchema: true})
+    expect(await withType('Map<string, Date>')).toContain('a?: Map<string, Date>')
+    await expect(withType('string}\nconsole.log(1)\ninterface X {b: string')).rejects.toThrow(
+      'is not a type that the option exportSchema takes',
+    )
+  })
+
   test('a .d.ts file is an error, also in a config file', async () => {
     const message = `error: "person.d.ts" can't hold the schema that exportSchema adds, as a .d.ts file has no values. Use "person.ts" instead.`
     const args = ['-i', 'schemas/person.json', '-o', 'person.d.ts', '--exportSchema']

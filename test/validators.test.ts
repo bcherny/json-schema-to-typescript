@@ -439,6 +439,8 @@ suite('patterns', () => {
     expect(await valid({pattern: pairs}, ['hi 😀', '!'])).toEqual(['hi 😀'])
     const range = '^[\\uD83D\\uDE00-\\uD83D\\uDE4F\\_]+$'
     expect(await valid({pattern: range}, ['😀_', 'a'])).toEqual(['😀_'])
+    const dash = '^[\\uD83D\\uDE00\\-\\uD83D\\uDE02\\_]$'
+    expect(await valid({pattern: dash}, ['😀', '😁', '-'])).toEqual(['😀', '-'])
     expect(await valid({pattern: '^[\\w\\ \\uD83D\\uDE00]$'}, ['😀', '!'])).toEqual(['😀'])
     expect(await valid({pattern: '^[\\p{L}\\{\\,\\}]+$'}, ['é{,}', '1'])).toEqual(['é{,}'])
     expect(await valid({pattern: '^[{\\,]\\{\\,.\\}$'}, ['{{,😀}', ',{,ab}'])).toEqual(['{{,😀}'])
@@ -514,6 +516,40 @@ suite('formats', () => {
     expect(await valid({$schema: draft2020, ...date}, values, {validateFormats: true})).toEqual(right)
     expect(await valid(date, values, {validateFormats: false})).toEqual(values)
     expect(await valid({format: 'toString'}, ['a'])).toEqual(['a'])
+  })
+
+  test('are up to the draft of the main schema in a file without a $schema', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'formats-'))
+    try {
+      writeFileSync(join(directory, 'mail.json'), '{"title": "Mail", "type": "string", "format": "email"}')
+      const main = {title: 'Main', type: 'object', properties: {a: {$ref: 'mail.json'}}}
+      const values = [{a: 'x'}]
+      expect(await valid({$schema: draft2020, ...main}, values, {cwd: directory})).toEqual(values)
+      expect(await valid({$schema: draft7, ...main}, values, {cwd: directory})).toEqual([])
+
+      // One schema for which the format counts, and one for which it doesn't, are two
+      const Id = (more: object) => ({
+        title: 'Id',
+        type: 'object',
+        properties: {a: {type: 'string', format: 'date', ...more}},
+      })
+      writeFileSync(join(directory, 'id.json'), JSON.stringify({$schema: draft2020, ...Id({minLength: 20})}))
+      const properties = {y: {$ref: 'id.json'}, x: Id({})}
+      const found = await validatorsOf({$schema: draft7, type: 'object', properties}, {cwd: directory})
+      expect(found.Id).toBeUndefined()
+    } finally {
+      rmSync(directory, {recursive: true})
+    }
+  })
+
+  test('take what is seldom seen, but right', async () => {
+    const uris = ['http://[1:2:3:4:5:6:7::]/', 'http://[::2:3:4:5:6:7:8]/', `data:image/png;base64,${'A'.repeat(2e7)}`]
+    expect((await valid({format: 'uri'}, uris)).length).toBe(3)
+    const mails = ['a@[IPv6:1:2:3:4:5:6:7::]']
+    expect(await valid({format: 'email'}, mails)).toEqual(mails)
+    // (draft 3 has no time zone there)
+    const $schema = 'http://json-schema.org/draft-03/schema#'
+    expect(await valid({$schema, format: 'time'}, ['12:00:00'])).toEqual(['12:00:00'])
   })
 
   test('are checked beside other keywords', async () => {
@@ -742,6 +778,15 @@ suite('which types get a validator', () => {
     })
     expect(titled.Thing?.is({q: 'b'}) ?? true).toBe(true)
     expect(titled.Tags?.is(['a', 'a']) ?? true).toBe(true)
+    // (and one that is called almost the same does)
+    const Address = {title: 'Address', ...Thing}
+    const Address2 = {$ref: '#/definitions/Address', required: ['q']}
+    const numbered = await validatorsOf({
+      type: 'object',
+      properties: {a: {$ref: '#/definitions/Address'}, b: {$ref: '#/definitions/Address2'}},
+      definitions: {Address, Address2},
+    })
+    expect(numbered.Address2.is({})).toBe(false)
   })
 
   test('recursive types with similar names', async () => {
@@ -865,8 +910,8 @@ suite('a hostile schema', () => {
   test('gets no code in through tsType', async () => {
     const withType = (tsType: string) => generate({type: 'object', properties: {a: {tsType}}})
     for (const text of EVIL.filter(_ => _ !== '__proto__')) {
-      await expect(withType(`string${text}`)).rejects.toThrow('is not a type that the validators option takes')
-      await expect(withType(`string }\n${text}`)).rejects.toThrow('is not a type that the validators option takes')
+      await expect(withType(`string${text}`)).rejects.toThrow('is not a type that the option validators takes')
+      await expect(withType(`string }\n${text}`)).rejects.toThrow('is not a type that the option validators takes')
     }
     expect(await withType('Map<string, number>')).toContain('a?: Map<string, number>;')
   })

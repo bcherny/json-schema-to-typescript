@@ -100,7 +100,8 @@ export function printValidators(
   text: string,
 ): string[] {
   const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
-  documents = {...documents, linked: {...documents.linked, validateFormats}}
+  const {$schema} = (documents.root ?? {}) as {$schema?: unknown}
+  documents = {...documents, linked: {...documents.linked, validateFormats, $schema}}
   const roots: ValidatorRoot[] = []
   const comments: string[] = []
   for (const type of [...own, ...others]) {
@@ -194,17 +195,19 @@ function isUseOf(schema: unknown, name: string, linked: Linked): boolean {
     targets.add(next!)
     next = typeof next!.$ref === 'string' ? (links.get(next!.$ref)?.target?.node as typeof target) : undefined
   }
+  const letters = (_: unknown) =>
+    String(_)
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .toLowerCase()
   // (a definition has its own name, unless what it refers to has a title)
+  const [holder, key] = pointerOf(schema as object)?.slice(-2) ?? []
   const isNamed =
-    /^(?:definitions|\$defs)$/.test(pointerOf(schema as object)?.slice(-2)[0] ?? '') &&
-    [...targets].every(_ => _.title === undefined)
+    /^(?:definitions|\$defs)$/.test(holder ?? '') &&
+    (letters(key) === letters(name) || [...targets].every(_ => _.title === undefined))
   if (!rest.length || isNamed) {
     return false
   }
-  const normalize = (_: unknown) =>
-    String(_)
-      .replace(/[^\p{L}\p{N}]|\d+$/gu, '')
-      .toLowerCase()
+  const normalize = (_: unknown) => letters(_).replace(/\d+$/, '')
   const names = [...targets].flatMap(_ => [_.title, pointerOf(_)?.slice(-1)[0]])
   return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
 }
@@ -281,7 +284,7 @@ function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Ma
   return (
     keys.length === otherKeys.length &&
     keys.every(key => {
-      if (!hasOwn(others, key)) {
+      if (!otherKeys.includes(key)) {
         return false
       }
       const [x, y] = [some[key], others[key]]
