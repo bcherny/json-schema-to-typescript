@@ -21,6 +21,7 @@ import {
   fileKey,
   SchemaSet,
 } from './resolver'
+import {isOpenAPI} from './openapi'
 import {isUrl} from './references'
 import {
   cloneDeepPlain,
@@ -516,6 +517,11 @@ async function parseDocument(
   }
 
   const _options = withDefaults(options)
+  if (!set?.isOneFile && isOpenAPI(schema)) {
+    // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
+    _options.additionalProperties = options.additionalProperties ?? false
+    _options.unreachableDefinitions = true
+  }
 
   readVerbose()
   const start = Date.now()

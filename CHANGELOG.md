@@ -6,6 +6,27 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.2.0
 
+### Types for a whole API
+
+Pass an [OpenAPI](https://www.openapis.org) document, which describes a web API, and you get types for its paths, parameters, requests and responses. Until now, you only got a warning.
+
+```sh
+npx json-schema-to-typescript -i openapi.yaml -o api.ts
+```
+
+```ts
+import createClient from 'openapi-fetch'
+import type {paths} from './api.js'
+
+const client = createClient<paths>({baseUrl: 'https://example.com'})
+const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
+```
+
+It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validators`, it also checks requests and responses. If you use openapi-typescript, which [hasn't had an update since September](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+
+### Also in this version
+
+- **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
 

@@ -314,9 +314,10 @@ export function quote(text: string, {singleQuote}: Style): string {
 const IDENTIFIER = /^(?!.*[\u{10000}-\u{10ffff}])[\p{L}\p{Nl}$_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}$]*$/u
 
 /** The names of an object's properties (or an enum's members) as they are written: bare if they can be, else quoted */
-export function propertyNames(names: string[], style: Style): string[] {
-  const quoteAll = style.quoteProps === 'consistent' && names.some(_ => !IDENTIFIER.test(_))
-  return names.map(_ => (IDENTIFIER.test(_) && !quoteAll ? _ : quote(_, style)))
+export function propertyNames(names: string[], style: Style, areNumbersBare = false): string[] {
+  const isNumber = (name: string) => areNumbersBare && /^(?:0|[1-9]\d{0,14})$/.test(name)
+  const quoteAll = style.quoteProps === 'consistent' && names.some(_ => !IDENTIFIER.test(_) && !isNumber(_))
+  return names.map(_ => (isNumber(_) || (IDENTIFIER.test(_) && !quoteAll) ? _ : quote(_, style)))
 }
 
 /** The block comment of these lines */

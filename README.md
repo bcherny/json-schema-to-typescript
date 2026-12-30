@@ -5,7 +5,7 @@
 [mit]: https://img.shields.io/npm/l/json-schema-to-typescript.svg?style=flat-square
 [node]: https://img.shields.io/badge/Node.js-22.19+-417e37?style=flat-square
 
-> Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
+> Turn [JSON Schema](https://json-schema.org) and [OpenAPI](https://www.openapis.org) into TypeScript types, from the command line or from code.
 
 Upgrading from version 17 or earlier? Your types will change: see [the upgrade guide](docs/upgrading.md).
 
@@ -66,6 +66,7 @@ From the [command line](docs/cli.md), with JSON or YAML files. `json2ts` is the 
 npx json2ts -i person.json -o person.d.ts   # one file
 npx json2ts -i schemas/ -o types/           # a directory
 npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
+npx json2ts -i openapi.yaml -o api.ts       # an OpenAPI document, with its paths
 ```
 
 To compile more than one thing, or to set options in code, run `npx json2ts init`. It writes a [config file](docs/cli.md#config-file) for you to edit:
@@ -98,6 +99,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [Validators](docs/validators.md): code that checks data against your types while your program runs
+- [OpenAPI](docs/openapi.md): types for a whole API, and how to switch from openapi-typescript
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported
 - [Upgrading](docs/upgrading.md) from an older version
 - [Changelog](CHANGELOG.md)
@@ -106,9 +108,8 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 
 Pick by what you start from:
 
-- **JSON Schema files:** this library.
+- **JSON Schema files, or an [OpenAPI](docs/openapi.md) document:** this library.
 - **A JSON Schema written in your TypeScript code:** [json-schema-to-ts](https://github.com/ThomasAribart/json-schema-to-ts). It has no files to generate.
-- **An OpenAPI document:** [openapi-typescript](https://github.com/openapi-ts/openapi-typescript). It types the endpoints too.
 - **Sample JSON, or types for several languages:** [quicktype](https://github.com/glideapps/quicktype). It can also write code that checks JSON at runtime.
 
 See [how they compare](docs/alternatives.md).

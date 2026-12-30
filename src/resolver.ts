@@ -1,6 +1,8 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
+import {describeApi, dropSharedDefaults, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
+import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
@@ -23,7 +25,16 @@ import {
 import {memoize} from './memoize'
 import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError, stripExtension, UserReferenceError} from './utils'
+import {
+  cloneDeepPlain,
+  hasOwn,
+  isPlainObject,
+  log,
+  RefError,
+  stripExtension,
+  UserError,
+  UserReferenceError,
+} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -68,7 +79,15 @@ export async function dereference(
     cwd,
     exportSchema: isExported = false,
     $refOptions,
-  }: {cwd: string; exportSchema?: boolean | string; $refOptions: RefOptions},
+    removeOptionalIfDefaultExists = false,
+    style,
+  }: {
+    cwd: string
+    exportSchema?: boolean | string
+    $refOptions: RefOptions
+    removeOptionalIfDefaultExists?: boolean
+    style?: Partial<Style>
+  },
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * known under its own path rather than under `cwd` -- so a `$ref`
@@ -164,6 +183,13 @@ export async function dereference(
     stampSource(schema, fileKey(location))
   }
   const writtenSchema = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
+  // (two APIs in one output would both have a type `paths`)
+  const isApi = !set?.isOneFile && isOpenAPI(schema)
+  if (isApi && isExported) {
+    throw new UserError(
+      'The option exportSchema is for a JSON Schema, and this is an OpenAPI document, which is no schema. To check requests and responses, use the option validators.',
+    )
+  }
   const linked = await linkReferences(
     schema,
     location,
@@ -188,13 +214,21 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
-  const {links, documents, pointerOf} = linked
+  const {links, documents, pointerOf, nodeAt, eachSchema} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
+  /** An OpenAPI document as it was written, of which `schema` describes the types then */
+  const api = isApi ? schema : undefined
+  if (api) {
+    readDiscriminators(api, links, nodeAt)
+    eachSchema(useTitlesAsComments)
+    schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
+    documents.find(_ => _.root === api)!.root = schema
+  }
   if (set?.isOneFile) {
     documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
   }
   const externalTags = new ExternalTags(pointerOf)
-  for (const {root} of documents) {
+  for (const root of [...documents.map(_ => _.root), ...(api ? [api] : [])]) {
     prenormalizeDocument(root)
   }
   const origins = new Origins()
@@ -210,6 +244,9 @@ export async function dereference(
     documents.map(_ => _.root),
     _ => links.get((_ as JSONSchema).$ref!)?.target?.node,
   )
+  if (api && removeOptionalIfDefaultExists) {
+    dropSharedDefaults(links, pointerOf)
+  }
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }
@@ -270,6 +307,9 @@ async function linkWritten(
   })
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
+  if (isOpenAPI(root)) {
+    readDiscriminators(root, linked.links, linked.nodeAt)
+  }
   return {
     linked,
     root,

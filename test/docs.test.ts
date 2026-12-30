@@ -37,6 +37,8 @@ const isProgram = ({language, code}: Example) =>
 const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
 // And `./person.js`, with validators
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
+// And `./api.js`
+const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
 
 test('the docs only link to files that are in the npm package', () => {
   const {files}: {files: string[]} = JSON.parse(readFileSync('package.json', 'utf8'))
@@ -79,6 +81,7 @@ declare function loadSchema(url: string): Promise<string>
   let program: ts.Program
   beforeAll(async () => {
     sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {validators: true}))
+    sources.set(resolve('api.ts'), await compile(API, 'Api', {validators: true}))
     program = ts.createProgram([...sources.keys()], options, host)
   })
 
