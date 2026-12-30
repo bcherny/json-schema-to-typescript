@@ -941,7 +941,11 @@ function disagreeOnValues(ast: TInterface, options: Options): boolean {
       if (param === other) {
         continue
       }
-      if (isReadonly(param.isReadOnly, options) !== isReadonly(other.isReadOnly, options)) {
+      if (
+        isReadonly(param.isReadOnly, options) !== isReadonly(other.isReadOnly, options) ||
+        // (`any & string` is `any`)
+        isAny(param.ast) !== isAny(other.ast)
+      ) {
         return false
       }
       const isSame = isSameValue(param.ast, other.ast)
@@ -956,7 +960,7 @@ function disagreeOnValues(ast: TInterface, options: Options): boolean {
         return false
       }
       isDisagreement ||= own.has(key)
-        ? !isSame && !isAny(other.ast) && !haveAll(values!, others!)
+        ? !isSame && !haveAll(values!, others!)
         : !isSame || param.isRequired !== other.isRequired
     }
   }

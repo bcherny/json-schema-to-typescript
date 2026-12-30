@@ -14,6 +14,7 @@ test.each<[name: string, ...bases: object[]]>([
   ['no value is left', object({a: {const: 'x'}}), object({a: {const: 'y'}})],
   ['no value is left of three', object({a: string}), object({a: {const: 'x'}}), object({a: {const: 'y'}})],
   ['one is a tsType', object({a: {tsType: 'Date'}}), object({a: string})],
+  ['one is any', object({a: {tsType: 'any'}}), object({a: string})],
   ['one is an enum', object({a: colors}), object({a: letters})],
   ['lists of different types', object({list: {...list, minItems: 1}}), object({list: {type: 'array', items: letters}})],
   ['a type for all other properties', object({}, {additionalProperties: letters}), object({mode: string})],
