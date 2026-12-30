@@ -1038,7 +1038,7 @@ class ValidatorGenerator {
       const isTypeEnough =
         isRequired &&
         isPlainObject(property) &&
-        typesOf(property as Schema) &&
+        typesOf(this.read(property as object)) &&
         !hasReference(property) &&
         this.isInlined(property as Schema, x)
       const inner = this.check(property, x, keys, scope, undefined, {

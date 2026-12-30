@@ -239,6 +239,7 @@ suite('json2ts with a config file', () => {
       expect(stderr).toContain('run json2ts - (with a dash)')
       expect(p.read('out.ts')).toBe('')
     }
+    p.succeed()
     expect(p.run(['--check'], {input: 'a.json\n'})).toMatchObject({status: 0, stderr: ''})
   })
 

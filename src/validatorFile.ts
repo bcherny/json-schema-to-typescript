@@ -120,9 +120,11 @@ export function printValidators(
     return comments
   }
   const taken = new Set(types.map(_ => _.standaloneName))
-  // (what the banner imports. One letter is only a variable within our functions, which nothing in there needs)
-  const banner = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*|"[^"\n]*"|'[^'\n]*'/g, '')
-  const imported = namesIn(banner).filter(_ => _.length > 1)
+  // (one letter is only a variable within our functions, which nothing in there needs)
+  const code = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
+  const imported = [...code.matchAll(/\bimport\s([^'"]*?)\bfrom\b/g)]
+    .flatMap(([, names]) => namesIn(names.replace(/[^\s,{]+\s+as\s/g, '')))
+    .filter(_ => _.length > 1)
   const clash = imported.find(isInternalName)
   if (clash !== undefined) {
     throw new UserError(
@@ -149,7 +151,7 @@ export function printValidators(
     )
   }
   const start = limitsTries ? 'tries = 0' : ''
-  const code = [
+  const printed = [
     ...roots.map(
       ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
     ),
@@ -160,7 +162,7 @@ export function printValidators(
   ]
   return [
     ...comments,
-    ...code.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
+    ...printed.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
   ]
 }
 

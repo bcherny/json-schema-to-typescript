@@ -359,6 +359,8 @@ suite('keywords as older drafts and OpenAPI have them', () => {
     const type = ['string', {type: 'object', properties: {a: {type: 'number', required: true}}}]
     for (const $schema of ['http://json-schema.org/draft-03/schema#', undefined]) {
       expect(await valid({$schema, type}, ['a', 1, {a: 1}, {}])).toEqual(['a', {a: 1}])
+      const inRequired = {$schema, type: 'object', properties: {p: {type}}, required: ['p']}
+      expect(await valid(inRequired, [{p: 'a'}, {p: 1}, {}])).toEqual([{p: 'a'}])
     }
   })
 
@@ -833,6 +835,9 @@ suite('which types get a validator', () => {
     const code = await generate(schema, {bannerComment: "// a size\nimport {Set, z} from 'size'"})
     expect(code).toContain('new globalThis.Set<any>(')
     expect(code).not.toMatch(/new Set\b/)
+    await generate(schema, {
+      bannerComment: "import * as size1 from 'a'; import {size as sizeOf} from 'lodash'\nsize1.size",
+    })
     await expect(generate(schema, {bannerComment: "import {validator} from 'a'"})).rejects.toThrow(
       `can't have the name "validator"`,
     )
