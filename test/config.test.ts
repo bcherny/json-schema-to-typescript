@@ -2,7 +2,6 @@ import {afterEach, describe, expect, test} from 'bun:test'
 import {ChildProcess, spawn, spawnSync} from 'child_process'
 import {
   closeSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
