@@ -107,6 +107,9 @@ export function kindIn(kind: ApiKind, key: string): ApiKind | 'map' | 'schema' |
  */
 export function useTitlesAsComments(schema: JSONSchema, key: string | undefined): void {
   delete schema.$id // (references to it are linked)
+  if (typeof schema.id === 'string') {
+    delete schema.id
+  }
   const {title, description} = schema
   if (title === undefined) {
     return
@@ -129,11 +132,13 @@ export function useTitlesAsComments(schema: JSONSchema, key: string | undefined)
  * https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
  *
  * @param nodeAt what a reference would lead to, if it were in `from`
+ * @param keep is called with each schema before it is changed
  */
 export function readDiscriminators(
   document: unknown,
   links: Links,
   nodeAt: ($ref: string, from: object) => unknown,
+  keep: (schema: object) => void,
 ): void {
   const schemas = resolvedIn(componentsOf(document as Node, links), 'schemas', links)
   const names = new Map<unknown, string>()
@@ -150,7 +155,10 @@ export function readDiscriminators(
   }
   /** The schema that a member of a list stands for, whatever it adds to that */
   const targetOf = (member: unknown): unknown => follow(linkOf(member)?.target ? linkOf(member)!.target!.node : member)
-  for (const nodeOf of [(_: string) => schemas[_], (_: string) => follow(schemas[_])]) {
+  // (a file is named after the one that refers to it, and not after another name for that)
+  const direct = (_: string) =>
+    (Object.keys(Object(schemas[_])).every(isDescribing) && linkOf(schemas[_])?.target?.node) || schemas[_]
+  for (const nodeOf of [(_: string) => schemas[_], direct, (_: string) => follow(schemas[_])]) {
     Object.keys(schemas).forEach(_ => names.has(nodeOf(_)) || names.set(nodeOf(_), _))
   }
 
@@ -183,7 +191,7 @@ export function readDiscriminators(
     visit(linkOf(node)?.target?.node)
   }
   visit(document)
-  leaveOutHeirs(heirs, targetOf)
+  leaveOutHeirs(heirs, targetOf, keep)
   if (!unions.length) {
     return
   }
@@ -277,6 +285,7 @@ export function readDiscriminators(
     // (first those that have the property themselves, as others are made of them)
     const isOwn = ({node}: {node: Node}) => hasOwn(nodeIn(node, 'properties'), property)
     for (const {node, values, taken, isRequired, isMapped} of [...all.filter(isOwn), ...all.filter(_ => !isOwn(_))]) {
+      keep(node)
       setDiscriminator(node, property, values, taken, isRequired, isMapped, follow)
     }
   }
@@ -288,7 +297,11 @@ export function readDiscriminators(
  *
  * @param heirs the schemas that have each one in their `allOf`
  */
-function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member: unknown) => unknown): void {
+function leaveOutHeirs(
+  heirs: ReadonlyMap<unknown, Set<Node>>,
+  targetOf: (member: unknown) => unknown,
+  keep: (schema: object) => void,
+): void {
   const isOrHasHeirIn = (node: Node, listed: ReadonlySet<unknown>, passed = new Set<Node>()): boolean => {
     if (passed.has(node)) {
       return false
@@ -314,6 +327,7 @@ function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member
         key === 'discriminator' || (key !== '$ref' && isDescribing(key)) || left.includes(key)
       const copy = Object.fromEntries(Object.entries(parent as Node).filter(([_]) => !isLeft(_)))
       copies.push({copy, parent: parent as Node})
+      keep(child)
       if (typeof child.$ref === 'string' && targetOf(child) === parent) {
         child.allOf = [{$ref: child.$ref}, ...(Array.isArray(child.allOf) ? child.allOf : [])]
         delete child.$ref
@@ -338,11 +352,27 @@ function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member
  * property is there
  */
 export function dropSharedDefaults(links: Links, pointerOf: PointerOf): void {
-  for (const {target} of links.values()) {
-    // (what is a property itself keeps its own)
-    if (isPlainObject(target?.node) && pointerOf(target!.node as object)?.slice(-2)[0] !== 'properties') {
+  for (const {kind, target} of links.values()) {
+    // (what is a property itself keeps its own, see `markSharedDefaults`)
+    if (
+      kind === 'schema' &&
+      isPlainObject(target?.node) &&
+      pointerOf(target!.node as object)?.slice(-2)[0] !== 'properties'
+    ) {
       delete (target!.node as Node).default
     }
+  }
+}
+
+/** The same for what refers to another property, whose `default` is that one's own */
+export function markSharedDefaults(schema: JSONSchema): void {
+  const properties = nodeIn(schema as Node, 'properties')
+  const shared = Object.keys(properties).filter(_ => {
+    const property = properties[_]
+    return isPlainObject(property) && hasOwn(property as Node, '$ref') && !hasOwn(property as Node, 'default')
+  })
+  if (shared.length) {
+    setMark(schema, {...schema[Api], withoutDefault: new Set(shared)})
   }
 }
 
@@ -546,7 +576,7 @@ class ApiReader {
     for (const section of ['responses', 'parameters', 'requestBodies', 'headers', 'pathItems', 'callbacks']) {
       this.nameAll(this.in(components, section), `components${this.at(section)}`)
     }
-    this.nameAll(this.in(document, 'paths'), 'paths')
+    this.nameAll(withoutExtensions(this.in(document, 'paths')), 'paths')
 
     const schemas = this.in(components, 'schemas')
     Object.values(schemas).forEach(_ => this.componentSchemas.add(_))
@@ -672,7 +702,7 @@ class ApiReader {
     const {target, beside} = this.follow(node)
     const name = isDeclaration && target === node ? undefined : this.names.get(target)
     if (name !== undefined) {
-      return describe({tsType: name}, {...target, ...beside})
+      return describe(typeCalled(name), {...target, ...beside})
     }
     if (this.reading.has(target)) {
       return {} // (in circles, and with no name to refer to)
@@ -718,7 +748,7 @@ class ApiReader {
     const known = this.operationNames.get(operation)
     // (paths can share an operation, with a `$ref` or in YAML, and have other parameters)
     if (known !== undefined && isSameMap(shared, this.sharedParameters.get(operation)!)) {
-      return describe({tsType: known}, operation)
+      return describe(typeCalled(known), operation)
     }
     // (two that share an id are a mistake, but one that many documents have)
     if (typeof operationId !== 'string' || hasOwn(this.operations, operationId)) {
@@ -736,7 +766,7 @@ class ApiReader {
     this.sharedParameters.set(operation, shared)
     setOwn(this.operations, operationId, {}) // (its place in the list)
     setOwn(this.operations, operationId, this.describeOperation(operation, shared))
-    return describe({tsType: name}, operation)
+    return describe(typeCalled(name), operation)
   }
 
   private describeOperation(operation: Node, shared: Map<string, Node>): JSONSchema {
@@ -983,6 +1013,11 @@ function object(properties: Record<string, unknown>, required = Object.keys(prop
   return mark ? setMark(schema, mark) : schema
 }
 
+/** (its text is ours, whatever is in the names in it) */
+function typeCalled(name: string): JSONSchema {
+  return setMark({tsType: name}, {isOurType: true})
+}
+
 function named(name: string, schema: JSONSchema): JSONSchema {
   return setMark(schema, {...schema[Api], name})
 }
@@ -991,6 +1026,16 @@ function named(name: string, schema: JSONSchema): JSONSchema {
 function setMark(schema: JSONSchema, mark: ApiMark): JSONSchema {
   schema[Api] = mark
   return schema
+}
+
+/** For a schema that is made of `own` and what that adds to, `base` */
+export function mergeMarks(schema: JSONSchema, own: JSONSchema, base: JSONSchema): void {
+  if (own[Api] || base[Api]) {
+    const properties = nodeIn(own as Node, 'properties')
+    const inherited = [...(base[Api]?.withoutDefault ?? [])].filter(_ => !hasOwn(Object(properties[_]), 'default'))
+    const withoutDefault = new Set([...inherited, ...(own[Api]?.withoutDefault ?? [])])
+    setMark(schema, {...base[Api], ...own[Api], withoutDefault})
+  }
 }
 
 function copyMark(from: JSONSchema, to: JSONSchema): JSONSchema {

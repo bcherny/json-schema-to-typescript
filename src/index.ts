@@ -39,7 +39,7 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {assertCanHoldCode, validateOptions} from './optionValidator'
+import {assertCanHoldCode, OnlySimpleTypes, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
@@ -522,6 +522,7 @@ async function parseDocument(
     // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
     _options.additionalProperties = options.additionalProperties ?? false
     _options.unreachableDefinitions = true
+    Object.assign(_options, {[OnlySimpleTypes]: true})
   }
 
   readVerbose()

@@ -18,6 +18,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const picker = $<HTMLSelectElement>('example')
 
 let options: Options = {}
+/** Whether what was compiled last is an OpenAPI document, in which objects are closed unless it or the option says otherwise */
+let isOpenAPI = false
 /** The example that is shown, until it is edited */
 let example: {id: string; schema: string} | undefined
 /** The sites that `$ref`s may download from. Not in the link, so that a link can't allow any */
@@ -55,6 +57,10 @@ function show(response: Response) {
   $('message').textContent = [notice, problem?.message].filter(Boolean).join('\n')
   const host = problem?.host
   $('allow').hidden = !host
+  if ('isOpenAPI' in response) {
+    isOpenAPI = response.isOpenAPI
+    showOptions('additionalProperties')
+  }
   $('output').classList.toggle('stale', Boolean(problem))
   $('time').textContent = 'ms' in response ? duration(response.ms) : ''
   if (host) {
@@ -287,7 +293,8 @@ const controls = OPTIONS.map(option => {
   control.element.addEventListener('change', () => {
     const value = control.get()
     const {[option.key]: _, ...others} = options
-    options = value === undefined || value === option.default ? others : {...others, [option.key]: value}
+    const isDefault = value === option.default && option.key !== 'additionalProperties'
+    options = value === undefined || isDefault ? others : {...others, [option.key]: value}
     update()
   })
   return {option, control}
@@ -317,9 +324,10 @@ function createControl({key, default: standard, choices}: Option): {
   return {element, get: () => element.checked, set: value => (element.checked = Boolean(value))}
 }
 
-function showOptions() {
-  for (const {option, control} of controls) {
-    control.set(options[option.key] ?? option.default)
+function showOptions(only?: string) {
+  for (const {option, control} of controls.filter(_ => only === undefined || _.option.key === only)) {
+    const standard = option.key === 'additionalProperties' ? !isOpenAPI : option.default
+    control.set(options[option.key] ?? standard)
   }
 }
 

@@ -6,7 +6,7 @@ import {type Patterns, patternsFor} from './patterns'
 import {impliedTypes, namedTypes, saidTypes, typeOfValue} from './saidTypes'
 import {isCompound, LinkedJSONSchema} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
-import {hasOwn, isPlainObject, TYPE_NAMES} from './utils'
+import {givesDefault, hasOwn, isPlainObject, TYPE_NAMES} from './utils'
 
 type Schema = LinkedJSONSchema
 
@@ -264,8 +264,7 @@ function findUnions(
   // With a `default`, a property that a valid object doesn't have is there in its type
   const isDefaulted = memo(
     (key: string) =>
-      options.removeOptionalIfDefaultExists &&
-      (!isAlone || elsewhere(key).some(_ => isPlainObject(_) && 'default' in _)),
+      options.removeOptionalIfDefaultExists && (!isAlone || [...everywhere].some(_ => givesDefault(_, key))),
   )
   /** Whether nothing but a `then` or `else` says what the property is */
   const isUnknown = memo(

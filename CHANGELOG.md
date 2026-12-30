@@ -27,6 +27,7 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validato
 ### Also in this version
 
 - **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+- **Standard input can be YAML,** for schemas too: `cat openapi.yaml | npx json2ts > api.ts`.
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
 - **`json2ts` says what it wrote,** such as `Wrote person.d.ts with Person and Address (95 ms)`. Before, it printed nothing. The line goes to standard error, so scripts that read standard output don't notice ([#1035](https://github.com/bcherny/json-schema-to-typescript/pull/1035)).

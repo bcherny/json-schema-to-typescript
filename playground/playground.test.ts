@@ -49,6 +49,11 @@ describe('links', () => {
   })
 })
 
+test('a link keeps that extra properties are allowed, which is not the default for an OpenAPI document', async () => {
+  const state = {schema: '{}', options: {additionalProperties: true}}
+  expect(await fromHash(await toHash(state))).toEqual(state)
+})
+
 test('the options have the defaults of the library', () => {
   const {style, ...others} = DEFAULT_OPTIONS
   const defaults = {...others, ...Object.fromEntries(Object.entries(style).map(([key, _]) => [`style.${key}`, _]))}

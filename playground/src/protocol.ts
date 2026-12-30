@@ -8,7 +8,7 @@ export interface Request {
   hosts: string[]
 }
 
-export type Response = {id: number} & ({typescript: string; ms: number} | {problem: Problem})
+export type Response = {id: number} & ({typescript: string; ms: number; isOpenAPI: boolean} | {problem: Problem})
 
 export interface Problem {
   message: string
