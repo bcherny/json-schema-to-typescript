@@ -1430,6 +1430,18 @@ suite('CLI', () => {
     "--validators writes code, which a .d.ts file can't have. Use --output ./test/resources/Validators.ts instead.",
   )
 
+  test('--validateFormats is up to the schema, unless it is given', async () => {
+    const generate = async (schema: string, flags = '') =>
+      (await run(`node ${CLI} --validators ${flags}`, schema)).stdout
+    const [older, newer] = ['draft-07', 'draft/2020-12'].map(
+      _ => `{"$schema": "https://json-schema.org/${_}/schema", "type": "string", "format": "date"}`,
+    )
+    expect(await generate(older)).toContain('isDate(')
+    expect(await generate(newer)).not.toContain('isDate(')
+    expect(await generate(newer, '--validateFormats')).toContain('isDate(')
+    expect(await generate(older, '--no-validateFormats')).not.toContain('isDate(')
+  })
+
   test('--validators writes .ts files to a directory, and replaces none that somebody wrote', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'validators-'))
     try {

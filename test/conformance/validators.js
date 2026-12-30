@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Runs the validators that we generate on the required tests of the official JSON-Schema-Test-Suite: each has a schema,
- * a value and whether that is valid. It fails if an answer is wrong that KNOWN doesn't have, or right that it has.
+ * Runs the validators that we generate on the required tests of the official JSON-Schema-Test-Suite, and on the optional
+ * ones for the formats that we check: each has a schema, a value and whether that is valid. It fails if an answer is wrong that KNOWN doesn't have, or right that it has.
  *
  *   bun run build:server
  *   node test/conformance/validators.js [<part of the id of a group, such as draft7/ref.json>]
@@ -25,6 +25,8 @@ const KNOWN = {
     VOCABULARY,
 }
 
+const FORMATS = ['date', 'date-time', 'email', 'time', 'uri', 'uuid'].map(_ => `format/${_}`)
+
 main().catch(e => {
   console.error(e)
   process.exit(1)
@@ -45,13 +47,17 @@ async function main() {
   }
   const [failures, seen] = [new Set(), new Set()]
   let count = 0
-  for (const {id, draft, file, description, schema, tests} of loadSuite(suite)) {
+  for (const {id, draft, file, description, schema, tests} of [...loadSuite(suite), ...loadSuite(suite, FORMATS)]) {
     if (!id.includes(filter)) continue
     const name = `${draft}/${file}: ${description}`
     const typed = typeof schema === 'object' ? {$schema: $SCHEMAS[draft], ...schema} : schema
+    // The suite tests that formats aren't checked by default in any draft. Up to draft 7, the specification wants them to be:
+    // https://json-schema.org/draft-07/draft-handrews-json-schema-validation-01#section-7.2
+    const isOlder = /^draft\d$/.test(draft)
+    const validateFormats = file.startsWith('optional/') ? true : isOlder && file === 'format.json' ? false : undefined
     let validator
     try {
-      validator = Object.values(loadValidators(await compile(typed, 'Root', options)))[0]
+      validator = Object.values(loadValidators(await compile(typed, 'Root', {...options, validateFormats})))[0]
     } catch (e) {
       failures.add(`${name}: ${e.message}`)
       continue

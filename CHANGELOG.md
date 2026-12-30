@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.1.0
 
-- **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
+- **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it, dates and emails included. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
 
   ```sh
   npx json2ts -i person.json -o person.ts --validators

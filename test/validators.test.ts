@@ -483,6 +483,62 @@ suite('large unions', () => {
   })
 })
 
+suite('formats', () => {
+  const [draft7, draft2020] = [
+    'http://json-schema.org/draft-07/schema#',
+    'https://json-schema.org/draft/2020-12/schema',
+  ]
+  const values = ['2026-12-30', '2026-02-30', 'yesterday', 1]
+  const right = ['2026-12-30', 1]
+
+  // (test/conformance/validators.js has the official test cases)
+  test('are checked in the drafts that want them to be, or as the option says', async () => {
+    const date = {format: 'date'}
+    expect(await valid(date, values)).toEqual(right)
+    expect(await valid({$schema: draft7, ...date}, values)).toEqual(right)
+    expect(await valid({$schema: draft2020, ...date}, values)).toEqual(values)
+    expect(await valid({$schema: draft2020, ...date}, values, {validateFormats: true})).toEqual(right)
+    expect(await valid(date, values, {validateFormats: false})).toEqual(values)
+    expect(await valid({format: 'toString'}, ['a'])).toEqual(['a'])
+  })
+
+  test('are checked beside other keywords', async () => {
+    expect(await valid({anyOf: [{format: 'date'}, {const: 'yesterday'}]}, values)).toEqual([
+      '2026-12-30',
+      'yesterday',
+      1,
+    ])
+    expect(await valid({type: 'string', nullable: true, format: 'date'}, [...values, null])).toEqual([
+      '2026-12-30',
+      null,
+    ])
+    const definitions = {Text: {type: 'string'}}
+    expect(await valid({$ref: '#/definitions/Text', format: 'date', definitions}, values)).toEqual(['2026-12-30'])
+  })
+
+  test('a comment says if they are not checked, unless that was asked for', async () => {
+    const compiled = (schema: object, options?: Partial<Options>) =>
+      compile(schema, 'A', {validators: true, ...options})
+    const newer = {$schema: draft2020, type: 'string', format: 'date'}
+    expect(await compiled(newer)).toContain("// Formats, such as date, aren't checked")
+    for (const code of [
+      await compiled(newer, {validateFormats: false}),
+      await compiled(newer, {validateFormats: true}),
+      await compiled({...newer, format: 'color'}),
+      await compiled({type: 'string', format: 'date'}),
+    ]) {
+      expect(code).not.toContain('// Formats')
+    }
+  })
+
+  test('make two schemas with one type differ', async () => {
+    const Id = {title: 'Id', type: 'object', properties: {a: {type: 'string', format: 'uuid'}}}
+    const other = {...Id, properties: {a: {type: 'string', format: 'email'}}}
+    const code = await compile({type: 'object', properties: {x: Id, y: other}}, 'Root', {validators: true})
+    expect(code).toMatch(/No validator for Id|export const Id1/)
+  })
+})
+
 suite('long lists', () => {
   const names = Array.from({length: 120}, (_, i) => `p${i}`)
   const all = Object.fromEntries(names.map(_ => [_, 1]))
@@ -541,6 +597,11 @@ suite('errors', () => {
       unevaluatedProperties: false,
     })
     expect(root.errors({a: 'a', x: 1, zzz: 1}).map(_ => _.path)).toEqual([['x'], ['zzz']])
+  })
+
+  test('say what a format wants', async () => {
+    const root = await rootOf({type: 'object', properties: {born: {type: 'string', format: 'date'}}})
+    expect(root.errors({born: 'yesterday'})).toEqual([{message: 'must be a date, such as 2026-12-30', path: ['born']}])
   })
 
   test('blame no key that the right kind, number or list would allow', async () => {

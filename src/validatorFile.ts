@@ -5,7 +5,7 @@ import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
 import {hasOwn, isPlainObject, UserError} from './utils'
-import {generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
+import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
 /*
  * With the `validators` option, a file has a value next to each type, with the same name:
@@ -95,11 +95,12 @@ export function printValidators(
   types: ASTWithStandaloneName[],
   documents: DereferencedDocuments,
   root: AST,
-  {semi = true}: Partial<Style>,
+  {style: {semi = true}, validateFormats}: {style: Partial<Style>; validateFormats?: boolean | null},
   /** What else is in the file */
   text: string,
 ): string[] {
   const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
+  documents = {...documents, linked: {...documents.linked, validateFormats}}
   const roots: ValidatorRoot[] = []
   const comments: string[] = []
   for (const type of [...own, ...others]) {
@@ -120,7 +121,7 @@ export function printValidators(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
     )
   }
-  const {declarations, checks, limitsTries, withGlobals} = generateValidators(
+  const {declarations, checks, limitsTries, skipsFormats, withGlobals} = generateValidators(
     roots,
     documents.linked,
     documents.root,
@@ -128,6 +129,11 @@ export function printValidators(
   )
   const [issue, validator] = ['Issue', 'Validator'].map(_ => freeName(_, new Set([...taken, ...namesIn(text)])))
   const named = (code: string) => code.replace(/\bIssue\b/g, issue).replace(/\bValidator\b/g, validator)
+  if (skipsFormats) {
+    comments.push(
+      "// Formats, such as date, aren't checked: from draft 2019-09 on, JSON Schema has that off by default. The option validateFormats turns it on.",
+    )
+  }
   const start = limitsTries ? 'tries = 0' : ''
   const code = [
     ...roots.map(
@@ -170,7 +176,8 @@ function schemaFor(
 }
 
 /** Whether a schema adds to what it refers to, but has the name of that */
-function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boolean {
+function isUseOf(schema: unknown, name: string, linked: Linked): boolean {
+  const {links, pointerOf} = linked
   if (!isPlainObject(schema) || typeof (schema as {$ref?: unknown}).$ref !== 'string') {
     return false
   }
@@ -180,7 +187,7 @@ function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boo
     return false
   }
   const rest = Object.entries(schema as object).filter(
-    ([_, held]) => _ !== '$ref' && !SILENT.has(_) && !(held === true && OPEN.has(_)),
+    ([_, held]) => _ !== '$ref' && !isSilent(_, schema, linked) && !(held === true && OPEN.has(_)),
   )
   const targets = new Set<{$ref?: string; title?: unknown}>()
   for (let next: typeof target = target; isPlainObject(next) && !targets.has(next!);) {
@@ -203,12 +210,13 @@ function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boo
 }
 
 /** What a schema that is only a `$ref` leads to */
-function follow(schema: unknown, {links}: Linked): unknown {
+function follow(schema: unknown, linked: Linked): unknown {
   const seen = new Set<unknown>()
   while (isPlainObject(schema) && !seen.has(schema)) {
     seen.add(schema)
-    const [key, ...others] = Object.keys(schema as object).filter(_ => !SILENT.has(_))
-    const target = key === '$ref' && !others.length ? links.get((schema as {$ref: string}).$ref)?.target : undefined
+    const [key, ...others] = Object.keys(schema as object).filter(_ => !isSilent(_, schema, linked))
+    const target =
+      key === '$ref' && !others.length ? linked.links.get((schema as {$ref: string}).$ref)?.target : undefined
     if (!target) {
       break
     }
@@ -217,7 +225,11 @@ function follow(schema: unknown, {links}: Linked): unknown {
   return schema
 }
 
-/** Keywords that no value is checked by */
+function isSilent(key: string, schema: unknown, linked: Linked): boolean {
+  return SILENT.has(key) && !(key === 'format' && isFormatChecked(schema as object, linked))
+}
+
+/** Keywords that no value is checked by (except for some a `format`) */
 const SILENT = new Set([
   ...ANNOTATION_KEYWORDS,
   'title',
@@ -265,7 +277,7 @@ function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Ma
   }
   comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
   const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)
-  const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(_ => !SILENT.has(_)))
+  const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(key => !isSilent(key, _, linked)))
   return (
     keys.length === otherKeys.length &&
     keys.every(key => {

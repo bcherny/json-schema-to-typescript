@@ -153,6 +153,11 @@ export interface Options {
    * `Person.is(value)`, `Person.parse(value)` and `Person.errors(value)`. The output is then a `.ts` file.
    */
   validators: boolean
+  /**
+   * With `validators`: whether they check a string's `format`, such as `date`. By default, that is up to the JSON Schema
+   * draft in `$schema`: they do, unless it is 2019-09 or later.
+   */
+  validateFormats?: boolean
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -192,6 +197,7 @@ export const DEFAULT_OPTIONS: Options = {
   undefinedOptionalProperties: false,
   unknownAny: true,
   validators: false,
+  validateFormats: undefined,
 }
 
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
@@ -397,7 +403,7 @@ export async function compileDocument(
           [...types, ...interfaces, ...enums.flat()],
           written,
           ast,
-          options.style,
+          options,
           [options.bannerComment, ...declarations].join('\n'),
         )
       : []

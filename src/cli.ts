@@ -118,10 +118,12 @@ main(
       'undefinedOptionalProperties',
       'unknownAny',
       'unreachableDefinitions',
+      'validateFormats',
       'validators',
       'watch',
     ],
-    default: defaultOptions,
+    // (minimist takes a boolean without a default for `false`, and this one's is up to the schema)
+    default: {...defaultOptions, validateFormats: null},
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
     // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
@@ -1181,6 +1183,10 @@ Boolean values can be set to false using the 'no-' prefix.
   --validators
       Also generate code that checks data against each type, as in
       Person.parse(data). The output is then a .ts file. (Experimental)
+  --validateFormats
+      With --validators: check formats, such as date, for every draft of JSON Schema.
+      By default, they are checked unless $schema is 2019-09 or later
+      (--no-validateFormats: never)
   --watch
       Keep running, and update OUT_FILE when a schema or a file that it refers to
       changes

@@ -9,6 +9,8 @@ export interface Linked {
   dynamicLinks: ReadonlyMap<object, DynamicLink>
   resourceOf: (node: unknown) => Resource | undefined
   pointerOf: PointerOf
+  /** Whether to check each `format`. By default, the draft of the schema says so */
+  validateFormats?: boolean | null
 }
 
 /** A schema that gets a validator of its own, under a name that is safe to use in code */
@@ -44,7 +46,7 @@ const OBJECT = [
   'minProperties',
 ].concat(['maxProperties', 'dependencies', 'dependentRequired', 'dependentSchemas'])
 const ARRAY = ['items', 'prefixItems', 'additionalItems', 'contains', 'minItems', 'maxItems', 'uniqueItems']
-const STRING = ['minLength', 'maxLength', 'pattern']
+const STRING = ['minLength', 'maxLength', 'pattern', 'format']
 const NUMBER = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf']
 /** The rest of what says anything about a value */
 const ANY = [
@@ -76,6 +78,35 @@ const MAX_VISITS = 1e5
 
 /** Once a function has this many schemas in it, those that follow get their own: TypeScript takes long to check one */
 const MAX_INLINE = 400
+
+/** A text that is a regular expression, made of others. (Each takes linear time, as no part can match in two ways) */
+const regex = (...parts: string[]) => `/^${parts.join('')}$/i`
+const IPV4 = String.raw`(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!])|(?=]))){4}`
+/** (without counting the parts) */
+const IPV6 = String.raw`(?:[\da-f]{0,4}:){2,7}(?:[\da-f]{0,4}(?=])|${IPV4})`
+const ATOM = "[\\w!#$%&'*+/=?^`{|}~-]+"
+const LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`
+const EMAIL = regex(
+  String.raw`(?:${ATOM}(?:\.${ATOM})*|"(?:[ !#-[\]-~]|\\[ -~])*")@`,
+  String.raw`(?:${LABEL}(?:\.${LABEL})*|\[(?:${IPV4}|ipv6:${IPV6})])`,
+)
+/** Characters of a URI, with these besides those that may be anywhere in it */
+const characters = (others: string) => String.raw`(?:[\w.~!$&'()*+,;=${others}-]|%[\da-f]{2})*`
+const URI = regex(
+  String.raw`[a-z][a-z\d+.-]*:`,
+  String.raw`(?:\/\/(?:${characters(':')}@)?(?:\[(?:${IPV6}|v[\da-f]+\.[\w.~!$&'()*+,;=:-]+)]|${characters('')})(?::\d*)?(?![^/?#])|(?!\/\/))`,
+  String.raw`${characters(':@/')}(?:\?${characters(':@/?')})?(?:#${characters(':@/?')})?`,
+)
+
+/** The formats that are checked: the function that does it, and what the value must be */
+const FORMATS: Record<string, [check: string, message: string]> = {
+  date: ['isDate', 'a date, such as 2026-12-30'],
+  'date-time': ['isDateTime', 'a date and time with a time zone, such as 2026-12-30T12:00:00Z'],
+  email: ['isEmail', 'an email address'],
+  time: ['isTime', 'a time with a time zone, such as 12:00:00Z'],
+  uri: ['isUri', 'a URI, such as https://example.com'],
+  uuid: ['isUuid', 'a UUID'],
+}
 
 /** What the code around a check has seen to */
 interface Known {
@@ -180,6 +211,39 @@ function digits(n: number): [any, number] {
   const [whole, rest = ""]: any[] = digits.split(".")
   return [big(whole + rest), +exponent - rest.length]
 }`,
+  },
+  // Dates and times as in RFC 3339, which JSON Schema refers to
+  isDate: {
+    code: `function isDate(s: string): boolean {
+  const found = /^(\\d{4})-(\\d\\d)-(\\d\\d)$/.exec(s)
+  if (!found) return false
+  const [year, month, day]: any[] = found.slice(1).map(Number)
+  const isLeap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = month === 2 ? (isLeap ? 29 : 28) : 30 + ((month + (month >> 3)) & 1)
+  return month > 0 && month < 13 && day > 0 && day <= days
+}`,
+  },
+  // (a leap second is the last one of a day in UTC)
+  isTime: {
+    code: `function isTime(s: string): boolean {
+  const found = /^(\\d\\d):(\\d\\d):(\\d\\d)(?:\\.\\d+)?(?:z|([+-])(\\d\\d):(\\d\\d))$/i.exec(s)
+  if (!found) return false
+  const [hour, minute, second, , hours, minutes]: any[] = found.slice(1).map(_ => Number(_ || 0))
+  if (hour > 23 || minute > 59 || second > 60 || hours > 23 || minutes > 59) return false
+  const offset = (hours * 60 + minutes) * (found[4] === "-" ? -1 : 1)
+  return second < 60 || (hour * 60 + minute - offset + 1) % 1440 === 0
+}`,
+  },
+  isDateTime: {
+    code: `const isDateTime = (s: string) => /^.{10}t/i.test(s) && isDate(s.slice(0, 10)) && isTime(s.slice(11))`,
+    needs: ['isDate', 'isTime'],
+  },
+  // As in RFC 5321, section 4.1.2
+  isEmail: {code: `const isEmail = (s: string) => ${EMAIL}.test(s)`},
+  // As in RFC 3986, appendix A
+  isUri: {code: `const isUri = (s: string) => ${URI}.test(s)`},
+  isUuid: {
+    code: `const isUuid = (s: string) => /^[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}$/i.test(s)`,
   },
   // (in characters, not in the halves that JavaScript counts)
   size: {
@@ -286,7 +350,13 @@ export function generateValidators(
   root: unknown,
   /** The names of the types in the file */
   taken: ReadonlySet<string> = new Set(),
-): {declarations: string[]; checks: string[]; limitsTries: boolean; withGlobals: (code: string) => string} {
+): {
+  declarations: string[]
+  checks: string[]
+  limitsTries: boolean
+  skipsFormats: boolean
+  withGlobals: (code: string) => string
+} {
   const generator = new ValidatorGenerator(
     linked,
     taken,
@@ -299,6 +369,7 @@ export function generateValidators(
     declarations,
     checks: checks.map(_ => (generator.recalls(_) ? `/* @__PURE__ */ fresh(${_})` : _)),
     limitsTries: generator.uses('closest'),
+    skipsFormats: generator.skipsFormats,
     withGlobals: _ => generator.withGlobals(_),
   }
 }
@@ -356,6 +427,9 @@ class ValidatorGenerator {
   ) {
     this.isDynamic = [...linked.dynamicLinks.values()].some(_ => _.anchor !== undefined)
   }
+
+  /** Whether there is a `format` that isn't checked, as the draft says so */
+  skipsFormats = false
 
   uses(helper: string): boolean {
     return this.helpers.has(helper)
@@ -598,6 +672,10 @@ class ValidatorGenerator {
     if (schema.extends !== undefined) {
       schema.allOf = [...listOf(schema.allOf), ...[schema.extends as unknown].flat()] as Schema['allOf']
       delete schema.extends
+    }
+    if (schema.format !== undefined && !isFormatChecked(schema, this.linked)) {
+      this.skipsFormats ||= this.linked.validateFormats == null && hasOwn(FORMATS, String(schema.format))
+      delete schema.format
     }
     const $schema = this.draftOf(schema) ?? ''
     // (they mean nothing in the drafts that are known to lack them)
@@ -862,6 +940,10 @@ class ValidatorGenerator {
     if (typeof pattern === 'string') {
       code += `if (!${this.pattern(pattern)}.test(${v})) ${this.fail(literal(`must match the pattern ${pattern}`), path)}`
     }
+    if (schema.format !== undefined) {
+      const [check, message] = FORMATS[schema.format]
+      code += `if (!${check}(${v})) ${this.fail(literal(`must be ${message}`), path)}`
+    }
     // (a pattern may take long for a long text, so it only gets one that isn't)
     if (typeof maxLength === 'number' && !isLimited(schema)) {
       code = `if (${this.tooLong(schema, v, path)}${code && `else {\n${code}}\n`}`
@@ -1106,11 +1188,8 @@ class ValidatorGenerator {
     return Boolean(this.draftOf(schema)?.includes('2019-09'))
   }
 
-  /** The `$schema` that counts for a schema */
   private draftOf(schema: Schema): string | undefined {
-    const resource = this.linked.resourceOf(schema)
-    const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema
-    return typeof $schema === 'string' ? $schema : undefined
+    return draftOf(schema, this.linked)
   }
 
   private applicators(
@@ -1519,6 +1598,27 @@ function groupsIn(callees: Map<string, string[]>): string[][] {
   }
   callees.forEach((_, name) => order.has(name) || visit(name))
   return found
+}
+
+/** The `$schema` that counts for a schema */
+function draftOf(schema: Schema, {resourceOf}: Linked): string | undefined {
+  const resource = resourceOf(schema)
+  const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema
+  return typeof $schema === 'string' ? $schema : undefined
+}
+
+/**
+ * Whether the validators check the `format` of a schema. By default, that is up to its draft: up to draft 7, validators
+ * should do so (https://json-schema.org/draft-07/draft-handrews-json-schema-validation-01#section-7.2), and from 2019-09
+ * on, they must not (https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1)
+ */
+export function isFormatChecked(schema: object, linked: Linked): boolean {
+  const {format} = schema as Schema
+  return (
+    typeof format === 'string' &&
+    hasOwn(FORMATS, format) &&
+    (linked.validateFormats ?? !/draft\/20\d\d|spec\.openapis\.org/.test(draftOf(schema as Schema, linked) ?? ''))
+  )
 }
 
 /**
