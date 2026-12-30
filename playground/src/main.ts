@@ -62,7 +62,6 @@ function show(response: Response) {
     showOptions('additionalProperties')
   }
   $('output').classList.toggle('stale', Boolean(problem))
-  $('time').textContent = 'ms' in response ? duration(response.ms) : ''
   if (host) {
     $('allow').textContent = `Allow downloads from ${host}`
     $('allow').onclick = () => {
@@ -77,10 +76,6 @@ function show(response: Response) {
     output.setText('', false) // (what is there belongs to another schema)
   }
   linkOut()
-}
-
-function duration(ms: number): string {
-  return ms < 1 ? 'in under 1 ms' : ms < 1000 ? `in ${Math.round(ms)} ms` : `in ${(ms / 1000).toFixed(1)} s`
 }
 
 /** The links to other sites. What they need goes along only when they are clicked */

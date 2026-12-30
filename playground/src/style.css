@@ -12,7 +12,7 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 15px/1.4 var(--ui);
+  font: 14px/1.4 var(--ui);
 }
 
 main {
@@ -34,15 +34,14 @@ header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px 10px 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 16px 8px 24px;
 }
 
 h1 {
   flex: none;
   margin: 0;
-  font-size: 18px;
-  letter-spacing: -0.01em;
+  font-size: 14px;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -59,20 +58,21 @@ button,
 select,
 input[type='number'] {
   flex: none;
-  height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 14px;
   white-space: nowrap;
 }
 
 select {
+  field-sizing: content;
   max-width: 100%;
   background: var(--paper);
+  color: var(--quiet);
   text-overflow: ellipsis;
 }
 
@@ -83,25 +83,15 @@ select {
 
 button:hover,
 select:hover {
-  background: var(--hover);
+  background: var(--line);
 }
 
-.main {
-  border-color: transparent;
-  background: #f3f7fd;
-  color: #123a6e;
-  font-weight: 600;
+#options :is(button, select, input[type='number']) {
+  background: var(--soft);
 }
 
-.main:hover {
-  background: #ffffff;
-}
-
-#time {
-  color: var(--quiet);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.cm-editor {
+  --side: 8px;
 }
 
 .editor {
@@ -120,10 +110,8 @@ select:hover {
   gap: 12px;
   max-height: 40%;
   overflow: auto;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
-  background: light-dark(#7d1f2b, #5c1a24);
-  color: #ffffff;
+  padding: 8px 24px 16px;
+  color: var(--error);
 }
 
 #message {
@@ -138,10 +126,9 @@ footer {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px 24px;
-  padding: 9px 20px;
+  padding: 8px 24px;
   border-top: 1px solid var(--line);
   color: var(--quiet);
-  font-size: 13px;
 }
 
 footer p {
@@ -151,23 +138,40 @@ footer p {
 nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 20px;
+  gap: 4px 24px;
 }
 
 a {
-  color: var(--ink);
-  text-underline-offset: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.phone {
+  display: none;
+}
+
+#schema {
+  border-right: 1px solid var(--line);
+}
+
+.top {
+  padding-inline: 24px;
 }
 
 #options {
-  inset: 112px 12px auto auto; /* below the site's bar and the header */
-  width: min(420px, calc(100vw - 24px));
-  max-height: calc(100dvh - 124px);
+  inset: 104px 16px auto auto; /* below the site's bar and the header */
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 120px);
   overflow: auto;
   margin: 0;
-  padding: 12px 16px 16px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--paper);
   color: var(--ink);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
@@ -186,7 +190,7 @@ a {
   margin: 0;
   padding: 6px 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--paper);
   color: var(--ink);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
@@ -195,8 +199,8 @@ a {
 #controls label {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 36px;
+  gap: 16px;
+  min-height: 32px;
   cursor: pointer;
 }
 
@@ -205,10 +209,10 @@ a {
 }
 
 #controls input[type='checkbox'] {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: #2f6fbf;
+  accent-color: var(--accent);
 }
 
 #controls input[type='number'] {
@@ -216,22 +220,22 @@ a {
 }
 
 #options p {
-  margin: 12px 0 6px;
+  margin: 16px 0 8px;
 }
 
 .command {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .command code {
   flex: 1;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--hover);
-  font: 13px/1.5 var(--code);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--soft);
+  font: 14px/1.6 var(--code);
   overflow-wrap: anywhere;
 }
 
@@ -276,20 +280,21 @@ a {
     height: 40px;
   }
 
-  header button,
-  header select {
-    border-color: transparent;
-  }
-
   header select {
     padding: 0 4px;
-    color: var(--quiet);
+  }
+
+  .phone {
+    display: block;
+  }
+
+  #schema {
+    border-right: 0;
   }
 
   #copy {
-    color: var(--key);
-    font-size: 15px;
-    font-weight: 600;
+    color: var(--accent);
+    font-weight: 650;
   }
 
   #menu-button {
@@ -311,12 +316,12 @@ a {
     display: block;
     width: 100%;
     height: auto;
-    padding: 11px 16px;
+    padding: 12px 16px;
     border: 0;
     border-radius: 0;
     background: transparent;
     color: inherit;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 400;
     line-height: 22px;
     text-align: start;
@@ -324,7 +329,7 @@ a {
   }
 
   #menu :is(button, a):active {
-    background: var(--hover);
+    background: var(--soft);
   }
 
   #menu :focus-visible {
@@ -375,21 +380,8 @@ a {
     display: none;
   }
 
-  .cm-editor .cm-content {
-    white-space: break-spaces;
-    overflow-wrap: anywhere;
-    flex-shrink: 1;
-  }
-
-  /* What wraps is indented further than its line (see `indented` in editors.ts) */
-  .cm-editor .cm-line {
-    --hang: calc((var(--indent, 0) + 2) * 1ch);
-    padding: 0 12px 0 calc(12px + var(--hang));
-    text-indent: calc(-1 * var(--hang));
-  }
-
-  .cm-editor .cm-placeholder {
-    text-indent: 0;
+  .cm-editor {
+    --side: 12px;
   }
 
   #options {

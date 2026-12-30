@@ -1,6 +1,6 @@
 import {cpSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
-import {PAGES, renderPage} from './pages/docs'
+import {llmsTxt, PAGES, renderPage, toMarkdown} from './pages/docs'
 import {homePage} from './pages/home'
 import {docPage, topBar} from './pages/layout'
 import {startWorker} from './pages/worker'
@@ -35,6 +35,8 @@ export async function build() {
     pages.forEach(_ => write(`${_.path}index.html`, docPage(_)))
     write('search.json', JSON.stringify(pages.flatMap(_ => _.sections)))
     write('index.html', await homePage(run))
+    write('llms.txt', llmsTxt())
+    PAGES.map(toMarkdown).forEach(_ => write(_.path, _.text))
   } finally {
     stop()
   }

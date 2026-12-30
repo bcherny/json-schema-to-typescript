@@ -22,10 +22,15 @@ To change a page, change its file in [docs/](../docs), or the [README](../README
 | File | What it does |
 |-|-|
 | [pages/docs.ts](pages/docs.ts), [pages/home.ts](pages/home.ts) | Make the pages, when the site is built |
+| [llms.txt](https://llmstxt.org), and each page as Markdown | For coding agents. [pages/docs.ts](pages/docs.ts) makes them from the same files |
 | [src/live.ts](src/live.ts) | Brings the examples to life |
 | [src/search.ts](src/search.ts) | The search |
 | [src/memoryFiles.ts](src/memoryFiles.ts) | Lets the library read files in a browser, for examples with several schemas |
 | [site.test.ts](site.test.ts) | Tests: `bun test site.test.ts` |
+
+## Style
+
+Keep it plain: [site.css](src/site.css) lists the few sizes and spaces there are. Use one of those before you add another. One grey for code and output, one accent color, and a border only where two things meet.
 
 ## The playground
 

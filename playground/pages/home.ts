@@ -1,7 +1,5 @@
-import {readFileSync} from 'node:fs'
-import {join} from 'node:path'
 import {marked} from 'marked'
-import {findCode, PAGES, readmeSection, REPOSITORY, toHTML} from './docs'
+import {findCode, MENU, readmeSection, REPOSITORY, toHTML} from './docs'
 import {escape, highlight} from './html'
 import {layout} from './layout'
 import {renderLive} from './live'
@@ -58,61 +56,32 @@ export async function homePage(run: Run): Promise<string> {
     },
     run,
   )
-  const api = await renderLive(
-    {
-      files: {'openapi.yaml': readFileSync(join(import.meta.dir, '../src/petstore.yaml'), 'utf8')},
-      outputs: ['api.ts'],
-      mode: 'each',
-      options: {},
-      root: '',
-    },
-    run,
-  )
   const body = `    <main id="content">
-      <div class="hero">
-        <h1>JSON Schema in, TypeScript out</h1>
-        <div>
-          <p>Turn your JSON Schema and OpenAPI files into TypeScript types, and into code that checks data against them.</p>
-          <div class="code"><pre class="shell"><code>npx json-schema-to-typescript person.json</code></pre></div>
-        </div>
-      </div>
+      <h1>JSON Schema in, TypeScript out</h1>
+      <p>Turn your JSON Schema and OpenAPI files into TypeScript types, and into code that checks data against them.</p>
+      <div class="code"><pre class="shell"><code>${highlight('npx json-schema-to-typescript person.json', 'sh')}</code></pre></div>
       ${types}
 
-      <section class="part">
-        <h2>Check data while your program runs</h2>
-        <p>Types are gone at run time. With <code>--validators</code>, each type comes with code that tells whether a request or a file fits it. It needs no other package. This runs it on the data, here on this page. <a href="docs/validators/">Validators</a></p>
-        ${validators}
-      </section>
+      <h2>Check data while your program runs</h2>
+      <p>Types are gone at run time. With <a href="docs/validators/">validators</a>, each type comes with code that tells whether a request or a file fits it. This example runs that code.</p>
+      ${validators}
 
-      <section class="part">
-        <h2>Type a whole API</h2>
-        <p>Pass an OpenAPI document, and its paths, parameters, requests and responses have types too. Clients such as openapi-fetch take them as they are. <a href="docs/openapi/">OpenAPI</a></p>
-        ${api}
-        <p>So your calls are checked, and the results have types:</p>
-        ${code('docs/openapi.md', 'client.GET')}
-      </section>
+      <h2>Type a whole API</h2>
+      <p>Pass an <a href="docs/openapi/">OpenAPI</a> document, and your calls are checked and their results have types.</p>
+      ${code('docs/openapi.md', 'client.GET')}
 
-      <section class="part">
-        <h2>Keep the types up to date</h2>
-        <p>These run on your computer, so there is nothing to edit here. List your schemas in a config file, and generate their types as you work, in CI, or with Vite. <a href="docs/cli/">Command line</a></p>
-        <div class="pair">
-          <div><h3>List them once</h3>${code('docs/cli.md', 'defineConfig([')}<h3>Or let Vite do it</h3>${code('docs/cli.md', 'vitePlugin')}</div>
-          <div><h3>Then generate, watch or check them</h3>${code('docs/cli.md', 'npx json2ts --check  #')}${code('docs/cli.md', 'Watching for changes')}${code('docs/cli.md', 'out of date:')}</div>
-        </div>
-      </section>
+      <h2>Keep the types up to date</h2>
+      <p>List your schemas once in a <a href="docs/cli/#config-file">config file</a>. There is a <a href="docs/cli/#with-vite">Vite plugin</a> too.</p>
+      ${code('docs/cli.md', 'npx json2ts --check  #')}
 
-      <section class="part">
-        <h2>Docs</h2>
-        <ul class="docs">${PAGES.map(
-          _ =>
-            `<li><a href="${_.path}">${escape(_.title)}</a><span>${toHTML(marked.lexer(_.description), 'README.md', '').replace(/<\/?(p|a)\b[^>]*>/g, '')}</span></li>`,
-        ).join('')}</ul>
-      </section>
+      <h2>Docs</h2>
+      <ul class="docs">${MENU.map(
+        _ =>
+          `<li><a href="${_.path}">${escape(_.title)}</a><span>${toHTML(marked.lexer(_.description), 'README.md', '').replace(/<\/?(p|a)\b[^>]*>/g, '')}</span></li>`,
+      ).join('')}</ul>
 
-      <section class="part users">
-        <h2>Who uses it</h2>
-        ${toHTML(marked.lexer(readmeSection('Who uses it')), 'README.md', '')}
-      </section>
+      <h2>Who uses it</h2>
+      ${toHTML(marked.lexer(readmeSection('Who uses it')), 'README.md', '')}
       <footer>
         <span>MIT license, version __VERSION__</span>
         <a href="${REPOSITORY}/blob/master/CHANGELOG.md">Changelog</a>

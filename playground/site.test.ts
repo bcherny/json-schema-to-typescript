@@ -32,6 +32,21 @@ suite('the docs', () => {
     expect(pages.map(_ => _.file).sort()).toEqual(['README.md', ...files].sort())
   })
 
+  test('coding agents get a list of the docs as Markdown, whose links work', async () => {
+    const {llmsTxt, PAGES, SITE, toMarkdown} = await import('./pages/docs')
+    const files = PAGES.map(toMarkdown)
+    const headings = new Map(files.map((_, i) => [_.path, new Set(pages[i]!.html.match(/(?<= id=")[^"]+/g))]))
+    const links = [llmsTxt(), ...files.map(_ => _.text.replace(/^ *```[^]*?^ *```$/gm, ''))]
+      .flatMap(_ => [..._.matchAll(/\]\(([^)\s]+)\)/g)].map(_ => _[1]!))
+      .filter(_ => _.startsWith(SITE))
+    expect(links.length).toBeGreaterThan(files.length)
+    const isBroken = (link: string) => {
+      const [path, hash] = link.slice(SITE.length).split('#')
+      return path !== '' && path !== 'playground/' && !(hash ? headings.get(path!)?.has(hash) : headings.has(path!))
+    }
+    expect(links.filter(isBroken)).toEqual([])
+  })
+
   test('links lead to a page and a heading that are there', () => {
     const idsIn = (html: string) => new Set([...html.matchAll(/ id="([^"]+)"/g)].map(_ => _[1]!))
     const ids = new Map([
@@ -117,6 +132,18 @@ suite('the docs', () => {
       for (const [, from, to] of example.matchAll(/data-from="([^"]*)" data-to="([^"]*)"/g)) {
         expect([code.split(from!).length - 1, code.split(to!).length - 1]).toEqual([1, 0])
       }
+    }
+  })
+
+  test('code keeps its text, and each line says how far it is indented', async () => {
+    const {highlight} = await import('./pages/html')
+    const code = '// a.json\n{\n\n  "a": [\n    1]\n}'
+    for (const language of ['json', 'sh']) {
+      const html = highlight(code, language)
+      expect(html.replace(/<[^>]+>/g, '').replaceAll('&quot;', '"')).toBe(code)
+      expect([...html.matchAll(/class="line"( style="--indent: (\d+)")?/g)].map(_ => _[2] ?? '0').join('')).toBe(
+        '000240',
+      )
     }
   })
 
