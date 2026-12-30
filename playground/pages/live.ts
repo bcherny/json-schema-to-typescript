@@ -41,9 +41,14 @@ export async function renderLive(live: Live, run: Run): Promise<string> {
     : undefined
   const config = escape(JSON.stringify({outputs, mode, options, toggle, show}))
   const flags = toFlags(options)
+  const bar =
+    (toggle
+      ? `<label class="toggle"><input type="checkbox" checked> <code>${escape(toFlag(toggle.key, toggle.value))}</code></label>`
+      : '') + (flags && !check ? `<span class="flags">With <code>${escape(flags)}</code></span>` : '')
   const playground = await playgroundLink(live)
   return `<div class="live${data === undefined ? '' : ' with-data'}" data-example="${config}">
-${buttons && `<div class="edits"><span>Try an edit:</span>${buttons}</div>`}
+${buttons && `<div class="bar edits"><span>Try an edit:</span>${buttons}</div>`}
+${bar && `<div class="bar">${bar}</div>`}
 <section class="schema" aria-label="${isAPI ? 'OpenAPI' : 'JSON Schema'}">
 <header><h4>${isAPI ? 'OpenAPI document' : 'JSON Schema'}</h4><span class="space"></span><button type="button" class="reset" hidden>Reset</button></header>
 ${schemas}
@@ -54,11 +59,7 @@ ${
     : `<section class="data" aria-label="Data"><header><h4>Data</h4></header>${file('input data', dataFile!, data, 'json')}</section>`
 }
 <section class="types" aria-label="${check ? 'Result' : 'TypeScript'}">
-<header><h4>${check ? `<code class="call">${escape(check.type)}.parse(data)</code>` : 'TypeScript'}</h4>${
-    toggle
-      ? `<label class="toggle"><input type="checkbox" checked> <code>${escape(toFlag(toggle.key, toggle.value))}</code></label>`
-      : ''
-  }${flags && !check ? `<span class="flags">${toggle ? 'and' : 'with'} <code>${escape(flags)}</code></span>` : ''}<span class="space"></span>${
+<header><h4>${check ? `<code class="call">${escape(check.type)}.parse(data)</code>` : 'TypeScript'}</h4><span class="space"></span>${
     playground ? `<a class="open" href="${root}playground/${escape(playground)}">Open in playground</a>` : ''
   }</header>
 <div class="problem" role="status" hidden></div>

@@ -53,7 +53,7 @@ export async function homePage(run: Run): Promise<string> {
       edits: [
         {label: 'Add the name', from: '{"age"', to: '{"name": "Ada", "age"'},
         {label: 'Fix the age', from: '"age": 36.5,', to: '"age": 36,'},
-        {label: 'Fix the hair color', from: '"red"', to: '"brown"'},
+        {label: 'Fix the hair color', from: '"hairColor": "red"', to: '"hairColor": "brown"'},
       ],
     },
     run,

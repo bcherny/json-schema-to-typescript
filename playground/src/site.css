@@ -44,7 +44,7 @@ kbd {
   font: 13px/1.5 var(--code);
 }
 
-html:not(.js) :is(#search-button, .try, .edits, .toggle input) {
+html:not(.js) :is(#search-button, .try, .edits, .toggle) {
   display: none;
 }
 
@@ -241,7 +241,7 @@ pre {
   width: 17px;
   height: 17px;
   margin: 0;
-  accent-color: #9fd0ff;
+  accent-color: #2f6fbf;
 }
 
 .toggle code,
@@ -253,15 +253,19 @@ pre {
   color: var(--quiet);
 }
 
-.edits {
+.bar {
   display: flex;
   grid-column: 1 / -1;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 16px;
   padding: 10px 14px 10px 18px;
   border-bottom: 1px solid var(--line);
   font-size: 14px;
+}
+
+.edits {
+  column-gap: 8px;
 }
 
 .edits button[aria-pressed='true'] {
@@ -826,6 +830,12 @@ footer {
     width: auto;
     padding: 2px 0;
     border: 0;
+  }
+
+  td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--quiet);
+    font-size: 14px;
   }
 
   .try {

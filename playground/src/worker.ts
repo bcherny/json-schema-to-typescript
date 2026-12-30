@@ -65,7 +65,9 @@ async function toTypeScript({text, options, hosts}: SchemaRequest): Promise<{typ
 async function runExample({files, outputs, mode, options, data}: ExampleRequest) {
   setFiles(files)
   const names = Object.keys(files)
-  const allOptions = {bannerComment: '', ...options, $refOptions: {resolve: {http: refuseURLs}}}
+  // (only where it matters: with a resolver, the library doesn't look for what is wrong with a `$ref` to a file)
+  const hasURL = Object.values(files).some(_ => /(\$ref|\bid)\W+https?:/i.test(_))
+  const allOptions = {bannerComment: '', ...options, ...(hasURL && {$refOptions: {resolve: {http: refuseURLs}}})}
   const compiled =
     mode === 'one'
       ? [await compileToOneFile(names, allOptions)]

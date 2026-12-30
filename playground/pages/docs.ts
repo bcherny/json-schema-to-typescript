@@ -276,7 +276,9 @@ async function renderTables(tokens: Token[], page: Page, root: string, run: Run)
           : `<tr id="${id}">${cells
               .map((cell, i) => {
                 const label = escape(plain(table.header[i]!.tokens))
-                return i ? `<td data-label="${label}">${cell}</td>` : `<th scope="row">${cell}</th>`
+                return i
+                  ? `<td${row.length > 2 ? ` data-label="${label}"` : ''}>${cell}</td>`
+                  : `<th scope="row">${cell}</th>`
               })
               .join('')}${action}</tr>`,
       )
@@ -320,6 +322,9 @@ function tryoutsFor({header, rows}: Tokens.Table): Record<string, Tryout> | unde
 
 /** For the search */
 function textOf(token: Token): string {
+  if (token.type === 'html' || token.type === 'space') {
+    return '' // (an example, or what one replaced)
+  }
   if (token.type === 'list') {
     return (token as Tokens.List).items.map(textOf).join(' ')
   }

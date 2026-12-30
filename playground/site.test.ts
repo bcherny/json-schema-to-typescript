@@ -106,6 +106,18 @@ suite('the docs', () => {
     const {offset, length, file} = JSON.parse((await error.catch(_ => _.message)).replace(/^.*?: /, '')).response
       .problem
     expect([file, text.slice(offset, offset + length)]).toEqual(['schemas/a.json', '"strng"'])
+    const typo = {'address.json': '{}', 'a.json': '{"properties": {"a": {"$ref": "adress.json"}}}'}
+    const missing = run({outputs: ['a.ts', 'b.ts'], mode: 'each', files: typo, options: {}})
+    expect(await missing.catch(_ => _.message)).toContain('Did you mean \\"address.json\\"?')
+  })
+
+  test('an edit to try changes one file, and only where it says', () => {
+    for (const example of home.split('data-example=').slice(1)) {
+      const code = example.replace(/<[^>]+>/g, '')
+      for (const [, from, to] of example.matchAll(/data-from="([^"]*)" data-to="([^"]*)"/g)) {
+        expect([code.split(from!).length - 1, code.split(to!).length - 1]).toEqual([1, 0])
+      }
+    }
   })
 
   test('the search finds options, keywords and headings', () => {
@@ -114,6 +126,7 @@ suite('the docs', () => {
     expect(find(sections, 'vite plugin').map(_ => _.url)).toContain('docs/cli/#with-vite')
     expect(find(sections, 'nonexistent')).toEqual([])
     expect(find(sections, ' ')).toEqual([])
+    expect(sections.filter(_ => /<\/|class=/.test(_.text)).map(_ => _.url)).toEqual([])
   })
 })
 

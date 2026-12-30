@@ -160,9 +160,9 @@ a {
 }
 
 #options {
-  inset: 60px 12px auto auto;
+  inset: 112px 12px auto auto; /* below the site's bar and the header */
   width: min(420px, calc(100vw - 24px));
-  max-height: calc(100dvh - 72px);
+  max-height: calc(100dvh - 124px);
   overflow: auto;
   margin: 0;
   padding: 12px 16px 16px;
