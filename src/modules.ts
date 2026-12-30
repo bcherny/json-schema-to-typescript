@@ -40,8 +40,15 @@ export interface SchemaOfType {
  * The finished output: types and what they import and, with `exportSchema`, the schemas
  *
  * @param types what `generate` returns
+ * @param validators what `printValidators` returns
  */
-export function toModule(types: string[], imports: string[], schemas: SchemaOfType[], options: Options): string {
+export function toModule(
+  types: string[],
+  imports: string[],
+  schemas: SchemaOfType[],
+  options: Options,
+  validators: string[] = [],
+): string {
   const {bannerComment, exportSchema} = options
   const style = options.style as Style
   const constants: string[] = []
@@ -73,7 +80,7 @@ export function toModule(types: string[], imports: string[], schemas: SchemaOfTy
     }
   }
   const header = [bannerComment, ...imports].filter(Boolean).join('\n')
-  return toFile([header, ...types, ...constants], style)
+  return toFile([header, ...types, ...validators, ...constants], style)
 }
 
 /**

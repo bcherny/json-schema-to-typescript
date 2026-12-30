@@ -120,6 +120,25 @@ suite('json2ts with a config file', () => {
     expect(p.succeed()).toBe('Updated 2 files (N ms)\n')
   })
 
+  test('validators: true writes code that checks data, and not into a .d.ts file', () => {
+    const p = project(SCHEMAS)
+    const string = "input: () => ({type: 'string'}), validators: true"
+    p.config(`[{input: 'schemas', output: 'src', validators: true}, {${string}, output: 'code/order.ts'}]`)
+    p.succeed()
+    expect(p.read('src/person.ts')).toContain('export const Person: Validator<Person>')
+    expect(p.read('code/order.ts')).toContain('export const Order: Validator<Order>')
+    expect(p.succeed()).toBe('No types changed (N ms)\n')
+
+    p.write('src/person.ts', 'export const mine = 1')
+    expect(p.fail()).toContain('"src/person.ts" would be replaced')
+    for (const entry of [string, "input: 'schemas/person.json', validators: true"]) {
+      p.config(`{${entry}, output: 'order.d.ts'}`)
+      expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
+    }
+    p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
+    expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
+  })
+
   test('names a type after its output if nothing else names it', () => {
     const p = project()
     p.config("{input: () => ({type: 'string'}), output: 'types/order-line.d.ts'}")

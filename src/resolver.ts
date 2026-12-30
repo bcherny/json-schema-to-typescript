@@ -4,6 +4,7 @@ import {ExternalTags} from './externalTypes'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
+import type {Linked} from './validators'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
@@ -22,7 +23,7 @@ import {
 import {memoize} from './memoize'
 import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, stripExtension, UserReferenceError} from './utils'
+import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError, stripExtension, UserReferenceError} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -52,6 +53,15 @@ export interface CompiledFiles {
   areKnown: boolean
 }
 
+/** The documents as they were written, for what needs more than their types: see `validators.ts` */
+export interface DereferencedDocuments {
+  linked: Linked
+  /** The one being compiled */
+  root: unknown
+  /** The schema that a `Source` is about */
+  find(source: SchemaSource): unknown
+}
+
 export async function dereference(
   schema: JSONSchema,
   {
@@ -73,7 +83,10 @@ export async function dereference(
    * their `ExternalOrigin`.
    */
   compiledFiles?: CompiledFiles,
+  areDocumentsKept = false,
 ): Promise<{
+  /** Only with `areDocumentsKept` */
+  written?: DereferencedDocuments
   dereferencedPaths: DereferencedPaths
   dereferencedSchema: LinkedJSONSchema
   externalDocuments?: ExternalDocuments
@@ -118,15 +131,24 @@ export async function dereference(
       read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
     }
     resolve = {...resolve, set: inMemory}
+  } else if (areDocumentsKept) {
+    prepareSource = (document, location) => stampSource(document, fileKey(location))
   }
+  const written = areDocumentsKept ? cloneDeepPlain(schema) : undefined
   const files = new Map<string, {path: string; contents: unknown; document: unknown}>()
 
   const documentsById = new Map<string, string[]>()
   const downloads = {left: MAX_DOWNLOADS}
 
+  /** Only with `areDocumentsKept`: what `read` gave, for the second time that it is needed */
+  const contents = new Map<string, unknown>()
+
   /** Reads and parses one file, with the user's resolvers and parsers */
   async function read(location: string): Promise<unknown> {
     const {url, data, document} = await readDocument(location, {...$refOptions, resolve}, downloads)
+    if (areDocumentsKept) {
+      contents.set(location, cloneDeepPlain(document))
+    }
     if (compiledFiles && document !== undefined) {
       files.set(fileKey(url), {path: url, contents: cloneDeepPlain(data), document: cloneDeepPlain(document)})
     }
@@ -135,13 +157,19 @@ export async function dereference(
   }
 
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
-  const written = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
+  const location = toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
+  const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
+  const base = externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined
+  if (written !== undefined) {
+    stampSource(schema, fileKey(location))
+  }
+  const writtenSchema = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
   const linked = await linkReferences(
     schema,
-    toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/')),
+    location,
     read,
-    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
-    externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined,
+    isExternalAllowed,
+    base,
     set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
       idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
@@ -154,8 +182,14 @@ export async function dereference(
       },
     },
   )
+  const writtenDocuments =
+    written === undefined
+      ? undefined
+      : await linkWritten(written, location, contents, _ =>
+          linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
+        )
   const {links, documents, pointerOf} = linked
-  const exportedSchema = written === undefined ? undefined : exportSchema(written, linked)
+  const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   if (set?.isOneFile) {
     documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
   }
@@ -217,6 +251,33 @@ export async function dereference(
     externalDocuments: compiledFiles && files,
     documentsById,
     exportedSchema,
+    written: writtenDocuments,
+  }
+}
+
+/** Links the documents once more, without a change to what they say */
+async function linkWritten(
+  root: unknown,
+  location: string,
+  contents: ReadonlyMap<string, unknown>,
+  link: (read: (location: string) => Promise<unknown>) => ReturnType<typeof linkReferences>,
+): Promise<DereferencedDocuments> {
+  const linked = await link(async location => {
+    if (!contents.has(location)) {
+      throw new RefError(`Unable to read ${location}`, location, undefined, true)
+    }
+    return contents.get(location)
+  })
+  const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
+  roots.set(fileKey(location), root)
+  return {
+    linked,
+    root,
+    find: ({file, pointer}) =>
+      pointer
+        .split('/')
+        .slice(1)
+        .reduce<any>((node, _) => node?.[_.replace(/~1/g, '/').replace(/~0/g, '~')], roots.get(file)),
   }
 }
 

@@ -11,6 +11,8 @@ node test/conformance/run.js --filter draft7/ref.json --report rows.json    # a 
 
 The first run downloads the test suite. To use your own copy, pass `--suite <dir>`.
 
+`bun run conformance:validators` runs the suite's 4,942 required tests with the code that the [`validators`](../../docs/validators.md) option generates. [validators.js](validators.js) lists the 5 that it gets wrong, and why.
+
 ## When it fails
 
 The log shows each group of tests that changed:

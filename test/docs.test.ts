@@ -1,4 +1,4 @@
-import {describe, expect, test} from 'bun:test'
+import {beforeAll, describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
 import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
@@ -35,6 +35,8 @@ const isProgram = ({language, code}: Example) =>
 
 // What `./types/person.js` is in the examples. (The test below checks that we generate it.)
 const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
+// And `./person.js`, with validators
+const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
 
 // Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
 suite('the code in the docs has no type errors', () => {
@@ -61,7 +63,11 @@ declare function loadSchema(url: string): Promise<string>
   host.directoryExists = undefined // or it would not look in types/, which doesn't exist
   host.fileExists = _ => sources.has(resolve(_)) || fileExists(_)
   host.readFile = _ => sources.get(resolve(_)) ?? readFile(_)
-  const program = ts.createProgram([...sources.keys()], options, host)
+  let program: ts.Program
+  beforeAll(async () => {
+    sources.set(resolve('person.ts'), await compile(PERSON_SCHEMA, 'Person', {validators: true}))
+    program = ts.createProgram([...sources.keys()], options, host)
+  })
 
   test.each(scripts.map((_, i) => [_.place, files[i]]))('%s', (_, file) => {
     const errors = ts.getPreEmitDiagnostics(program, program.getSourceFile(file))
