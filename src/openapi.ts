@@ -140,7 +140,6 @@ export function readDiscriminators(
   const linkOf = (node: unknown) => (isPlainObject(node) ? links.get((node as Node).$ref as string) : undefined)
   /** What it is another name for, whatever it says about that */
   const follow = (node: unknown): unknown => {
-    const isDescribing = (_: string) => _ === '$ref' || _ === 'nullable' || _.startsWith('x-') || isAnnotation(_)
     for (let hops = 0; hops < 100 && linkOf(node)?.target; hops++) {
       if (!Object.keys(node as object).every(isDescribing)) {
         break
@@ -149,6 +148,8 @@ export function readDiscriminators(
     }
     return node
   }
+  /** The schema that a member of a list stands for, whatever it adds to that */
+  const targetOf = (member: unknown): unknown => follow(linkOf(member)?.target ? linkOf(member)!.target!.node : member)
   for (const nodeOf of [(_: string) => schemas[_], (_: string) => follow(schemas[_])]) {
     Object.keys(schemas).forEach(_ => names.has(nodeOf(_)) || names.set(nodeOf(_), _))
   }
@@ -165,8 +166,8 @@ export function readDiscriminators(
     const {allOf, discriminator} = node as Node
     if (Array.isArray(allOf)) {
       for (const member of allOf) {
-        const parent = follow(linkOf(member)?.target?.node)
-        if (parent !== undefined) {
+        const parent = targetOf(member)
+        if (linkOf(member)?.target) {
           heirs.set(parent, (heirs.get(parent) ?? new Set()).add(node as Node))
         }
       }
@@ -178,22 +179,7 @@ export function readDiscriminators(
     visit(linkOf(node)?.target?.node)
   }
   visit(document)
-  // One that lists what extends it would be an alias of what is an alias of it. What those have from it is the rest
-  for (const [parent, children] of heirs) {
-    if (!isPlainObject(parent)) {
-      continue
-    }
-    const {oneOf, anyOf, discriminator: _, title: _title, description: _description, ...rest} = parent as Node
-    const listed = new Set([oneOf, anyOf].filter(Array.isArray).flat().map(follow))
-    const isListed = (node: Node, passed = new Set<Node>()): boolean =>
-      listed.has(node) ||
-      (!passed.has(node) && [...(heirs.get(node) ?? [])].some(_ => isListed(_, new Set([...passed, node]))))
-    for (const child of listed.size ? children : []) {
-      if (isListed(child)) {
-        child.allOf = (child.allOf as unknown[]).map(_ => (follow(_) === parent ? rest : _))
-      }
-    }
-  }
+  leaveOutHeirs(heirs, targetOf)
   if (!unions.length) {
     return
   }
@@ -206,11 +192,13 @@ export function readDiscriminators(
     values.set(property, ofProperty)
     const lists = [node.oneOf, node.anyOf].filter(Array.isArray)
     const members = lists.flat().filter(_ => linkOf(_)?.target) // (without the inline ones, which it isn't for)
-    const targets = new Map(members.map(_ => [follow(linkOf(_)!.target!.node), linkOf(_)!.$ref]))
+    /** With the references to each */
+    const targets = new Map<unknown, string[]>()
+    members.forEach(_ => targets.set(targetOf(_), [...(targets.get(targetOf(_)) ?? []), linkOf(_)!.$ref]))
     const addHeirs = (parent: unknown) =>
       heirs.get(parent)?.forEach(_ => {
         if (!targets.has(_)) {
-          targets.set(_, '')
+          targets.set(_, [])
           addHeirs(_)
         }
       })
@@ -218,7 +206,10 @@ export function readDiscriminators(
       addHeirs(node)
     }
     const meaningOf = (value: unknown) =>
-      typeof value !== 'string' ? undefined : follow(hasOwn(schemas, value) ? schemas[value] : nodeAt(value, node))
+      typeof value !== 'string'
+        ? undefined
+        : // (many documents that were split have what was right in the whole)
+          follow(hasOwn(schemas, value) ? schemas[value] : (nodeAt(value, node) ?? nodeAt(value, document as object)))
     const mapping = Object.entries(nodeIn(discriminator, 'mapping')).map(([_, $ref]) => ({
       value: _,
       $ref,
@@ -227,16 +218,22 @@ export function readDiscriminators(
     // (one that leads to a file that nothing else does may be for any of them)
     const isAnyUnknown = mapping.some(_ => _.target === undefined && !String(_.$ref).startsWith('#'))
     const defaultTarget = meaningOf(discriminator.defaultMapping)
-    for (const [target, $ref] of targets) {
+    for (const [target, $refs] of targets) {
       // (what is left for this one can have any value, or none)
       if (!isPlainObject(target) || target === defaultTarget) {
         continue
       }
       const mapped = mapping.filter(_ => _.target === target).map(_ => _.value)
       // (a schema can have several names, and then it is the one in the reference)
-      const [, key] = /^#\/components\/schemas\/([^/]+)$/.exec($ref) ?? []
-      const name = key === undefined ? (names.get(target) ?? nameIn($ref)) : decodeSegment(key)
-      const own = mapped.length ? mapped : name && !isAnyUnknown ? [name] : []
+      const nameBy = ($ref: string) => {
+        const key = decodeSegment(/#\/components\/schemas\/([^/]+)$/.exec($ref)?.[1] ?? '')
+        return hasOwn(schemas, key) && follow(schemas[key]) === target ? key : (names.get(target) ?? nameIn($ref))
+      }
+      const own = mapped.length
+        ? mapped
+        : isAnyUnknown
+          ? []
+          : ($refs.length ? $refs : ['']).flatMap(_ => nameBy(_) ?? [])
       if (own.length) {
         const known = ofProperty.get(target as Node) ?? {values: new Set(), isRequired: true}
         own.forEach(_ => known.values.add(_))
@@ -258,6 +255,57 @@ export function readDiscriminators(
     const taken = new Set(all.flatMap(([, values]) => values))
     all.forEach(([node, values, isRequired]) => setDiscriminator(node, property, values, taken, isRequired, follow))
   }
+}
+
+/**
+ * A schema that lists what extends it would be an alias of what is an alias of it: `Pet` with `oneOf: [Cat]`, and `Cat`
+ * with `allOf: [Pet, ...]`. What `Cat` has from it is the rest.
+ *
+ * @param heirs the schemas that have each one in their `allOf`
+ */
+function leaveOutHeirs(heirs: ReadonlyMap<unknown, Set<Node>>, targetOf: (member: unknown) => unknown): void {
+  const isOrHasHeirIn = (node: Node, listed: ReadonlySet<unknown>, passed = new Set<Node>()): boolean => {
+    if (passed.has(node)) {
+      return false
+    }
+    passed.add(node)
+    return listed.has(node) || [...(heirs.get(node) ?? [])].some(_ => isOrHasHeirIn(_, listed, passed))
+  }
+  const copies: {copy: Node; parent: Node}[] = []
+  for (const [parent, children] of heirs) {
+    if (!isPlainObject(parent)) {
+      continue
+    }
+    const lists = ['oneOf', 'anyOf'].flatMap(key => {
+      const list = (parent as Node)[key]
+      return Array.isArray(list) ? [{key, listed: new Set(list.map(targetOf))}] : []
+    })
+    for (const child of lists.length ? children : []) {
+      const left = lists.filter(({listed}) => isOrHasHeirIn(child, listed)).map(_ => _.key)
+      if (!left.length) {
+        continue
+      }
+      const isLeft = (key: string) => key === 'discriminator' || isDescribing(key) || left.includes(key)
+      const copy = Object.fromEntries(Object.entries(parent as Node).filter(([_]) => !isLeft(_)))
+      copies.push({copy, parent: parent as Node})
+      const hasMore = Object.keys(copy).some(_ => _ !== 'type')
+      const members = (child.allOf as Node[]).flatMap(_ => {
+        if (targetOf(_) !== parent) {
+          return [_]
+        }
+        const beside = Object.fromEntries(Object.entries(_).filter(([_]) => !isDescribing(_)))
+        return [...(hasMore ? [copy] : []), ...(Object.keys(beside).length ? [beside] : [])]
+      })
+      child.allOf = members.length ? members : [copy]
+    }
+  }
+  // (a parent can have one of its own, whose list was left out since)
+  copies.forEach(({copy, parent}) => hasOwn(copy, 'allOf') && (copy.allOf = parent.allOf))
+}
+
+/** Whether a schema with this and a `$ref` is still another name for what that leads to */
+function isDescribing(key: string): boolean {
+  return key === '$ref' || key === 'nullable' || key.startsWith('x-') || isAnnotation(key)
 }
 
 /** `Cat` for `./schemas/Cat.yaml` and `pets.yaml#/Cat` */
@@ -406,8 +454,7 @@ class ApiReader {
     }
     this.nameAll(this.in(document, 'paths'), 'paths')
 
-    // (one that is left empty is `null` in YAML)
-    const schemas = mapValues(this.in(components, 'schemas'), _ => _ ?? {})
+    const schemas = this.in(components, 'schemas')
     const sections: Record<string, JSONSchema> = {
       schemas: object(mapValues(schemas, _ => _ as JSONSchema)),
       responses: this.section(components.responses, _ => this.response(_)),
@@ -748,6 +795,14 @@ class ApiReader {
     if (!isMap && isPlainObject(copy.properties)) {
       setMark(copy, {...(copy as JSONSchema)[Api], isDefaultOptional: true})
     }
+    // (one that leads back to a schema that this is in leads to its copy)
+    const link = isMap ? undefined : this.links.get(copy.$ref as string)
+    const target = link?.target && this.sent.get(link.target.node as object)
+    if (target) {
+      const $ref = `${copy.$ref}:sent`
+      this.links.set($ref, {...link!, target: {...link!.target!, node: target}})
+      copy.$ref = $ref
+    }
     return copy
   }
 }
@@ -758,25 +813,31 @@ function isPresent(value: unknown): boolean {
 }
 
 function isAnnotation(key: string): boolean {
-  return key === 'title' || key === 'default' || ANNOTATION_KEYWORDS.has(key)
+  return key === 'title' || key === 'default' || key === 'example' || ANNOTATION_KEYWORDS.has(key)
 }
 
 function isSameMap(a: Map<string, Node>, b: Map<string, Node>): boolean {
   return a.size === b.size && [...a].every(([key, value]) => b.get(key) === value)
 }
 
-/** What a reference leads to, also one in place of a map or a list: `paths: {$ref: paths.yaml}` */
+/**
+ * What a reference leads to, also one in place of a map or a list: `paths: {$ref: paths.yaml}`. A map can have more
+ * beside it.
+ */
 function resolved(value: unknown, links: Links): unknown {
   const passed = new Set<unknown>()
+  let beside: Node = {}
   while (isPlainObject(value) && typeof (value as Node).$ref === 'string' && !passed.has(value)) {
     passed.add(value)
+    const others = Object.entries(value as Node).filter(([, _]) => typeof _ !== 'string')
+    beside = {...Object.fromEntries(others), ...beside}
     const link = links.get((value as Node).$ref as string)
     if (link?.error) {
       throw link.error
     }
     value = link?.target?.node
   }
-  return value
+  return Object.keys(beside).length && isPlainObject(value) ? {...(value as Node), ...beside} : value
 }
 
 function resolvedIn(node: Node, key: string, links: Links): Node {

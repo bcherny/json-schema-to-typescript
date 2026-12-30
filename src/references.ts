@@ -129,7 +129,7 @@ export interface DynamicLink {
 export const RECURSIVE = '#'
 
 /** By what `$ref`s say once they are linked */
-export type Links = ReadonlyMap<string, Reference>
+export type Links = Map<string, Reference>
 
 /** The keys that led to an object in its document, as that was written; undefined for one that wasn't in there */
 export type PointerOf = (node: object) => string[] | undefined
@@ -199,7 +199,8 @@ export async function linkReferences(
   nodeAt: ($ref: string, from: object) => unknown
   eachSchema: (visit: (schema: JSONSchema, key: string | undefined) => void) => void
 }> {
-  const isOfApi = isOpenAPI(root)
+  /** Whether a document so far is an OpenAPI one, whose files don't say so themselves */
+  let isOfApi = false
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -238,6 +239,7 @@ export async function linkReferences(
     // (without a `$schema`, by the spelling)
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
     const isApi = isOpenAPI(root)
+    isOfApi ||= isApi
     // (no version of OpenAPI has `id`)
     const draft =
       typeof $schema === 'string'
@@ -336,6 +338,9 @@ export async function linkReferences(
       dynamicRefs.push({node, resource})
     }
     for (const key of Object.keys(node)) {
+      if (isOfApi && kind === 'map' && node[key] === null) {
+        node[key] = {} // (a schema that was left empty in YAML)
+      }
       const value = node[key] as JSONSchema
       if (!isContainer(value)) {
         continue
@@ -352,7 +357,7 @@ export async function linkReferences(
         visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
-      } else if (key === 'example' && kind === 'schema' && isOfApi) {
+      } else if (key === 'example' && isOfApi && looksLikeSchema(node)) {
         continue // (a keyword of OpenAPI, for data)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
