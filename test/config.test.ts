@@ -132,12 +132,10 @@ suite('json2ts with a config file', () => {
     expect(p.succeed()).toBe('No types changed (N ms)\n')
 
     p.write('src/person.ts', 'export const mine = 1')
-    expect(p.fail()).toContain('json2ts.config.ts: "src/person.ts" would be replaced')
+    expect(p.fail()).toContain('"src/person.ts" would be replaced')
     for (const entry of [string, "input: 'schemas/person.json', validators: true"]) {
       p.config(`{${entry}, output: 'order.d.ts'}`)
-      expect(p.fail()).toContain(
-        'json2ts.config.ts: "validators" writes code, which a .d.ts file can\'t have. Use "output" order.ts instead.',
-      )
+      expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
     }
     p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
     expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
@@ -352,6 +350,19 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
     await p.until(() => !!p.read('a.d.ts')?.includes('A = number'))
     p.write('schema.js', "module.exports = {type: 'number', title: 'B'}")
     await p.until(() => !!p.read('a.d.ts')?.includes('B = number'))
+  }, 60_000)
+
+  test('something in the way of the types, from the start', async () => {
+    const p = project({
+      'a.json': '{"title": "A", "type": "string"}',
+      'json2ts.config.ts': "export default {input: 'a.json', output: 'a.d.ts'}",
+    })
+    mkdirSync(join(p.top, 'a.d.ts'))
+    await p.watch()
+    expect(p.output).toContain('which is a directory')
+    expect(p.output).toContain('No types changed')
+    rmSync(join(p.top, 'a.d.ts'), {recursive: true})
+    await p.until(() => p.output.includes('Updated a.d.ts'))
   }, 60_000)
 
   test('Bun, which has no hooks', async () => {

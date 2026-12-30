@@ -1427,7 +1427,7 @@ suite('CLI', () => {
   cliErrorTest(
     '--validators with a .d.ts output is an error',
     'node dist/src/cli.js ./test/resources/ReferencedType.json ./test/resources/Validators.d.ts --validators',
-    "--validators writes code, which a .d.ts file can't have. Use --output ./test/resources/Validators.ts instead.",
+    `"./test/resources/Validators.d.ts" can't hold the code that validators adds, as a .d.ts file has no values. Use "./test/resources/Validators.ts" instead.`,
   )
 
   test('--validateFormats is up to the schema, unless it is given', async () => {
@@ -1463,17 +1463,17 @@ suite('CLI', () => {
       expect((await generate('--bannerComment ""')).stderr).toBe('')
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       writeFileSync(join(directory, 'schemas/env.d.ts'), 'declare const a: 1')
-      expect((await generate()).stderr).not.toContain('would become')
+      expect((await generate()).stderr).toContain('skipped "schemas/env.d.ts"')
       writeFileSync(join(directory, 'schemas/env.d.ts'), '{"title": "Env"}')
-      expect((await generate()).stderr).toContain('would become "env.d.ts"')
-      rmSync(join(directory, 'schemas/env.d.ts'))
       writeFileSync(join(directory, 'schemas/a.d.json'), '{}')
-      expect((await generate()).stderr).toContain('would become "a.d.ts"')
+      expect((await generate()).stderr).toBe('')
+      expect(readdirSync(join(directory, 'out')).sort()).toEqual(['a.ts', 'env.ts', 'person.ts'])
+      rmSync(join(directory, 'schemas/env.d.ts'))
       rmSync(join(directory, 'schemas/a.d.json'))
       writeFileSync(output, '// No validator for dates yet\n')
-      expect((await generate()).stderr).toContain("doesn't look generated")
+      expect((await generate()).stderr).toContain('would be replaced')
       writeFileSync(output, 'export class Person {}')
-      expect((await generate()).stderr).toContain("doesn't look generated")
+      expect((await generate()).stderr).toContain('would be replaced')
       expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')
     } finally {
       rmSync(directory, {recursive: true})

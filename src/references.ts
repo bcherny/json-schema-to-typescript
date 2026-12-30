@@ -9,7 +9,7 @@ import {
 } from './keywords'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
-import {decodePercent, decodeSegment, encodeSegment, locationOf, splitRef} from './pointer'
+import {decodePercent, decodeSegment, encodeSegment, inDocumentPointerValue, locationOf, splitRef} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
@@ -68,9 +68,9 @@ export interface Document {
 }
 
 /** What is expected somewhere: a schema (or a list of them), a map of them, or anything, under an unknown keyword */
-type Kind = 'schema' | 'map' | 'unknown' | 'data'
+export type Kind = 'schema' | 'map' | 'unknown' | 'data'
 
-interface Reference {
+export interface Reference {
   /** As it was written */
   $ref: string
   resource: Resource
@@ -80,6 +80,8 @@ interface Reference {
   error?: Error
   /** Whether that only matters if the reference is used */
   isLazy?: boolean
+  /** Of a dynamic reference: what it was, and what that leads to if nothing is dynamic. `$ref` is what we made of it */
+  written?: {keyword: '$dynamicRef' | '$recursiveRef'; $ref: string; target?: Target}
 }
 
 /** Where a node is: what holds it (none for a document), by which key; and what `visit` found it to be */
@@ -108,7 +110,7 @@ interface Whereabouts {
   isById: boolean
 }
 
-interface Target {
+export interface Target {
   node: unknown
   /** The `$ref` that leads straight to where it is written, whatever led there. Its end is a name for the type */
   path: string
@@ -132,8 +134,23 @@ export type Links = ReadonlyMap<string, Reference>
 /** The keys that led to an object in its document, as that was written; undefined for one that wasn't in there */
 export type PointerOf = (node: object) => string[] | undefined
 
+export interface Linked {
+  links: Links
+  /** The one being compiled first */
+  documents: Document[]
+  pointerOf: PointerOf
+  /** The part of a document with an `$id` of its own, or the whole, that a schema is in */
+  resourceOf: (node: unknown) => Resource | undefined
+  /** Only with `isDynamicKept` */
+  dynamicLinks: Map<object, DynamicLink>
+  /** What an object in a document was found to be, if it was looked at. (An enum's values are not) */
+  kindOf: (node: unknown) => Kind | undefined
+  /** Where the dynamic reference that is left in a schema leads, if the document being compiled is always the outermost */
+  dynamicRefOf: (node: unknown) => {canStandAlone: boolean; target?: Target} | undefined
+}
+
 /** Keywords of newer drafts that hold schemas, and have no say in the type */
-const HOLDS = new Map<string, Kind>([
+export const HOLDS = new Map<string, Kind>([
   ...SCHEMA_HOLDING_KEYWORDS.map(([key, holds]) => [key, holds === 'schemaMap' ? 'map' : 'schema'] as const),
   ['contains', 'schema'],
   ['contentSchema', 'schema'],
@@ -187,13 +204,7 @@ export async function linkReferences(
     /** Whether to say in `dynamicLinks` what a dynamic reference can mean, instead of picking one target for a type */
     isDynamicKept?: boolean
   } = {},
-): Promise<{
-  links: Links
-  documents: Document[]
-  pointerOf: PointerOf
-  resourceOf: (node: unknown) => Resource | undefined
-  dynamicLinks: Map<object, DynamicLink>
-}> {
+): Promise<Linked> {
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -697,7 +708,11 @@ export async function linkReferences(
    * others import its types, so there is one answer if that has the anchor, or if only one schema does among those
    * that can lead here. Otherwise it stays, and is `unknown`.
    */
-  function followDynamic({$dynamicRef, $recursiveRef}: JSONSchema, resource: Resource): Target | undefined {
+  function followDynamic(
+    {$dynamicRef, $recursiveRef}: JSONSchema,
+    resource: Resource,
+    isMainOutermost = false,
+  ): Target | undefined {
     const $ref = ($dynamicRef ?? $recursiveRef) as string
     const target = follow($ref, resource)
     if (!target) {
@@ -712,9 +727,10 @@ export async function linkReferences(
       return target
     }
     const candidates =
-      !set && anchorIn(main.resources[0])
+      (isMainOutermost || !set) && anchorIn(main.resources[0])
         ? main.resources.slice(0, 1)
         : [...new Set(documents.values())]
+            .filter(_ => !isMainOutermost || leadsTo(main, _))
             .filter(_ => leadsTo(_, resource.document) || _ === resourceOf(target.node)?.document)
             .flatMap(_ => _.resources.filter(anchorIn))
     if (!candidates.length) {
@@ -722,7 +738,7 @@ export async function linkReferences(
     }
     const node = anchorIn(candidates[0])
     const {document} = candidates[0]
-    if (node !== target.node || candidates.length > 1) {
+    if (!isMainOutermost && (node !== target.node || candidates.length > 1)) {
       resource.document.isContextual = true
     }
     return candidates.length === 1 ? {node, path: pathOf(document, node)} : undefined
@@ -828,7 +844,10 @@ export async function linkReferences(
     if (!target) {
       continue
     }
-    const reference: Reference = {$ref: target.path, resource, kind: 'schema', target}
+    const keyword = typeof node.$dynamicRef === 'string' ? '$dynamicRef' : '$recursiveRef'
+    const $ref = node[keyword]!
+    const written: Reference['written'] = {keyword, $ref, target: follow($ref, resource)}
+    const reference: Reference = {$ref: target.path, resource, kind: 'schema', target, written}
     delete node.$dynamicRef
     delete node.$recursiveRef
     if (node.$ref === undefined) {
@@ -844,7 +863,46 @@ export async function linkReferences(
   for (const document of documents.values()) {
     document.isContextual = contextual.some(_ => leadsTo(document, _))
   }
-  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks}
+  const kindOf: Linked['kindOf'] = _ => places.get(_ as object)?.kind
+  const resourceOfDynamic = new Map<unknown, Resource>(dynamicRefs.map(_ => [_.node, _.resource]))
+  const dynamicRefOf: Linked['dynamicRefOf'] = _ => {
+    const node = _ as JSONSchema
+    const resource = resourceOfDynamic.get(node)
+    if (!resource) {
+      return undefined
+    }
+    const reference = {$ref: (node.$dynamicRef ?? node.$recursiveRef)!, resource}
+    return {
+      canStandAlone: canStandAlone({...reference, target: follow(reference.$ref, resource)}, main),
+      target: followDynamic(node, resource, true),
+    }
+  }
+  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks, kindOf, dynamicRefOf}
+}
+
+/**
+ * Whether a validator that only has `main` can follow a reference in it, as it was written: by the specification alone,
+ * without what we do for schemas that use `$id` as a plain name
+ */
+export function canStandAlone(
+  {resource, written, ...reference}: Pick<Reference, '$ref' | 'resource' | 'target' | 'written'>,
+  main: Document,
+): boolean {
+  const {$ref, target} = written ?? reference
+  if (resource.document !== main) {
+    return false
+  }
+  const [file, fragment] = splitRef($ref)
+  const uri = file && resolveUri(file, resource.uri)
+  const {node, anchors} = (uri ? main.byUri.get(uri) : resource) ?? {}
+  if (node === undefined || (uri === undefined && file)) {
+    return false
+  }
+  return fragment === ''
+    ? node === target?.node
+    : isName(fragment)
+      ? anchors!.get(fragment) === target?.node
+      : inDocumentPointerValue(node, `#${fragment}`) === target?.node
 }
 
 export interface InlineOptions {
@@ -1098,7 +1156,7 @@ export function isLinked($ref: unknown): boolean {
 }
 
 /** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
-function looksLikeSchema(value: JSONSchema): boolean {
+export function looksLikeSchema(value: JSONSchema): boolean {
   return Object.keys(value).some(_ => _ !== 'id' && _ !== '$id' && (hasOwn(KEYWORDS, _) || _ === '$ref'))
 }
 

@@ -48,9 +48,15 @@ Schemas may come from strangers. `literal()` is the only way for a text from one
 
 `compileToOneFile()` (several schemas and one output in the CLI) starts the same way. Then [src/oneFile.ts](src/oneFile.ts) drops what is there twice, and renames different types that have the same name.
 
+## Exporting the schema
+
+With `exportSchema`, [src/exportedSchema.ts](src/exportedSchema.ts) makes the schema that the output exports, between steps 1 and 2 [above](#how-refs-are-replaced): it is then still as it was written, and we know where each `$ref` leads. If they all lead somewhere in the same file, the schema stays as it is. If not, what they lead to is copied into its definitions.
+
 ## The config file
 
 Without an input, [src/cli.ts](src/cli.ts) compiles what the config file lists. [src/config.ts](src/config.ts) finds that file and runs it. It hooks into how Node.js loads modules, for the config and what it imports only, so that TypeScript works whatever the project's `package.json` says, and so that `--watch` can load them again.
+
+The Vite plugin, [src/vite.ts](src/vite.ts), runs the command line in another process, and passes on what it prints.
 
 ## Watching for changes
 

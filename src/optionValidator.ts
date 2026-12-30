@@ -76,6 +76,7 @@ export function validateOptions({
   $refOptions,
   cwd,
   declarationStyle,
+  exportSchema,
   formatTypes,
   maxItems,
   removeOptionalIfDefaultExists,
@@ -98,6 +99,11 @@ export function validateOptions({
       `Expected options.declarationStyle to be "interface" or "type", but was given ${declarationStyle}.`,
     )
   }
+  if (exportSchema !== undefined && typeof exportSchema !== 'boolean' && exportSchema !== 'ajv') {
+    throw new UserError(
+      `Expected options.exportSchema to be true, false or "ajv", but was given ${JSON.stringify(exportSchema)}.`,
+    )
+  }
   if (
     formatTypes !== undefined &&
     !(isPlainObject(formatTypes) && Object.values(formatTypes).every(_ => typeof _ === 'string'))
@@ -115,5 +121,20 @@ export function validateOptions({
   }
   if (maxItems !== undefined && maxItems < -1) {
     throw new UserError(`Expected options.maxItems to be a number >= -1, but was given ${maxItems}.`)
+  }
+}
+
+/** Whether the output is more than types */
+export function hasCode({exportSchema, validators}: Partial<Options>): boolean {
+  return Boolean(exportSchema || validators)
+}
+
+/** A `.d.ts` file only says which values there are elsewhere, so nothing can be exported from one */
+export function assertCanHoldCode(outputPath: string | undefined, options: Partial<Options>): void {
+  if (hasCode(options) && outputPath !== undefined && /\.d\.[cm]?ts$/i.test(outputPath)) {
+    const addition = options.validators ? 'the code that validators adds' : 'the schema that exportSchema adds'
+    throw new UserError(
+      `"${outputPath}" can't hold ${addition}, as a .d.ts file has no values. Use ${JSON.stringify(outputPath.replace(/\.d(?=\.[cm]?ts$)/i, ''))} instead.`,
+    )
   }
 }

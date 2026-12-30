@@ -2,6 +2,7 @@ import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
+import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
 import type {Linked} from './validators'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
@@ -63,7 +64,11 @@ export interface DereferencedDocuments {
 
 export async function dereference(
   schema: JSONSchema,
-  {cwd, $refOptions}: {cwd: string; $refOptions: RefOptions},
+  {
+    cwd,
+    exportSchema: isExported = false,
+    $refOptions,
+  }: {cwd: string; exportSchema?: boolean | string; $refOptions: RefOptions},
   /**
    * Only when compiling a set of files together (`compileFiles`). The schema is then
    * known under its own path rather than under `cwd` -- so a `$ref`
@@ -87,6 +92,8 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -156,7 +163,8 @@ export async function dereference(
   if (written !== undefined) {
     stampSource(schema, fileKey(location))
   }
-  const {links, documents, pointerOf} = await linkReferences(
+  const writtenSchema = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
+  const linked = await linkReferences(
     schema,
     location,
     read,
@@ -180,6 +188,8 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
+  const {links, documents, pointerOf} = linked
+  const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   if (set?.isOneFile) {
     documents.filter(_ => _.isContextual && _.root !== schema).forEach(_ => disownSource(_.root))
   }
@@ -240,6 +250,7 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
     documentsById,
+    exportedSchema,
     written: writtenDocuments,
   }
 }

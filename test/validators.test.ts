@@ -483,6 +483,20 @@ suite('large unions', () => {
   })
 })
 
+test('go together with exportSchema, whose constants have names of their own', async () => {
+  const schema = {
+    title: 'Person',
+    type: 'object',
+    properties: {a: {title: 'PersonSchema', type: 'object', properties: {b: {type: 'string', minLength: 2}}}},
+  } as const
+  for (const exportSchema of [true, 'ajv'] as const) {
+    const code = await compile(schema, 'A', {validators: true, exportSchema})
+    expect(code).toMatch(/^export const PersonSchema1: /m)
+    const {Person, PersonSchema} = loadValidators(code)
+    expect([Person.is({a: {b: 'c'}}), PersonSchema.is({b: 'cd'})]).toEqual([false, true])
+  }
+})
+
 suite('formats', () => {
   const [draft7, draft2020] = [
     'http://json-schema.org/draft-07/schema#',

@@ -4,7 +4,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
-import {Style, toFile} from './layout'
+import type {Style} from './layout'
 import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
@@ -37,11 +37,11 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {validateOptions} from './optionValidator'
+import {assertCanHoldCode, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
-import {generateModules, Module} from './modules'
+import {generateModules, Module, toModule} from './modules'
 import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 import {printValidators} from './validatorFile'
@@ -92,6 +92,13 @@ export interface Options {
    * Create enums from JSON enums with eponymous keys
    */
   inferStringEnumKeysFromValues: boolean
+  /**
+   * Export the schema too, as a constant that is called after its type: `PersonSchema` for `Person`. It includes what
+   * `$ref`s to other files lead to. With `'ajv'`, its type tells [Ajv](https://ajv.js.org) which type it checks for.
+   *
+   * The output is then more than types, so it belongs in a `.ts` file, not in a `.d.ts` one.
+   */
+  exportSchema: boolean | 'ajv'
   /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
@@ -174,6 +181,7 @@ export const DEFAULT_OPTIONS: Options = {
   declareExternallyReferenced: true,
   enableConstEnums: true,
   inferStringEnumKeysFromValues: false,
+  exportSchema: false,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
   maxItems: 20,
@@ -244,6 +252,7 @@ export async function compileFiles(
 ): Promise<string[]> {
   validateOptions(options)
   rejectValidators(options)
+  files.forEach(_ => assertCanHoldCode(_.outputPath, options))
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -306,8 +315,16 @@ function compileSet(
         isOneFile && !options.unreachableDefinitions
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
-      const {ast, unreachableDefinitions, options: full, reservedNames} = await compiled
-      return {file, outputPath, ast, unreachableDefinitions, options: full, reservedNames: [...reservedNames.keys()]}
+      const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames} = await compiled
+      return {
+        file,
+        outputPath,
+        ast,
+        unreachableDefinitions,
+        exportedSchema,
+        options: full,
+        reservedNames: [...reservedNames.keys()],
+      }
     }),
   )
 }
@@ -395,7 +412,7 @@ export async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, reservedNames, written, time}) => {
+  ).then(({ast, unreachableDefinitions, exportedSchema, options, reservedNames, written, time}) => {
     const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
     const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
     const validators = written
@@ -407,7 +424,8 @@ export async function compileDocument(
           [options.bannerComment, ...declarations].join('\n'),
         )
       : []
-    const generated = toFile([options.bannerComment, ...declarations, ...validators], options.style)
+    const schemas = [{schema: exportedSchema, typeName: ast.standaloneName!}]
+    const generated = toModule(declarations, [], schemas, options, validators)
     log('magenta', 'generator', time(), '✅ Result:', generated)
     return generated
   })
@@ -455,6 +473,8 @@ interface Compiled {
   externalDocuments?: ExternalDocuments
   /** Only with the `validators` option */
   written?: DereferencedDocuments
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
   time(): string
 }
 
@@ -512,13 +532,14 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById, written} = await dereference(
-    schema,
-    _options,
-    set,
-    _options.declareExternallyReferenced ? undefined : compiledFiles,
-    _options.validators && set === undefined,
-  )
+  const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, externalDocuments, written} =
+    await dereference(
+      schema,
+      _options,
+      set,
+      _options.declareExternallyReferenced ? undefined : compiledFiles,
+      _options.validators && set === undefined,
+    )
   if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -554,6 +575,7 @@ async function parseDocument(
     unreachableDefinitions: parsedDefinitions,
     reservedNames: definitionNames(normalized, _options),
     documentsById,
+    exportedSchema,
     options: _options,
     externalDocuments,
     written,
@@ -759,5 +781,7 @@ function optionsKey(options: Options): string | undefined {
 
 export {defineConfig} from './defineConfig'
 export type {Config, FileConfig, FunctionConfig} from './defineConfig'
+export {vitePlugin} from './vite'
+export type {VitePlugin} from './vite'
 export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'

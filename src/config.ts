@@ -2,7 +2,7 @@ import {existsSync, readFileSync, writeFileSync} from 'fs'
 import * as nodeModule from 'module'
 import {extname, isAbsolute, join, resolve, sep} from 'path'
 import {fileURLToPath, pathToFileURL} from 'url'
-import type {Config} from './defineConfig'
+import {CONFIG_NAMES, type Config} from './defineConfig'
 import {DEFAULT_OPTIONS} from './index'
 import {didYouMean} from './mistakes'
 import {isPlainObject} from './objects'
@@ -16,15 +16,13 @@ import {UserError} from './utils'
  * too, and never in the directories above it, or next to a schema.
  */
 
-const NAMES = ['ts', 'mts', 'js', 'mjs'].map(_ => `json2ts.config.${_}`)
-
 const HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file'
 
 const KEYS = new Set([...Object.keys(DEFAULT_OPTIONS), 'customName', 'imports', 'input', 'name', 'output'])
 
 /** The config file of the working directory, if it has one */
 export function findConfig(): string | undefined {
-  const [name, other] = NAMES.filter(_ => existsSync(_))
+  const [name, other] = CONFIG_NAMES.filter(_ => existsSync(_))
   if (other) {
     throw new UserError(`There are two config files, ${name} and ${other}. Delete one of them.`)
   }
@@ -262,7 +260,7 @@ export function createConfig(): string {
   const output = existsSync(types) ? `${types}/generated` : types
   // `npx json2ts` runs somebody else's package if this one isn't installed
   const command = `npx ${isInstalled() ? 'json2ts' : PACKAGE}`
-  const name = NAMES[0]
+  const name = CONFIG_NAMES[0]
   writeFileSync(
     name,
     `import {defineConfig} from '${PACKAGE}'
@@ -285,7 +283,7 @@ export default defineConfig({
 /** Whether the project can import this package */
 function isInstalled(): boolean {
   try {
-    nodeModule.createRequire(resolve(NAMES[0])).resolve(PACKAGE)
+    nodeModule.createRequire(resolve(CONFIG_NAMES[0])).resolve(PACKAGE)
     return true
   } catch {
     return false

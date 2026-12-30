@@ -20,6 +20,18 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   This is experimental, so tell us what you think.
 
+- **Or check it with Ajv.** If you already use it, or want another validator: With `--exportSchema=ajv`, each generated file also exports its schema, such as `PersonSchema` for `Person`. [Ajv](https://ajv.js.org) then knows the type of the data that it checked. `--exportSchema` alone is for any other validator. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#check-data-while-your-program-runs).
+
+  ```ts
+  import {Ajv} from 'ajv'
+  import {PersonSchema} from './types/person.js'
+
+  const isPerson = new Ajv().compile(PersonSchema)
+  if (isPerson(data)) {
+    console.log(data.name) // data is a Person here
+  }
+  ```
+
 - **One config file can replace your own script.** List your schemas and options in a `json2ts.config.ts`. Then `json2ts` generates all of the types, `json2ts --watch` keeps them up to date, and `json2ts --check` checks them in CI. `npx json2ts init` writes the file for you. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file).
 
   ```ts
@@ -32,6 +44,16 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
   Nothing changes in a project without such a file.
+
+- **A Vite plugin keeps your types up to date** while the dev server runs, and generates them before a build. It reads the same config file. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#with-vite).
+
+  ```ts
+  // vite.config.ts
+  import {defineConfig} from 'vite'
+  import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+  export default defineConfig({plugins: [json2ts()]})
+  ```
 
 - **Faster.** Compiling takes about 10% less time, and gives the same types.
 

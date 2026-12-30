@@ -11,6 +11,7 @@ All options are optional. Pass them as the last argument in [code](api.md), as f
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Declare objects as `interface B extends A {…}` or as `type B = A & {…}` |
 | declareExternallyReferenced | boolean | `true` | Declare types that come from other files too. With `false`, you provide them, for example by importing them in `bannerComment`. Compile those files with `unreachableDefinitions: true`, so that their output has every type |
 | enableConstEnums | boolean | `true` | Declare enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
+| exportSchema | `boolean \| 'ajv'` | `false` | Export the schema too, as a constant: `PersonSchema` for the type `Person`. With `'ajv'`, [Ajv knows its type](cli.md#check-data-while-your-program-runs). Needs a `.ts` output, not `.d.ts` |
 | formatTypes | `Record<string, string>` | `{}` | TypeScript type to use for each string [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). For example, `{'date-time': 'Date'}` (CLI: `--formatTypes.date-time=Date`). Others stay `string`. `tsType`, `enum` and `const` win over it |
 | ignoreMinAndMaxItems | boolean | `false` | Ignore `minItems` and `maxItems`, so that arrays with bounds don't become tuples. A schema that is already a tuple (`items: [A, B]`) keeps its `minItems` |
 | inferStringEnumKeysFromValues | boolean | `false` | Turn string `enum`s into TypeScript enums whose keys are their values, instead of unions |
