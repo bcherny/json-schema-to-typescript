@@ -149,7 +149,7 @@ async function load() {
     state = await fromHash(location.hash)
   } catch (error) {
     const reason =
-      error instanceof TooLarge ? 'The schema in this link is too large' : 'This link is damaged or cut off'
+      error instanceof TooLarge ? 'The schema in this link is too large' : 'Part of this link is missing or wrong'
     warning = `${reason}, so this is an example instead.`
   }
   await open(state ?? {example: EXAMPLES[0]!.id, options: {}}, {warning})
@@ -174,7 +174,7 @@ async function open(state: State, {warning, isEdit}: {warning?: string; isEdit?:
       }
       schema = await response.text()
     } catch {
-      warning = `The example “${known.label}” couldn’t be downloaded.`
+      warning = `The example “${known.label}” didn’t load.`
     }
     if (id !== opened || input.text() !== before) {
       return // (there is something newer)
@@ -346,7 +346,7 @@ function copyOnClick(id: string, text: () => string | Promise<string>) {
       await Promise.all([copied, navigator.clipboard.write([item])])
       button.textContent = 'Copied'
     } catch (error) {
-      button.textContent = error instanceof TooLarge ? 'Too large' : 'Not allowed'
+      button.textContent = error instanceof TooLarge ? 'Too large' : 'Couldn’t copy'
     }
     setTimeout(() => {
       button.textContent = label

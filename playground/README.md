@@ -21,7 +21,7 @@ To change a page, change its file in [docs/](../docs), or the [README](../README
 
 | File | What it does |
 |-|-|
-| [pages/docs.ts](pages/docs.ts), [pages/home.ts](pages/home.ts) | Make the pages, when the site is built |
+| [pages/docs.ts](pages/docs.ts), [pages/home.ts](pages/home.ts) | Make the pages, when you build the site |
 | [llms.txt](https://llmstxt.org), and each page as Markdown | For coding agents. [pages/docs.ts](pages/docs.ts) makes them from the same files |
 | [src/live.ts](src/live.ts) | Makes the examples editable |
 | [src/search.ts](src/search.ts) | The search |
@@ -34,8 +34,8 @@ The site is a manual, and looks like one. The first page is a page of the manual
 
 - Only code has colors, the ones that TypeScript has in Visual Studio. Everything else is black, white or grey.
 - No rounded corners, shadows or boxes. Use a line where two things meet.
-- Use the sizes and spaces that are listed at the top of [site.css](src/site.css).
-- Write for a reader who has never heard of this library: short sentences, and an example where one says it better. Say what something does before you name it.
+- Use the sizes and spaces that [site.css](src/site.css) lists at its top.
+- Write for a reader who has never heard of this library: short sentences, and an example where one says it better. Say what something does before you name it. No passive voice.
 
 ## The playground
 
@@ -43,7 +43,7 @@ The site is a manual, and looks like one. The first page is a page of the manual
 |-|-|
 | [src/main.ts](src/main.ts) | The page: controls, examples, errors |
 | [src/editors.ts](src/editors.ts) | The two [CodeMirror](https://codemirror.net) editors, which the docs use too |
-| [src/compiler.ts](src/compiler.ts), [src/worker.ts](src/worker.ts) | Compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), so that typing never waits. One that hangs is replaced |
+| [src/compiler.ts](src/compiler.ts), [src/worker.ts](src/worker.ts) | Compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), so that typing never waits. It replaces one that hangs |
 | [src/link.ts](src/link.ts) | Keeps the schema and the options in the address |
 | [src/options.ts](src/options.ts) | The options that have a control. Add one here |
 | [playground.test.ts](playground.test.ts) | Tests, which `bun run test` in the folder above runs too |
@@ -51,6 +51,6 @@ The site is a manual, and looks like one. The first page is a page of the manual
 ### Links come from strangers
 
 - Show what is in a schema, or made from it, as text. Never as HTML, and never run it. The page's [Content-Security-Policy](src/index.html) is a second line of defense.
-- Only the docs run what is generated, [to check data](src/check.ts), since their links can't hold a schema. Keep it that way.
-- Opening a link sends no request to another site. A `$ref` to a URL is downloaded only after a click, for each site.
+- Only the docs run the generated code, [to check data](src/check.ts), since their links can't hold a schema. Keep it that way.
+- Opening a link sends no request to another site. The playground downloads a `$ref` to a URL only after a click, for each site.
 - A link sets only the options in [src/options.ts](src/options.ts).

@@ -207,6 +207,13 @@ pre code {
   --side: 0px;
 }
 
+/* (an editor cuts off what is outside of it, so the cursor needs some room at the start of a line) */
+.panes > .schema .cm-editor {
+  --side: 2px;
+
+  margin-inline: -2px;
+}
+
 .panes > :not(.schema) {
   --side: 16px;
   border-left: 1px solid var(--line);
@@ -588,6 +595,12 @@ footer {
     --side: 0px;
     border: 0;
     border-top: 1px solid var(--line);
+  }
+
+  .panes .cm-editor {
+    --side: 2px;
+
+    margin-inline: -2px;
   }
 
   .pane pre,

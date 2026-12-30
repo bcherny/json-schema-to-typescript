@@ -83,7 +83,7 @@ Then you can leave out the paths:
 ```sh
 npx json2ts          # generate the types
 npx json2ts --watch  # generate them again when a schema changes
-npx json2ts --check  # fail if they are out of date, for CI
+npx json2ts --check  # fail if they don't match the schemas, for CI
 ```
 
 If you use Vite, there is a [plugin](docs/cli.md#with-vite).
@@ -108,7 +108,7 @@ JSON Schema allows an object to have properties that the schema doesn't list, so
 - [Options](docs/options.md): how to change what it generates
 - [Validators](docs/validators.md): how to check that data matches a type while your program runs
 - [OpenAPI](docs/openapi.md): types for the requests and responses of a web API
-- [JSON Schema support](docs/json-schema.md): the type that each part of a schema becomes, and what is ignored
+- [JSON Schema support](docs/json-schema.md): the type that each part of a schema becomes, and what json2ts ignores
 - [Upgrading](docs/upgrading.md): how to move to version 18
 - [Changelog](CHANGELOG.md)
 

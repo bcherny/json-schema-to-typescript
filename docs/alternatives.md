@@ -13,7 +13,7 @@ These tools also turn JSON Schema into TypeScript types. For when to use which, 
 | Runs in the browser | [yes](api.md#in-a-browser) | yes | nothing to run | yes, with some setup |
 | Install size | 3.1 MB | 12.8 MB | 0.5 MB | 15.7 MB |
 
-openapi-typescript is [no longer developed](https://github.com/openapi-ts/openapi-typescript/issues/2874), as of September 2026. Here is [how to switch](openapi.md#switch-from-openapi-typescript).
+The authors of openapi-typescript [stopped developing it](https://github.com/openapi-ts/openapi-typescript/issues/2874) in September 2026. Here is [how to switch](openapi.md#switch-from-openapi-typescript).
 
 We [tested](https://github.com/bcherny/json-schema-to-typescript/blob/master/bench/compare/README.md) how well the types match the schemas:
 

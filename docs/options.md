@@ -5,17 +5,17 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 | key | type | default | description |
 |-|-|-|-|
 | additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Whether objects can have properties that the schema doesn't list, if the schema doesn't say. `true` adds `[k: string]: unknown` to the type. `false` only does so for schemas that say nothing about properties, such as `{"type": "object"}` |
-| bannerComment | string | a note that the file is generated, and `/* eslint-disable */` | The comment at the top of each file |
+| bannerComment | string | a note not to edit the file, and `/* eslint-disable */` | The comment at the top of each file |
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the name for a type, or `undefined` for the usual name. `keyNameFromDefinition` is the schema's key in `definitions` (for a TypeScript enum elsewhere, the property's name). It can be missing, so also look at `schema.$id` or `schema.title` |
 | cwd | string | `process.cwd()`, or the input file's directory | The directory where the paths in a [`$ref`](https://json-schema.org/understanding-json-schema/structuring) start. For `compileFiles`, `filename` and `outputPath` start there too |
 | declarationStyle | `'interface' \| 'type'` | `'interface'` | Whether to write objects as `interface B extends A {…}` or as `type B = A & {…}` |
 | declareExternallyReferenced | boolean | `true` | Include types from other files that the schema refers to. With `false`, import them yourself, for example in `bannerComment`, and compile the other files with `unreachableDefinitions: true` |
 | enableConstEnums | boolean | `true` | Write TypeScript enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
 | exportSchema | `boolean \| 'ajv'` | `false` | Also export the schema, as a constant: `PersonSchema` for the type `Person`. With `'ajv'`, it has the type that [Ajv](cli.md#check-data-while-your-program-runs) needs. The output has to be a `.ts` file, not `.d.ts` |
-| formatTypes | `Record<string, string>` | `{}` | The TypeScript type for strings with a certain [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). For example, `{'date-time': 'Date'}` (on the command line: `--formatTypes.date-time=Date`). Others stay `string`. If the schema has a `tsType`, `enum` or `const`, that is used instead |
+| formatTypes | `Record<string, string>` | `{}` | The TypeScript type for strings with a certain [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). For example, `{'date-time': 'Date'}` (on the command line: `--formatTypes.date-time=Date`). Others stay `string`. A `tsType`, `enum` or `const` in the schema wins over this |
 | ignoreMinAndMaxItems | boolean | `false` | Write lists as `T[]`, and not as `[T, ...T[]]` for `minItems: 1`. If the schema has a type for each item (`items: [A, B]`), `minItems` still counts |
 | inferStringEnumKeysFromValues | boolean | `false` | Write an `enum` of strings as a TypeScript enum, with the values as its keys. Otherwise, it is a union: `"a" \| "b"` |
-| maxItems | number | `20` | A list with `maxItems: 2` becomes `[] \| [T] \| [T, T]`. For longer lists than this, `maxItems` is ignored. `-1` always ignores it |
+| maxItems | number | `20` | A list with `maxItems: 2` becomes `[] \| [T] \| [T, T]`. This option limits how many lengths the type spells out like that. For a list inside a list, the numbers multiply. Above the limit, `json2ts` ignores `maxItems`. With `-1`, it always does |
 | readonly | boolean | `false` | Make all properties and arrays `readonly` |
 | readonlyKeyword | boolean | `false` | Make properties and arrays `readonly` where the schema has [`readOnly: true`](https://json-schema.org/draft-07/json-schema-validation#rfc.section.10.3) |
 | removeOptionalIfDefaultExists | boolean | `false` | Make properties that have a `default` required |
@@ -38,7 +38,7 @@ NODE_OPTIONS=--max-old-space-size=8192 npx json2ts -i foo.json -o foo.d.ts --max
 
 ## `$ref`s to other files
 
-A schema can use another one with `$ref`: `{"$ref": "address.json"}`. That can be a JSON or YAML file, or a URL. Paths start from the file with the `$ref`. `$refOptions` changes how they are read:
+A schema can use another one with `$ref`: `{"$ref": "address.json"}`. That can be a JSON or YAML file, or a URL. Paths start from the file with the `$ref`. `$refOptions` changes how `json2ts` reads them:
 
 ```js
 await compileFromFile('order.json', {
@@ -56,11 +56,11 @@ await compileFromFile('order.json', {
 |-|-|
 | resolve.external | `false` makes any `$ref` to another file or a URL an error |
 | resolve.file, resolve.http | `false` makes a `$ref` to a file, or to a URL, an error. For `http`, you can also set `timeout` (default: 60,000 ms), `redirects` (5), `maxContentLength` (50 MB), `headers` and [`safeUrlResolver`](#refs-to-localhost). The `headers` go to every site that the schema names in a `$ref` or `$id`, so send a token with your own `read` function instead. One schema can download up to 10,000 files |
-| resolve.&lt;name> | Your own way to read files. `canRead` says which ones: a function, a regular expression for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise for one, and `undefined` if there is no such file. The lowest `order` is tried first (`file` has 100, `http` 200), and the next one if it throws |
+| resolve.&lt;name> | Your own way to read files. `canRead` says which ones: a function, a regular expression for the URL, or a list of extensions (`['.ini']`). `read` returns text, bytes or an object, or a promise for one, and `undefined` if there is no such file. `json2ts` tries the lowest `order` first (`file` has 100, `http` 200), and the next one if that throws |
 | parse.&lt;name> | Your own way to turn a file's text into a schema, with `canParse` and `parse({url, extension, data})`. The `order` of `json` is 100, of `yaml` 200, and of `text` 300 |
 | dereference.circular | `false` makes a schema that refers to itself an error |
 | dereference.externalReferenceResolution | With `'root'`, paths start from the working directory instead of the file that the `$ref` is in |
-| dereference.maxDepth | How deeply schemas can be nested. The default is 500 |
+| dereference.maxDepth | How many levels deep a schema can go. The default is 500 |
 
 ### `$ref`s to localhost
 

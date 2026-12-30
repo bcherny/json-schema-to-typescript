@@ -66,7 +66,10 @@ export function createCompiler(onResponse: (response: Response) => void) {
         const {id} = running!
         running = undefined
         replace()
-        finish({id, problem: {message: `Stopped, because it took longer than ${PATIENCE / 1000} seconds.`}})
+        finish({
+          id,
+          problem: {message: `This took longer than ${PATIENCE / 1000} seconds, so the playground stopped it.`},
+        })
       }, PATIENCE)
     }
   }

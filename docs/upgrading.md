@@ -11,7 +11,7 @@ You can go to version 18 in one step, from any version. The generated types foll
 
 3. Delete the generated files, and generate them again. If you get an error, see [Errors when you generate types](#errors-when-you-generate-types).
 4. Check your code with `tsc`. If you get errors, see [Errors in your code](#errors-in-your-code).
-5. Did you have two types like `Address` and `Address1`, or one named after a URL that ends in `address.json`? Then check where your code uses `Address`. It can now be the other type, and TypeScript may not report that.
+5. Did you have two types like `Address` and `Address1`, or one with the name of a URL that ends in `address.json`? Then check where your code uses `Address`. It can now be the other type, and TypeScript may not report that.
 
 Also:
 
@@ -23,7 +23,7 @@ Also:
 
 | Error | What to do |
 |-|-|
-| `Unknown option: --no-format` | Remove it. The output is always formatted. |
+| `Unknown option: --no-format` | Remove it. `json2ts` always formats the output. |
 | `Unknown option`, for another flag | That flag never did anything. Look for the right name in the [list of options](options.md). |
 | `"strng" is not a type`, or another mistake in a schema | Fix the schema at the line that the error shows. Older versions didn't notice such mistakes. |
 | `localhost:8080 is in a private network` | If you trust your schemas, [allow it](options.md#refs-to-localhost) with `$refOptions: {resolve: {http: {safeUrlResolver: false}}}`. |
@@ -37,12 +37,12 @@ Also:
 | Error | Since | Why, and what to do |
 |-|-|-|
 | `has no exported member 'Address1'` | 17, 18 | A `$ref` with a description no longer makes a copy of the type. Use `Address`. If there are different types with that name, their names now say where they are, such as `HomeAddress`. |
-| `has no exported member 'Symbol'`, or `Symbol` is now the built-in one | 17 | Types named `Array`, `Map`, `Object`, `Promise`, `RegExp`, `Set` or `Symbol` now get a number, so that you can still use TypeScript's own. Use `Symbol1`, or change the schema's `title`. |
-| `has no exported member 'HttpsExampleComOrderJson'` | 18 | If a schema's `$id` is a URL, the type is now named after its file or the end of the URL. Use `Order`. To keep the old name, make it the schema's `title`. |
+| `has no exported member 'Symbol'`, or `Symbol` is now the built-in one | 17 | The names `Array`, `Map`, `Object`, `Promise`, `RegExp`, `Set` and `Symbol` now get a number, so that you can still use TypeScript's own. Use `Symbol1`, or change the schema's `title`. |
+| `has no exported member 'HttpsExampleComOrderJson'` | 18 | If a schema's `$id` is a URL, the type now gets the name of its file or the end of the URL. Use `Order`. To keep the old name, make it the schema's `title`. |
 | `has no exported member 'FamilyName'` | 18 | If a schema is only a simple type, such as `string`, its title is now a comment. Use `string`. To keep the name, move the schema to `definitions`. |
 | `Cannot find module './types/address'` | 18 | If the input is a pattern such as `schemas/**/*.json`, the output now has the same directories as the input. Look in `types/v2/address`. |
 | `has no exported member 'User'`, from `compileFromFile('user.schema.json')` | 18 | The name used to end at the first dot of the file's name. Use `UserSchema`. To keep `User`, make it the schema's `title`. |
-| `Duplicate identifier 'PersonFriendsItem'`, where you put the output of several `compile()` calls into one file | 18 | The items of a list with `maxItems` can now have their own type, which is named after the type around them. Give each schema a different name, with its `title` or the name that you pass to `compile()`. If the schemas share definitions, use `json2ts -i schemas/ -o types.d.ts`, which writes each type once. |
+| `Duplicate identifier 'PersonFriendsItem'`, where you put the output of several `compile()` calls into one file | 18 | The items of a list with `maxItems` can now have their own type. Its name starts with that of the type around them. Give each schema a different name, with its `title` or the name that you pass to `compile()`. If the schemas share definitions, use `json2ts -i schemas/ -o types.d.ts`, which writes each type once. |
 | `An interface can only extend an object type` | 17, 18 | The type is now a union (`A \| B`). Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` has. The generated type used to be an object. Add a `type` to the schema, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | The types in `patternProperties` now only apply to keys that match the pattern. |
@@ -54,9 +54,9 @@ Also:
 | `does not exist on type 'never'` | 18 | Your code checks for a type that the schema doesn't allow, such as a number where the schema says `boolean`. Remove that check, or fix the schema. |
 | `not assignable to type '{ [k: string]: never; }'`, or `to 'string' index type 'never'` | 17 | The schema allows no properties. It has `"additionalProperties": false`, or an empty `properties` together with the option `additionalProperties: false`. The type used to be `{}`, which accepts almost anything. If the object can have properties, add `"additionalProperties": true` to the schema. |
 | `Type 'string \| undefined' is not assignable`, after `if ('path' in source)` | 18 | In a union, each type now also lists the properties that only the others have, as `path?: never`. Write `if (source.path !== undefined)`. |
-| Many errors about `unknown`, and a type now has `[k: string]: unknown` although you set the option `additionalProperties: false` | 17 | The schema says `"unevaluatedProperties": true`, which allows any other property and used to be ignored. If you don't want that, remove it from the schema. |
-| No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" is gone. Look for the type's name instead, which you can choose with [`customName`](options.md). |
-| `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. The output is always formatted. |
+| Many errors about `unknown`, and a type now has `[k: string]: unknown` although you set the option `additionalProperties: false` | 17 | The schema says `"unevaluatedProperties": true`, which allows any other property. Older versions ignored that. If you don't want that, remove it from the schema. |
+| No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" no longer exists. Look for the type's name instead, which you can choose with [`customName`](options.md). |
+| `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. `compile` always formats the output. |
 | `may only specify known properties`, in a type that is now a union | 18 | The schema has an `if`. For your value, its `then` or `else` says `"additionalProperties": false`, and doesn't list that property. Remove the property from your value, or fix the schema. |
 | `not assignable to type 'never'` | 17, 18 | The schema doesn't allow that property, or not together with another one that you set. Remove it from your value, or fix the schema. |
 

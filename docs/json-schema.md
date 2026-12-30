@@ -17,14 +17,14 @@
 | `not: {type: "null"}` | the `type` next to it, without `null` |
 | `not: {enum: ["a"]}` | the `enum` next to it, without `"a"` |
 | `not: {}` | `never` |
-| `minItems`, `maxItems` | arrays with a fixed length, called tuples: `[T] \| [T, T]` |
+| `minItems`, `maxItems` | tuples, which are arrays with a fixed length: `[T] \| [T, T]` |
 | `items: [A, B]` or `prefixItems: [A, B]` | `[] \| [A] \| [A, B, ...unknown[]]`. To allow no more items, add `additionalItems: false` (with `prefixItems`: `items: false`) |
 | `allOf` | `A & B` |
 | `anyOf`, `oneOf` | `A \| B`. If one of them doesn't allow a property of the other, it says so: `{path: string; git?: never} \| {git: string; path?: never}` |
 | `$ref` | the type of the schema that it points to, in the same file, another file or at a URL |
 | [`extends`](https://github.com/json-schema/json-schema/wiki/Extends/014e3cd8692250baad70c361dd81f6119ad0f696) (draft 3) | `interface B extends A`. If `A` and `B` have different types for a property: `type B = A & {…}` |
 | `description`, `deprecated` | a comment, with `@deprecated` |
-| `default` | `@default 18` in the property's comment. Left out if it is longer than 100 characters |
+| `default` | `@default 18` in the property's comment. Not if it is longer than 100 characters |
 
 ## Type names
 
@@ -37,7 +37,7 @@ A type gets its name from the first of these that the schema has:
 
 To choose the names yourself, use the option [`customName`](options.md).
 
-If the `$id` is a URL, its last part is the name: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if `Order` is taken. The main schema of a file is named after the file instead, or after the name that you pass to `compile()`.
+If the `$id` is a URL, its last part is the name: `https://example.com/order.json` gives `Order`, or `HttpsExampleComOrderJson` if another type is `Order`. The main schema of a file gets the name of the file instead, or the name that you pass to `compile()`.
 
 Identical schemas with the same title become one type. If they are different, their names say where they are, as below. (A schema in `definitions` keeps its name if something uses it unchanged.)
 
@@ -71,7 +71,7 @@ To use your own type for a schema, write it as `tsType`:
 {"type": "string", "tsType": "Date"}
 ```
 
-With the options `validators` or `exportSchema`, only [simple types](validators.md#schemas-that-you-didnt-write) are allowed.
+With the options `validators` or `exportSchema`, you can only use [simple types](validators.md#schemas-that-you-didnt-write).
 
 To get a TypeScript enum, give each value of an `enum` a name with `tsEnumNames`:
 
@@ -92,26 +92,26 @@ export const enum Level {
 
 ## Newer drafts
 
-JSON Schema has several versions, called drafts. These keywords are newer than draft 4. They work whatever version `$schema` says.
+JSON Schema calls its versions drafts. These keywords are newer than draft 4. They work whatever version `$schema` says.
 
 | Keyword | Since | What it does |
 |-|-|-|
 | `true` or `false` as a schema | draft 6 | `unknown` or `never` |
-| `propertyNames` | draft 6 | If it lists names, with `enum` or `const`, the object can only have those properties, and they are optional. Other rules for names are [ignored](https://github.com/bcherny/json-schema-to-typescript/issues/337) |
-| `$id`, `$anchor` | draft 6, 2019-09 | A name that a `$ref` can point to. If no `$id` matches, the `$ref` is a path from the file that it is in. If there is no such file, and the `$id` around it is an HTTP URL, it is downloaded from there |
+| `propertyNames` | draft 6 | If it lists names, with `enum` or `const`, the object can only have those properties, and they are optional. `json2ts` [ignores](https://github.com/bcherny/json-schema-to-typescript/issues/337) other rules for names |
+| `$id`, `$anchor` | draft 6, 2019-09 | A name that a `$ref` can point to. If no `$id` matches, the `$ref` is a path from the file that it is in. If there is no such file, and the `$id` around it is an HTTP URL, `json2ts` downloads it from there |
 | `readOnly` | draft 7 | A `readonly` property, if you set the option [`readonlyKeyword`](options.md) |
 | `$defs` | 2019-09 | Same as `definitions` |
 | `$ref` next to other keywords | 2019-09 | Both apply. Keywords that add something, such as `properties` or `required`, give `Foo & {…}`. Keywords that change something, such as `type`, `enum` or `additionalProperties`, give a changed copy of `Foo`, which may have its own name |
 | `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`. If another keyword may allow more properties or items, the type allows any |
-| `dependentRequired` | 2019-09 | If there is a `card`, there must be an `address`: `{card?: never} \| {address: string}`. Ignored if a schema has more than five. Lists of names in `dependencies`, from draft 4, work the same way |
-| `if`, `then`, `else` | draft 7 | One type for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list those values, for example in an `enum`. Otherwise, only whether the property is there counts. Used from `then` and `else`: which properties are required or not allowed, `additionalProperties: false` (not with the option `unknownAny: false`), and types for properties that have none elsewhere |
+| `dependentRequired` | 2019-09 | If there is a `card`, there must be an `address`: `{card?: never} \| {address: string}`. `json2ts` ignores them if a schema has more than five. Lists of names in `dependencies`, from draft 4, work the same way |
+| `if`, `then`, `else` | draft 7 | One type for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list those values, for example in an `enum`. Otherwise, only whether the property is there counts. From `then` and `else`, `json2ts` uses which properties they require or forbid, `additionalProperties: false` (not with the option `unknownAny: false`), and types for properties that have none elsewhere |
 | `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching `$dynamicAnchor` or `$recursiveAnchor` in the schema that you compile, or else the only one there is. `unknown` if there are several |
 
 ## Not supported
 
-These keywords are ignored for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
+`json2ts` ignores these keywords for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
 
-These are ignored because a TypeScript type can't express them. To check most of them while your program runs, use [validators](validators.md) or [Ajv](cli.md#check-data-while-your-program-runs):
+It ignores these because a TypeScript type can't express them. To check most of them while your program runs, use [validators](validators.md) or [Ajv](cli.md#check-data-while-your-program-runs):
 
 - Numbers: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
 - Strings: `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you set the option [`formatTypes`](options.md))

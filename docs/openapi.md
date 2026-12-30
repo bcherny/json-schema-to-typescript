@@ -6,7 +6,7 @@ An [OpenAPI](https://www.openapis.org) file describes a web API: its paths, and 
 npx json-schema-to-typescript -i openapi.json -o api.ts
 ```
 
-If you have [installed](../README.md#installation) the package, use `npx json2ts` instead. It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML, in one file or several.
+After you [install](../README.md#installation) the package, use `npx json2ts` instead. It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML, in one file or several.
 
 For example, this API has one request, which gets a pet by its id:
 
@@ -64,7 +64,7 @@ const {data, error} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}}
 console.log(data?.name)
 ```
 
-Other clients that were made for the types of [openapi-typescript](https://github.com/openapi-ts/openapi-typescript) work too, because these types have the same structure.
+Clients for the types of [openapi-typescript](https://github.com/openapi-ts/openapi-typescript) work too, because these types have the same structure.
 
 ## Check requests and responses
 
@@ -81,9 +81,9 @@ if (Pet.is(pet)) {
 }
 ```
 
-- A `format`, such as `email` or `date-time`, is only checked if you pass `--validateFormats`. Off is the default [in OpenAPI](https://spec.openapis.org/oas/v3.2.0.html#data-type-format).
-- If a property is both `required` and `readOnly`, OpenAPI only requires it in responses. These functions require it in requests too.
-- A [`discriminator`](https://spec.openapis.org/oas/v3.1.1.html#discriminator-object) names the property that tells several schemas apart. That property is always required, even if the file doesn't say so.
+- The functions only check a `format`, such as `email` or `date-time`, if you pass `--validateFormats`. Off is the default [in OpenAPI](https://spec.openapis.org/oas/v3.2.0.html#data-type-format).
+- If a property is both `required` and `readOnly`, OpenAPI only requires it in responses. The functions require it in requests too.
+- A [`discriminator`](https://spec.openapis.org/oas/v3.1.1.html#discriminator-object) names the property that tells several schemas apart. The functions always require that property, even if the file doesn't.
 
 ## Switch from openapi-typescript
 
@@ -130,7 +130,7 @@ The other options, such as `--read-write-markers`, `--exclude-deprecated` and `-
 Types and names:
 
 - Objects only allow the properties that the file lists, so that TypeScript finds typos. For other schemas it is the other way around. To change that, use the option [`additionalProperties`](options.md).
-- A type is named after the schema's key in `components.schemas`. Its `title` becomes a comment.
+- A type gets its name from the schema's key in `components.schemas`. The `title` becomes a comment.
 - A schema that is only another name for a schema, or is only `true`, has no type to import. Use `components['schemas']['Alias']`.
 - With `--inferStringEnumKeysFromValues`, the `discriminator` property gets a separate enum in each schema.
 - A [`tsType`](json-schema.md#choose-the-type-yourself) can only be [a simple type](validators.md#schemas-that-you-didnt-write), because OpenAPI files often come from somebody else.
@@ -138,7 +138,7 @@ Types and names:
 Several files:
 
 - Each OpenAPI file needs its own output. If you [write several inputs to one file](cli.md#many-schemas-one-output), you only get those schemas of an API that the other files refer to.
-- If you use `--imports` for an API and other schemas together, also pass `--no-additionalProperties` or `--additionalProperties`. They only share types if both use the same setting. A schema that is imported ignores the `discriminator`s that mention it.
-- If your own schema refers to one in an OpenAPI file that you don't compile, that one is treated like [any other schema](json-schema.md).
+- If you use `--imports` for an API and other schemas together, also pass `--no-additionalProperties` or `--additionalProperties`. They only share types if both use the same setting. If one file imports a schema from another, the type ignores the `discriminator`s that mention it.
+- If your own schema refers to one in an OpenAPI file that you don't compile, `json2ts` treats that one like [any other schema](json-schema.md).
 
-For OpenAPI 2, which was called Swagger, `npx json2ts -i swagger.json --unreachableDefinitions` gives you types for the schemas only. For the requests too, first [convert the file to OpenAPI 3](https://github.com/swagger-api/swagger-converter).
+For OpenAPI 2, or Swagger, `npx json2ts -i swagger.json --unreachableDefinitions` gives you types for the schemas only. For the requests too, first [convert the file to OpenAPI 3](https://github.com/swagger-api/swagger-converter).

@@ -54,13 +54,13 @@ Then run `json2ts` without any paths:
 ```sh
 npx json2ts          # generate the types
 npx json2ts --watch  # generate them again when a schema or the config changes
-npx json2ts --check  # fail if they are out of date, for CI
+npx json2ts --check  # fail if they don't match the schemas, for CI
 ```
 
 - Each entry has an `input`, an `output`, and any [options](options.md). For a single entry, you don't need the list.
 - `imports: true` lets the files of a directory [share types](#share-types-between-files). For an `input` that is a function, `name` is the type's name if the schema has no `title`.
 - Run `json2ts` in the directory of the config. Paths start there too. The file can be `json2ts.config.ts`, `.mts`, `.js` or `.mjs`.
-- If one entry has a mistake, nothing is written.
+- If one entry has a mistake, `json2ts` writes nothing.
 - [Node.js runs the config](https://nodejs.org/api/typescript.html) without compiling it, so TypeScript enums and the `paths` in your `tsconfig.json` don't work in it. It can import `.ts` and `.json` files.
 - The config is code. Don't run `json2ts` without an input in a directory that you don't trust.
 
@@ -80,11 +80,11 @@ Put the config file in Vite's `root`, or in the directory where you run Vite.
 
 ### Without the config file
 
-If you pass an input or any other flag, the config file is ignored. To read standard input instead of using the config, pass a dash: `cat foo.json | npx json2ts - > foo.d.ts`.
+If you pass an input or any other flag, `json2ts` ignores the config file. To read standard input instead of using the config, pass a dash: `cat foo.json | npx json2ts - > foo.d.ts`.
 
 ## Mistakes in a schema
 
-`json2ts` shows the mistakes in all files at once, and writes nothing until they are fixed.
+`json2ts` shows the mistakes in all files at once, and writes nothing until you fix them.
 
 ```
 error: "strng" is not a type. Did you mean "string"?
@@ -211,7 +211,7 @@ if (isPerson(data)) {
 ```
 
 - The output is a `.ts` file, because a `.d.ts` file can only contain types.
-- Schemas in other files that it refers to are included.
+- It includes the schemas in other files that yours refers to.
 - For another package than Ajv, pass `--exportSchema` alone, which leaves out Ajv's type.
 - Your `tsconfig.json` needs [`strictNullChecks`](https://www.typescriptlang.org/tsconfig/#strictNullChecks), which `strict` turns on. If TypeScript doesn't recognize the type, write `compile<Person>(PersonSchema)`.
 
@@ -221,7 +221,7 @@ In three cases, data can pass the check and still not match the type:
 - [`tsType`](json-schema.md#choose-the-type-yourself) or [`formatTypes`](options.md) makes a date a `Date`. Ajv doesn't convert data, so it is still a string.
 - You use `removeOptionalIfDefaultExists`. Then use `new Ajv({useDefaults: true})`, which fills in the defaults.
 
-JSON Schema has several versions, called drafts. For draft 2020-12 and 2019-09, import [another class](https://ajv.js.org/json-schema.html) from Ajv. To check a `format`, such as `date`, you also need [ajv-formats](https://github.com/ajv-validator/ajv-formats):
+JSON Schema calls its versions drafts. For draft 2020-12 and 2019-09, import [another class](https://ajv.js.org/json-schema.html) from Ajv. To check a `format`, such as `date`, you also need [ajv-formats](https://github.com/ajv-validator/ajv-formats):
 
 ```ts
 import {Ajv2020} from 'ajv/dist/2020.js' // for draft 2019-09: {Ajv2019} from 'ajv/dist/2019.js'
@@ -235,7 +235,7 @@ For draft 4, use [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04).
 
 ## Many schemas, one output
 
-If the output is a file, all types go into it. A type that several schemas use is written once:
+If the output is a file, all types go into it. `json2ts` writes a type once, even if several schemas use it:
 
 ```sh
 npx json2ts -i schemas/ -o types.d.ts
@@ -273,12 +273,12 @@ export interface Person {
 ```
 
 - Different types with the same name also get the name of their file. A `Kind` in both `person.json` and `company.json` gives `PersonKind` and `CompanyKind`.
-- Without `-o`, the output is printed.
+- Without `-o`, `json2ts` prints the output.
 - You can't combine this with `--cwd`.
 
 ## Share types between files
 
-If each schema has its own output, a type that two of them use is written twice. With `--imports`, which is experimental, one file imports it from the other. For the schemas above:
+If each schema has its own output, and two of them use the same type, both files contain that type. With `--imports`, which is experimental, one file imports it from the other. For the schemas above:
 
 ```sh
 npx json2ts -i schemas/ -o types/ --imports
@@ -298,7 +298,7 @@ export interface Person {
 ```
 
 - The output has to be a directory. You can't combine `--imports` with `--cwd`.
-- Files import a schema's main type, its `definitions` and `$defs`, and other named types that the main type uses. Anything else is repeated, and so are types from URLs and from files that aren't in the input.
+- Files import a schema's main type, its `definitions` and `$defs`, and other named types that the main type uses. They repeat anything else, and also types from URLs and from files that aren't in the input.
 - If two names clash, the import gets another one: `import type {Thing as OrderThing}`.
 
 From code, use [`compileFiles`](api.md).

@@ -9,7 +9,7 @@ import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
 // a file
 writeFileSync('foo.d.ts', await compileFromFile('foo.json'))
 
-// a schema. The type is called Person, unless the schema has a `title`
+// a schema. The name of the type is Person, unless the schema has a `title`
 const schema = {type: 'object', properties: {age: {type: 'integer'}}}
 const ts = await compile(schema, 'Person', {additionalProperties: false})
 

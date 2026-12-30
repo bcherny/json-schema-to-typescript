@@ -44,14 +44,12 @@ for (const {path, message} of Person.errors(data)) {
 }
 ```
 
-The error lists everything that is wrong, also in its `issues`. For this data:
+For this data, `Person.parse` throws an error that lists every mistake. The error's `issues` has the same list.
 
 ```json
 // ada.json
 {"age": 36.5, "hairColor": "red"}
 ```
-
-`Person.parse` throws:
 
 ```
 ValidationError: Not a valid Person:
@@ -72,15 +70,15 @@ The functions check exactly what the schema says. In three cases, the type says 
 
 ## Formats
 
-A schema can say that a string has a `format`. These are checked: `date`, `date-time`, `time`, `email`, `uri` and `uuid`. Times need a time zone, as in `2026-12-30T12:00:00Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)). For any other format, write a `pattern` in the schema.
+A schema can say that a string has a `format`. The functions check these: `date`, `date-time`, `time`, `email`, `uri` and `uuid`. Times need a time zone, as in `2026-12-30T12:00:00Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)). For any other format, write a `pattern` in the schema.
 
-By default, formats are not checked in [OpenAPI](openapi.md#check-requests-and-responses) files, or if `$schema` is draft 2019-09 or later, as [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) asks. `--validateFormats` always checks them, and `--no-validateFormats` never.
+By default, they don't check formats in [OpenAPI](openapi.md#check-requests-and-responses) files, or if `$schema` is draft 2019-09 or later, as [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) asks. With `--validateFormats`, they always do, and with `--no-validateFormats` never.
 
 ## Schemas that you didn't write
 
 A schema can't add code to the output. So a [`tsType`](json-schema.md#choose-the-type-yourself) can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`. Anything else is an error, and so is a comment in it.
 
-Some regular expressions in a `pattern` are very slow for certain texts, such as `^(a+)+$`. Add a `maxLength` next to those. It is checked first.
+Some regular expressions in a `pattern` are very slow for certain texts, such as `^(a+)+$`. Add a `maxLength` next to those. The functions check that first.
 
 ## Limitations
 

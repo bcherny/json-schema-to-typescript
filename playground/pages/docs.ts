@@ -108,7 +108,7 @@ export function llmsTxt(): string {
 
 > Generates TypeScript types from JSON Schema and OpenAPI files, and functions that check data against them.
 
-If the package is installed, the docs for that version are in \`node_modules/json-schema-to-typescript/docs/\`.
+The npm package contains the docs for its own version, in \`node_modules/json-schema-to-typescript/docs/\`.
 
 ## Docs
 

@@ -115,7 +115,7 @@ async function download(url: string, hosts: string[]): Promise<string | undefine
   missing = undefined
   const {host} = new URL(url)
   if (!hosts.includes(host)) {
-    refused ??= {message: `This schema refers to ${url}, which has to be downloaded.`, $ref: url, host}
+    refused ??= {message: `This schema refers to ${url}, which is on another site.`, $ref: url, host}
     throw new Error(refused.message)
   }
   let text = downloads.get(url)

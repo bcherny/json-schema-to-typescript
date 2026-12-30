@@ -141,7 +141,7 @@ function start(live: HTMLElement): void {
     }
   }
   for (const box of edits) {
-    box.addEventListener('change', () => {
+    const apply = () => {
       const {from, to} = box.dataset as {from: string; to: string}
       const [before, after] = box.checked ? [from, to] : [to, from]
       for (const {input} of inputs.values()) {
@@ -149,7 +149,15 @@ function start(live: HTMLElement): void {
           return
         }
       }
-    })
+    }
+    box.addEventListener('change', apply)
+    // (before this script ran, somebody may have clicked on it)
+    if (box.checked) {
+      apply()
+    }
+  }
+  if (toggle && toggle.checked !== toggle.defaultChecked) {
+    update()
   }
 }
 
