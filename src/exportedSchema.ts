@@ -16,9 +16,11 @@ import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils
 
 type Node = Record<string, unknown>
 
+/** What is to be where a value is. An `unknownMap` is one of schemas, under a keyword that we don't know */
+type Place = Kind | 'unknownMap'
+
 const OWN_KEYWORDS = new Set(['tsEnumNames', 'tsType'])
-/** Those that Ajv also looks for under keywords that it doesn't know */
-const NAMES_ANYWHERE = new Set(['$anchor', '$dynamicAnchor', '$id'])
+const LISTS = new Set(['allOf', 'anyOf', 'items', 'oneOf'])
 const NAMES = new Set(['$anchor', '$dynamicAnchor', '$id', '$recursiveAnchor', '$schema', 'id'])
 
 /**
@@ -33,8 +35,8 @@ export function exportSchema(written: unknown, linked: Linked): unknown {
 
 /** `written`, with `linked` to tell what is a schema in it */
 function withoutOwnKeywords(written: unknown, linkedAll: Linked): unknown {
-  const tellKind = kindTeller(linkedAll)
-  const copy = (value: unknown, linked: unknown, place: Kind): unknown => {
+  const tellKind = kindTeller(linkedAll, targetsOf(linkedAll))
+  const copy = (value: unknown, linked: unknown, place: Place): unknown => {
     if (Array.isArray(value)) {
       return value.map((_, i) => copy(_, (linked as unknown[] | undefined)?.[i], place))
     }
@@ -43,7 +45,9 @@ function withoutOwnKeywords(written: unknown, linkedAll: Linked): unknown {
     }
     const kind = tellKind(linked, place)
     const entries = Object.entries(value).filter(([key]) => !isOwnKeyword(key, value, kind))
-    return Object.fromEntries(entries.map(([key, _]) => [key, copy(_, (linked as Node)?.[key], kindUnder(key, kind))]))
+    return Object.fromEntries(
+      entries.map(([key, _]) => [key, copy(_, (linked as Node)?.[key], kindUnder(key, kind, _))]),
+    )
   }
   return copy(written, linkedAll.documents[0].root, 'schema')
 }
@@ -52,32 +56,73 @@ function isNode(value: unknown): value is Node {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && !isOpaque(value)
 }
 
-/** Tells what a value is, given where it is. (A list of values can have been taken for one of schemas) */
-function kindTeller({kindOf, links}: Linked): (value: unknown, place: Kind) => Kind {
-  // Even data can hold schemas, if a `$ref` that a validator looks at leads there
-  const targets = new Set<unknown>()
-  links.forEach(({kind, target}) => {
-    if (kind !== 'data' && kind !== 'unknown' && isNode(target?.node)) {
-      targets.add(target.node)
+/** What the `$ref`s that a validator looks at lead to, from the main schema on */
+function targetsOf({documents, dynamicRefOf, kindOf, links}: Linked): Map<Node, Target> {
+  const targets = new Map<Node, Target>()
+  const visited = new Set<unknown>()
+  const follow = (target: Target | undefined, kind: Kind) => {
+    if (isNode(target?.node)) {
+      targets.set(target.node, target)
     }
-  })
-  return (value, place) => (place === 'data' && !targets.has(value) ? place : (kindOf(value) ?? place))
+    visit(target?.node, kind)
+  }
+  const visit = (value: unknown, place: Place): void => {
+    if (typeof value !== 'object' || value === null || isOpaque(value) || visited.has(value)) {
+      return
+    }
+    const kind = kindOf(value) ?? place
+    if (!isLookedAt(place) || !isLookedAt(kind)) {
+      return
+    }
+    visited.add(value)
+    if (Array.isArray(value)) {
+      return value.forEach(_ => visit(_, kind))
+    }
+    const node = value as Node
+    const reference = typeof node.$ref === 'string' ? links.get(node.$ref) : undefined
+    if (reference && isLookedAt(reference.kind)) {
+      follow(reference.target, reference.kind)
+    }
+    if (kind === 'schema' && typeof (node.$dynamicRef ?? node.$recursiveRef) === 'string') {
+      follow(dynamicRefOf(node)?.target, 'schema')
+    }
+    Object.entries(node).forEach(([key, held]) => visit(held, kindUnder(key, kind, held)))
+  }
+  visit(documents[0].root, 'schema')
+  return targets
 }
 
-function isOwnKeyword(key: string, node: Node, kind: Kind): boolean {
-  // (what is under an unknown keyword can be anything)
+/** Whether validators look at what is there */
+function isLookedAt(place: Place): boolean {
+  return place === 'schema' || place === 'map'
+}
+
+/** Tells what a value is, given where it is. (A list of values can have been taken for one of schemas) */
+function kindTeller({kindOf}: Linked, targets: Map<Node, Target>): (value: unknown, place: Place) => Place {
+  // Anything can hold schemas, if a `$ref` leads there
+  return (value, place) => (isLookedAt(place) || targets.has(value as Node) ? (kindOf(value) ?? place) : place)
+}
+
+function isOwnKeyword(key: string, node: Node, kind: Place): boolean {
+  // (what is under an unknown keyword can be anything, and a boolean can be a schema)
   const isSchema = kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
-  return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key])
+  return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key]) && typeof node[key] !== 'boolean'
 }
 
-function kindUnder(key: string, kind: Kind): Kind {
+function kindUnder(key: string, kind: Place, held: unknown): Place {
   switch (kind) {
     case 'map':
       return 'schema'
     case 'schema':
-      return holdsData(key) ? 'data' : (HOLDS.get(key) ?? 'unknown')
+      return holdsData(key) ? 'data' : (HOLDS.get(key) ?? (Array.isArray(held) ? 'data' : 'unknown'))
+    case 'unknownMap':
+      return 'unknown'
     case 'unknown':
-      return JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
+      // As Ajv does, which looks for names there
+      if (JSON_DATA_KEYWORDS.has(key) || (Array.isArray(held) && !LISTS.has(key))) {
+        return 'data'
+      }
+      return HOLDS.get(key) === 'map' ? 'unknownMap' : kind
     default:
       return kind
   }
@@ -111,18 +156,17 @@ class Bundler {
 
   constructor(private readonly linked: Linked) {
     this.main = linked.documents[0]
-    this.tellKind = kindTeller(linked)
+    const targets = targetsOf(linked)
+    this.tellKind = kindTeller(linked, targets)
     const root = isNode(this.main.root) ? this.main.root : {}
     const isNewDraft = /^https?:\/\/json-schema\.org\/draft\/20/.test(String(root.$schema))
     this.keyword = isNode(root.$defs) || (isNewDraft && !isNode(root.definitions)) ? '$defs' : 'definitions'
     this.taken = new Set(Object.keys(root[this.keyword] ?? {}))
-    linked.links.forEach(({kind, target}) => {
-      if (kind !== 'data' && kind !== 'unknown' && isNode(target?.node) && this.isOfMain(target.path)) {
-        let node: unknown = root
-        for (const key of linked.pointerOf(target.node) ?? []) {
-          this.passed.add(node)
-          node = (node as Node | undefined)?.[key]
-        }
+    targets.forEach(({path}, target) => {
+      let node: unknown = root
+      for (const key of (this.isOfMain(path) && linked.pointerOf(target)) || []) {
+        this.passed.add(node)
+        node = (node as Node | undefined)?.[key]
       }
     })
   }
@@ -143,7 +187,7 @@ class Bundler {
     return {...schema, [this.keyword]: definitions}
   }
 
-  private convert(value: unknown, place: Kind): unknown {
+  private convert(value: unknown, place: Place): unknown {
     if (typeof value !== 'object' || value === null || isOpaque(value)) {
       return value
     }
@@ -164,7 +208,7 @@ class Bundler {
     }
   }
 
-  private convertObject(value: object, kind: Kind): unknown {
+  private convertObject(value: object, kind: Place): unknown {
     if (Array.isArray(value)) {
       return value.map(_ => this.convert(_, kind))
     }
@@ -174,7 +218,7 @@ class Bundler {
     let target: unknown
     const reference = this.referenceOf(node)
     if (reference) {
-      const {$ref, inlined} = kind === 'data' ? {$ref: reference.$ref} : this.convertReference(reference)
+      const {$ref, inlined} = isLookedAt(kind) ? this.convertReference(reference) : {$ref: reference.$ref}
       if (inlined !== undefined && !isPlainObject(inlined)) {
         return inlined
       }
@@ -194,24 +238,35 @@ class Bundler {
       setOwn(
         copy,
         key,
-        kind === 'schema' && holdsData(key) ? this.dataOf(key, held) : this.convert(held, kindUnder(key, kind)),
+        kind === 'schema' && holdsData(key) ? this.dataOf(key, held) : this.convert(held, kindUnder(key, kind, held)),
       )
     }
     const converted = isPlainObject(target) ? {...(target as object), ...copy} : copy
     return kind === 'schema' ? this.withoutDynamicRef(node, converted) : converted
   }
 
-  /** Whether that names the schema `node`, which then has no use. Under an unknown keyword, `id` is most likely data */
-  private isName(key: string, node: Node, kind: Kind): boolean {
-    const names = kind === 'schema' || (kind === 'unknown' && this.passed.has(node)) ? NAMES : NAMES_ANYWHERE
-    return kind !== 'data' && kind !== 'map' && names.has(key) && /^(string|boolean)$/.test(typeof node[key])
+  /** Whether that names the schema `node`, which then has no use. Where there are no schemas, `id` is most likely data */
+  private isName(key: string, node: Node, kind: Place): boolean {
+    if (typeof node[key] !== (key === '$recursiveAnchor' ? 'boolean' : 'string')) {
+      return false
+    }
+    const isPassed = this.passed.has(node)
+    if (kind === 'schema' || (kind === 'unknown' && isPassed)) {
+      return NAMES.has(key)
+    }
+    // (Ajv also looks for those under keywords that it doesn't know, and for an `$id` wherever a path leads through)
+    return (key === '$id' && isPassed) || (kind === 'unknown' && /^\$(id|anchor|dynamicAnchor)$/.test(key))
   }
 
   /** The value of a keyword that holds data. No validator allows a `$ref` in place of `required`, say, or in what it holds */
   private dataOf(key: string, held: unknown): unknown {
-    const value = this.endOf(held)
-    if (key === 'dependentRequired' && isNode(value)) {
-      const entries = Object.entries(value).map(([name, _]) => [name, this.endOf(_)] as const)
+    const end = this.endOf(held)
+    const value = this.parents.has(end) ? held : end // (by mistake, a `$ref` to the schema that it is in)
+    if (key === 'dependentRequired' && isNode(value) && !this.referenceOf(value)) {
+      const entries = Object.entries(value).map(([name, _]) => {
+        const list = this.endOf(_)
+        return [name, Array.isArray(list) ? list : _] as const
+      })
       this.isNeeded ||= value !== held || entries.some(([name, _]) => value[name] !== _)
       return Object.fromEntries(entries.map(([name, _]) => [name, this.copyData(_)]))
     }

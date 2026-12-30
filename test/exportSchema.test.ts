@@ -106,7 +106,7 @@ export const PersonSchema: JSONSchemaType<Person> = {
     expect(schema).toEqual(PERSON)
   })
 
-  test('rejects other values', () => {
+  test('rejects other values', async () => {
     await expect(compile(PERSON, 'Person', {exportSchema: 'zod' as 'ajv'})).rejects.toThrow(
       'Expected options.exportSchema to be true, false or "ajv", but was given "zod".',
     )
@@ -298,6 +298,20 @@ suite('the exported schema is what was written', () => {
     const a = {type: 'object', dependentRequired, properties: {b: {$ref: 'b.json'}}}
     const schema = await exportedFromFile({'a.json': a, 'b.json': {type: 'string'}})
     expect(schema.dependentRequired).toEqual(dependentRequired)
+    for (const wrong of [{a: {$ref: '#'}}, {$ref: '#'}]) {
+      const root = {type: 'object', dependentRequired: wrong, properties: {b: {type: 'string'}}}
+      expect(await exported(root as unknown as JSONSchema)).toEqual(root)
+    }
+  })
+
+  test('data that only what an unknown keyword refers to leads to', async () => {
+    const data = {default: {id: 'red', tsType: 'a'}, 'x-meta': {id: 'm', sub: {type: 'string'}}}
+    const schema = await exportedFromFile({
+      'a.json': {...data, properties: {b: {$ref: 'b.json'}}, 'x-docs': {$ref: 'c.json'}},
+      'b.json': {type: 'string'},
+      'c.json': {properties: {p: {$ref: 'a.json#/default'}, q: {$ref: 'a.json#/x-meta/sub'}}},
+    })
+    expect(schema).toMatchObject(data)
   })
 
   test('an object in code that contains itself is an error', async () => {
@@ -307,7 +321,9 @@ suite('the exported schema is what was written', () => {
     const colors: unknown[] = ['a']
     colors.push({colors})
     const byRef = {properties: {a: {enum: {$ref: '#/definitions/colors'}}}, definitions: {colors}}
-    await expect(compile(byRef as unknown as JSONSchema, 'Root', PLAIN)).rejects.toThrow('Unable to export a schema that')
+    await expect(compile(byRef as unknown as JSONSchema, 'Root', PLAIN)).rejects.toThrow(
+      'Unable to export a schema that',
+    )
   })
 })
 
@@ -551,6 +567,36 @@ suite('what a validator could not find is put into the definitions', () => {
     expect(schema.definitions.b['x-owner']).toEqual({id: 'b', title: 'B'})
     const validate = new Ajv({strict: false}).compile(schema)
     expect([{x: 'a', b: 1}, {x: 1}, {b: 'a'}].map(_ => validate(_))).toEqual([true, false, false])
+  })
+
+  test('without what looks like names where validators look for none', async () => {
+    const kept = {
+      errorMessage: {properties: {$id: 'bad id', c: 'bad c'}},
+      'x-owners': [{$id: 'team', title: 'A'}],
+      components: {schemas: {id: true, tsType: true, A: {type: 'string'}}},
+    }
+    const [a, b] = ['id', 'A'].map(_ => ({$ref: `#/components/schemas/${_}`}))
+    const schema = await exportedFromFile({
+      'a.json': {...kept, properties: {a, b, c: {$ref: 'b.json'}}},
+      'b.json': {type: 'number'},
+    })
+    expect(schema).toMatchObject(kept)
+    expect(new Ajv({strict: false}).compile(schema)({b: 1})).toBe(false)
+  })
+
+  test('without the $id of data that a path leads through', async () => {
+    const q = {type: 'object', properties: {e: {$ref: '#/definitions/z'}}}
+    for (const $ref of ['#/default/alias/properties/q', '#/default/s/properties/q']) {
+      const schema = await exportedFromFile({
+        'a.json': {
+          properties: {c: {$ref: 'b.json'}, d: {$ref}},
+          default: {alias: {$ref: '#/default/s'}, s: {$id: 'S', properties: {q}}},
+          definitions: {z: {type: 'number'}},
+        },
+        'b.json': {type: 'string'},
+      })
+      expect(new Ajv({strict: false}).compile(schema)({d: {e: 'a'}})).toBe(false)
+    }
   })
 
   test('but not what only an unknown keyword refers to', async () => {
