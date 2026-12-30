@@ -124,6 +124,8 @@ suite('the Vite plugin', () => {
         const last = () => messages.at(-1) ?? {}
 
         await until(() => last().err?.message.includes('json2ts.config.ts:1'))
+        await new Promise(_ => setTimeout(_, 500)) // (on macOS, json2ts looks again)
+        if (last().type !== 'error') throw new Error('The first one went away')
         writeFileSync('json2ts.config.ts', ${JSON.stringify(CONFIG)})
         await until(() => types().includes('Name = string') && last().type === 'update')
         writeFileSync('schemas/name.json', '{"type": "strng"}')

@@ -400,12 +400,14 @@ export class Watcher {
   }
 
   private tell(thrown: {error: unknown} | undefined, duration: number): void {
+    const failed = [...this.used.values()].filter(_ => _.error !== undefined)
+    const all = new Map(failed.map(_ => [String(_.error), _.error]))
+    this.onRun([...all.values(), ...(thrown ? [thrown.error] : [])])
     const thrownBefore = this.thrownBefore
     this.thrownBefore = thrown && String(thrown.error)
     if (this.isRecheck && this.thrownBefore === thrownBefore) {
       thrown = undefined // it's told already
     }
-    const failed = [...this.used.values()].filter(_ => _.error !== undefined)
     // (a file that many schemas refer to gives each of them the same error)
     const errors = new Map(failed.filter(_ => !_.isErrorTold).map(_ => [String(_.error), _.error]))
     errors.forEach(_ => this.printError(_))
@@ -439,8 +441,6 @@ export class Watcher {
           (this.isStarted ? '' : '. Watching for changes.'),
       )
     }
-    const all = new Map(failed.map(_ => [String(_.error), _.error]))
-    this.onRun([...all.values(), ...(thrown ? [thrown.error] : [])])
     this.isAnyDifferent = false
     this.updated.clear()
     this.removed.clear()
