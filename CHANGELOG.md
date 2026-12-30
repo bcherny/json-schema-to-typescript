@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **A definition that is a member of its own `anyOf` or `oneOf`** no longer crashes with "Maximum call stack size exceeded", which some did that also have a `type`.
+
 ## 18.0.0-rc.6
 
 A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.

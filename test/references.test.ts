@@ -281,6 +281,21 @@ suite('references within a document', () => {
     expect(await compile(schema as JSONSchema, 'Root')).toContain('type List1 = [List1, ...List1[]];')
   })
 
+  // What these mean is undefined, but the rest of the document needn't suffer for it
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
+  test('a definition in its own `anyOf` or `oneOf`, bound to a `type`', async () => {
+    const B = {$ref: '#/definitions/B'}
+    const definitions: unknown[] = [
+      {type: ['object', 'null'], anyOf: [B, {type: 'object', oneOf: [B]}]},
+      {items: {type: 'number'}, anyOf: [B, {type: 'string', anyOf: [B]}]},
+      {properties: {}, anyOf: [{type: 'null', oneOf: [B]}], oneOf: [{anyOf: [B]}, {type: 'string'}]},
+    ]
+    for (const definition of definitions) {
+      const schema = {properties: {b: B, c: {type: 'object', anyOf: [B]}}, definitions: {B: definition}}
+      expect(await compile(schema as JSONSchema, 'Root')).toContain('b?: B;')
+    }
+  })
+
   test('an anchor in a nullable schema with a $ref', async () => {
     const schema = {
       properties: {a: {$ref: '#z'}},
