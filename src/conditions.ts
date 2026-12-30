@@ -147,7 +147,7 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
   const heldBy = new Map<Schema, Schema[]>()
   const together = new Set<Schema>()
   const hold = (holder: Schema, held: unknown, isTogether: boolean) => {
-    for (const one of [held].flat()) {
+    for (const one of Array.isArray(held) ? held : [held]) {
       if (isPlainObject(one)) {
         heldBy.get(holder)!.push(one as Schema)
         if (isTogether) {
@@ -160,17 +160,18 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
     heldBy.set(schema, [])
     const {allOf, anyOf, oneOf, properties} = schema
     const members = membersOf(schema)
-    const all = everythingIn(schema)
+    const all = members.length ? everythingIn(schema) : undefined
     const isJustHolder =
+      members.length > 0 &&
       schema.if === undefined &&
       listOf(allOf).length + (anyOf ? 1 : 0) + (oneOf ? 1 : 0) === 1 &&
       Object.keys(schema).every(_ => MAY_HOLD_ONE.has(_) || !STRUCTURAL_KEYWORDS.has(_))
     hold(schema, members, !isJustHolder)
     for (const [key, one] of Object.entries(isPlainObject(properties) ? properties! : {})) {
-      hold(schema, one, members.length > 0 && declarationsOf(key, all).filter(_ => !saysNothing(_)).length > 1)
+      hold(schema, one, all !== undefined && declarationsOf(key, all).filter(_ => !saysNothing(_)).length > 1)
     }
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
-      if (!HELD_OTHERWISE.has(keyword)) {
+      if (schema[keyword] !== undefined && !HELD_OTHERWISE.has(keyword)) {
         const held: unknown = holds === 'schemaMap' ? Object.values(schema[keyword] ?? {}) : schema[keyword]
         hold(schema, held, members.length > 0 && keyword !== 'then' && keyword !== 'else')
       }

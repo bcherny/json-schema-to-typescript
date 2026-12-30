@@ -1,4 +1,5 @@
-import {Event, EVENT_ID, getScalarValue, parseEvents, SCALAR_STYLE} from 'js-yaml'
+import type {Event} from 'js-yaml'
+import {jsYaml} from './yaml'
 
 /*
  * Finds where in the text of a file something is, to point at it in an error. Only used once there is an error, so
@@ -92,6 +93,7 @@ export class SourceText {
 }
 
 function parseNodes(text: string): Node | undefined {
+  const {EVENT_ID, getScalarValue, parseEvents} = jsYaml()
   const events = parseEvents(text, {maxDepth: 10_000})
   const anchors = new Map<string, Node>()
   let at = 0
@@ -128,6 +130,7 @@ function parseNodes(text: string): Node | undefined {
 }
 
 function rangeOf(event: Event): Range {
+  const {EVENT_ID, SCALAR_STYLE} = jsYaml()
   if (event.type === EVENT_ID.SCALAR) {
     const quote = event.style === SCALAR_STYLE.DOUBLE_QUOTED || event.style === SCALAR_STYLE.SINGLE_QUOTED ? 1 : 0
     return [event.valueStart - quote, event.valueEnd + quote]
