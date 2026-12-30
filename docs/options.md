@@ -24,6 +24,8 @@ All options are optional. Pass them as the last argument in [code](api.md), as f
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects that use [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Use `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also declare `definitions` and `$defs` that nothing references |
+| validateFormats | boolean | up to `$schema` | With `validators`: whether they check a `format`, such as `date`. By default, they do unless `$schema` is draft 2019-09 or later. See [Formats](validators.md#formats) |
+| validators | boolean | `false` | Also generate code that checks data, such as `Person.parse(data)`. Experimental: see [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read the files and URLs that `$ref`s lead to. See [below](#refs-to-other-files) |
 
 ## Large schemas

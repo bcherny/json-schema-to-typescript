@@ -32,6 +32,14 @@ A `$ref` such as `#/definitions/Address` only means something in the file as it 
 2. **Rewrite:** the [prenormalizer](src/prenormalizer.ts) makes the rewrites that have to see the `$ref`s. For example, `properties` next to a `$ref` becomes an `allOf` of the two. Links stay right, because they are to objects and not to paths.
 3. **Inline:** `inlineReferences()` puts the objects in place. A `$ref` with more beside it becomes one new object, however often it is reached, so recursive schemas have an end.
 
+## How validators are made
+
+With the `validators` option, [src/validators.ts](src/validators.ts) prints a function for each schema that checks a value, and [src/validatorFile.ts](src/validatorFile.ts) puts them in the output.
+
+They are made from the schema as it was written, and not from the syntax tree, which has lost what TypeScript can't say, such as `minimum`. So the dereferencer links the documents a second time, and leaves these alone.
+
+Schemas may come from strangers. `literal()` is the only way for a text from one into the code. [test/validators.test.ts](test/validators.test.ts) tries to get code in at every keyword. A `tsType` is the exception: [src/typeText.ts](src/typeText.ts) reads it and refuses all that isn't one type.
+
 ## Compiling several files together
 
 `compileFiles()` (`--imports` in the CLI) runs phases 1–5 on each file. The dereferencer also records which file and position each schema came from (its `Source`).

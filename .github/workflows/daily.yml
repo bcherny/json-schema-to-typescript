@@ -38,6 +38,9 @@ jobs:
     - name: Check random values against the types
       if: ${{ !cancelled() }}
       run: bun run fuzz:values --start ${{ github.run_id }} --seeds 10000 --any-seed
+    - name: Compare validators with Ajv
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:validators --start ${{ github.run_id }} --seeds 10000
 
   newest-dependencies:
     if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'

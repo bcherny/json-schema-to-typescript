@@ -51,6 +51,8 @@ export interface AbstractAST {
   source?: SchemaSource
   /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
   mergedSources?: SchemaSource[]
+  /** Whether it also stands for a type that has no source */
+  isSourceUnknown?: boolean
   /** Where the schema is from, if from another file: see `ExternalOrigin` */
   externalOrigin?: JSONSchemaOrigin
   /** What `comment` was before it said which `patternProperties` the type is of */

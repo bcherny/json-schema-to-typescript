@@ -11,6 +11,7 @@ const suite = hasOnly() ? describe.skip : describe
 
 const VALIDATION = 'https://json-schema.org/draft/2020-12/json-schema-validation'
 const CORE = 'https://json-schema.org/draft/2020-12/json-schema-core'
+const DRAFT_3 = 'https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03'
 
 const numbers = {foo: {type: 'number'}, bar: {type: 'number'}, baz: {type: 'number'}}
 
@@ -659,6 +660,19 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     },
     [{b: 'x'}],
     [{}, {b: 1}],
+  ],
+  [
+    `extends, for bases that disagree on a property: ${DRAFT_3}#section-5.26`,
+    {
+      definitions: {
+        A: {title: 'A', type: 'object', properties: {a: text, b: {enum: ['x', 'y']}}},
+        C: {title: 'C', type: 'object', properties: {a: text, b: text}, required: ['a']},
+      },
+      type: 'object',
+      extends: [{$ref: '#/definitions/A'}, {$ref: '#/definitions/C'}],
+    },
+    [{a: 'x'}, {a: 'x', b: 'y'}],
+    [{}, {b: 'x'}, {a: 'x', b: 'z'}, {a: 1}],
   ],
   [
     'objects on one line, with a tsType that ends in a comment or has `//` in it',

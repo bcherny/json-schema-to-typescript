@@ -13,6 +13,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  Stats,
   statSync,
   writeFileSync,
 } from 'fs'
@@ -31,7 +32,7 @@ import {
 } from './index'
 import {allOrMistakes, didYouMean, hasNoKeywords, isUntypedOpenAPI, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
-import {assertCanHoldSchema, validateOptions} from './optionValidator'
+import {assertCanHoldCode, hasCode, validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
 import {styleFor} from './prettierConfig'
 import {
@@ -87,6 +88,8 @@ let updated: Set<string> | undefined
 const warnings = new Set<string>()
 let hasWarnedAboutEnums = false
 
+const DECLARATION_FILE = /\.d\.[cm]?ts$/i
+
 /** What compiling an input gave: types and where to write them, and the schemas that they are from */
 interface Compiled {
   results: (readonly [string, string | undefined])[]
@@ -119,9 +122,12 @@ main(
       'undefinedOptionalProperties',
       'unknownAny',
       'unreachableDefinitions',
+      'validateFormats',
+      'validators',
       'watch',
     ],
-    default: defaultOptions,
+    // (minimist takes a boolean without a default for `false`, and this one's is up to the schema)
+    default: {...defaultOptions, validateFormats: null},
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
     // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
@@ -236,7 +242,7 @@ async function main(argv: minimist.ParsedArgs) {
       return
     }
     // With other flags it reads standard input, as it does without a config file. So does `json2ts < schema.json`
-    if (args.every(_ => _ === '--check' || _ === '--watch') && !isInputFile()) {
+    if (args.every(_ => _ === '--check' || _ === '--watch') && (args.length || !isInputFile())) {
       const config = findConfig()
       if (config) {
         return await runConfig(new ConfigFile(config), {check: argv.check, watch: argv.watch})
@@ -302,7 +308,7 @@ function inputCompiler(
   argOut: string | undefined,
   argv: Partial<Options> & {imports?: boolean; input?: string},
 ): () => Promise<Compiled> {
-  assertCanHoldSchema(isOneFile(argOut) ? argOut : undefined, argv)
+  assertCanHoldCode(isOneFile(argOut) ? argOut : undefined, argv)
   const ISGLOB = isGlob(argIn)
   const ISDIR = !!argIn && isDir(argIn)
   if (argv.imports) {
@@ -339,32 +345,22 @@ function assertNotWatched(isWatch: boolean | undefined): void {
 
 /** Whether standard input is a file. Nothing but `<` in a shell makes it one, while in CI it is often a pipe */
 function isInputFile(): boolean {
-  try {
-    const input = fstatSync(0)
-    return input.isFile() && input.size > 0
-  } catch {
-    return false // (closed)
-  }
+  return isFile(0) && statusOf(0)!.size > 0
 }
 
-/**
- * Whether something was written to standard input: `cat schema.json | json2ts` is for that schema. Only known once it
- * is there, as a pipe may stay open and empty.
- */
-function watchInput(): () => Promise<boolean> {
-  let hasInput = false
+function isFile(descriptor: number): boolean {
+  return !!statusOf(descriptor)?.isFile()
+}
+
+function isPipe(descriptor: number): boolean {
+  return !!statusOf(descriptor)?.isFIFO()
+}
+
+function statusOf(descriptor: number): Stats | undefined {
   try {
-    if (!process.stdin.isTTY) {
-      process.stdin.on('error', () => undefined).once('data', () => (hasInput = true))
-      const {unref} = process.stdin as {unref?: () => void}
-      unref?.call(process.stdin)
-    }
+    return fstatSync(descriptor)
   } catch {
-    // (closed)
-  }
-  return async () => {
-    await new Promise(_ => setImmediate(_)) // (compiling may not have let Node look at it yet)
-    return hasInput
+    return undefined // (closed)
   }
 }
 
@@ -377,7 +373,12 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     assertNotWatched(argv.watch)
     isCheck = true
   }
-  const hasInput = argv.watch ? async () => false : watchInput()
+  // (Without a look at what is in there. A Git hook or a loop in a shell has other things, which this would take away)
+  if (!argv.check && !argv.watch && isPipe(0) && isFile(1)) {
+    throw new UsageError(
+      `Both ${config.name} and standard input could be meant. For the input, run json2ts - (with a dash). For the config, whose types go into files of their own, don't send the output to a file.`,
+    )
+  }
   let entries: Config[] | undefined
   const run = async () => {
     const loaded = await loadConfig(config)
@@ -389,11 +390,6 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     config.files.forEach(_ => watcher?.watchPath(_)) // (a function can import more)
     const results = compiled.flatMap(_ => _.results)
     assertDistinctOutputs(results, config.name)
-    if (await hasInput()) {
-      throw new UsageError(
-        `There is something on standard input, but json2ts compiles what ${config.name} lists. To compile the input instead, run json2ts - (with a dash).`,
-      )
-    }
     writeResults(
       results,
       compiled.flatMap(_ => _.inputs),
@@ -427,7 +423,8 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   }
   const [file] = updated
   const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
-  console.log(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
+  const print = isFile(1) ? console.error : console.log // (it would be taken for types there)
+  print(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
@@ -465,19 +462,23 @@ async function loadConfig(config: ConfigFile): Promise<Config[]> {
 /** Like `inputCompiler`, for one entry of a config file */
 function configCompiler(entry: Config, configName: string): () => Promise<Compiled> {
   const {input, output} = entry
-  if (typeof input === 'function') {
-    return () => processFunction(entry as FunctionConfig, configName)
-  }
   // The options of the command line have other names in there
   const inConfig = (e: unknown): never => {
     if (e instanceof UsageError) {
-      e.message = `${configName}: ${e.message.replace(/--(bannerComment|cwd|imports|input|output)\b/g, '"$1"')}`
+      e.message = `${configName}: ${e.message.replace(/--(bannerComment|cwd|imports|input|output|validators)\b/g, '"$1"')}`
     }
     throw e
   }
   try {
+    if (typeof input === 'function') {
+      return () => processFunction(entry as FunctionConfig, configName)
+    }
     if (watcher) {
       watcher.watchPath(input) // (it may not be there yet)
+      const path = isGlob(input) ? globBase(input) : input
+      if (mayBeEmpty() && !existsSync(path)) {
+        return () => reportMissing(path, output, configName)
+      }
       assertWatchable(input, output)
     }
     const compile = inputCompiler(input, output, {...entry, input})
@@ -487,8 +488,15 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
   }
 }
 
+/** Deleted while watching, it is an error of this entry alone */
+async function reportMissing(input: string, output: string, configName: string): Promise<Compiled> {
+  const fail = () => Promise.reject(new UsageError(`${configName}: There is no "${input}" any more.`))
+  await watcher!.compile([[input, output]], {}, fail)
+  return {results: [], inputs: []}
+}
+
 async function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
-  assertCanHoldSchema(output, options)
+  assertCanHoldCode(output, options)
   const compile = async (options: Partial<Options>) => {
     const schema = await callInput(input, output)
     const typeName = name ?? stripExtension(basename(output)).replace(/\.d$/, '')
@@ -682,9 +690,9 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
 }
 
 /** What the output for a schema is called in a directory */
-function outputName(file: string, {exportSchema}: Partial<Options>): string {
+function outputName(file: string, options: Partial<Options>): string {
   const name = stripExtension(basename(file))
-  return exportSchema ? `${name.replace(/\.d$/i, '')}.ts` : `${name}.d.ts`
+  return hasCode(options) ? `${name.replace(/\.d$/i, '')}.ts` : `${name}.d.ts`
 }
 
 /** Whether several schemas go into one output: standard output, or a TypeScript file */
@@ -799,7 +807,7 @@ async function processFiles(
   })
   const outputs = new Set(files.map(([, out]) => out && existsSync(out) && realpathSync.native(out)))
   for (const file of declarations) {
-    if (readFileSync(file, 'utf-8').includes(GENERATED) || watcher?.hasWritten(file)) {
+    if (isGenerated(readFileSync(file, 'utf-8')) || watcher?.hasWritten(file)) {
       continue
     }
     if (outputs.has(realpathSync.native(file))) {
@@ -822,23 +830,36 @@ async function processFiles(
   }
 }
 
-/** With `exportSchema`, the types in a directory are `.ts` files, as code is that somebody wrote; otherwise, those hide them */
-function assertNoOtherCode(types: string, outputPath: string, {bannerComment, exportSchema}: Partial<Options>): void {
+/** Whether we made a file. Without the default banner, only one with validators says so (see validatorFile.ts) */
+function isGenerated(text: string): boolean {
+  return (
+    [GENERATED, 'vendor: "json-schema-to-typescript"'].some(_ => text.includes(_)) ||
+    /^\/\/ No validator for \S+: (?:an enum is a value already, so|no schema is just for it|its schema is only used|it is the type of several schemas that)/m.test(
+      text,
+    )
+  )
+}
+
+/** With code in them, the types in a directory are `.ts` files, as code is that somebody wrote; otherwise, those hide them */
+function assertNoOtherCode(types: string, outputPath: string, options: Partial<Options>): void {
   const textOf = (path: string) =>
     statSync(path, {throwIfNoEntry: false})?.isFile() ? readFileSync(path, 'utf-8') : ''
-  if (!exportSchema) {
+  if (!hasCode(options)) {
     const other = outputPath.replace(/\.d\.ts$/, '.ts')
-    if (textOf(other).includes(GENERATED)) {
-      warn(`"${other}" is left from --exportSchema, and TypeScript uses it instead of "${outputPath}". Delete it.`)
+    if (isGenerated(textOf(other))) {
+      warn(
+        `"${other}" is left from --exportSchema or --validators, and TypeScript uses it instead of "${outputPath}". Delete it.`,
+      )
     }
     return
   }
   const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim()
   const text = lines(textOf(outputPath))
-  const isOurs = text.includes(GENERATED) || (text.startsWith(lines(bannerComment ?? '')) && hasExportedSchema(text))
+  const banner = lines(options.bannerComment ?? DEFAULT_OPTIONS.bannerComment)
+  const isOurs = isGenerated(text) || (text.startsWith(banner) && hasExportedSchema(text))
   if (text && !isCheck && !isOurs && !watcher?.hasWritten(outputPath) && !isUpToDate(types, outputPath)) {
     throw new UsageError(
-      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes. Delete or rename it, or choose another --output.`,
+      `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes with your --bannerComment. Delete or rename it, or choose another --output.`,
     )
   }
 }
@@ -908,8 +929,6 @@ function writeResults(results: (readonly [string, string | undefined])[], inputs
   results.forEach(([result, outputPath]) => outputResult(result, outputPath))
   warnAboutEnums(results)
 }
-
-const DECLARATION_FILE = /\.d\.[cm]?ts$/i
 
 /** An enum is also a value, which a `.d.ts` file only promises. `isolatedModules` and bundlers don't look for it there */
 function warnAboutEnums(results: (readonly [string, string | undefined])[]): void {
@@ -1214,6 +1233,13 @@ Boolean values can be set to false using the 'no-' prefix.
       Output unknown type instead of any type
   --unreachableDefinitions
       Generates code for definitions that aren't referenced by the schema
+  --validators
+      Also generate code that checks data against each type, as in
+      Person.parse(data). The output is then a .ts file. (Experimental)
+  --validateFormats
+      With --validators: check formats, such as date, for every draft of JSON Schema.
+      By default, they are checked unless $schema is 2019-09 or later
+      (--no-validateFormats: never)
   --watch
       Keep running, and update OUT_FILE when a schema or a file that it refers to
       changes

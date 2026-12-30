@@ -36,7 +36,7 @@ import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError
  */
 
 /** A document, or a schema in it that has an `$id`: what a `#` in a reference is relative to */
-interface Resource {
+export interface Resource {
   document: Document
   node: unknown
   uri: string
@@ -118,6 +118,16 @@ export interface Target {
 
 type Passed = Map<object, Map<string, {node: unknown} | undefined>>
 
+/** What a `$dynamicRef` or `$recursiveRef` leads to, unless a schema around it has the same `anchor` */
+export interface DynamicLink {
+  node: unknown
+  /** None if it always leads to `node`; `RECURSIVE` for a `$recursiveRef` */
+  anchor?: string
+}
+
+/** (no `$dynamicAnchor` has this name) */
+export const RECURSIVE = '#'
+
 /** By what `$ref`s say once they are linked */
 export type Links = ReadonlyMap<string, Reference>
 
@@ -129,6 +139,11 @@ export interface Linked {
   /** The one being compiled first */
   documents: Document[]
   pointerOf: PointerOf
+  /** The part of a document with an `$id` of its own, or the whole, that a schema is in */
+  resourceOf: (node: unknown) => Resource | undefined
+  /** Only with `isDynamicKept` */
+  /** An error for one that leads nowhere, which only matters if it is used */
+  dynamicLinks: Map<object, DynamicLink | Error>
   /** What an object in a document was found to be, if it was looked at. (An enum's values are not) */
   kindOf: (node: unknown) => Kind | undefined
   /** Where the dynamic reference that is left in a schema leads, if the document being compiled is always the outermost */
@@ -183,9 +198,12 @@ export async function linkReferences(
   {
     idsOfFiles,
     onFound,
+    isDynamicKept = false,
   }: {
     idsOfFiles?: () => Promise<ReadonlyMap<string, string[]>>
     onFound?: (id: string, document: Document) => void
+    /** Whether to say in `dynamicLinks` what a dynamic reference can mean, instead of picking one target for a type */
+    isDynamicKept?: boolean
   } = {},
 ): Promise<Linked> {
   const links = new Map<string, Reference>()
@@ -800,6 +818,29 @@ export async function linkReferences(
   }
   links.forEach(_ => lead(_.resource, _.target))
   dynamicRefs.forEach(({node, resource}) => lead(resource, follow((node.$dynamicRef ?? node.$recursiveRef)!, resource)))
+  const dynamicLinks = new Map<object, DynamicLink | Error>()
+  for (const {node, resource} of dynamicRefs.splice(0, isDynamicKept ? Infinity : 0)) {
+    const $ref = (node.$dynamicRef ?? node.$recursiveRef) as string
+    const target = follow($ref, resource)
+    if (!target) {
+      dynamicLinks.set(node, new RefError(`Unable to follow the reference ${JSON.stringify($ref)}`))
+      continue
+    }
+    const {recursive, dynamicAnchors} = {
+      recursive: isObject(target.node) && (target.node as JSONSchema).$recursiveAnchor === true,
+      dynamicAnchors: resourceOf(target.node)?.dynamicAnchors,
+    }
+    const name = splitRef($ref)[1]
+    const anchor =
+      node.$dynamicRef === undefined
+        ? recursive
+          ? RECURSIVE
+          : undefined
+        : dynamicAnchors?.get(name) === target.node
+          ? name
+          : undefined
+    dynamicLinks.set(node, {node: target.node, anchor})
+  }
   for (const {node, resource} of dynamicRefs) {
     const target = followDynamic(node, resource)
     if (!target) {
@@ -838,7 +879,7 @@ export async function linkReferences(
       target: followDynamic(node, resource, true),
     }
   }
-  return {links, documents: [...new Set(documents.values())], pointerOf, kindOf, dynamicRefOf}
+  return {links, documents: [...new Set(documents.values())], pointerOf, resourceOf, dynamicLinks, kindOf, dynamicRefOf}
 }
 
 /**

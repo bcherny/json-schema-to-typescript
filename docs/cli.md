@@ -139,7 +139,9 @@ It doesn't notice types that are left over from a schema you deleted. Delete tho
 
 ## Check data while your program runs
 
-Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. [Ajv](https://ajv.js.org), a separate package, can, with the same schema. With `--exportSchema=ajv`, each generated file has the schema too, next to its type:
+Types are gone when your program runs, so they can't tell whether a request or a file has the right shape. With `--validators`, which is experimental, `json2ts` [writes code that can](validators.md), and you need no other package.
+
+Or use [Ajv](https://ajv.js.org), a separate package, with the same schema. With `--exportSchema=ajv`, each generated file has the schema too, next to its type:
 
 ```json
 // schemas/person.json
