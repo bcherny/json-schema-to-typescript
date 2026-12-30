@@ -19,15 +19,13 @@ For this schema:
 }
 ```
 
-run:
+this command (after you [install](../README.md#installation) the package):
 
 ```sh
 npx json2ts -i person.json -o person.ts --validators
 ```
 
-(In a [config file](cli.md#config-file) or in code, set `validators: true`.) The output has to be a `.ts` file, because a `.d.ts` file can't contain code. It needs no other packages.
-
-`Person` is then both the type and an object with functions:
+makes `Person` both a type and an object with functions:
 
 ```ts
 import {readFileSync} from 'node:fs'
@@ -44,7 +42,9 @@ for (const {path, message} of Person.errors(data)) {
 }
 ```
 
-For this data, `Person.parse` throws an error that lists every mistake. The error's `issues` has the same list.
+The output has to be a `.ts` file, not `.d.ts`. It needs no other packages.
+
+For this data, `Person.parse` throws an error that lists every mistake, also as `issues`:
 
 ```json
 // ada.json
@@ -62,7 +62,7 @@ Libraries that support [Standard Schema](https://standardschema.dev), such as tR
 
 ## Where the type and the check can differ
 
-The functions check exactly what the schema says. In three cases, the type says something else:
+The functions check exactly what the schema says. The type can say something else:
 
 - The schema has `properties` but no `"type": "object"`. Add it, or a string or `null` is [valid](https://json-schema.org/understanding-json-schema/reference/object) too.
 - [`tsType`](json-schema.md#choose-the-type-yourself) or [`formatTypes`](options.md) makes a date a `Date`. The functions don't convert data, so it is still a string.
@@ -70,19 +70,18 @@ The functions check exactly what the schema says. In three cases, the type says 
 
 ## Formats
 
-A schema can say that a string has a `format`. The functions check these: `date`, `date-time`, `time`, `email`, `uri` and `uuid`. Times need a time zone, as in `2026-12-30T12:00:00Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)). For any other format, write a `pattern` in the schema.
+The functions check these values of `format`: `date`, `date-time`, `time`, `email`, `uri` and `uuid`. Times need a time zone, as in `2026-12-30T12:00:00Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)). For any other format, write a `pattern` in the schema.
 
-By default, they don't check formats in [OpenAPI](openapi.md#check-requests-and-responses) files, or if `$schema` is draft 2019-09 or later, as [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) asks. With `--validateFormats`, they always do, and with `--no-validateFormats` never.
+By default, they don't check formats in [OpenAPI](openapi.md#check-requests-and-responses) files, or if `$schema` is draft 2019-09 or later, as [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) asks. Pass `--validateFormats` to always check them, or `--no-validateFormats` to never do so.
 
 ## Schemas that you didn't write
 
-A schema can't add code to the output. So a [`tsType`](json-schema.md#choose-the-type-yourself) can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`. Anything else is an error, and so is a comment in it.
+So that a schema can't add code to the output, a [`tsType`](json-schema.md#choose-the-type-yourself) can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`.
 
 Some regular expressions in a `pattern` are very slow for certain texts, such as `^(a+)+$`. Add a `maxLength` next to those. The functions check that first.
 
 ## Limitations
 
 - You can't combine `--validators` with `--imports`, or with [one output for many schemas](cli.md#many-schemas-one-output).
-- TypeScript enums (from [`tsEnumNames`](json-schema.md#choose-the-type-yourself)) get no functions, because the enum already uses the name. Types that contain an enum do get them.
-- A type gets no functions if it stands for several schemas that allow different values, such as two strings of which one has a `pattern`. A comment in the output says so.
-- A schema that only refers to itself, such as `{"anyOf": [{"$ref": "#"}]}`, is an error.
+- TypeScript enums (from [`tsEnumNames`](json-schema.md#choose-the-type-yourself)) get no functions.
+- A type gets no functions if several schemas that allow different values share it. A comment in the output says so.

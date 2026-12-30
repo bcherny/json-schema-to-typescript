@@ -1,6 +1,6 @@
 # Alternatives
 
-These tools also turn JSON Schema into TypeScript types. For when to use which, see the [README](../README.md#alternatives).
+The [README](../README.md#alternatives) says when to use which.
 
 | | json-schema-to-typescript | quicktype | json-schema-to-ts | openapi-typescript |
 |-|-|-|-|-|
@@ -19,6 +19,4 @@ We [tested](https://github.com/bcherny/json-schema-to-typescript/blob/master/ben
 
 - The types from json-schema-to-typescript caught the most invalid data.
 - json-schema-to-ts accepted slightly more of the valid data. But TypeScript can't work out its types for some large schemas, such as the one for GitHub workflows.
-- json-schema-to-typescript was the fastest on the eight published schemas that all four could handle. We picked those schemas, so your results may differ.
-
-See the [numbers](https://github.com/bcherny/json-schema-to-typescript/blob/master/bench/compare/results.md).
+- json-schema-to-typescript was the fastest on the eight published schemas that all four could handle. We picked those schemas, so [your results](https://github.com/bcherny/json-schema-to-typescript/blob/master/bench/compare/results.md) may differ.

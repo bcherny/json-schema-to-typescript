@@ -1,14 +1,12 @@
 # OpenAPI
 
-An [OpenAPI](https://www.openapis.org) file describes a web API: its paths, and the data that you send and get back. This generates types for all of it:
+An [OpenAPI](https://www.openapis.org) file describes a web API: its paths, and the data that you send and get back. To get types for all of it:
 
 ```sh
 npx json-schema-to-typescript -i openapi.json -o api.ts
 ```
 
-After you [install](../README.md#installation) the package, use `npx json2ts` instead. It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML, in one file or several.
-
-For example, this API has one request, which gets a pet by its id:
+After you [install](../README.md#installation) the package, use `npx json2ts` instead. It reads OpenAPI 3.0, 3.1 and 3.2, as JSON or YAML. For example, this API has one request:
 
 ```json
 {
@@ -64,11 +62,11 @@ const {data, error} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}}
 console.log(data?.name)
 ```
 
-Clients for the types of [openapi-typescript](https://github.com/openapi-ts/openapi-typescript) work too, because these types have the same structure.
+Other clients for the types of [openapi-typescript](https://github.com/openapi-ts/openapi-typescript) work too.
 
 ## Check requests and responses
 
-A server can send something else than its OpenAPI file says. To find out, pass `--validators`. The output then also has [functions that check data](validators.md): for each schema, and for the JSON that each request sends and gets, if the request has an `operationId`. This is experimental.
+With `--validators`, which is experimental, you also get [functions that check data](validators.md): for each schema, and for the JSON of each request that has an `operationId`:
 
 ```ts
 import {operations, Pet} from './api.js'
@@ -81,13 +79,11 @@ if (Pet.is(pet)) {
 }
 ```
 
-- The functions only check a `format`, such as `email` or `date-time`, if you pass `--validateFormats`. Off is the default [in OpenAPI](https://spec.openapis.org/oas/v3.2.0.html#data-type-format).
-- If a property is both `required` and `readOnly`, OpenAPI only requires it in responses. The functions require it in requests too.
-- A [`discriminator`](https://spec.openapis.org/oas/v3.1.1.html#discriminator-object) names the property that tells several schemas apart. The functions always require that property, even if the file doesn't.
+- The functions only check a `format`, such as `email` or `date-time`, if you pass `--validateFormats`.
+- They require a property that is `required` and `readOnly` in requests too. OpenAPI only requires it in responses.
+- They always require the property that a [`discriminator`](https://spec.openapis.org/oas/v3.1.1.html#discriminator-object) names, which tells several schemas apart.
 
 ## Switch from openapi-typescript
-
-Replace the package, and generate the file again with the new command:
 
 ```sh
 npm uninstall openapi-typescript
@@ -102,14 +98,12 @@ The two flags keep the types close to what you had. Without them, the types foll
 - A list with `"minItems": 1` becomes `[T, ...T[]]`, so TypeScript reports an empty list.
 - A property with a `default` is optional, unless it is `required`.
 
-Some things are different even with the flags:
+These things differ even with the flags:
 
 - Response headers are optional, unless the file says that they are `required`.
 - You can import each schema by its name: `import type {Pet}`. That is the same type as `components['schemas']['Pet']`, so you don't need `--root-types`.
 - If a schema lists the values of its [`discriminator`](https://spec.openapis.org/oas/v3.2.0.html#discriminator-object) property itself, such as `"dog"`, those are the type.
 - Callbacks have types.
-
-These are the options to use instead of the old ones:
 
 | openapi-typescript | json2ts |
 |-|-|
@@ -123,22 +117,21 @@ These are the options to use instead of the old ones:
 | `redocly.yaml` | a [config file](cli.md#config-file) |
 | `transform` | [`tsType`](json-schema.md#choose-the-type-yourself) in the file, or `--formatTypes.date-time=Date` |
 
-The other options, such as `--read-write-markers`, `--exclude-deprecated` and `--path-params-as-types`, have no replacement yet.
+The other options have no replacement yet.
 
 ## Good to know
 
 Types and names:
 
-- Objects only allow the properties that the file lists, so that TypeScript finds typos. For other schemas it is the other way around. To change that, use the option [`additionalProperties`](options.md).
+- Unlike for other schemas, objects only allow the properties that the file lists. To change that, set [`additionalProperties`](options.md).
 - A type gets its name from the schema's key in `components.schemas`. The `title` becomes a comment.
 - A schema that is only another name for a schema, or is only `true`, has no type to import. Use `components['schemas']['Alias']`.
-- With `--inferStringEnumKeysFromValues`, the `discriminator` property gets a separate enum in each schema.
-- A [`tsType`](json-schema.md#choose-the-type-yourself) can only be [a simple type](validators.md#schemas-that-you-didnt-write), because OpenAPI files often come from somebody else.
+- A [`tsType`](json-schema.md#choose-the-type-yourself) can only be [a simple type](validators.md#schemas-that-you-didnt-write).
 
 Several files:
 
 - Each OpenAPI file needs its own output. If you [write several inputs to one file](cli.md#many-schemas-one-output), you only get those schemas of an API that the other files refer to.
-- If you use `--imports` for an API and other schemas together, also pass `--no-additionalProperties` or `--additionalProperties`. They only share types if both use the same setting. If one file imports a schema from another, the type ignores the `discriminator`s that mention it.
+- If you use `--imports` for an API and other schemas together, also pass `--no-additionalProperties` or `--additionalProperties`. They only share types if both use the same setting.
 - If your own schema refers to one in an OpenAPI file that you don't compile, `json2ts` treats that one like [any other schema](json-schema.md).
 
 For OpenAPI 2, or Swagger, `npx json2ts -i swagger.json --unreachableDefinitions` gives you types for the schemas only. For the requests too, first [convert the file to OpenAPI 3](https://github.com/swagger-api/swagger-converter).

@@ -1,7 +1,5 @@
 # API
 
-Three functions generate types from code: `compile` takes a schema, `compileFromFile` a file, and `compileFiles` several files.
-
 ```js
 import {writeFileSync} from 'node:fs'
 import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
@@ -20,15 +18,15 @@ const [address, person] = await compileFiles([
 ])
 ```
 
-- Each returns a promise for TypeScript code, as a string. `compileFiles` returns one string per file, in the same order.
-- None of them writes files. `compileFiles` needs each `outputPath` to know what to write in the imports.
-- The last argument of each is for [options](options.md).
+- Each returns TypeScript code as a string, or for `compileFiles` one string per file.
+- None of them writes files. `outputPath` only decides the paths in the imports.
+- The last argument is for [options](options.md).
 
 Here is a [complete example](https://github.com/bcherny/json-schema-to-typescript/tree/master/example).
 
 ## OpenAPI documents
 
-`compile` and `compileFromFile` also take [OpenAPI](openapi.md) files, which describe web APIs:
+`compile` and `compileFromFile` also take [OpenAPI](openapi.md) files:
 
 ```js
 import {compileFromFile} from 'json-schema-to-typescript'
@@ -38,7 +36,7 @@ const ts = await compileFromFile('openapi.yaml')
 
 ## In a browser
 
-`compile` also works in a browser. Bundlers such as Vite, esbuild and webpack need no settings for it:
+`compile` also works in a browser, without settings for your bundler:
 
 ```js
 import {compile} from 'json-schema-to-typescript'
@@ -49,5 +47,5 @@ const ts = await compile({type: 'object', properties: {pet: {$ref: 'pet.json'}}}
 ```
 
 - `compileFromFile` and `compileFiles` read files, so they only work in Node.js.
-- If a schema points to a URL, the browser downloads it. The other site has to [allow that](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Of the [options for downloads](options.md#refs-to-other-files), only `headers` and `timeout` work.
-- A large schema can freeze the page for a moment. To avoid that, compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](https://github.com/bcherny/json-schema-to-typescript/tree/master/playground) does.
+- If a schema refers to another site, that site has to [allow it](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Of the [options for downloads](options.md#refs-to-other-files), only `headers` and `timeout` work.
+- A large schema can freeze the page for a moment, unless you compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](https://github.com/bcherny/json-schema-to-typescript/tree/master/playground) does.
