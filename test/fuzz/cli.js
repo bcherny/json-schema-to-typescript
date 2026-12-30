@@ -440,7 +440,8 @@ function isSchema(path, content) {
 }
 
 /** The errors of several files are printed in the order that they are found, which can be any */
-const sorted = result => ({...result, stderr: result.stderr.split('\n').sort()})
+const sorted = result => ({...result, stderr: withoutTime(result.stderr).split('\n').sort()})
+const withoutTime = stderr => stderr.replace(/^Wrote .* \(\d+ ms\)\n/m, '')
 
 class Broken extends Error {}
 function must(holds, rule, ...details) {

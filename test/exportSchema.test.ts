@@ -9,6 +9,7 @@ import {format} from 'prettier'
 import ts from 'typescript'
 import {compile, compileFiles, compileFromFile, compileToOneFile, DEFAULT_OPTIONS, JSONSchema, Options} from '../src'
 import {hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -758,7 +759,7 @@ suite('exportSchema on the command line', () => {
     withFiles(files, dir => {
       const {status, stderr, stdout} = spawnSync('node', [CLI, ...args], {cwd: dir, encoding: 'utf8', input: ''})
       const read = (_: string) => (existsSync(join(dir, _)) ? readFileSync(join(dir, _), 'utf8') : undefined)
-      return {status, stderr: stderr.trim(), stdout, texts: outputs.map(read)}
+      return {status, stderr: withoutSuccess(stderr).trim(), stdout, texts: outputs.map(read)}
     })
   const FILES = {'schemas/person.json': PERSON, 'schemas/sub/pet.json': {title: 'Pet', type: 'string'}}
 

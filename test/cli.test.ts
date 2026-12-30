@@ -18,6 +18,7 @@ import {availableParallelism, tmpdir} from 'os'
 import {dirname, join, resolve, posix} from 'path'
 import * as rimraf from 'rimraf'
 import {hasOnly} from './e2eCases'
+import {withoutSuccess} from './successLine'
 
 const suite = hasOnly() ? describe.skip : describe
 
@@ -38,7 +39,9 @@ async function run(command: string, input?: string, cwd?: string): Promise<Resul
   running++
   try {
     return await new Promise<Result>(done => {
-      const child = exec(command, {encoding: 'utf-8', cwd}, (error, stdout, stderr) => done({error, stdout, stderr}))
+      const child = exec(command, {encoding: 'utf-8', cwd}, (error, stdout, stderr) =>
+        done({error, stdout, stderr: withoutSuccess(stderr)}),
+      )
       child.stdin!.end(input)
     })
   } finally {
@@ -1217,7 +1220,7 @@ suite('CLI', () => {
     const directory = mkdtempSync(join(tmpdir(), 'json2ts-check-'))
     const json2ts = (...args: string[]) => {
       const {status, stdout, stderr} = spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'})
-      return {status, stdout, stderr}
+      return {status, stdout, stderr: withoutSuccess(stderr)}
     }
     const isFine = {status: 0, stdout: '', stderr: ''}
     try {
