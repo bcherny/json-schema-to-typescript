@@ -34,7 +34,7 @@ import {
   unwrapType,
   withParts,
 } from './utils'
-import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
+import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
@@ -208,6 +208,31 @@ rules.set(
       }
     } else {
       schema.type = unwrapType([...types])
+    }
+  },
+)
+
+// `{type: 'object', anyOf: [{minProperties: 1}, {description: 'No keys'}]}` is just an object. With those members, which
+// say nothing about the type, it would be a union of `unknown`s. If there are other members too, the rule below bounds
+// them, and if there is more to say about the type, the parser leaves these out.
+rules.set(
+  'Drop an `anyOf`/`oneOf` that only bounds the objects of the `type` next to it',
+  (schema, _, _o, _k, _p, dereferencedPaths) => {
+    // (others are never `unknown`, and lose their name without the list)
+    if (![schema.type].flat().includes('object')) {
+      return
+    }
+    const others = Object.keys(schema).filter(_ => _ !== 'type' && STRUCTURAL_KEYWORDS.has(_))
+    const onlyBounds = (key: string) =>
+      (key === 'anyOf' || key === 'oneOf') &&
+      Array.isArray(schema[key]) &&
+      schema[key].length > 0 &&
+      schema[key].every(
+        // (a definition keeps its name)
+        _ => isPlainObject(_) && !dereferencedPaths.has(_) && Object.keys(_).every(_ => VALUE_BOUND_KEYWORDS.has(_)),
+      )
+    if (others.every(onlyBounds)) {
+      others.forEach(_ => delete schema[_])
     }
   },
 )
