@@ -626,6 +626,30 @@ suite('CLI', () => {
     '{"type": "array", "minItems": -1}',
   )
 
+  for (const width of [20, 120]) {
+    cliTest(
+      `sample data in place of a schema gets a warning, in lines of ${width} characters too`,
+      `node ${CLI} --style.printWidth ${width}`,
+      ({stdout, stderr}) => {
+        expect(stdout).toContain(width === 20 ? 'NoName =\n  unknown;' : 'NoName = unknown;')
+        expect(stderr).toContain("has none of JSON Schema's keywords")
+      },
+      '{"foo": 1}',
+      STDIN_CWD,
+    )
+  }
+
+  cliTest(
+    'sample data in place of a schema gets a warning with --exportSchema too',
+    `node ${CLI} --exportSchema`,
+    ({stdout, stderr}) => {
+      expect(stdout).toContain('NoNameSchema')
+      expect(stderr).toContain("has none of JSON Schema's keywords")
+    },
+    '{"foo": 1}',
+    STDIN_CWD,
+  )
+
   cliFailTest(
     'invalid JSON on stdin names standard input, not a file called "null"',
     'node dist/src/cli.js',
