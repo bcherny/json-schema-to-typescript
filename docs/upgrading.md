@@ -40,7 +40,6 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 | No type `User`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |
 | `Duplicate identifier 'PersonFriendsItem'`, where you put the output of several `compile()` calls into one file | 18 | The items of an array with `maxItems` can get a type of their own, named after the type around them. Give each schema its own name: its `title` or, without one, the name you pass to `compile()`. For schemas that share definitions, use `json2ts -i schemas/ -o types.d.ts`, which writes each type once. |
 | `An interface can only extend an object type` | 17, 18 | The type is now a union. Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
-| `Duplicate identifier 'Mine'`, where you add to an `interface` | 18 | A schema with `extends` (draft 3) that disagrees with its base is now a `type`. Give your own a new name: `type MyMine = Mine & {…}`. |
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
 | `'x' is of type 'unknown'`, for a key that isn't in the schema | 18 | `patternProperties` now only give a type to the keys that match. |
 | `Type 'unknown' is not assignable`, for an item of a tuple | 17 | A list of `items` allows more items after it. If yours doesn't, such as the options of an ESLint rule, add `"additionalItems": false`. |

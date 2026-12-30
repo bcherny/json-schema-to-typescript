@@ -41,13 +41,13 @@ export const input = {
     },
     WithPattern: {...inherit('Open', 'Text'), patternProperties: {shell: {}}},
     // (it could be an interface)
-    WithMap: inherit('Map', 'TextMap'),
-    // these are interfaces
     WithSame: inherit('Open', 'Same'),
+    // these are interfaces
     Described: base({...ref('OpenShell'), description: 'Of one'}),
     AlsoDescribed: base({...ref('OpenShell'), description: 'Of the other'}),
     OpenShell: open('bash'),
     WithDescribed: inherit('Described', 'AlsoDescribed'),
+    WithMap: inherit('Map', 'TextMap'),
     WithClosed: inherit('Closed'),
     WithOwn: {...inherit('Open', 'Text'), ...base({enum: ['bash']})},
   },

@@ -675,31 +675,6 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{}, {b: 'x'}, {a: 'x', b: 'z'}, {a: 1}],
   ],
   [
-    `extends, with a type for the other properties of a base: ${DRAFT_3}#section-5.26`,
-    {
-      definitions: {B: {title: 'B', type: 'object', additionalProperties: {type: ['number', 'string']}}},
-      type: 'object',
-      extends: {$ref: '#/definitions/B'},
-      properties: {a: {type: ['boolean', 'string']}},
-    },
-    [{}, {a: 'x'}, {a: 'x', other: 1}],
-    [{a: 1}, {a: true}, {other: true}],
-  ],
-  [
-    `extends, for a base that lists the values of all other properties: ${DRAFT_3}#section-5.26`,
-    {
-      definitions: {
-        B: {title: 'B', type: 'object', additionalProperties: {enum: ['on', 'off']}},
-        D: {title: 'D', type: 'object', properties: {b: text}},
-      },
-      type: 'object',
-      extends: [{$ref: '#/definitions/B'}, {$ref: '#/definitions/D'}],
-      properties: {a: text},
-    },
-    [{}, {a: 'on'}, {b: 'off'}, {a: 'on', b: 'on', other: 'off'}],
-    [{a: 'x'}, {b: 'x'}, {other: 'x'}],
-  ],
-  [
     'objects on one line, with a tsType that ends in a comment or has `//` in it',
     {
       type: 'object',

@@ -289024,10 +289024,9 @@ export interface NestedText {
   shell: Text;
   [k: string]: unknown;
 }
-export type WithMap = Map1 &
-  TextMap & {
-    [k: string]: unknown;
-  };
+export interface WithMap extends Map1, TextMap {
+  [k: string]: unknown;
+}
 export interface Map1 {
   shell: {
     name: string;
@@ -289079,9 +289078,10 @@ export type WithPattern = Open &
   Text & {
     [k: string]: unknown;
   };
-export interface WithSame extends Open, Same {
-  [k: string]: unknown;
-}
+export type WithSame = Open &
+  Same & {
+    [k: string]: unknown;
+  };
 export interface Same {
   shell: "bash" | (string & {});
   [k: string]: unknown;
@@ -289314,79 +289314,48 @@ exports[`extends.conflicts.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type Text = string;
 export type Kind = "a" | "b";
-export type NestedLetters = Kind | NestedLetters[];
-export type Json = Text | Json[];
-export type Shape =
-  | {
-      radius?: number;
-      [k: string]: unknown;
-    }
-  | {
-      width?: number;
-      [k: string]: unknown;
-    };
 
 export interface Root {
   Required?: Required;
-  Type?: Type;
-  TypeOfGrandparent?: TypeOfGrandparent;
-  OwnIsWider?: OwnIsWider;
+  RequiredList?: RequiredList;
+  Values?: Values;
+  SomeValues?: SomeValues;
+  ValuesOfGrandparent?: ValuesOfGrandparent;
+  OwnValues?: OwnValues;
   OwnMayBeNull?: OwnMayBeNull;
-  OwnItemsAreWider?: OwnItemsAreWider;
-  OwnRefersToItself?: OwnRefersToItself;
-  RestOfBase?: RestOfBase;
-  RestOfTwoBases?: RestOfTwoBases;
-  OwnIsListed?: OwnIsListed;
-  OwnExtendsItself?: OwnExtendsItself;
-  OwnIsListedEnum?: OwnIsListedEnum;
-  EnumsAndAnyString?: EnumsAndAnyString;
-  OwnRestIsWider?: OwnRestIsWider;
-  Itself?: Itself;
+  OwnMayBeAnything?: OwnMayBeAnything;
   Same?: Same;
+  SameNames?: SameNames;
   OwnSettlesIt?: OwnSettlesIt;
-  OwnIsTheSame?: OwnIsTheSame;
-  OwnIsNullToo?: OwnIsNullToo;
-  OnlyOneIsReadOnly?: OnlyOneIsReadOnly;
-  RestOfBaseMayBeUndefined?: RestOfBaseMayBeUndefined;
-  OwnIsVerbatim?: OwnIsVerbatim;
-  OwnHasAName?: OwnHasAName;
-  OwnIsNull?: OwnIsNull;
-  OwnIsDescribed?: OwnIsDescribed;
-  SameConst?: SameConst;
-  OwnIsNarrower?: OwnIsNarrower;
-  OwnItemsAreNarrower?: OwnItemsAreNarrower;
-  OwnItemsHaveMore?: OwnItemsHaveMore;
-  OwnIsLonger?: OwnIsLonger;
-  OwnIsNever?: OwnIsNever;
-  OwnItemsLackOptional?: OwnItemsLackOptional;
-  OwnExtendsIt?: OwnExtendsIt;
-  OwnSaysMoreOfAnObject?: OwnSaysMoreOfAnObject;
+  OwnHasFewer?: OwnHasFewer;
   Diamond?: Diamond;
-  OwnIsPartOfUnion?: OwnIsPartOfUnion;
-  SameByOtherNames?: SameByOtherNames;
-  RestOfBaseIsUnknown?: RestOfBaseIsUnknown;
-  OwnRestIsNarrower?: OwnRestIsNarrower;
-  OwnMapIsNarrower?: OwnMapIsNarrower;
-  OwnIsConst?: OwnIsConst;
-  OwnIsBoolean?: OwnIsBoolean;
-  OwnIsConstPair?: OwnIsConstPair;
-  SameInTypeScript?: SameInTypeScript;
 }
 export type Required = Optional &
   Needed & {
     [k: string]: unknown;
   };
 export interface Optional {
-  a?: Text;
+  a?: string;
   [k: string]: unknown;
 }
 export interface Needed {
-  a: Text;
+  a: string;
   [k: string]: unknown;
 }
-export type Type = Optional &
+export type RequiredList = List &
+  NeededList & {
+    [k: string]: unknown;
+  };
+export interface List {
+  list?: string[];
+  [k: string]: unknown;
+}
+export interface NeededList {
+  list: string[];
+  [k: string]: unknown;
+}
+export type Values = Optional &
   Letters & {
     [k: string]: unknown;
   };
@@ -289394,334 +289363,70 @@ export interface Letters {
   a?: Kind;
   [k: string]: unknown;
 }
-export type TypeOfGrandparent = Child &
+export type SomeValues = Letters &
+  OtherLetters & {
+    [k: string]: unknown;
+  };
+export interface OtherLetters {
+  a?: "b" | "c";
+  [k: string]: unknown;
+}
+export type ValuesOfGrandparent = Child &
   Letters & {
     [k: string]: unknown;
   };
 export interface Child extends Optional {
-  b?: Text;
+  b?: string;
   [k: string]: unknown;
 }
-export type OwnIsWider = Letters & {
-  a?: Text;
+export type OwnValues = Letters & {
+  a?: string;
   [k: string]: unknown;
 };
 export type OwnMayBeNull = Optional & {
   a?: string | null;
   [k: string]: unknown;
 };
-export type OwnItemsAreWider = List & {
-  list?: Text[];
+export type OwnMayBeAnything = Optional & {
+  a?: unknown;
   [k: string]: unknown;
 };
-export interface List {
-  list?: Kind[];
-  [k: string]: unknown;
-}
-export type OwnRefersToItself = Recursive & {
-  a?: NestedLetters;
-  [k: string]: unknown;
-};
-export interface Recursive {
-  a?: Json;
-  [k: string]: unknown;
-}
-export type RestOfBase = Strings & {
-  n: number;
-  [k: string]: unknown;
-};
-export interface Strings {
-  [k: string]: Text;
-}
-export type RestOfTwoBases = Strings &
-  Numbers & {
-    [k: string]: unknown;
-  };
-export interface Numbers {
-  [k: string]: number;
-}
-export type OwnIsListed = Optional & {
-  a?: Date;
-  [k: string]: unknown;
-};
-export type OwnExtendsItself = HasLetters & {
-  has?: Circular;
-  [k: string]: unknown;
-};
-export type Circular = {
-  c: Text;
-  [k: string]: unknown;
-};
-export type Itself = Letters & {
-  b: Text;
-  [k: string]: unknown;
-};
-export interface HasLetters {
-  has?: Letters;
-  [k: string]: unknown;
-}
-export type OwnIsListedEnum = HasColor & {
-  c?: Dark;
-  [k: string]: unknown;
-};
-export interface HasColor {
-  c?: Color;
-  [k: string]: unknown;
-}
-export type EnumsAndAnyString = ColorOrText &
-  DarkOrText & {
-    [k: string]: unknown;
-  };
-export interface ColorOrText {
-  c?: Color | "x" | (Text & {});
-  [k: string]: unknown;
-}
-export interface DarkOrText {
-  c?: Dark | "x" | (Text & {});
-  [k: string]: unknown;
-}
-export type OwnRestIsWider = Strings &
-  NeedsNumber & {
-    [k: string]: Text | number;
-  };
-export interface NeedsNumber {
-  n: number;
-  [k: string]: unknown;
-}
 export interface Same extends Optional, AlsoOptional {
   [k: string]: unknown;
 }
 export interface AlsoOptional {
-  a?: Text;
-  [k: string]: unknown;
-}
-export interface OwnSettlesIt extends Optional, Needed {
-  a: Kind;
-  [k: string]: unknown;
-}
-export interface OwnIsTheSame extends Inline {
-  a?: {
-    b?: Text;
-    [k: string]: unknown;
-  };
-  pair?: [Text, number];
-  [k: string]: unknown;
-}
-export interface Inline {
-  a?: {
-    b?: Text;
-    [k: string]: unknown;
-  };
-  pair?: [Text, number];
-  [k: string]: unknown;
-}
-export interface OwnIsNullToo extends Nullable {
-  a?: "x" | null;
-  [k: string]: unknown;
-}
-export interface Nullable {
-  a?: string | null;
-  [k: string]: unknown;
-}
-export interface OnlyOneIsReadOnly extends Optional, ReadOnly {
-  [k: string]: unknown;
-}
-export interface ReadOnly {
   a?: string;
   [k: string]: unknown;
 }
-export interface RestOfBaseMayBeUndefined extends StringsWithA {
-  b?: Text;
-}
-export interface StringsWithA {
-  a?: Text;
-  [k: string]: Text | undefined;
-}
-export interface OwnIsVerbatim extends Verbatim {
-  a?: 'x' | 'y';
+export interface SameNames extends Letters, Kinds, OtherKinds {
   [k: string]: unknown;
 }
-export interface Verbatim {
-  a?: Text;
-  [k: string]: unknown;
-}
-export interface OwnHasAName extends Optional {
-  a?: Text;
-  [k: string]: unknown;
-}
-export interface OwnIsNull extends ListsNull {
-  a?: null;
-  [k: string]: unknown;
-}
-export interface ListsNull {
-  a?: "x" | null;
-  [k: string]: unknown;
-}
-export interface OwnIsDescribed extends Optional {
+export interface Kinds {
   /**
    * The kind
    */
   a?: Kind;
   [k: string]: unknown;
 }
-export interface SameConst extends Const, AlsoConst {
-  [k: string]: unknown;
-}
-export interface Const {
-  v?: {x: 1};
-  [k: string]: unknown;
-}
-export interface AlsoConst {
-  v?: {x: 1};
-  [k: string]: unknown;
-}
-export interface OwnIsNarrower extends Optional {
+export interface OtherKinds {
   a?: Kind;
   [k: string]: unknown;
 }
-export interface OwnItemsAreNarrower extends List {
-  list?: ["a", ..."a"[]];
+export interface OwnSettlesIt extends Optional, Needed {
+  a: Kind;
   [k: string]: unknown;
 }
-export interface OwnItemsHaveMore extends Steps {
-  steps?: {
-    kind?: Kind;
-    timeout?: number;
-  }[];
-  [k: string]: unknown;
-}
-export interface Steps {
-  steps?: {
-    kind?: Text;
-    name?: Text;
-  }[];
-  [k: string]: unknown;
-}
-export interface OwnIsLonger extends Longer {
-  l?: [Text, Text] | [Text, Text, Text];
-  [k: string]: unknown;
-}
-export interface Longer {
-  l?: [Text, ...Text[]];
-  [k: string]: unknown;
-}
-export interface OwnIsNever extends Optional {
-  a?: never;
-  [k: string]: unknown;
-}
-export interface OwnItemsLackOptional extends Steps {
-  steps?: {
-    timeout?: number;
-    kind?: Kind;
-  }[];
-  [k: string]: unknown;
-}
-export interface OwnExtendsIt extends Nested {
-  nested?: Child;
-  [k: string]: unknown;
-}
-export interface Nested {
-  nested?: Optional;
-  [k: string]: unknown;
-}
-export interface OwnSaysMoreOfAnObject extends AnyObject {
-  nested?: {
-    a?: Text;
-  };
-  [k: string]: unknown;
-}
-export interface AnyObject {
-  nested?: {
-    [k: string]: unknown;
-  };
+export interface OwnHasFewer extends Optional, List {
+  a?: Kind;
+  list?: [string, ...string[]];
   [k: string]: unknown;
 }
 export interface Diamond extends Child, OtherChild {
   [k: string]: unknown;
 }
 export interface OtherChild extends Optional {
-  c?: Text;
+  c?: string;
   [k: string]: unknown;
-}
-export interface OwnIsPartOfUnion extends HasShape {
-  shape?: Shape & {
-    color?: Text;
-    [k: string]: unknown;
-  };
-  [k: string]: unknown;
-}
-export interface HasShape {
-  shape?: Shape;
-  [k: string]: unknown;
-}
-export interface SameByOtherNames extends HasKind, Letters, HasSameKind {
-  [k: string]: unknown;
-}
-export interface HasKind {
-  a?: Kind;
-  [k: string]: unknown;
-}
-export interface HasSameKind {
-  a?: Kind;
-  [k: string]: unknown;
-}
-export interface RestOfBaseIsUnknown extends StringsWithUnknown {
-  n?: number;
-  [k: string]: unknown;
-}
-export interface StringsWithUnknown {
-  a?: unknown;
-  [k: string]: unknown;
-}
-export interface OwnRestIsNarrower extends Strings {
-  [k: string]: Kind;
-}
-export interface OwnMapIsNarrower extends HasMap {
-  map?: {
-    a: Text;
-    [k: string]: Kind | Text;
-  };
-  [k: string]: unknown;
-}
-export interface HasMap {
-  map?: {
-    [k: string]: Text;
-  };
-  [k: string]: unknown;
-}
-export interface OwnIsConst extends AnyObject, List {
-  nested?: {x: 1};
-  list?: ["a", "b"];
-  [k: string]: unknown;
-}
-export interface OwnIsBoolean extends TrueOrFalse {
-  a?: boolean;
-  [k: string]: unknown;
-}
-export interface TrueOrFalse {
-  a?: true | false;
-  [k: string]: unknown;
-}
-export interface OwnIsConstPair extends Inline {
-  a?: {b: "x"};
-  pair?: ["x", 1];
-  [k: string]: unknown;
-}
-export interface SameInTypeScript extends Optional, TypeScriptString {
-  [k: string]: unknown;
-}
-export interface TypeScriptString {
-  a?: string;
-  [k: string]: unknown;
-}
-
-export const enum Dark {
-  Black = "black",
-  Blue = "blue"
-}
-export const enum Color {
-  Red = "red",
-  Blue = "blue"
 }
 "
 `;
