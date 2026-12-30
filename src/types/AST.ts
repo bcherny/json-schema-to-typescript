@@ -275,8 +275,6 @@ export interface TUnknown extends AbstractAST {
 export interface TCustomType extends AbstractAST {
   type: 'CUSTOM_TYPE'
   params: string
-  /** Why it may not be in the output, if so */
-  refusal?: string
 }
 
 ////////////////////////////////////////////     literals

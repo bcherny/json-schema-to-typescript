@@ -385,8 +385,9 @@ export async function linkReferences(
         visit(value, resource, 'schema')
       } else if (
         isOfApi &&
-        (key === 'example' || key.startsWith('x-') || (kind === 'unknown' && key === 'links')) &&
-        (kind === 'schema' || !hasName(value))
+        (key === 'example' || key === 'links' || key.startsWith('x-')) &&
+        ((key !== 'links' && (kind === 'schema' || looksLikeSchema(node))) ||
+          (kind === 'unknown' && !hasName(value, resource.draft.hasLegacyId)))
       ) {
         continue // (for data in OpenAPI. If this is a name for a schema after all, a reference leads there)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
@@ -1270,19 +1271,19 @@ export function isLinked($ref: unknown): boolean {
   return typeof $ref === 'string' && $ref.startsWith(PREFIX)
 }
 
-/** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
 /** Whether references can lead somewhere in there by a name, and not only by its path */
-function hasName(value: unknown, passed = new Set<unknown>()): boolean {
+function hasName(value: unknown, hasLegacyId: boolean, passed = new Set<unknown>()): boolean {
   if (!isContainer(value) || passed.has(value)) {
     return false
   }
   passed.add(value)
   return (
-    [value.$anchor, value.$dynamicAnchor, value.$id].some(_ => typeof _ === 'string') ||
-    Object.values(value).some(_ => hasName(_, passed))
+    [value.$anchor, value.$dynamicAnchor, value.$id, hasLegacyId && value.id].some(_ => typeof _ === 'string') ||
+    Object.values(value).some(_ => hasName(_, hasLegacyId, passed))
   )
 }
 
+/** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
 export function looksLikeSchema(value: JSONSchema): boolean {
   return Object.keys(value).some(_ => _ !== 'id' && _ !== '$id' && (hasOwn(KEYWORDS, _) || _ === '$ref'))
 }
