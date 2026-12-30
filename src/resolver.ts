@@ -111,6 +111,8 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
+  /** Where the schemas are that are in their own `anyOf` or `oneOf`, or in that of a member. One for each such circle */
+  endless: string[]
   /** Only with `exportSchema` */
   exportedSchema?: unknown
 }> {
@@ -121,6 +123,7 @@ export async function dereference(
   const nonSchemaTargets: NonSchemaTarget[] = []
   /** The `$ref`s that led to something, as they were written, for errors */
   const writtenRefs = new Map<unknown, string>()
+  const places = new Map<unknown, string>()
   const onInline: InlineOptions['onInline'] = ({$ref, path, alias, value}, holder, key) => {
     // The target of a $ref need not be an object schema: it can be a boolean (`true`/`false`),
     // or -- for a pointer into a keyword's value, or a file holding one -- any JSON value, an
@@ -133,6 +136,7 @@ export async function dereference(
       }
     }
     writtenRefs.set(value, $ref)
+    places.set(value, path)
     if (!isSchema(value)) {
       nonSchemaTargets.push({$ref, holder, key, value}) // fine or not depending on where it sits: see below
     }
@@ -287,6 +291,10 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
     documentsById,
+    endless: findEndless(places).map(_ => {
+      const [location, pointer] = _.split('#')
+      return `${fileKey(location) === fileKey(documents[0].location) ? '' : fileKey(location)}#${pointer ?? ''}`
+    }),
     exportedSchema,
     written: writtenDocuments,
   }
@@ -319,6 +327,47 @@ async function linkWritten(
         .slice(1)
         .reduce<any>((node, _) => node?.[_.replace(/~1/g, '/').replace(/~0/g, '~')], roots.get(file)),
   }
+}
+
+/** See `endless`. `places` are those of all that a `$ref` leads to. A circle has one of these, unless a `$ref` stands in for a whole list */
+function findEndless(places: ReadonlyMap<unknown, string>): string[] {
+  const membersOf = (schema: unknown) => {
+    const {anyOf, oneOf} = (isPlainObject(schema) ? schema : {}) as Record<string, unknown>
+    return [anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? (_ as unknown[]) : []))
+  }
+  const found = new Set<string>()
+  const seen = new Set<unknown>()
+  for (const target of places.keys()) {
+    // (no recursion, as this may be too deep for it)
+    const path: {schema: unknown; members: unknown[]}[] = []
+    const onPath = new Set<unknown>()
+    const enter = (schema: unknown) => {
+      if (!seen.has(schema)) {
+        seen.add(schema)
+        onPath.add(schema)
+        path.push({schema, members: membersOf(schema)})
+      }
+    }
+    enter(target)
+    while (path.length) {
+      const {schema, members} = path[path.length - 1]
+      if (!members.length) {
+        onPath.delete(schema)
+        path.pop()
+        continue
+      }
+      const next = members.pop()
+      if (onPath.has(next)) {
+        const circle = path.slice(path.findIndex(_ => _.schema === next)).map(_ => places.get(_.schema))
+        const place = circle.find(_ => _ !== undefined)
+        if (place !== undefined) {
+          found.add(place)
+        }
+      }
+      enter(next)
+    }
+  }
+  return [...found]
 }
 
 // (once for a set, as each of its files needs them)

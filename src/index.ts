@@ -27,6 +27,7 @@ import {
   cloneDeepPlain,
   error,
   isOpaque,
+  isStackOverflow,
   log,
   parseFileAsJSONSchema,
   readVerbose,
@@ -538,7 +539,7 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, externalDocuments, written} =
+  const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, endless, externalDocuments, written} =
     await dereference(
       schema,
       _options,
@@ -560,19 +561,24 @@ async function parseDocument(
   }
   log('green', 'validator', time(), '✅ No change')
 
-  const normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
-  log('yellow', 'normalizer', time(), '✅ Result:', normalized)
-
   const processed: Processed = new Map()
+  let normalized: ReturnType<typeof normalize>
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
+    normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
+    log('yellow', 'normalizer', time(), '✅ Result:', normalized)
     parsed = parseRoot(normalized, name, _options, processed)
     // Definitions that aren't referenced anywhere in the schema still need to be
     // declared. An object root declares them while its interface is parsed; for
     // any other kind of root they are parsed here and handed to the generator.
     parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
   } catch (e) {
+    if (isStackOverflow(e) && endless.length) {
+      // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
+      const places = [...endless.slice(0, 5), ...(endless.length > 5 ? ['…'] : [])].join(', ')
+      e.message = `${e.message.replace(/\.$/, '')}. The cause may be a schema that is in its own "anyOf" or "oneOf", which has no end: ${places}`
+    }
     throw e instanceof MalformedKeywordError ? e.within({file: name}) : e
   }
   nameAnonymousRecursiveTypes([parsed, ...parsedDefinitions], processed, dereferencedPaths)
