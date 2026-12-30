@@ -1,4 +1,4 @@
-import {type Page, PAGES, type Rendered, REPOSITORY} from './docs'
+import {markdownPath, MENU, type Page, type Rendered, REPOSITORY} from './docs'
 import {escape} from './html'
 
 export const ICON =
@@ -11,10 +11,12 @@ interface Layout {
   /** The class of the body */
   kind: 'home' | 'doc'
   body: string
+  /** The address of the same page as Markdown */
+  markdown?: string
 }
 
 /** build.ts puts in the commit, so that a browser never mixes the files of two versions */
-export function layout({title, description, root, kind, body}: Layout): string {
+export function layout({title, description, root, kind, body, markdown}: Layout): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -29,7 +31,7 @@ export function layout({title, description, root, kind, body}: Layout): string {
     <meta name="description" content="${escape(description)}" />
     <meta property="og:title" content="${escape(title)}" />
     <meta property="og:description" content="${escape(description)}" />
-    <link rel="icon" href="${ICON}" />
+${markdown ? `    <link rel="alternate" type="text/markdown" href="${root}${markdown}" />\n` : ''}    <link rel="icon" href="${ICON}" />
     <link rel="preload" href="${root}font.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="${root}base.css?v=__COMMIT__" />
     <link rel="stylesheet" href="${root}site.css?v=__COMMIT__" />
@@ -56,7 +58,7 @@ export function topBar(root: string, current?: 'docs' | 'playground'): string {
   return `<div class="top" role="navigation" aria-label="Site">
       <a class="name" href="${root || './'}">json-schema-to-typescript</a>
       <span class="space"></span>
-      ${current === 'playground' ? '' : '<button type="button" id="search-button" aria-keyshortcuts="/">Search <kbd>/</kbd></button>'}
+      ${current === 'playground' ? '' : '<button type="button" id="search-button" aria-keyshortcuts="/" title="Search (press /)">Search</button>'}
       ${link('docs/', 'Docs', current === 'docs')}
       ${link('playground/', 'Playground', current === 'playground')}
       <a href="${REPOSITORY}">GitHub</a>
@@ -65,7 +67,7 @@ export function topBar(root: string, current?: 'docs' | 'playground'): string {
 
 export function docPage(page: Rendered): string {
   const root = '../'.repeat(page.path.split('/').length - 1)
-  const at = PAGES.findIndex(_ => _.path === page.path)
+  const at = MENU.findIndex(_ => _.path === page.path)
   const item = (_: Page) => {
     const isCurrent = _.path === page.path
     const sections = isCurrent ? page.sections.filter(_ => _.level === 2) : []
@@ -75,20 +77,20 @@ export function docPage(page: Rendered): string {
         : ''
     }</li>`
   }
-  const next = PAGES[at + 1]
+  const next = at < 0 ? undefined : MENU[at + 1]
   const body = `    <div class="columns">
       <details class="menu" open>
         <summary>${escape(page.title)}</summary>
-        <nav aria-label="Docs"><ul>${PAGES.map(item).join('')}<li><a href="${REPOSITORY}/blob/master/CHANGELOG.md">Changelog</a></li></ul></nav>
+        <nav aria-label="Docs"><ul>${MENU.map(item).join('')}<li><a href="${REPOSITORY}/blob/master/CHANGELOG.md">Changelog</a></li></ul></nav>
       </details>
       <main id="content">
 ${page.html}
         <footer>
-          ${next ? `<a href="${root}${next.path}">Next: ${escape(next.title)}</a>` : ''}
+          ${next ? `<a class="next" href="${root}${next.path}">Next: ${escape(next.title)}</a>` : ''}
           <a href="${REPOSITORY}/blob/master/${page.file}">This page on GitHub</a>
         </footer>
       </main>
     </div>`
   const title = `${page.title} · json-schema-to-typescript`
-  return layout({title, description: page.description, root, kind: 'doc', body})
+  return layout({title, description: page.description, root, kind: 'doc', body, markdown: markdownPath(page)})
 }

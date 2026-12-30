@@ -64,7 +64,7 @@ export const PAGES: Page[] = [
       description: description![0]!.toUpperCase() + description!.slice(1),
     }),
   ),
-  // (which the README links to elsewhere)
+  // (which "Get started" links to, so it isn't in the menu)
   {
     file: 'docs/alternatives.md',
     path: 'docs/alternatives/',
@@ -73,7 +73,49 @@ export const PAGES: Page[] = [
   },
 ]
 
+export const MENU = PAGES.filter(_ => _.path !== 'docs/alternatives/')
+
 const START = ['Installation', 'Usage', 'Alternatives']
+
+export const SITE = 'https://bcherny.github.io/json-schema-to-typescript/'
+
+export const markdownPath = ({path}: Page) => (path === 'docs/' ? 'docs/get-started.md' : path.replace(/\/$/, '.md'))
+
+/** The page as Markdown, with links that work where the site serves it */
+export function toMarkdown(page: Page): {path: string; text: string} {
+  const text = sourceOf(page)
+    .split(/(^ *```[^]*?^ *```$)/m)
+    .map((part, i) => (i % 2 ? part : part.replace(/\]\(([^)\s]+)\)/g, (_, href) => `](${linkTo(href)})`)))
+    .join('')
+  function linkTo(href: string) {
+    const url = toLink(href, page.file, SITE)
+    const [address, hash] = url.split('#')
+    const target = PAGES.find(({path}) => address === SITE + path)
+    return target ? `${SITE}${markdownPath(target)}${hash ? `#${hash}` : ''}` : url
+  }
+  return {path: markdownPath(page), text: `${text.trim()}\n`}
+}
+
+/** A list of the docs for coding agents: https://llmstxt.org */
+export function llmsTxt(): string {
+  const list = PAGES.map(_ => `- [${_.title}](${SITE}${markdownPath(_)}): ${unlink(_.description)}`)
+  return `# json-schema-to-typescript
+
+> Turns JSON Schema and OpenAPI into TypeScript types, and into code that checks data against them.
+
+If the package is installed, the docs of that version are in \`node_modules/json-schema-to-typescript/docs/\`.
+
+## Docs
+
+${list.join('\n')}
+
+## Optional
+
+- [Changelog](https://raw.githubusercontent.com/bcherny/json-schema-to-typescript/master/CHANGELOG.md): What changed in each version
+`
+}
+
+const unlink = (markdown: string) => markdown.replace(/\[(.*?)\]\(.*?\)/g, '$1')
 
 const sourceOf = ({file}: Page) =>
   file === 'README.md'
@@ -133,6 +175,8 @@ export function toHTML(tokens: Token[], file: string, root: string): string {
         const url = toLink(href, file, root)
         return `<a href="${escape(url)}">${this.parser.parseInline(tokens)}</a>`
       },
+      // (a flag that breaks after its dashes is hard to read)
+      codespan: ({text}) => `<code${text.length <= 32 ? ' class="short"' : ''}>${escape(text)}</code>`,
       code: ({text, lang}) =>
         `<div class="code"><pre${lang === 'sh' ? ' class="shell"' : ''}><code>${highlight(text, lang ?? '')}</code></pre></div>\n`,
     },
@@ -195,7 +239,12 @@ async function makeLive(tokens: Token[], root: string, run: Run): Promise<void> 
       const files = filesIn(schema.code.text)
       const isNamed = Object.keys(files).length > 0
       const live = isNamed
-        ? {files, outputs: Object.keys(filesIn(block.code.text)), ...readCommand(last(i, 'sh')!.code.text)}
+        ? {
+            hasCommand: true,
+            files,
+            outputs: Object.keys(filesIn(block.code.text)),
+            ...readCommand(last(i, 'sh')!.code.text),
+          }
         : {files: {'example.json': schema.code.text}, outputs: ['example.ts'], mode: 'each' as const, options: {}}
       jobs.push(async () => {
         // (with text between the two, that is about the output: it stays, or the example goes there)

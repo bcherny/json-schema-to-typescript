@@ -10,32 +10,21 @@
 :root {
   color-scheme: light dark;
   --paper: light-dark(#ffffff, #14171c);
+  --soft: light-dark(#f5f7fa, #1c2027);
   --ink: light-dark(#14171c, #e8ebf0);
   --quiet: light-dark(#5b6472, #98a2b3);
-  --line: light-dark(#dfe3ea, #2a303a);
-  --hover: light-dark(#eef1f6, #232933);
-  --key: light-dark(#0f4c9c, #8cbcff);
-  --string: light-dark(#8a3b00, #f0b480);
-  --value: light-dark(#7a1f8f, #d9a2ea);
+  --line: light-dark(#e4e8ee, #2a303a);
+  --accent: light-dark(#0f4c9c, #8cbcff);
+  --warm: light-dark(#8a3b00, #f0b480);
   --error: light-dark(#b3261e, #ff8a80);
-  --select: light-dark(#cfe0fb, #2c4469);
+  --select: light-dark(#d9e6fa, #2c4469);
   --ui: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
-/* TypeScript's side is blue in both themes, so its colors don't depend on them */
+/* What the library writes is on the grey that code has everywhere. What you write is on paper */
 .types {
-  color-scheme: dark;
-  --paper: #10315f;
-  --ink: #f3f7fd;
-  --quiet: #afc6e6;
-  --line: #2b568e;
-  --hover: #23508a;
-  --key: #9fd0ff;
-  --string: #ffd9a3;
-  --value: #ffc2dd;
-  --error: #ffd0cb;
-  --select: #33639f;
+  --paper: var(--soft);
 }
 
 * {
@@ -48,7 +37,7 @@
 }
 
 :focus-visible {
-  outline: 2px solid var(--key);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -60,50 +49,64 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  height: 52px;
-  padding: 0 12px 0 20px;
+  gap: 24px;
+  height: 56px;
+  padding: 0 max(24px, (100% - 1216px) / 2); /* in line with the page below */
   border-bottom: 1px solid var(--line);
   background: var(--paper);
-  font: 15px/1.4 var(--ui);
+  font: 14px/1.6 var(--ui);
 }
 
-.top a {
-  padding: 7px 10px;
-  border-radius: 6px;
-  color: var(--ink);
+.top a,
+#search-button {
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font: inherit;
   text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
 }
 
-.top a:hover {
-  background: var(--hover);
-}
-
+.top :is(a, button):hover,
 .top a[aria-current] {
-  color: var(--key);
-  font-weight: 600;
+  color: var(--ink);
 }
 
 .top .name {
   overflow: hidden;
-  margin-left: -10px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  color: var(--ink);
+  font-weight: 650;
   text-overflow: ellipsis;
 }
 
-/* Code, in an editor or not */
-.c-key {
-  color: var(--key);
+@media (max-width: 760px) {
+  .top {
+    gap: 16px;
+    padding-inline: 16px;
+  }
+
+  .top :is(a, button) {
+    flex: none;
+  }
+
+  .top .name {
+    flex: 0 1 auto;
+  }
+
+  .top a[href*='github.com'] {
+    display: none;
+  }
 }
 
+/* Code, in an editor or not. Two colors: names are plain */
 .c-string {
-  color: var(--string);
+  color: var(--accent);
 }
 
 .c-value {
-  color: var(--value);
+  color: var(--warm);
 }
 
 .c-quiet {
@@ -122,7 +125,7 @@
 }
 
 .cm-editor .cm-scroller {
-  font: 14px/1.55 var(--code);
+  font: 14px/1.6 var(--code);
 }
 
 .cm-editor .cm-gutters {
@@ -160,8 +163,8 @@
 .cm-editor .cm-button {
   height: 30px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--hover);
+  border-radius: 8px;
+  background: var(--soft);
   color: var(--ink);
   font: 14px var(--ui);
 }
@@ -171,7 +174,7 @@
 }
 
 .cm-editor .cm-searchMatch-selected {
-  outline: 2px solid var(--key);
+  outline: 2px solid var(--accent);
 }
 
 .cm-editor .cm-diagnostic {

@@ -20,7 +20,10 @@ export function highlight(code: string, language: string): string {
   if (!parser) {
     return escape(code)
   }
-  let html = ''
+  // (JSON has no comments, but the docs put the file's name in one)
+  const [name] = language === 'json' ? (/^\/\/ .*\n/.exec(code) ?? ['']) : ['']
+  let html = name && `<span class="c-quiet">${escape(name)}</span>`
+  code = code.slice(name.length)
   highlightCode(
     code,
     parser.parse(code),

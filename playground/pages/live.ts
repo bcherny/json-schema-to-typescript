@@ -10,6 +10,8 @@ export interface Live extends ExampleRequest {
   toggle?: {key: string; value: unknown}
   /** The path of the data, if there is any */
   dataFile?: string
+  /** Whether the page shows the command, and so the options, by itself */
+  hasCommand?: boolean
   /** Edits to try: what each replaces */
   edits?: {label: string; from: string; to: string}[]
   /** The page's way to the site's root */
@@ -18,23 +20,24 @@ export interface Live extends ExampleRequest {
 
 /** The HTML of an example, with the output that it has before any edit */
 export async function renderLive(live: Live, run: Run): Promise<string> {
-  const {files, outputs, mode, options, data, dataFile, toggle, edits, root} = live
+  const {files, outputs, mode, options, data, dataFile, toggle, edits, hasCommand, root} = live
   const {outputs: compiled, check} = await run({files, outputs, mode, options: withToggle(live), data})
   const names = Object.keys(files)
-  const isSingle = names.length === 1 && data === undefined
   const language = (path: string) => (/\.ya?ml$/.test(path) ? 'yaml' : 'json')
-  const file = (kind: string, path: string, code: string, language: string) =>
-    `<div class="pane ${kind}" data-file="${escape(path)}">${
-      isSingle ? '' : `<p class="file">${escape(path)}</p>`
-    }<pre>${highlight(code.trimEnd(), language)}</pre></div>`
-  const schemas = names.map(_ => file('input', _, files[_]!, language(_))).join('')
+  const isAPI = /"?openapi"?:/.test(files[names[0]!]!)
+  const isSingle = names.length === 1 && data === undefined
+  const label = (text: string) => `<p class="label">${escape(text)}</p>`
+  const pane = (kind: string, path: string, name: string, code: string, language: string) =>
+    `<div class="pane ${kind}" data-file="${escape(path)}">${label(name)}<pre>${highlight(code.trimEnd(), language)}</pre></div>`
+  const schemas = names
+    .map(_ => pane('input', _, isSingle ? (isAPI ? 'OpenAPI' : 'JSON Schema') : _, files[_]!, language(_)))
+    .join('')
   const buttons = (edits ?? [])
     .map(
       ({label, from, to}) =>
         `<button type="button" aria-pressed="false" data-from="${escape(from)}" data-to="${escape(to)}">${escape(label)}</button>`,
     )
     .join('')
-  const isAPI = /"?openapi"?:/.test(files[names[0]!]!)
   // (what an API's output starts with says little: long lists of what a path doesn't have)
   const show = isAPI
     ? /^export interface (?!paths|webhooks|components).*/m.exec(compiled[outputs[0]!]!)?.[0]
@@ -44,31 +47,31 @@ export async function renderLive(live: Live, run: Run): Promise<string> {
   const bar =
     (toggle
       ? `<label class="toggle"><input type="checkbox" checked> <code>${escape(toFlag(toggle.key, toggle.value))}</code></label>`
-      : '') + (flags && !check ? `<span class="flags">With <code>${escape(flags)}</code></span>` : '')
+      : '') + (flags && !check && !hasCommand ? `<span class="flags">With <code>${escape(flags)}</code></span>` : '')
   const playground = await playgroundLink(live)
   return `<div class="live${data === undefined ? '' : ' with-data'}" data-example="${config}">
-${buttons && `<div class="bar edits"><span>Try an edit:</span>${buttons}</div>`}
+${buttons && `<div class="bar edits">Try it: ${buttons}</div>`}
 ${bar && `<div class="bar">${bar}</div>`}
+<div class="panes">
 <section class="schema" aria-label="${isAPI ? 'OpenAPI' : 'JSON Schema'}">
-<header><h4>${isAPI ? 'OpenAPI document' : 'JSON Schema'}</h4><span class="space"></span><button type="button" class="reset" hidden>Reset</button></header>
+<div class="actions"><button type="button" class="reset" hidden>Reset</button></div>
 ${schemas}
 </section>
 ${
   data === undefined
     ? ''
-    : `<section class="data" aria-label="Data"><header><h4>Data</h4></header>${file('input data', dataFile!, data, 'json')}</section>`
+    : `<section class="data" aria-label="Data">${pane('input data', dataFile!, dataFile!, data, 'json')}</section>`
 }
 <section class="types" aria-label="${check ? 'Result' : 'TypeScript'}">
-<header><h4>${check ? `<code class="call">${escape(check.type)}.parse(data)</code>` : 'TypeScript'}</h4><span class="space"></span>${
-    playground ? `<a class="open" href="${root}playground/${escape(playground)}">Open in playground</a>` : ''
-  }</header>
-<div class="problem" role="status" hidden></div>
+${playground ? `<div class="actions"><a class="open" href="${root}playground/${escape(playground)}">Open in playground</a></div>` : ''}
 ${
   check
-    ? `<div class="result" role="status"><pre>${escape(check.error ?? '')}</pre></div>`
-    : outputs.map(_ => file('output', _, compiled[_]!, 'ts')).join('')
+    ? `<div class="result" role="status"><p class="label call">${escape(check.type)}.parse(data)</p><pre>${escape(check.error ?? '')}</pre></div>`
+    : outputs.map(_ => pane('output', _, isSingle ? 'TypeScript' : _, compiled[_]!, 'ts')).join('')
 }
+<div class="problem" role="status" hidden></div>
 </section>
+</div>
 </div>`
 }
 

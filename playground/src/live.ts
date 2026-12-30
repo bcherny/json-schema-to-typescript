@@ -103,7 +103,7 @@ function start(live: HTMLElement): void {
       if (result && check) {
         find('.call')!.textContent = `${check.type}.parse(data)`
         const text = check.error ?? `Valid. From here on, TypeScript knows that data is of the type ${check.type}.`
-        result.firstElementChild!.textContent = text
+        result.querySelector('pre')!.textContent = text
         result.classList.toggle('valid', !check.error)
       }
     }

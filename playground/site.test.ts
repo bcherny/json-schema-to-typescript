@@ -32,6 +32,21 @@ suite('the docs', () => {
     expect(pages.map(_ => _.file).sort()).toEqual(['README.md', ...files].sort())
   })
 
+  test('coding agents get a list of the docs as Markdown, whose links work', async () => {
+    const {llmsTxt, PAGES, SITE, toMarkdown} = await import('./pages/docs')
+    const files = PAGES.map(toMarkdown)
+    const headings = new Map(files.map((_, i) => [_.path, new Set(pages[i]!.html.match(/(?<= id=")[^"]+/g))]))
+    const links = [llmsTxt(), ...files.map(_ => _.text.replace(/^ *```[^]*?^ *```$/gm, ''))]
+      .flatMap(_ => [..._.matchAll(/\]\(([^)\s]+)\)/g)].map(_ => _[1]!))
+      .filter(_ => _.startsWith(SITE))
+    expect(links.length).toBeGreaterThan(files.length)
+    const isBroken = (link: string) => {
+      const [path, hash] = link.slice(SITE.length).split('#')
+      return path !== '' && path !== 'playground/' && !(hash ? headings.get(path!)?.has(hash) : headings.has(path!))
+    }
+    expect(links.filter(isBroken)).toEqual([])
+  })
+
   test('links lead to a page and a heading that are there', () => {
     const idsIn = (html: string) => new Set([...html.matchAll(/ id="([^"]+)"/g)].map(_ => _[1]!))
     const ids = new Map([

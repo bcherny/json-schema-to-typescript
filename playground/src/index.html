@@ -50,11 +50,10 @@
       <section id="types" class="types" aria-label="TypeScript">
         <header>
           <h1>TypeScript</h1>
-          <span id="time" aria-hidden="true"></span>
           <span class="space"></span>
           <button id="options-button" type="button" popovertarget="options">Options</button>
           <button id="copy" type="button">Copy</button>
-          <button id="share" type="button" class="main">Copy link</button>
+          <button id="share" type="button">Copy link</button>
         </header>
         <div id="problem" role="status" hidden>
           <p id="message"></p>
@@ -64,20 +63,18 @@
       </section>
     </main>
     <footer>
-      <p>Your schema stays in your browser. Links keep it after the #, which browsers don’t send to a server.</p>
+      <p>Your schema stays in your browser. Version <span id="version"></span></p>
       <nav>
-        <a href="../docs/">Docs</a>
         <a id="typescript-playground" target="_blank" rel="noopener">Open in TypeScript Playground</a>
         <a
           id="report"
           href="https://github.com/bcherny/json-schema-to-typescript/issues/new?template=bug.yml"
           target="_blank"
           rel="noopener"
-          >Report on GitHub, with this schema</a
+          >Report a problem with this schema</a
         >
-        <a href="https://github.com/bcherny/json-schema-to-typescript" target="_blank" rel="noopener"
-          >json-schema-to-typescript <span id="version"></span
-        ></a>
+        <a class="phone" href="../docs/">Docs</a>
+        <a class="phone" href="https://github.com/bcherny/json-schema-to-typescript" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </footer>
     <!-- On a phone, main.ts moves here what the page has no room for -->
