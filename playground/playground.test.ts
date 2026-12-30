@@ -7,7 +7,7 @@ import {EXAMPLES} from './src/examples'
 import {formatJSON, isYAML} from './src/language'
 import {fromHash, toHash, TooLarge} from './src/link'
 import {OPTIONS, toCommand, toLibraryOptions} from './src/options'
-import type {Request, Response} from './src/protocol'
+import type {Response, SchemaRequest} from './src/protocol'
 
 const linkTo = (text: string) => `#code=${deflateRawSync(text).toString('base64url')}`
 
@@ -88,27 +88,36 @@ test('formatting changes only the layout', () => {
   "c": true
 }
 `)
-  const schema = JSON.stringify(EXAMPLES.map(_ => JSON.parse(readFileSync(join(import.meta.dir, _.file), 'utf8'))))
+  const schema = JSON.stringify(
+    EXAMPLES.filter(_ => /json$/.test(_.file)).map(_ =>
+      JSON.parse(readFileSync(join(import.meta.dir, _.file), 'utf8')),
+    ),
+  )
   expect(formatJSON(schema)).toBe(JSON.stringify(JSON.parse(schema), null, 2) + '\n')
 })
 
 describe('the worker', () => {
   // As the page gets it, and without Bun's `process`, as browsers have none
   let script: string
+  // What runs validators needs a package that is only installed here, and not in the folder above, which has these tests too
+  const withoutCheck: Bun.BunPlugin = {
+    name: 'without check.ts',
+    setup: build => void build.onLoad({filter: /src.check\.ts$/}, () => ({contents: 'export {}', loader: 'ts'})),
+  }
   beforeAll(async () => {
     const entrypoints = [join(import.meta.dir, 'src/worker.ts')]
-    const {outputs} = await Bun.build({entrypoints, target: 'browser'})
+    const {outputs} = await Bun.build({entrypoints, target: 'browser', plugins: [withoutCheck]})
     const text = `globalThis.process = undefined\n${await outputs[0]!.text()}`
     script = URL.createObjectURL(new Blob([text], {type: 'text/javascript'}))
   })
 
-  async function ask(text: string, {options = {}, hosts = []}: Partial<Request> = {}): Promise<Response> {
+  async function ask(text: string, {options = {}, hosts = []}: Partial<SchemaRequest> = {}): Promise<Response> {
     const worker = new Worker(script)
     try {
       return await new Promise((resolve, reject) => {
         worker.onmessage = ({data}) => data !== 'ready' && resolve(data)
         worker.onerror = reject
-        worker.postMessage({id: 1, text, options, hosts} satisfies Request)
+        worker.postMessage({id: 1, text, options, hosts} satisfies SchemaRequest & {id: number})
       })
     } finally {
       worker.terminate()

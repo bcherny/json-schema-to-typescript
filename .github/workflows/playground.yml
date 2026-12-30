@@ -1,6 +1,6 @@
 name: Playground
 
-# Puts the playground (playground/README.md) on GitHub Pages. In the repository's settings,
+# Puts the website, which is the docs and the playground (playground/README.md), on GitHub Pages. In the repository's settings,
 # Pages > Source has to be "GitHub Actions".
 #
 # This can't publish to npm: npm trusts only publish.yml, in the `npm-publish` environment.
@@ -33,7 +33,7 @@ jobs:
       run: bun install --frozen-lockfile --ignore-scripts
     - name: Build the library
       run: bun run build:server
-    - name: Build the playground
+    - name: Build the website
       working-directory: playground
       run: bun install --frozen-lockfile --ignore-scripts && bun run build
     - name: Upload it

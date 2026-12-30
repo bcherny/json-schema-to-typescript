@@ -22,6 +22,7 @@ export const OPTIONS: Option[] = [
   {key: 'undefinedOptionalProperties', label: 'Add undefined to optional properties', default: false},
   {key: 'ignoreMinAndMaxItems', label: 'Ignore minItems and maxItems', default: false},
   {key: 'maxItems', label: 'Most tuples to list for maxItems', default: 20},
+  {key: 'validators', label: 'Add code that checks data', default: false},
   {key: 'style.semi', label: 'Semicolons', default: true},
   {key: 'style.singleQuote', label: 'Single quotes', default: false},
 ]
@@ -64,5 +65,6 @@ export function toCommand(options: Options, isYAML: boolean): string {
     value === true ? ` --${key}` : value === false ? ` --no-${key}` : ` --${key}=${value}`,
   )
   const file = `schema.${isYAML ? 'yaml' : 'json'}`
-  return `npx --package=json-schema-to-typescript json2ts -i ${file} -o schema.d.ts${flags.join('')}`
+  const output = options.validators ? 'schema.ts' : 'schema.d.ts' // (which can't hold code)
+  return `npx --package=json-schema-to-typescript json2ts -i ${file} -o ${output}${flags.join('')}`
 }

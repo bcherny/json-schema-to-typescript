@@ -1,42 +1,4 @@
-:root {
-  color-scheme: light dark;
-  --paper: light-dark(#ffffff, #14171c);
-  --ink: light-dark(#14171c, #e8ebf0);
-  --quiet: light-dark(#5b6472, #98a2b3);
-  --line: light-dark(#dfe3ea, #2a303a);
-  --hover: light-dark(#eef1f6, #232933);
-  --key: light-dark(#0f4c9c, #8cbcff);
-  --string: light-dark(#8a3b00, #f0b480);
-  --value: light-dark(#7a1f8f, #d9a2ea);
-  --error: light-dark(#b3261e, #ff8a80);
-  --select: light-dark(#cfe0fb, #2c4469);
-  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-}
-
-/* TypeScript's side is blue in both themes, so its colors don't depend on them */
-#types {
-  color-scheme: dark;
-  --paper: #10315f;
-  --ink: #f3f7fd;
-  --quiet: #afc6e6;
-  --line: #2b568e;
-  --hover: #23508a;
-  --key: #9fd0ff;
-  --string: #ffd9a3;
-  --value: #ffc2dd;
-  --error: #ffd0cb;
-  --select: #33639f;
-}
-
-* {
-  box-sizing: border-box;
-  min-width: 0;
-}
-
-[hidden] {
-  display: none !important;
-}
+/* The playground */
 
 html,
 body {
@@ -82,10 +44,6 @@ h1 {
   font-size: 18px;
   letter-spacing: -0.01em;
   white-space: nowrap;
-}
-
-.space {
-  flex: 1;
 }
 
 .picker {
@@ -137,11 +95,6 @@ select:hover {
 
 .main:hover {
   background: #ffffff;
-}
-
-:focus-visible {
-  outline: 2px solid var(--key);
-  outline-offset: 2px;
 }
 
 #time {
@@ -282,93 +235,6 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The editors */
-.cm-editor {
-  height: 100%;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.cm-editor.cm-focused {
-  outline: none;
-}
-
-.cm-editor .cm-scroller {
-  font: 14px/1.55 var(--code);
-}
-
-.cm-editor .cm-gutters {
-  border: 0;
-  background: var(--paper);
-  color: var(--quiet);
-}
-
-.cm-editor .cm-content {
-  caret-color: var(--ink);
-}
-
-.cm-editor .cm-cursor {
-  border-left-color: var(--ink);
-}
-
-.cm-editor .cm-activeLine,
-.cm-editor .cm-activeLineGutter {
-  background: transparent;
-}
-
-.cm-editor .cm-selectionBackground,
-.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
-  background: var(--select);
-}
-
-.cm-editor .cm-tooltip,
-.cm-editor .cm-panels {
-  border-color: var(--line);
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.cm-editor .cm-textfield,
-.cm-editor .cm-button {
-  height: 30px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--hover);
-  color: var(--ink);
-  font: 14px var(--ui);
-}
-
-.cm-editor .cm-searchMatch {
-  background: var(--select);
-}
-
-.cm-editor .cm-searchMatch-selected {
-  outline: 2px solid var(--key);
-}
-
-.cm-editor .cm-diagnostic {
-  max-width: 480px;
-  white-space: pre-wrap;
-}
-
-/* What the last edit changed */
-.cm-line.changed {
-  animation: changed 1.2s ease-out;
-}
-
-@keyframes changed {
-  from {
-    background: var(--select);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cm-line.changed {
-    animation: none;
-    background: var(--select);
-  }
-}
-
 /* iOS zooms in on anything smaller when it gets the focus */
 @media (max-width: 760px), (pointer: coarse) {
   .cm-editor .cm-scroller,
@@ -392,6 +258,10 @@ a {
 @media (max-width: 760px),
   (pointer: coarse) and (max-device-width: 500px),
   (pointer: coarse) and (max-device-height: 500px) {
+  .top {
+    display: none;
+  }
+
   header {
     gap: 6px;
     padding: 0 4px 0 12px;
@@ -541,6 +411,7 @@ a {
 }
 
 /* While the keyboard of a tablet is there */
+.typing .top,
 .typing footer {
   display: none;
 }

@@ -1,0 +1,834 @@
+/* The pages of the site other than the playground. A schema is on paper, and its TypeScript is blue */
+
+html {
+  scroll-padding-top: 72px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.6 var(--ui);
+}
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+#search-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  margin-right: 6px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--quiet);
+  font: inherit;
+  cursor: pointer;
+}
+
+#search-button:hover {
+  color: var(--ink);
+}
+
+kbd {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--hover);
+  font: 13px/1.5 var(--code);
+}
+
+html:not(.js) :is(#search-button, .try, .edits, .toggle input) {
+  display: none;
+}
+
+.skip {
+  position: absolute;
+  z-index: 20;
+  padding: 8px 16px;
+  background: var(--paper);
+  translate: 0 -100%;
+}
+
+.skip:focus {
+  translate: 0;
+}
+
+/* Text */
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+h1 {
+  margin: 0 0 24px;
+  font-size: 40px;
+  font-weight: 750;
+}
+
+h2 {
+  margin: 56px 0 12px;
+  font-size: 27px;
+}
+
+h3 {
+  margin: 36px 0 8px;
+  font-size: 20px;
+}
+
+p,
+ul {
+  max-width: 68ch;
+  margin: 0 0 16px;
+}
+
+ul {
+  padding-left: 22px;
+}
+
+li {
+  margin-bottom: 6px;
+}
+
+a {
+  color: var(--key);
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+code {
+  font-family: var(--code);
+  font-size: 0.875em;
+}
+
+:is(p, li, td, th, h2, h3) > code,
+a > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  overflow-wrap: break-word;
+}
+
+.anchor {
+  color: var(--quiet);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+}
+
+:is(h2, h3):hover .anchor,
+.anchor:focus-visible {
+  opacity: 1;
+}
+
+pre {
+  margin: 0;
+  font: 14px/1.55 var(--code);
+}
+
+.code {
+  position: relative;
+  max-width: 1000px;
+  margin: 0 0 20px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.code pre {
+  overflow-x: auto;
+  padding: 14px 18px;
+}
+
+.code code {
+  font-size: inherit;
+}
+
+.copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  opacity: 0;
+}
+
+.code:hover .copy,
+.copy:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .copy {
+    display: none;
+  }
+}
+
+.copy,
+.try,
+.live button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.4 var(--ui);
+  cursor: pointer;
+}
+
+.copy:hover,
+.try:hover,
+.live button:hover {
+  background: var(--hover);
+}
+
+/* An example to edit */
+.live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: hidden;
+  margin: 0 0 28px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.live > section {
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.live header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 46px;
+  padding: 6px 14px 6px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.live h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.live header a {
+  color: inherit;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.toggle input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: #9fd0ff;
+}
+
+.toggle code,
+.flags code {
+  overflow-wrap: anywhere;
+}
+
+.flags {
+  color: var(--quiet);
+}
+
+.edits {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 10px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.edits button[aria-pressed='true'] {
+  border-color: var(--key);
+  background: var(--select);
+}
+
+.edits button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The same before and after its editor is there */
+.pane pre,
+.pane .cm-editor .cm-scroller {
+  max-height: 470px;
+  overflow: auto;
+  font: 14px/1.55 var(--code);
+}
+
+.pane pre {
+  padding: 14px 18px;
+}
+
+.pane .cm-editor {
+  height: auto;
+}
+
+.pane .cm-editor .cm-content {
+  padding: 14px 0;
+}
+
+.pane .cm-editor .cm-line {
+  padding: 0 18px;
+}
+
+.input .cm-editor.cm-focused {
+  box-shadow: inset 2px 0 var(--key);
+}
+
+.schema .pane:last-child,
+.types .pane:last-child {
+  flex: 1;
+}
+
+.file {
+  max-width: none;
+  margin: 0;
+  padding: 12px 18px 0;
+  color: var(--quiet);
+  font: 13px/1.4 var(--code);
+}
+
+.pane + .pane {
+  border-top: 1px solid var(--line);
+}
+
+.live .problem {
+  padding: 12px 18px;
+  background: #5c1a24;
+  color: #ffffff;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.stale .pane {
+  opacity: 0.45;
+}
+
+.result {
+  flex: 1;
+}
+
+.result pre {
+  padding: 14px 18px;
+  white-space: pre-wrap;
+}
+
+.with-data .schema {
+  grid-row: span 2;
+}
+
+.with-data:has(.edits) .schema {
+  grid-row: 2 / span 2;
+}
+
+.with-data {
+  grid-template-rows: auto auto 1fr;
+}
+
+.with-data:not(:has(.edits)) {
+  grid-template-rows: auto 1fr;
+}
+
+/* Tables */
+.table {
+  overflow-x: auto;
+  margin: 0 0 24px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+
+th,
+td {
+  padding: 12px 20px 12px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+thead th {
+  padding-block: 0 8px;
+  color: var(--quiet);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+tbody th {
+  font-weight: 400;
+}
+
+tr:target > * {
+  background: var(--select);
+  box-shadow: -12px 0 var(--select);
+}
+
+.options tbody th {
+  width: 300px;
+}
+
+.options tbody th > code {
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.type,
+.default {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.type code,
+.default code {
+  padding: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.action {
+  width: 1px;
+  padding-right: 0;
+  white-space: nowrap;
+}
+
+.tryout td {
+  padding: 0 0 4px;
+}
+
+.tryout .live {
+  margin: 16px 0;
+}
+
+tr:has(.try[aria-expanded='true']) > * {
+  border-bottom: 0;
+}
+
+/* The front page */
+.home main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px 40px;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 20px 48px;
+  padding: 44px 0 32px;
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: clamp(38px, 5vw, 62px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+
+.hero p {
+  margin-bottom: 14px;
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+.hero .code {
+  margin: 0;
+}
+
+.part {
+  margin-top: 88px;
+}
+
+.part h2 {
+  margin: 0 0 10px;
+  font-size: 32px;
+}
+
+.part > p {
+  margin-bottom: 22px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+
+
+.pair h3 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  letter-spacing: 0;
+}
+
+.pair .code {
+  margin-bottom: 12px;
+}
+
+.docs {
+  max-width: none;
+  padding: 0;
+  list-style: none;
+}
+
+.docs li {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 0 24px;
+  margin: 0;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+
+.docs a {
+  font-weight: 650;
+}
+
+.users p {
+  max-width: 90ch;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 72px;
+  padding: 20px 0;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: 15px;
+}
+
+/* A page of the docs */
+.columns {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1000px);
+  gap: 0 56px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.doc main {
+  padding: 40px 0;
+}
+
+.menu {
+  position: sticky;
+  top: 52px;
+  align-self: start;
+  overflow-y: auto;
+  max-height: calc(100dvh - 52px);
+  padding: 40px 0 24px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.menu summary {
+  display: none;
+}
+
+.menu ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu li {
+  margin: 0;
+}
+
+.menu a {
+  display: block;
+  padding: 5px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.menu a:hover {
+  color: var(--key);
+}
+
+.menu a[aria-current] {
+  color: var(--key);
+  font-weight: 650;
+}
+
+.menu ul ul {
+  margin: 2px 0 10px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+
+.menu ul ul a {
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+/* The search */
+#search {
+  width: min(640px, calc(100vw - 24px));
+  max-height: min(600px, calc(100dvh - 100px));
+  margin: 72px auto auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.3);
+}
+
+#search::backdrop {
+  background: rgb(10 20 40 / 0.35);
+}
+
+#search input {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  padding: 16px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  color: inherit;
+  font: 18px var(--ui);
+  outline: none;
+}
+
+#search ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#search li {
+  margin: 0;
+}
+
+#search li a {
+  display: block;
+  padding: 9px 20px;
+  color: inherit;
+  text-decoration: none;
+}
+
+#search li a:is(:hover, :focus) {
+  background: var(--hover);
+  outline: none;
+}
+
+#search span,
+#search small {
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+#search span {
+  margin-left: 10px;
+}
+
+#search small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#search p {
+  margin: 0;
+  padding: 16px 20px;
+  color: var(--quiet);
+}
+
+/* iOS zooms in on anything smaller when it gets the focus */
+@media (pointer: coarse) {
+  .input pre,
+  .pane.input .cm-editor .cm-scroller {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .columns {
+    display: block;
+  }
+
+  .menu {
+    position: static;
+    max-height: none;
+    margin: 0 -24px;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .menu summary {
+    display: list-item;
+    padding: 12px 0;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .menu nav {
+    padding-bottom: 14px;
+  }
+
+  .menu a {
+    padding: 8px 0;
+  }
+
+  .doc main {
+    padding-top: 28px;
+  }
+
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 32px 0 24px;
+  }
+}
+
+@media (max-width: 760px) {
+  body {
+    font-size: 16px;
+  }
+
+  h1 {
+    font-size: 32px;
+  }
+
+  .home main,
+  .columns {
+    padding-inline: 16px;
+  }
+
+  .menu {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+
+  .top {
+    padding-inline: 16px 4px;
+  }
+
+  .top a[href*='github.com'],
+  kbd {
+    display: none;
+  }
+
+  .top a {
+    flex: none;
+    padding-inline: 7px;
+  }
+
+  .top .name {
+    flex: 0 1 auto;
+  }
+
+  #search-button {
+    margin: 0;
+    padding: 0 7px;
+    border: 0;
+    color: var(--ink);
+  }
+
+  .live {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none !important;
+  }
+
+  .live > section {
+    grid-row: auto !important;
+  }
+
+  .pane pre,
+  .pane .cm-editor .cm-scroller {
+    max-height: 340px;
+  }
+
+  .part {
+    margin-top: 64px;
+  }
+
+  .part h2 {
+    font-size: 26px;
+  }
+
+  .docs li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A row under the other: there is no room for cells beside each other */
+  table,
+  tbody,
+  tr,
+  th,
+  td {
+    display: block;
+  }
+
+  .options tbody th {
+    width: auto;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  tr > :is(th, td) {
+    width: auto;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .try {
+    margin-top: 6px;
+  }
+}
