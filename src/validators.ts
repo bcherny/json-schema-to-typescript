@@ -215,13 +215,14 @@ function closest(v: any, e: any[], p: any[], checks: any[]): void {
 }`,
   },
   evaluated: {
-    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set()})`,
+    code: `const evaluated = () => ({names: new Set(), all: false, count: 0, indexes: new Set(), isUnsure: false})`,
   },
   addEvaluated: {
     code: `function addEvaluated(to: any, from: any): true {
   for (const _ of from.names) to.names.add(_)
   for (const _ of from.indexes) to.indexes.add(_)
   to.all = to.all || from.all
+  to.isUnsure = to.isUnsure || from.isUnsure
   to.count = Math.max(to.count, from.count)
   return true
 }`,
@@ -243,6 +244,7 @@ function recall(check: any, v: any, e?: any, p?: any, u?: any): boolean {
     known.set(check, (answer = {isValid: check(v, undefined, undefined, own), own}))
   }
   if (u && answer.isValid) addEvaluated(u, answer.own)
+  if (u && !answer.isValid) u.isUnsure = true
   if (e && !answer.isValid) fail(e, "is not valid", p)
   return !!e || answer.isValid
 }`,
@@ -596,13 +598,17 @@ class ValidatorGenerator {
       schema.allOf = [...listOf(schema.allOf), ...[schema.extends as unknown].flat()] as Schema['allOf']
       delete schema.extends
     }
-    if (typeof schema.divisibleBy === 'number') {
-      schema.multipleOf ??= schema.divisibleBy
-    }
-    if (schema.disallow !== undefined) {
-      const anyOf = [schema.disallow].flat().map(_ => (typeof _ === 'string' ? {type: _} : _))
-      schema.allOf = [...listOf(schema.allOf), {not: {anyOf}}] as Schema['allOf']
-      delete schema.disallow
+    const $schema = this.draftOf(schema)
+    if ($schema === undefined || $schema.includes('draft-03')) {
+      if (typeof schema.divisibleBy === 'number') {
+        schema.multipleOf ??= schema.divisibleBy
+      }
+      const refused: unknown[] = [schema.disallow].flat()
+      if (refused.every(_ => isPlainObject(_) || (typeof _ === 'string' && (_ === 'any' || hasOwn(TYPE_TESTS, _))))) {
+        const anyOf = refused.map(_ => (typeof _ === 'string' ? {type: _} : _))
+        schema.allOf = [...listOf(schema.allOf), {not: {anyOf}}] as Schema['allOf']
+        delete schema.disallow
+      }
     }
     const needed = Object.entries(mapOf(schema.properties)).filter(([, _]) => this.isMarkedRequired(_))
     if (needed.length) {
@@ -723,10 +729,7 @@ class ValidatorGenerator {
     const said = hasUnevaluated ? this.findSaid(schema, scope, true) : undefined
     const own = hasUnevaluated && (u || !said) ? this.variable('u') : u
 
-    // (after another error, what an `anyOf` has to say about the keys isn't known)
-    const known = own && hasUnevaluated ? this.variable('l') : undefined
-    let code =
-      (own && own !== u ? `const ${own} = evaluated()\n` : '') + (known ? `const ${known} = e && e.length\n` : '')
+    let code = own && own !== u ? `const ${own} = evaluated()\n` : ''
     const targets = this.targetsOf(schema, scope)
     if (hasUnevaluated || (targets.length && ASSERTIONS.filter(_ => hasOwn(schema, _)).length > 1)) {
       this.revisiting.add(this.current)
@@ -740,7 +743,8 @@ class ValidatorGenerator {
     code += this.byType(schema, v, path, scope, own, {isRequired, given})
     if (hasUnevaluated) {
       const inner = this.unevaluated(schema, v, path, scope, own, said)
-      code += known && inner ? `if ((e && e.length) === ${known}) {\n${inner}}\n` : inner
+      // (if no member of a union fits, it isn't known which keys those that were meant would allow)
+      code += own && inner ? `if (!${own}.isUnsure) {\n${inner}}\n` : inner
       if (own && u && own !== u) {
         code += `addEvaluated(${u}, ${own})\n`
       }
@@ -852,10 +856,12 @@ class ValidatorGenerator {
   private pattern(pattern: string): string {
     // Many schemas have escapes that only the syntax without the `u` flag allows, such as `\-`. But without it, `.` is half
     // an emoji, and `\p{L}` means something else and isn't an error
+    // (without its backslash, the comma in `a{1\,2}` would mean something else, and half an emoji never matches with `u`)
+    const isOlder = /\\u[dD][89a-fA-F]|\{\d*\\,/.test(pattern)
     const isUnicode = /\\(?:p\{|P\{|u\{)/.test(pattern)
     for (const [source, flags] of [
       [pattern, 'u'],
-      [withoutNeedlessEscapes(pattern), 'u'],
+      ...(isOlder ? [] : [[withoutNeedlessEscapes(pattern), 'u']]),
       ...(isUnicode ? [] : [[pattern, '']]),
     ]) {
       try {
@@ -998,14 +1004,16 @@ class ValidatorGenerator {
         code += `if (keysOf(${v}).length ${operator} ${limit}) ${failure}`
       }
     }
-    const dependencies = [schema.dependencies, schema.dependentRequired, schema.dependentSchemas].flatMap(_ =>
-      Object.entries(mapOf(_)),
-    )
-    for (let i = MAX_PROPERTIES; i < dependencies.length; i += MAX_PROPERTIES) {
-      const part = {dependencies: Object.fromEntries(dependencies.slice(i, i + MAX_PROPERTIES))}
-      code += this.part(part, v, path, scope, u)
-    }
-    for (const [name, needs] of dependencies.slice(0, MAX_PROPERTIES)) {
+    // (each map by itself: two of them may have the same name)
+    const dependencies = ['dependencies', 'dependentRequired', 'dependentSchemas'].flatMap(key => {
+      const entries = Object.entries(mapOf(schema[key]))
+      for (let i = MAX_PROPERTIES; i < entries.length; i += MAX_PROPERTIES) {
+        const part = {[key]: Object.fromEntries(entries.slice(i, i + MAX_PROPERTIES))}
+        code += this.part(part, v, path, scope, u)
+      }
+      return entries.slice(0, MAX_PROPERTIES)
+    })
+    for (const [name, needs] of dependencies) {
       if (!Array.isArray(needs)) {
         this.revisiting.add(this.current)
       }
@@ -1078,9 +1086,14 @@ class ValidatorGenerator {
   }
 
   private isDraft2019(schema: Schema): boolean {
+    return Boolean(this.draftOf(schema)?.includes('2019-09'))
+  }
+
+  /** The `$schema` that counts for a schema */
+  private draftOf(schema: Schema): string | undefined {
     const resource = this.linked.resourceOf(schema)
     const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema
-    return typeof $schema === 'string' && $schema.includes('2019-09')
+    return typeof $schema === 'string' ? $schema : undefined
   }
 
   private applicators(
@@ -1146,7 +1159,7 @@ class ValidatorGenerator {
         [...path, literal(name)],
         '; e[e.length - 1].isKind = true',
       )
-      const code = `const ${tag} = ${get(v, name)}\nswitch (${tag}) {\n${cases.join('')}default: ${failure}}\n`
+      const code = `const ${tag} = ${get(v, name)}\nswitch (${tag}) {\n${cases.join('')}default: ${failure}${u ? `${u}.isUnsure = true\n` : ''}}\n`
       return isObject
         ? `{\n${code}}\n`
         : `if (!(${TYPE_TESTS.object(v)})) ${this.fail('"must be an object"', path)}else {\n${code}}\n`
@@ -1162,6 +1175,7 @@ class ValidatorGenerator {
       }
       return `{ if (!e) return false; closest(${v}, e, ${at}, ${all()}) }\n`
     }
+    const unsure = (n: string) => (u ? `if (!${n}) ${u}.isUnsure = true\n` : '')
     const literals = members.map(_ => this.literalsOf(_))
     const values = literals.flatMap(_ => _ ?? [])
     if (literals.every(_ => _ !== undefined) && (key === 'anyOf' || new Set(values).size === values.length)) {
@@ -1176,20 +1190,20 @@ class ValidatorGenerator {
         ? `{ const ${own} = evaluated(); if (_(${v}, undefined, undefined, ${own})) { ${n}++; addEvaluated(${u}, ${own}) } }`
         : `if (_(${v}) && ++${n} > ${key === 'anyOf' ? 0 : 1}) break`
       const isTwice = key === 'oneOf' ? `else if (${n} > 1) ${this.fail(TWICE, path)}` : ''
-      return `let ${n} = 0\nfor (const _ of ${functions}) ${each}\nif (!${n}) ${none()}${isTwice}`
+      return `let ${n} = 0\nfor (const _ of ${functions}) ${each}\nif (!${n}) ${none()}${isTwice}${unsure(n)}`
     }
     if (key === 'anyOf') {
       if (u) {
         // (each has a say in what is evaluated, so all are tried)
         const n = this.variable('n')
-        return `let ${n} = 0\n${members.map(_ => `if (${this.testTracked(_, v, scope, u)}) ${n}++\n`).join('')}if (!${n}) ${none()}`
+        return `let ${n} = 0\n${members.map(_ => `if (${this.testTracked(_, v, scope, u)}) ${n}++\n`).join('')}if (!${n}) ${none()}${unsure(n)}`
       }
       const tests = members.map(_ => this.test(_, v, scope))
       return tests.includes('true') ? '' : `if (!(${tests.join(' || ') || 'false'})) ${none()}`
     }
     const n = this.variable('n')
     const tries = members.map(_ => `if (${this.testTracked(_, v, scope, u)}) ${n}++\n`).join('')
-    return `let ${n} = 0\n${tries}if (${n} === 0) ${none()}else if (${n} > 1) ${this.fail(TWICE, path)}`
+    return `let ${n} = 0\n${tries}if (${n} === 0) ${none()}else if (${n} > 1) ${this.fail(TWICE, path)}${unsure(n)}`
   }
 
   /** The property that says which of several schemas an object is for, if there is one, and its values for each */

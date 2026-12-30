@@ -42,7 +42,7 @@ interface Validator<T> {
 
 // (also in src/cli.ts, which knows our output by the `vendor`)
 const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?: any) => boolean): Validator<T> {
-  // (a value from a stranger may have so many lists in lists that the stack is full)
+  // (the stack is full if a value from a stranger has very many lists in lists, or with some patterns for a very long text)
   const assertFull = (error: unknown): void => {
     if (!(error instanceof RangeError)) throw error
   }
@@ -62,7 +62,7 @@ const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?
       run(value, found, [])
     } catch (error) {
       assertFull(error)
-      return [{message: "is nested too deeply", path: []}]
+      return [{message: "is too long or nested too deeply to check", path: []}]
     }
     return found.map(({message, path}) => ({message, path}))
   }
@@ -179,9 +179,13 @@ function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boo
   if (title !== undefined || $id !== undefined || !isPlainObject(target)) {
     return false
   }
+  const rest = Object.entries(schema as object).filter(([_, held]) => _ !== '$ref' && !SILENT.has(_) && held !== true)
+  if (!rest.length || /^(?:definitions|\$defs)$/.test(pointerOf(schema as object)?.slice(-2)[0] ?? '')) {
+    return false // (it adds nothing, or is a definition too)
+  }
   const normalize = (_: unknown) =>
     String(_)
-      .replace(/[^A-Za-z0-9]|\d+$/g, '')
+      .replace(/[^\p{L}\p{N}]|\d+$/gu, '')
       .toLowerCase()
   const names = [(target as {title?: unknown}).title, pointerOf(target as object)?.slice(-1)[0]]
   return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
@@ -207,6 +211,8 @@ const SILENT = new Set([
   ...ANNOTATION_KEYWORDS,
   'title',
   'default',
+  'format',
+  'tsEnumNames',
   '$id',
   'id',
   '$schema',

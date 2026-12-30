@@ -359,6 +359,10 @@ suite('keywords as older drafts and OpenAPI have them', () => {
     expect(await valid({divisibleBy: 2}, [2, 3, 'a'])).toEqual([2, 'a'])
     expect(await valid({disallow: 'string'}, ['a', 1])).toEqual([1])
     expect(await valid({disallow: ['string', {minimum: 2}]}, ['a', 1, 3])).toEqual([1])
+    // They mean nothing in later drafts
+    const $schema = 'http://json-schema.org/draft-07/schema#'
+    expect(await valid({$schema, divisibleBy: 2, disallow: ['number', 'admin']}, [3])).toEqual([3])
+    expect(await valid({disallow: true}, [3])).toEqual([3])
   })
 
   test('required: true in a property makes it required', async () => {
@@ -422,6 +426,10 @@ suite('patterns', () => {
     expect(await valid({pattern: '^[\\p{L}\\-\\"]+$'}, values)).toEqual(['é-', 'a'])
     expect(await valid({pattern: '^\\w\\-$'}, ['a-', 'a'])).toEqual(['a-'])
     expect(await valid({pattern: '^[\\p{L}\\_\\-]+$'}, ['é_-', '1'])).toEqual(['é_-'])
+    // Some mean something else without their backslash, or with the flag
+    expect(await valid({pattern: '^a{1\\,2}$'}, ['a{1,2}', 'a'])).toEqual(['a{1,2}'])
+    const pairs = '^(?:[\\w\\ ]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])+$'
+    expect(await valid({pattern: pairs}, ['hi 😀', '!'])).toEqual(['hi 😀'])
     // An emoji is one character
     expect(await valid({pattern: '^.\\@[😀😁]$'}, ['😀@😁', 'a@b'])).toEqual(['😀@😁'])
     await expect(rootOf({pattern: '\\p{Nothing}'})).rejects.toThrow('is not a regular expression')
@@ -478,6 +486,8 @@ suite('long lists', () => {
     expect(await valid({type: 'object', required: names}, [all, most])).toEqual([all])
     const dependentRequired = Object.fromEntries(names.map((_, i) => [_, [names[(i + 1) % 120]]]))
     expect(await valid({type: 'object', dependentRequired}, [all, most, {}])).toEqual([all, {}])
+    const dependentSchemas = {p110: {}}
+    expect(await valid({type: 'object', dependentRequired, dependentSchemas}, [{p110: 1}])).toEqual([])
   })
 
   test('make no function so long that TypeScript takes minutes for it', async () => {
@@ -496,7 +506,7 @@ suite('errors', () => {
     const root = await rootOf({
       $schema: 'https://json-schema.org/draft/2020-12/schema',
       type: 'object',
-      properties: {x: {}},
+      properties: {x: {}, y: {type: 'string'}},
       anyOf: [
         {properties: {a: {type: 'string'}}, required: ['a']},
         {properties: {b: {}, c: {}}, required: ['b', 'c']},
@@ -504,7 +514,21 @@ suite('errors', () => {
       unevaluatedProperties: false,
     })
     expect(root.errors({x: 'x', a: 1}).map(_ => _.path)).toEqual([['a']])
-    expect(root.errors({a: '', d: 1})).toEqual([{message: 'is not allowed', path: ['d']}])
+    expect(root.errors({a: '', d: 1, x: 1})).toEqual([{message: 'is not allowed', path: ['d']}])
+  })
+
+  test('list an unknown key also beside another error', async () => {
+    const root = await rootOf({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {x: {type: 'string'}},
+      anyOf: [
+        {properties: {a: {}}, required: ['a']},
+        {properties: {b: {}}, required: ['b']},
+      ],
+      unevaluatedProperties: false,
+    })
+    expect(root.errors({a: 'a', x: 1, zzz: 1}).map(_ => _.path)).toEqual([['x'], ['zzz']])
   })
 
   test('blame no member if several are as close, in any order', async () => {
@@ -518,8 +542,8 @@ suite('errors', () => {
     const root = await rootOf({type: 'array', items: {$ref: '#'}})
     const deep = JSON.parse('['.repeat(200_000) + ']'.repeat(200_000))
     expect(root.is(deep)).toBe(false)
-    expect(root.errors(deep)).toEqual([{message: 'is nested too deeply', path: []}])
-    expect(() => root.parse(deep)).toThrow('The value is nested too deeply')
+    expect(root.errors(deep)).toEqual([{message: 'is too long or nested too deeply to check', path: []}])
+    expect(() => root.parse(deep)).toThrow('The value is too long or nested too deeply')
     expect(root.is([[]])).toBe(true)
   })
 })
@@ -573,6 +597,21 @@ suite('which types get a validator', () => {
       definitions: {Thing},
     })
     expect(used.Thing?.is({q: 'b'}) ?? true).toBe(true)
+    // A definition that adds to one with a similar name has its own, and so has one with nothing to check beside its $ref
+    const definitions = {
+      UserV1: {...Thing},
+      UserV2: {$ref: '#/definitions/UserV1', required: ['q']},
+      人: {...Thing},
+      社員: {$ref: '#/definitions/人', required: ['q']},
+      Same: {...Thing},
+    }
+    const properties = {
+      ...Object.fromEntries(['UserV1', 'UserV2', '人', '社員'].map(_ => [`${_}x`, {$ref: `#/definitions/${_}`}])),
+      same: {$ref: '#/definitions/Same', additionalProperties: true, format: 'x'},
+    }
+    const others = await validatorsOf({type: 'object', properties, definitions: structuredClone(definitions)})
+    expect(Object.keys(others)).toEqual(expect.arrayContaining(['UserV2', '社員', 'Same']))
+    expect(others.UserV2.is({})).toBe(false)
   })
 
   test('recursive types with similar names', async () => {
