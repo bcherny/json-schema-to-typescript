@@ -43,7 +43,15 @@ class Project {
     this.write(name, `import {defineConfig} from 'json-schema-to-typescript'\nexport default defineConfig(${code})\n`)
   }
   read(path: string): string | undefined {
-    return existsSync(join(this.top, path)) ? readFileSync(join(this.top, path), 'utf-8') : undefined
+    try {
+      return readFileSync(join(this.top, path), 'utf-8')
+    } catch (error) {
+      // (`--watch` may remove it at any time, also right after a look at whether it exists)
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return undefined
+      }
+      throw error
+    }
   }
   run(args: string[] = [], options: {cwd?: string; input?: string} = {}) {
     const cwd = join(this.top, options.cwd ?? '')
