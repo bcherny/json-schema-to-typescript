@@ -22,6 +22,7 @@ import type {Options} from './index'
  * that it can't miss one, but only compiles those that changed, or that read a file that did.
  *
  * A file or directory is always watched before it is read: a change is either in what was read, or starts another run.
+ * (Except on macOS: see `RECHECK_MS`.)
  */
 
 /** As many links in a row as Linux follows */
@@ -41,6 +42,13 @@ const MAX_SILENCE_MS = 1000
  * there, which it doesn't if each is watched.) Node can do it on Linux too, but only by watching each file by itself
  */
 const CAN_WATCH_TREES = process.platform === 'win32' || process.platform === 'darwin'
+
+/**
+ * On macOS, Node has one stream of events for all directories. It starts a new one whenever any of them starts or stops
+ * being watched, and what the old one had yet to tell, of the last 10 ms or so, is lost. So everything is read once more
+ * this long after that, when the new stream is up
+ */
+const RECHECK_MS = process.platform === 'darwin' ? 200 : undefined
 
 /** Limits of the system. After any other error there is just nothing to watch, and reading the file says why */
 const FATAL_CODES = ['EMFILE', 'ENFILE', 'ENOSPC', 'ENOSYS', 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM']
@@ -83,6 +91,10 @@ export class Watcher {
   private firstChange: number | undefined
   private lastChange = 0
   private wake: (() => void) | undefined
+  /** When a directory was last started or stopped being watched, if changes from before that may have been lost */
+  private restarted: number | undefined
+  /** Whether this run only looks for those: nothing is known to have changed */
+  private isRecheck = false
 
   /** The real paths that changed since the last run began, and before that. `undefined` if the system didn't say */
   private changed = new Set<string | undefined>()
@@ -109,8 +121,8 @@ export class Watcher {
   private isAnyDifferent = false
   private readonly updated = new Set<string>()
   private readonly removed = new Set<string>()
-  /** Whether the run before did */
-  private hasThrown = false
+  /** What the run before threw */
+  private thrownBefore: string | undefined
 
   constructor(private readonly printError: (error: unknown) => void) {}
 
@@ -121,7 +133,11 @@ export class Watcher {
   async start(run: () => Promise<void>): Promise<never> {
     let since = performance.now()
     for (;;) {
+      this.isRecheck = this.isStarted && this.firstChange === undefined
       this.firstChange = undefined
+      if (this.untilRecheck() <= 0) {
+        this.restarted = undefined
+      }
       this.changedBefore = this.changed
       this.changed = new Set()
       this.fingerprints = new Map()
@@ -167,7 +183,7 @@ export class Watcher {
         this.tell(thrown, duration)
         this.isStarted = true
         await this.nextChange()
-        since = this.firstChange!
+        since = this.firstChange ?? performance.now()
       }
       await this.quiet()
     }
@@ -344,11 +360,14 @@ export class Watcher {
 
   /** Writes types, unless they are there already, so that what watches those sees no change */
   write(path: string, types: string): void {
-    if (textOf(path) !== types) {
+    const before = realPath(path)
+    // (a formatter, say, may have changed them since, and no schema did)
+    const isDone = this.isRecheck && before !== undefined && this.outputs.get(before) === types
+    if (!isDone && textOf(path) !== types) {
       writeFileSync(path, types)
       this.updated.add(path)
     }
-    const real = realPath(path) ?? resolve(path)
+    const real = before ?? realPath(path) ?? resolve(path)
     this.outputs.set(real, types)
     this.current.add(real)
   }
@@ -373,6 +392,11 @@ export class Watcher {
   }
 
   private tell(thrown: {error: unknown} | undefined, duration: number): void {
+    const thrownBefore = this.thrownBefore
+    this.thrownBefore = thrown && String(thrown.error)
+    if (this.isRecheck && this.thrownBefore === thrownBefore) {
+      thrown = undefined // it's told already
+    }
     const failed = [...this.used.values()].filter(_ => _.error !== undefined)
     // (a file that many schemas refer to gives each of them the same error)
     const errors = new Map(failed.filter(_ => !_.isErrorTold).map(_ => [String(_.error), _.error]))
@@ -381,8 +405,12 @@ export class Watcher {
     if (thrown) {
       this.printError(thrown.error)
     }
-    const isNews = this.isAnyDifferent || this.updated.size > 0 || this.removed.size > 0 || !!thrown || this.hasThrown
-    this.hasThrown = !!thrown
+    const isNews =
+      this.isAnyDifferent ||
+      this.updated.size > 0 ||
+      this.removed.size > 0 ||
+      !!thrown ||
+      thrownBefore !== this.thrownBefore
     if (isNews) {
       const schemas = [...this.used.values()].reduce((sum, _) => sum + (_.error === undefined ? _.files.length : 0), 0)
       const changes = [
@@ -407,10 +435,24 @@ export class Watcher {
     this.removed.clear()
   }
 
+  /** Waits for a change, or until it's time to look for one that was lost */
   private async nextChange(): Promise<void> {
     if (this.firstChange === undefined) {
-      await new Promise<void>(_ => (this.wake = _))
+      const wait = this.untilRecheck()
+      await new Promise<void>(done => {
+        const timer = wait === Infinity ? undefined : setTimeout(done, Math.max(wait, 0))
+        this.wake = () => {
+          clearTimeout(timer)
+          done()
+        }
+      })
     }
+  }
+
+  private untilRecheck(): number {
+    return this.restarted === undefined || RECHECK_MS === undefined
+      ? Infinity
+      : this.restarted + RECHECK_MS - performance.now()
   }
 
   private async quiet(): Promise<void> {
@@ -472,6 +514,7 @@ export class Watcher {
           : this.onEvent(resolve(directory, dirname(path)), type, basename(path), directory),
       )
       this.watchers.set(directory, watcher)
+      this.restarted = performance.now()
       if (isTree) {
         this.trees.add(directory)
       }
@@ -507,6 +550,7 @@ export class Watcher {
 
   private unwatch(directory: string): void {
     this.watchers.get(directory)?.close()
+    this.restarted = performance.now()
     this.watchers.delete(directory)
     this.trees.delete(directory)
   }

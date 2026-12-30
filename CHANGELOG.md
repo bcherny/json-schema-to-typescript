@@ -21,19 +21,11 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
 
-## 18.0.0-rc.6
-
-A release candidate: 18.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work.
-
-```sh
-npm install json-schema-to-typescript@18.0.0-rc.6
-```
-
-If you tried 18.0.0-rc.5, what is new is in the entries that link to [#1015](https://github.com/bcherny/json-schema-to-typescript/pull/1015) and [#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016). If you tried 18.0.0-rc.4, what is also new is in the entries that link to [#1005](https://github.com/bcherny/json-schema-to-typescript/pull/1005), [#1006](https://github.com/bcherny/json-schema-to-typescript/pull/1006), [#1007](https://github.com/bcherny/json-schema-to-typescript/pull/1007), [#1008](https://github.com/bcherny/json-schema-to-typescript/pull/1008), [#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009) and [#1010](https://github.com/bcherny/json-schema-to-typescript/pull/1010). If you tried 18.0.0-rc.3, what is also new is in the entries that link to [#988](https://github.com/bcherny/json-schema-to-typescript/pull/988), [#989](https://github.com/bcherny/json-schema-to-typescript/pull/989), [#990](https://github.com/bcherny/json-schema-to-typescript/pull/990), [#991](https://github.com/bcherny/json-schema-to-typescript/pull/991), [#993](https://github.com/bcherny/json-schema-to-typescript/pull/993), [#994](https://github.com/bcherny/json-schema-to-typescript/pull/994), [#997](https://github.com/bcherny/json-schema-to-typescript/pull/997) and [#998](https://github.com/bcherny/json-schema-to-typescript/pull/998). If you tried 18.0.0-rc.2, what is also new is the entry that links to [#985](https://github.com/bcherny/json-schema-to-typescript/pull/985). If you tried 18.0.0-rc.1, what is also new is in the entries that link to [#972](https://github.com/bcherny/json-schema-to-typescript/pull/972), [#974](https://github.com/bcherny/json-schema-to-typescript/pull/974), [#976](https://github.com/bcherny/json-schema-to-typescript/pull/976) and [#977](https://github.com/bcherny/json-schema-to-typescript/pull/977).
+## 18.0.0
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
-To upgrade (from version 15 or 16, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
+To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
 
 1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
 2. Delete the old output and generate it again. Fix the mistakes that are now errors.
@@ -148,6 +140,8 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({by: 'email'; to: string} | {by: 'post'}) & {by: 'email' | 'post'; to?: string} // after
   ```
 
+  A `then` or `else` with `"additionalProperties": false` makes a closed object, so a wrong key no longer fits ([#992](https://github.com/bcherny/json-schema-to-typescript/pull/992)).
+
   See [what is supported](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/json-schema.md).
 
 - **`"additionalProperties": false` also counts for the `anyOf`, `oneOf` or `allOf` next to it.** An object with a wrong key used to fit the type. Members that are a `$ref` or have a name, such as a `title` or one from `customName`, stay as they are ([#977](https://github.com/bcherny/json-schema-to-typescript/pull/977)):
@@ -158,12 +152,30 @@ Below is the complete list, to look things up in. All of it is breaking, except 
   ({a: unknown} | …) & {a?: string; b?: string}                       // after
   ```
 
+- **An object can't mix the members of a `oneOf` or `anyOf` where the schema doesn't allow it.** That is the case if they are closed, or if a `oneOf` lists the same properties for all and only requires different ones ([#343](https://github.com/bcherny/json-schema-to-typescript/issues/343), [#995](https://github.com/bcherny/json-schema-to-typescript/pull/995)):
+
+  ```ts
+  // {"oneOf": [{"properties": {"path": …}, "required": ["path"], "additionalProperties": false}, {… "git" …}]}
+  {path: string} | {git: string}                               // before: `{path: '', git: ''}` fits
+  {path: string; git?: never} | {git: string; path?: never}    // after
+  ```
+
+  To find out which one you have, replace `if ('path' in source)` with `if (source.path !== undefined)`. A long union can take more lines. With `unknownAny: false` or `removeOptionalIfDefaultExists`, nothing changes.
+
 - **The option `additionalProperties: false` leaves a plain `{"type": "object"}` open.** Version 17 closed it, so that nothing fit but `{}`. If you added `"additionalProperties": true` to your schemas for that, you can remove it. For an object without any keys, set `"additionalProperties": false` in the schema ([#1016](https://github.com/bcherny/json-schema-to-typescript/pull/1016)):
 
   ```ts
   // {"properties": {"name": {"type": "string"}, "extra": {"type": "object"}}}
   {name?: string; extra?: {[k: string]: never}}   // before
   {name?: string; extra?: {[k: string]: unknown}} // after
+  ```
+
+- **An object is no longer `unknown` if it has an `anyOf` or `oneOf` that says nothing about its keys** ([#1024](https://github.com/bcherny/json-schema-to-typescript/pull/1024)):
+
+  ```ts
+  // {"type": "object", "anyOf": [{"minProperties": 1}, {"description": "No keys"}]}
+  unknown                  // before
+  {[k: string]: unknown}   // after
   ```
 
 - **Editors suggest the listed values where any other string is allowed too.** TypeScript turns `"bash" | string` into `string`, so there was nothing to suggest. The type accepts the same values as before. One thing differs: `Record<Shell, number>` now requires the listed keys. Write `Record<string, number>` for the old type ([#1009](https://github.com/bcherny/json-schema-to-typescript/pull/1009)):

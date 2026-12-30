@@ -84,10 +84,61 @@ test('a type that is closed itself has closed members, whoever names it', async 
     ({
       oneOf: [
         {...closed(a, b), ...name},
-        {type: 'object', properties: {c: text}, additionalProperties: false},
+        {title: 'Other', type: 'object', properties: {c: text}, additionalProperties: false},
       ],
     }) as JSONSchema4
   const types = await typesOf(schema({'x-name': 'Outer'}), _ => _['x-name'])
   expect(types).toBe(await typesOf(schema({title: 'Outer'}), undefined))
   expect(types).not.toContain('[k: string]')
+})
+
+test('a member that `customName` names keeps its own type', async () => {
+  const path = () => ({type: 'object', properties: {path: text}, required: ['path'], additionalProperties: false})
+  const git = {type: 'object', properties: {git: text}, required: ['git'], additionalProperties: false}
+  const schema = {type: 'object', properties: {x: {oneOf: [path(), git]}, y: path()}} as JSONSchema4
+  const types = await typesOf(schema, _ => (_.properties?.path && _.required ? 'Path' : undefined))
+  expect(types).toContain('export interface Path {\n  path: string;\n}')
+  expect(types).toContain('y?: Path;')
+})
+
+test('`customName` is only asked about schemas that are in the document', async () => {
+  const of = (key: string) => ({
+    type: 'object',
+    properties: {[key]: text},
+    required: [key],
+    additionalProperties: false,
+  })
+  const types = await typesOf({oneOf: [of('path'), of('git')]} as JSONSchema4, _ =>
+    _.properties ? `Has${Object.keys(_.properties)}` : undefined,
+  )
+  expect(types.match(/export interface \w+/g)).toEqual(['export interface Haspath', 'export interface Hasgit'])
+})
+
+test('`customName` gets the members of a union as the document has them', async () => {
+  const of = (title: string, key: string) => ({
+    title,
+    type: 'object',
+    properties: {[key]: text},
+    required: [key],
+    additionalProperties: false,
+  })
+  const schema = {type: 'object', properties: {x: {oneOf: [of('Path', 'path'), of('Git', 'git')]}}} as JSONSchema4
+  const types = await typesOf(schema, _ => _.oneOf?.map(_ => _.title!.toUpperCase()).join('Or'))
+  expect(types).toContain('export type PATHOrGIT =')
+})
+
+test('`customName` gets the members of a union further down as the document has them', async () => {
+  const of = (title: string, key: string) => ({
+    title,
+    type: 'object',
+    properties: {[key]: text},
+    required: [key],
+    additionalProperties: false,
+  })
+  const union = {oneOf: [of('Path', 'path'), of('Git', 'git')]}
+  const nameOf = (_: any) => _?.oneOf?.map((_: any) => _.title.toUpperCase()).join('Or')
+  const list = {type: 'object', properties: {x: {type: 'array', items: union}}} as JSONSchema4
+  expect(await typesOf(list, _ => nameOf(_.items))).toContain('export type PATHOrGIT =')
+  const part = {...closed({path: text}, {git: text}), allOf: [{properties: {path: text}, ...union}]} as JSONSchema4
+  expect(await typesOf(part, nameOf)).toContain('export type PATHOrGIT =')
 })

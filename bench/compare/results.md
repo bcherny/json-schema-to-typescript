@@ -1,6 +1,6 @@
 # Results of the comparison
 
-From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
+From 2026-12-30: json-schema-to-typescript 18.0.0, quicktype 27.0.0, json-schema-to-ts 3.1.1 and openapi-typescript 7.13.0, on Node.js 22.24 and TypeScript 6.0.3. See [README.md](README.md) for what the columns mean and how to run this yourself.
 
 ## Test suite
 
@@ -8,21 +8,21 @@ From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-s
 
 | | schemas without a type | valid values accepted | …and with implied types | invalid values rejected |
 |-|-|-|-|-|
-| json-schema-to-typescript | 0 | 321 (93%) | 341 (99%) | 167 (67%) |
+| json-schema-to-typescript | 0 | 321 (93%) | 341 (99%) | 169 (67%) |
 | quicktype | 12 | 317 (92%) | 317 (92%) | 128 (51%) |
 
 ### Draft 6: 219 schemas, 463 valid values, 349 invalid values
 
 | | schemas without a type | valid values accepted | …and with implied types | invalid values rejected |
 |-|-|-|-|-|
-| json-schema-to-typescript | 0 | 437 (94%) | 457 (99%) | 241 (69%) |
+| json-schema-to-typescript | 0 | 437 (94%) | 457 (99%) | 243 (70%) |
 | quicktype | 17 | 427 (92%) | 427 (92%) | 153 (44%) |
 
 ### Draft 7: 244 schemas, 536 valid values, 364 invalid values
 
 | | schemas without a type | valid values accepted | …and with implied types | invalid values rejected |
 |-|-|-|-|-|
-| json-schema-to-typescript | 0 | 510 (95%) | 530 (99%) | 245 (67%) |
+| json-schema-to-typescript | 0 | 510 (95%) | 530 (99%) | 247 (68%) |
 | quicktype | 17 | 500 (93%) | 500 (93%) | 157 (43%) |
 | json-schema-to-ts | 1 | 523 (98%) | 523 (98%) | 159 (44%) |
 | json-schema-to-ts, `parseNotKeyword` and `parseIfThenElseKeywords` | 1 | 522 (97%) | 522 (97%) | 167 (46%) |
@@ -31,14 +31,14 @@ From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-s
 
 | | schemas without a type | valid values accepted | …and with implied types | invalid values rejected |
 |-|-|-|-|-|
-| json-schema-to-typescript | 0 | 685 (95%) | 711 (99%) | 297 (59%) |
+| json-schema-to-typescript | 0 | 685 (95%) | 711 (99%) | 302 (60%) |
 | quicktype | 25 | 663 (92%) | 663 (92%) | 190 (38%) |
 
 ### 2020-12: 359 schemas, 739 valid values, 507 invalid values
 
 | | schemas without a type | valid values accepted | …and with implied types | invalid values rejected |
 |-|-|-|-|-|
-| json-schema-to-typescript | 0 | 708 (96%) | 734 (99%) | 291 (57%) |
+| json-schema-to-typescript | 0 | 708 (96%) | 734 (99%) | 296 (58%) |
 | quicktype | 24 | 685 (93%) | 685 (93%) | 188 (37%) |
 | openapi-typescript | 40 | 660 (89%) | 675 (91%) | 216 (43%) |
 | openapi-typescript, `additionalProperties` | 40 | 673 (91%) | 688 (93%) | 184 (36%) |
@@ -47,7 +47,7 @@ From 2026-12-29: json-schema-to-typescript 18.0.0-rc.5, quicktype 27.0.0, json-s
 
 | | schemas without a type | valid files accepted | invalid files rejected |
 |-|-|-|-|
-| json-schema-to-typescript | 0 | 2279 (99.8%) | 1214 (70.7%) |
+| json-schema-to-typescript | 0 | 2279 (99.8%) | 1233 (71.9%) |
 | quicktype | 28 | 2175 (95.2%) | 983 (57.3%) |
 | openapi-typescript | 27 | 809 (35.4%) | 1111 (64.7%) |
 | openapi-typescript, `additionalProperties` | 27 | 1053 (46.1%) | 951 (55.4%) |
@@ -62,16 +62,16 @@ json-schema-to-ts is left out, because TypeScript takes too long on the larger s
 | json-schema-to-typescript | 8 | 3.1 MB |
 | quicktype | 28 | 12.8 MB |
 | json-schema-to-ts | 3 | 0.5 MB |
-| openapi-typescript | 32 | 15.8 MB |
+| openapi-typescript | 32 | 15.7 MB |
 
 ## 14 real schemas
 
 | | schemas typed | time to generate 8 | time to type-check 8 | memory for those 8 |
 |-|-|-|-|-|
-| json-schema-to-typescript | 14 of 14 | 0.2 s | 0.1 s | 161 MB |
-| quicktype | 14 of 14 | 0.6 s | 0.1 s | 187 MB |
-| json-schema-to-ts | 6 of 9 | 0.0 s | 1.8 s | 268 MB |
-| openapi-typescript | 12 of 14 | 0.6 s | 0.2 s | 188 MB |
+| json-schema-to-typescript | 14 of 14 | 0.4 s | 0.2 s | 160 MB |
+| quicktype | 14 of 14 | 0.8 s | 0.2 s | 187 MB |
+| json-schema-to-ts | 6 of 9 | 0.0 s | 2.6 s | 270 MB |
+| openapi-typescript | 12 of 14 | 0.8 s | 0.2 s | 190 MB |
 
 The schemas that a library can't type:
 
