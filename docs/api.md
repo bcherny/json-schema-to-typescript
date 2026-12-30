@@ -1,30 +1,34 @@
 # API
 
+Three functions generate types from code: `compile` takes a schema, `compileFromFile` a file, and `compileFiles` several files.
+
 ```js
 import {writeFileSync} from 'node:fs'
 import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
 
-// compile a file
+// a file
 writeFileSync('foo.d.ts', await compileFromFile('foo.json'))
 
-// compile an object, or an imported .json file; the name is used if the schema has no `title`
+// a schema. The name of the type is Person, unless the schema has a `title`
 const schema = {type: 'object', properties: {age: {type: 'integer'}}}
 const ts = await compile(schema, 'Person', {additionalProperties: false})
 
-// compile several files that import from each other, like --imports in the CLI
+// several files, whose types import each other
 const [address, person] = await compileFiles([
   {filename: 'schemas/address.json', outputPath: 'types/address.d.ts'},
   {filename: 'schemas/person.json', outputPath: 'types/person.d.ts'},
 ])
 ```
 
-Each function takes [options](options.md) as its last argument, and resolves to TypeScript source: a string, or for `compileFiles` one string per file, in order. None of them writes files: `outputPath` is only used to work out the import paths.
+- Each returns a promise for TypeScript code, as a string. `compileFiles` returns one string per file, in the same order.
+- None of them writes files. `compileFiles` needs each `outputPath` to know what to write in the imports.
+- The last argument of each is for [options](options.md).
 
-For a complete program, see the [example](https://github.com/bcherny/json-schema-to-typescript/tree/master/example).
+Here is a [complete example](https://github.com/bcherny/json-schema-to-typescript/tree/master/example).
 
 ## OpenAPI documents
 
-`compile` and `compileFromFile` also take an [OpenAPI](openapi.md) document, and type its paths too:
+`compile` and `compileFromFile` also take [OpenAPI](openapi.md) files, which describe web APIs:
 
 ```js
 import {compileFromFile} from 'json-schema-to-typescript'
@@ -34,7 +38,7 @@ const ts = await compileFromFile('openapi.yaml')
 
 ## In a browser
 
-`compile` works in browsers as it is. Bundlers such as esbuild, Vite and webpack need no plugins or settings for it:
+`compile` also works in a browser. Bundlers such as Vite, esbuild and webpack need no settings for it:
 
 ```js
 import {compile} from 'json-schema-to-typescript'
@@ -45,5 +49,5 @@ const ts = await compile({type: 'object', properties: {pet: {$ref: 'pet.json'}}}
 ```
 
 - `compileFromFile` and `compileFiles` read files, so they only work in Node.js.
-- `$ref`s to URLs are downloaded with `fetch`, so the other site has to [allow it](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Only the `headers` and `timeout` [options](options.md#refs-to-other-files) for downloads have an effect.
-- A large schema can keep the page busy for a moment. To avoid that, compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](https://github.com/bcherny/json-schema-to-typescript/tree/master/playground) does.
+- If a schema points to a URL, the browser downloads it. The other site has to [allow that](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Of the [options for downloads](options.md#refs-to-other-files), only `headers` and `timeout` work.
+- A large schema can freeze the page for a moment. To avoid that, compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](https://github.com/bcherny/json-schema-to-typescript/tree/master/playground) does.

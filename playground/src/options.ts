@@ -9,20 +9,20 @@ export interface Option {
 }
 
 export const OPTIONS: Option[] = [
-  {key: 'additionalProperties', label: 'Allow extra properties where the schema doesn’t say', default: true},
+  {key: 'additionalProperties', label: 'Allow properties that the schema doesn’t list', default: true},
   {key: 'unreachableDefinitions', label: 'Include definitions that nothing uses', default: false},
-  {key: 'declarationStyle', label: 'Declare objects as', default: 'interface', choices: ['interface', 'type']},
-  {key: 'inferStringEnumKeysFromValues', label: 'Turn string enums into TypeScript enums', default: false},
-  {key: 'enableConstEnums', label: 'Make TypeScript enums const', default: true},
+  {key: 'declarationStyle', label: 'Write objects as', default: 'interface', choices: ['interface', 'type']},
+  {key: 'inferStringEnumKeysFromValues', label: 'Write enums of strings as TypeScript enums', default: false},
+  {key: 'enableConstEnums', label: 'Write TypeScript enums as const enum', default: true},
   {key: 'removeOptionalIfDefaultExists', label: 'Require properties that have a default', default: false},
   {key: 'readonly', label: 'Make everything readonly', default: false},
-  {key: 'readonlyKeyword', label: 'Make readOnly properties readonly', default: false},
+  {key: 'readonlyKeyword', label: 'Make properties with readOnly: true readonly', default: false},
   {key: 'unknownAny', label: 'Use unknown instead of any', default: true},
-  {key: 'strictIndexSignatures', label: 'Add undefined to index signatures', default: false},
+  {key: 'strictIndexSignatures', label: 'Add undefined to properties that the schema doesn’t list', default: false},
   {key: 'undefinedOptionalProperties', label: 'Add undefined to optional properties', default: false},
   {key: 'ignoreMinAndMaxItems', label: 'Ignore minItems and maxItems', default: false},
-  {key: 'maxItems', label: 'Most tuples to list for maxItems', default: 20},
-  {key: 'validators', label: 'Add code that checks data', default: false},
+  {key: 'maxItems', label: 'Most lengths to write out for maxItems', default: 20},
+  {key: 'validators', label: 'Add functions that check data', default: false},
   {key: 'style.semi', label: 'Semicolons', default: true},
   {key: 'style.singleQuote', label: 'Single quotes', default: false},
 ]

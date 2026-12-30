@@ -1,11 +1,11 @@
 import {marked} from 'marked'
-import {findCode, MENU, readmeSection, REPOSITORY, toHTML} from './docs'
-import {escape, highlight} from './html'
-import {layout} from './layout'
+import {findCode, readmeSection, REPOSITORY, toHTML} from './docs'
+import {highlight} from './html'
+import {firstPage} from './layout'
 import {renderLive} from './live'
 import type {Run} from './worker'
 
-/** The front page: what the library does, shown by doing it. Its examples are those of the docs */
+/** The first page of the manual. Its examples are those of the docs */
 export async function homePage(run: Run): Promise<string> {
   const person = findCode('README.md', '"title": "Person"').text
   const code = (file: string, text: string) => {
@@ -19,6 +19,7 @@ export async function homePage(run: Run): Promise<string> {
     {
       files: {'person.json': person},
       outputs: ['person.ts'],
+      outputName: 'person.d.ts',
       mode: 'each',
       options: {},
       root: '',
@@ -56,45 +57,31 @@ export async function homePage(run: Run): Promise<string> {
     },
     run,
   )
-  const body = `    <main id="content">
-      <h1>JSON Schema in, TypeScript out</h1>
-      <p>Turn your JSON Schema and OpenAPI files into TypeScript types, and into code that checks data against them.</p>
+  const main = `<h1>json-schema-to-typescript</h1>
+      <p><a href="https://json-schema.org">JSON Schema</a> is a format that describes what JSON data looks like. This tool reads a schema and writes the TypeScript types for it:</p>
       <div class="code"><pre class="shell"><code>${highlight('npx json-schema-to-typescript person.json', 'sh')}</code></pre></div>
+      <p>Edit this schema, and the type changes with it. Or try one of these changes:</p>
       ${types}
 
-      <h2>Check data while your program runs</h2>
-      <p>Types are gone at run time. With <a href="docs/validators/">validators</a>, each type comes with code that tells whether a request or a file fits it. This example runs that code.</p>
+      <h2>Check data</h2>
+      <p>TypeScript doesn't check the data that your program reads from a file or an API. With <code class="short">--validators</code>, you also get functions that do. Here, the data has three mistakes. <a href="docs/validators/">More about validators</a></p>
       ${validators}
 
-      <h2>Type a whole API</h2>
-      <p>Pass an <a href="docs/openapi/">OpenAPI</a> document, and your calls are checked and their results have types.</p>
+      <h2>Web APIs</h2>
+      <p>An <a href="https://www.openapis.org">OpenAPI</a> file describes a web API. From one, you get types for each request and response. A client such as <a href="https://openapi-ts.dev/openapi-fetch/">openapi-fetch</a> can use them. <a href="docs/openapi/">More about OpenAPI</a></p>
       ${code('docs/openapi.md', 'client.GET')}
 
-      <h2>Keep the types up to date</h2>
-      <p>List your schemas once in a <a href="docs/cli/#config-file">config file</a>. There is a <a href="docs/cli/#with-vite">Vite plugin</a> too.</p>
+      <h2>In a project</h2>
+      <p>List your schemas in a <a href="docs/cli/#config-file">config file</a>. Then one command generates all types:</p>
       ${code('docs/cli.md', 'npx json2ts --check  #')}
-
-      <h2>Docs</h2>
-      <ul class="docs">${MENU.map(
-        _ =>
-          `<li><a href="${_.path}">${escape(_.title)}</a><span>${toHTML(marked.lexer(_.description), 'README.md', '').replace(/<\/?(p|a)\b[^>]*>/g, '')}</span></li>`,
-      ).join('')}</ul>
+      <p>If you use Vite, there is a <a href="docs/cli/#with-vite">plugin</a>. To start, <a href="docs/#installation">install the package</a>.</p>
 
       <h2>Who uses it</h2>
       ${toHTML(marked.lexer(readmeSection('Who uses it')), 'README.md', '')}
       <footer>
-        <span>MIT license, version __VERSION__</span>
-        <a href="${REPOSITORY}/blob/master/CHANGELOG.md">Changelog</a>
-        <a href="${REPOSITORY}/issues">Issues</a>
+        <span>Version __VERSION__, MIT license</span>
+        <a href="${REPOSITORY}/issues">Report a problem</a>
         <a href="https://www.npmjs.com/package/json-schema-to-typescript">npm</a>
-      </footer>
-    </main>`
-  return layout({
-    title: 'json-schema-to-typescript: JSON Schema in, TypeScript out',
-    description:
-      'Turn JSON Schema and OpenAPI into TypeScript types, and into code that checks data. Try it on the page.',
-    root: '',
-    kind: 'home',
-    body,
-  })
+      </footer>`
+  return firstPage(main, 'Generates TypeScript types from JSON Schema and OpenAPI files. Try it in your browser.')
 }

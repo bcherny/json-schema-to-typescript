@@ -36,7 +36,7 @@ for (const code of document.querySelectorAll('.code')) {
       await navigator.clipboard.writeText(code.querySelector('pre')!.textContent!)
       button.textContent = 'Copied'
     } catch {
-      button.textContent = 'Not allowed'
+      button.textContent = 'Couldn’t copy'
     }
     setTimeout(() => (button.textContent = 'Copy'), 1500)
   })

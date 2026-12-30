@@ -37,7 +37,7 @@ function start(live: HTMLElement): void {
   const result = find('.result')
   const types = find('.types')!
   const reset = find<HTMLButtonElement>('.reset')!
-  const toggle = find<HTMLInputElement>('.toggle input')
+  const toggle = find<HTMLInputElement>('.option input')
   const link = find<HTMLAnchorElement>('.open')
   let compile: ReturnType<typeof createCompiler> | undefined
 
@@ -130,26 +130,34 @@ function start(live: HTMLElement): void {
   toggle?.addEventListener('change', update)
 
   // The edits to try: each is on if its text is there
-  const edits = [...live.querySelectorAll<HTMLButtonElement>('.edits button')]
+  const edits = [...live.querySelectorAll<HTMLInputElement>('.edits input')]
   function showEdits() {
-    for (const button of edits) {
-      const {from, to} = button.dataset as {from: string; to: string}
+    for (const box of edits) {
+      const {from, to} = box.dataset as {from: string; to: string}
       const texts = [...inputs.values()].map(_ => _.input.text())
       const isOn = texts.some(_ => _.includes(to))
-      button.ariaPressed = String(isOn)
-      button.disabled = !isOn && !texts.some(_ => _.includes(from))
+      box.checked = isOn
+      box.disabled = !isOn && !texts.some(_ => _.includes(from))
     }
   }
-  for (const button of edits) {
-    button.addEventListener('click', () => {
-      const {from, to} = button.dataset as {from: string; to: string}
-      const [before, after] = button.ariaPressed === 'true' ? [to, from] : [from, to]
+  for (const box of edits) {
+    const apply = () => {
+      const {from, to} = box.dataset as {from: string; to: string}
+      const [before, after] = box.checked ? [from, to] : [to, from]
       for (const {input} of inputs.values()) {
         if (input.replace(before, after)) {
           return
         }
       }
-    })
+    }
+    box.addEventListener('change', apply)
+    // (before this script ran, somebody may have clicked on it)
+    if (box.checked) {
+      apply()
+    }
+  }
+  if (toggle && toggle.checked !== toggle.defaultChecked) {
+    update()
   }
 }
 

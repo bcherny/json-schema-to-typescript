@@ -41,13 +41,9 @@ export async function build() {
     stop()
   }
   write('playground/index.html', readFileSync('src/index.html', 'utf8').replace('__TOP__', topBar('../', 'playground')))
-  for (const file of ['base.css', 'site.css', 'style.css']) {
+  for (const file of ['base.css', 'site.css', 'style.css', 'icon.svg']) {
     cpSync(`src/${file}`, `dist/${file}`)
   }
-  cpSync(
-    'node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2',
-    'dist/font.woff2',
-  )
   for (const {id, file} of EXAMPLES) {
     cpSync(file, `dist/playground/examples/${id}.json`)
   }

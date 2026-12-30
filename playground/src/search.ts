@@ -52,7 +52,7 @@ export function createSearch(): void {
       found = find(await sections!, value)
       message = value.trim() && !found.length ? `Nothing in the docs has “${value.trim()}”.` : ''
     } catch {
-      message = 'The search couldn’t be loaded. Try again in a moment.'
+      message = 'The search didn’t load. Try again in a moment.'
     }
     if (value !== input.value) {
       return
@@ -81,7 +81,9 @@ export function createSearch(): void {
 
   document.querySelector('#search-button')!.addEventListener('click', open)
   document.addEventListener('keydown', event => {
-    const isTyping = (event.target as Element).closest?.('input, select, textarea, [contenteditable]')
+    const isTyping = (event.target as Element).closest?.(
+      'input:not([type=checkbox]), select, textarea, [contenteditable]',
+    )
     if (event.key === '/' && !isTyping && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault()
       open()
