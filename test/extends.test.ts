@@ -50,3 +50,10 @@ test('stays an interface where strictIndexSignatures allows undefined', async ()
   const schema = {title: 'Child', ...own, extends: {title: 'Base', ...object({}, rest)}}
   expect(await compile(schema, 'Child', {strictIndexSignatures: true})).toContain('interface Child extends Base')
 })
+
+test('allows an own property with a type that is made of itself', async () => {
+  const ref = (name: string) => ({$ref: `#/definitions/${name}`})
+  const definitions = {A: {allOf: [ref('B'), object({a: string})]}, B: {allOf: [ref('A'), object({b: string})]}}
+  const own = object({a: ref('A')}, {definitions})
+  expect(await declarationOfChild(own, object({a: object({c: string})}))).toBeDefined()
+})

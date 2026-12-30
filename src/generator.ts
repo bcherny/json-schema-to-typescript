@@ -197,6 +197,7 @@ export function forgetGeneratedTypes(): void {
   typeTexts = {plain: memoize(generateTypeText), withDefaults: memoize(generateTypeText)}
   generateType = memoize(generateRawType)
   contradictsBases = memoize(findContradiction)
+  comparisonFor = memoize(compareTypes)
 }
 
 function generateRawType(ast: AST, options: Options): string {
@@ -517,7 +518,10 @@ export function signatureOf(signature: TInterfaceParam, ast: TInterface, options
   const all = getIndexSignatureSiblings(params, signature, ast.superTypes)
   const any = all.find(_ => isAny(_.ast) && needsAny(signature, _, params, options))
   const siblings = all.filter(_ => !isAny(_.ast))
-  const types = [signature, ...siblings].map(_ => _.ast)
+  // (for thousands of properties with a list of values each, looking for one in a single long list is much faster)
+  const types = [signature, ...siblings].flatMap(({ast}) =>
+    ast.type === 'UNION' && !hasStandaloneName(ast) ? ast.params : ast,
+  )
   const type: AST = any?.ast ?? types.find(_ => isAny(_) || isUnknown(_)) ?? {params: types, type: 'UNION'}
   const mayBeUndefined =
     isAny(type) || isUnknown(type) || options.strictIndexSignatures || siblings.some(_ => !_.isRequired)
@@ -684,7 +688,9 @@ export function isPrinted(param: TInterfaceParam): boolean {
 }
 
 function generateInterface(ast: TInterface, options: Options, isDeclaration = false): TypeText {
-  const params = ast.params.filter(isPrinted)
+  const own = ast.params.filter(isPrinted)
+  const listed = isDeclaration ? undefined : findListedElsewhere(ast, options)
+  const params = [...[...(listed?.values() ?? [])].flatMap(_ => _.inherited ?? []), ...own]
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
@@ -693,11 +699,13 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   function propertyType(param: TInterfaceParam): TypeText {
     const type = typeText(param.ast, options)
     if (param.isIndexSignature) {
-      const widened = generateIndexSignatureType(param, params, ast.superTypes, options)
+      const widened = generateIndexSignatureType(param, own, ast.superTypes, options)
       // the widened type handles strictIndexSignatures itself
       return widened ?? (options.strictIndexSignatures ? withUndefined(param.ast, type) : type)
     }
-    return options.undefinedOptionalProperties && !param.isRequired ? orUndefined(param.ast, type) : type
+    const others = listed?.get(param.keyName)?.types ?? []
+    const all = others.length ? syntax.intersection([type, ...others.map(syntax.reference)]) : type
+    return options.undefinedOptionalProperties && !param.isRequired ? orUndefined(param.ast, all) : all
   }
 
   const members = params.map((param): MemberText => {
@@ -850,7 +858,8 @@ function intersectWithBases(ast: TInterface, body: TypeText, options: Options): 
     return body
   }
   // (`A & {}` is `A` if that is an object. If `A` may be `null`, the `{}` rules that out)
-  const isBodyNeeded = ast.params.some(isPrinted) || !bases.some(_ => _.type === 'INTERFACE')
+  const isBodyNeeded =
+    ast.params.some(isPrinted) || !bases.some(_ => _.type === 'INTERFACE') || findListedElsewhere(ast, options).size > 0
   const members = [...bases.map(_ => typeText(_, options)), ...(isBodyNeeded ? [body] : [])]
   return members.length === 1 ? members[0] : syntax.intersection(members)
 }
@@ -906,7 +915,7 @@ function findContradiction(ast: TInterface, options: Options): boolean {
   if (!ast.superTypes.length) {
     return false
   }
-  const types = compareTypes(options)
+  const types = comparisonFor(options)
   const own = propertiesOf({...ast, superTypes: []})
   const inherited = new Map<string, TInterfaceParam>()
   if (extendsItself(ast)) {
@@ -932,41 +941,97 @@ function findContradiction(ast: TInterface, options: Options): boolean {
       isInTypeScript ||= types.differInTypeScript((ownParam ?? other).ast, param.ast)
     }
   }
-  const sources = [[ast], ...ast.superTypes.map(_ => [...withBases(_)])]
   const hasOwnRest = ast.params.some(_ => isPrinted(_) && isRest(_))
-  // (its own `[k: string]` is for all that it has or inherits)
-  const isChecked = (_: TInterfaceParam, of: TInterface) => of === ast || !(hasOwnRest && isRest(_))
+  const sources = [
+    ast.params.filter(isPrinted).map(member => ({member, of: ast})),
+    // (TypeScript doesn't look at what `ast` replaces)
+    ...ast.superTypes.map(base => membersSeenIn(base).filter(_ => !own.has(_.member.keyName) || isRest(_.member))),
+  ]
   for (const [i, source] of sources.entries()) {
-    const others = sources
-      .filter((_, j) => i !== j)
-      .flat()
-      .flatMap(of => of.params.filter(isPrinted).map(member => ({member, of})))
-      // (TypeScript doesn't look at what `ast` replaces)
-      .filter(_ => _.of === ast || !(isRest(_.member) ? hasOwnRest : own.has(_.member.keyName)))
-    for (const one of source) {
-      for (const signature of one.params.filter(_ => isPrinted(_) && _.isIndexSignature)) {
-        // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
-        const isIncluded = i === 0 && !signature.keyTypes
-        const contradicting = isIncluded
-          ? []
-          : others.filter(
-              _ =>
-                _.member !== signature &&
-                isChecked(signature, _.of) &&
-                contradicts(signature, one, _.member, _.of, _.of === ast, types),
-            )
-        if (contradicting.length && signature.keyTypes) {
-          return true
-        }
-        isContradiction ||= contradicting.length > 0
-        isInTypeScript ||= contradicting.some(_ => types.differInTypeScript(signature.ast, _.member.ast))
+    for (const {member: signature, of} of source.filter(_ => _.member.isIndexSignature)) {
+      // (what it inherits is a part of its own `[k: string]`: see `generateIndexSignatureType`)
+      if (i === 0 && isRest(signature)) {
+        continue
       }
+      const others = sources
+        .filter((_, j) => i !== j && (j === 0 || !hasOwnRest || !isRest(signature)))
+        .flatMap((others, j) => (i > 0 && j === 0 ? others : others.filter(_ => !hasOwnRest || !isRest(_.member))))
+      const contradicting = others.filter(
+        _ => _.member !== signature && contradicts(signature, of, _.member, _.of, _.of === ast, types),
+      )
+      if (contradicting.length && signature.keyTypes) {
+        return true
+      }
+      isContradiction ||= contradicting.length > 0
+      isInTypeScript ||= contradicting.some(_ => types.differInTypeScript(signature.ast, _.member.ast))
     }
   }
   return isContradiction && !isInTypeScript
 }
 
 let contradictsBases = memoize(findContradiction)
+let comparisonFor = memoize(compareTypes)
+
+/** What TypeScript compares with `base` or with what extends it: not what `base` replaces in its own bases */
+function membersSeenIn(base: TInterface): {member: TInterfaceParam; of: TInterface}[] {
+  const all = [...withBases(base)]
+  const properties = propertiesOf(base)
+  const isHidden = new Set<TInterface>()
+  for (const ast of all) {
+    if (isHidden.has(ast) || ast.params.some(_ => isPrinted(_) && isRest(_))) {
+      ast.superTypes.forEach(_ => isHidden.add(_))
+    }
+  }
+  return all.flatMap(of =>
+    of.params
+      .filter(isPrinted)
+      .filter(_ => (_.isIndexSignature ? !isRest(_) || !isHidden.has(of) : properties.get(_.keyName) === _))
+      .map(member => ({member, of})),
+  )
+}
+
+/**
+ * Properties of `ast & {…}` that a base has no word about, except for a list of values in an index signature. TypeScript
+ * takes the `'on'` in `{mode: 'on'}` for a `string` if a property says so, and then finds that it isn't in the list
+ */
+function findListedElsewhere(ast: TInterface, options: Options): Map<string, ListedElsewhere> {
+  const {fits, signatureOf} = comparisonFor(options)
+  const found = new Map<string, ListedElsewhere>()
+  const bases = ast.superTypes.filter(_ => _.type === 'INTERFACE' && hasStandaloneName(_) && !withBases(_).has(ast))
+  const typeIn = (base: TNamedInterface, key: string) =>
+    `${toSafeString(base.standaloneName)}[${syntax.quote(key, styleOf(options))}]`
+  for (const base of bases) {
+    const lists = membersSeenIn(base)
+      .filter(_ => _.member.isIndexSignature)
+      .map(_ => ({keyTypes: _.member.keyTypes, type: signatureOf(_.member, _.of).type}))
+      .filter(_ => [...partsOf(_.type)].some(_ => _.type === 'LITERAL'))
+    const known = propertiesOf(base)
+    for (const [key, param] of lists.length ? propertiesOf(ast) : []) {
+      const isListed = lists.some(
+        ({keyTypes, type}) => (!keyTypes || keyTypes.some(_ => matchesKey(_, key))) && !fits(param.ast, type),
+      )
+      const owner = ast.params.includes(param) ? undefined : bases.find(_ => propertiesOf(_).get(key) === param)
+      if (!isListed || known.has(key) || !(owner || ast.params.includes(param))) {
+        continue
+      }
+      const types = [...(found.get(key)?.types ?? []), typeIn(base, key)]
+      const inherited: TInterfaceParam | undefined = owner && {
+        ...param,
+        ast: {params: typeIn(owner, key), type: 'CUSTOM_TYPE'},
+        defaultText: undefined,
+      }
+      found.set(key, {inherited, types})
+    }
+  }
+  return found
+}
+
+interface ListedElsewhere {
+  /** The property, if it is from another base */
+  inherited?: TInterfaceParam
+  /** The types that the bases with a list have for it, such as `Base["mode"]` */
+  types: string[]
+}
 
 /** `[k: string]`, for all other keys */
 function isRest(_: TInterfaceParam): boolean {

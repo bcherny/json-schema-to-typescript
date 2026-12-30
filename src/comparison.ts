@@ -64,7 +64,8 @@ export function compareTypes(options: Options) {
     if (isAny(other) || isUnknown(other) || (isAny(ast) && other.type !== 'NEVER') || ast.type === 'NEVER') {
       return true
     }
-    if (isSameType(ast, other)) {
+    // (each member is looked up below, which is faster)
+    if (!(ast.type === 'UNION' && !hasStandaloneName(ast)) && isSameType(ast, other)) {
       return true
     }
     if (ast.type === 'UNION') {
@@ -206,7 +207,11 @@ export function compareTypes(options: Options) {
     )
   }
 
-  const signature = (_: TInterfaceParam, ast: TInterface) => signatureOf(_, ast, options)
+  const signaturesOf = memoize(
+    (ast: TInterface) =>
+      new Map(ast.params.filter(_ => _.isIndexSignature).map(_ => [_, signatureOf(_, ast, options)] as const)),
+  )
+  const signature = (_: TInterfaceParam, ast: TInterface) => signaturesOf(ast).get(_)!
 
   /** Whether an interface may have the `[k: string]` of `ast` where its base has the one of `other` */
   function fitsSignature(
@@ -377,9 +382,8 @@ function isSameKey(a: TInterfaceParam, b: TInterfaceParam): boolean {
 
 /** Whether it has only objects */
 function isObject(ast: AST): boolean {
-  return (
-    ast.type === 'INTERFACE' || ((ast.type === 'INTERSECTION' || ast.type === 'UNION') && ast.params.every(isObject))
-  )
+  const isSet = (_: AST) => _.type === 'INTERSECTION' || _.type === 'UNION'
+  return [...partsOf(ast, isSet)].every(_ => _.type === 'INTERFACE' || isSet(_))
 }
 
 function areLiterals(a: AST, b: AST): boolean {
