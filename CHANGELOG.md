@@ -31,6 +31,8 @@ This lists the changes that matter to users. For everything, see the [commit log
   }
   ```
 
+- **Faster.** Compiling takes about 10% less time, and gives the same types.
+
 ## 18.0.0
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
