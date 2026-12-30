@@ -1,15 +1,6 @@
 import {afterEach, describe, expect, test} from 'bun:test'
 import {ChildProcess, spawn, spawnSync} from 'child_process'
-import {
-  closeSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'fs'
+import {closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {dirname, join, resolve} from 'path'
 import ts from 'typescript'
