@@ -1,20 +1,10 @@
 import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
 import {isPlainObject} from './objects'
 import {patternsFor} from './patterns'
+import {jsYaml, jsYaml4Schema} from './yaml'
 import {decodePercent, decodeSegment} from './pointer'
 import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
-import {
-  binaryTag,
-  CORE_SCHEMA,
-  load as loadYaml,
-  loadAll,
-  mergeTag,
-  omapTag,
-  pairsTag,
-  setTag,
-  timestampTag,
-} from 'js-yaml'
 import type {Options} from './'
 import {
   CONTAINER_KEYWORDS,
@@ -311,6 +301,9 @@ const MAX_SAFE_STRINGS = 10_000
 const MAX_LENGTH = 200
 
 function makeSafe(string: string): string {
+  if (typeof string === 'string' && /^[a-z]+$/i.test(string)) {
+    return string[0].toUpperCase() + string.slice(1) // (what the rest would do, which is slow the first time)
+  }
   const name =
     // one form for `é`, whether it was typed as one character or two; then without its accent
     deburr(String(string ?? '').normalize('NFC'))
@@ -565,19 +558,6 @@ export function isSchemaLike(schema: unknown, parent: JSONSchema | null): schema
 }
 
 /**
- * js-yaml@5 loads with CORE_SCHEMA by default, which drops the extra tags that
- * js-yaml@4's default schema carried. Re-add exactly those tags so that YAML
- * schemas keep parsing the way they did under js-yaml@4.
- *
- * Note that YAML11_SCHEMA is NOT the right choice here: on top of these tags it
- * also enables the YAML 1.1 scalar notations, under which `y`, `n`, `yes`, `no`,
- * `on` and `off` resolve to booleans, `0777` is octal, and `12:30` is
- * sexagesimal. That silently rewrites property names (a property called `y`
- * becomes `true`) and enum values, which js-yaml@4 never did.
- */
-const JS_YAML_4_SCHEMA = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag, omapTag, pairsTag, setTag)
-
-/**
  * A mistake in the input or the options, not a fault in the program: the message says what to fix,
  * so a caller can show it on its own (the CLI prints it without a stack). Thrown by
  * `parseFileAsJSONSchema`, `validateOptions`, and for an input that is no schema at all.
@@ -664,14 +644,16 @@ export class RefError extends UserError {
 
 /** Undefined if there is nothing in it. Dates are strings, as in JSON, unless it needs one of js-yaml@4's other tags */
 export function parseYAML(text: string): unknown {
+  const yaml = jsYaml()
   try {
-    return loadYaml(text, {schema: CORE_SCHEMA.withTags(mergeTag)})
+    return yaml.load(text, {schema: yaml.CORE_SCHEMA.withTags(yaml.mergeTag)})
   } catch {}
+  const schema = jsYaml4Schema(yaml)
   try {
-    return loadYaml(text, {schema: JS_YAML_4_SCHEMA})
+    return yaml.load(text, {schema})
   } catch (e) {
     try {
-      if (!loadAll(text, {schema: JS_YAML_4_SCHEMA}).length) {
+      if (!yaml.loadAll(text, {schema}).length) {
         return undefined // (only comments)
       }
     } catch {}
@@ -685,7 +667,8 @@ const MAX_YAML_MESSAGE = 1000
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
   if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
-    const load = (text: string) => loadYaml(text, {schema: JS_YAML_4_SCHEMA}) as JSONSchema4
+    const yaml = jsYaml()
+    const load = (text: string) => yaml.load(text, {schema: jsYaml4Schema(yaml)}) as JSONSchema4
     try {
       return load(contents)
     } catch (e) {

@@ -96,7 +96,15 @@ const ABOUT_OTHER_KEYS = [
   ...['minProperties', 'enum', 'const', 'extends', 'tsType'],
 ]
 
-export function membersOf({allOf, anyOf, oneOf}: LinkedJSONSchema): LinkedJSONSchema[] {
+function hasMembers(schema: LinkedJSONSchema | null | undefined): boolean {
+  return Boolean(schema?.allOf || schema?.anyOf || schema?.oneOf)
+}
+
+export function membersOf(schema: LinkedJSONSchema): LinkedJSONSchema[] {
+  if (!hasMembers(schema)) {
+    return []
+  }
+  const {allOf, anyOf, oneOf} = schema
   return [allOf, anyOf, oneOf].flatMap(_ => (Array.isArray(_) ? _ : [])).filter(isPlainObject)
 }
 
@@ -109,18 +117,31 @@ export function findParts(
   schemas: LinkedJSONSchema[],
   isWhole: (schema: LinkedJSONSchema) => boolean,
 ): Set<LinkedJSONSchema> {
+  const parts = new Set(schemas.filter(isWhole).flatMap(membersOf))
+  for (const part of parts) {
+    membersOf(part).forEach(_ => parts.add(_))
+  }
+  if (!parts.size) {
+    return parts
+  }
   const members = new Set(schemas.flatMap(membersOf))
-  const alone = new Set([rootSchema, ...schemas.filter(_ => !members.has(_))])
-  for (const {
-    definitions: _definitions,
-    $defs: _$defs,
-    allOf: _allOf,
-    anyOf: _anyOf,
-    oneOf: _oneOf,
-    ...rest
-  } of schemas) {
-    for (const value of Object.values(rest).filter(_ => typeof _ === 'object' && _ !== null)) {
-      ;[value, ...Object.values(value)].forEach(_ => alone.add(_))
+  const alone = new Set<LinkedJSONSchema>()
+  const add = (schema: LinkedJSONSchema) => {
+    if (parts.has(schema) || hasMembers(schema)) {
+      alone.add(schema) // (any other makes no difference, and that is most of them)
+    }
+  }
+  add(rootSchema)
+  schemas.forEach(_ => members.has(_) || add(_))
+  for (const schema of schemas) {
+    for (const key of Object.keys(schema)) {
+      const value = schema[key]
+      if (typeof value === 'object' && value !== null && !HOLDS_PARTS.has(key)) {
+        add(value)
+        for (const key of Object.keys(value)) {
+          add(value[key])
+        }
+      }
     }
   }
   for (const schema of alone) {
@@ -128,12 +149,10 @@ export function findParts(
       membersOf(schema).forEach(_ => alone.add(_))
     }
   }
-  const parts = new Set(schemas.filter(isWhole).flatMap(membersOf))
-  for (const part of parts) {
-    membersOf(part).forEach(_ => parts.add(_))
-  }
   return new Set([...parts].filter(_ => !alone.has(_)))
 }
+
+const HOLDS_PARTS = new Set(['definitions', '$defs', 'allOf', 'anyOf', 'oneOf'])
 
 /** Whether `schema` has an interface of its own, which says if an object can have other keys */
 export function hasOwnKeys({type, properties}: LinkedJSONSchema): boolean {
@@ -158,7 +177,8 @@ export function isClosedObject(
       additionalProperties === false ||
         (additionalProperties === undefined && options.additionalProperties === false && hasOwnKeys(schema)) ||
         (Array.isArray(allOf) && allOf.some(isClosed)) ||
-        [anyOf, oneOf].some(_ => Array.isArray(_) && _.length > 0 && _.every(isClosed)),
+        (Array.isArray(anyOf) && anyOf.length > 0 && anyOf.every(isClosed)) ||
+        (Array.isArray(oneOf) && oneOf.length > 0 && oneOf.every(isClosed)),
     )
   }
   return known.get(schema)!
