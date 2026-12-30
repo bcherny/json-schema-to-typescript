@@ -240,6 +240,22 @@ suite('the code of validators', () => {
     },
     anything: {},
     nothing: {not: {}},
+    keyNames: {
+      type: 'object',
+      properties: {a: {type: 'string'}},
+      required: ['a'],
+      additionalProperties: false,
+      propertyNames: {
+        anyOf: [{enum: [200, 404]}, {minimum: 3}, {properties: {a: {}}, required: ['a']}, {pattern: '^a'}],
+      },
+    },
+    Infinity: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'Infinity',
+      type: 'array',
+      anyOf: [{prefixItems: [{type: 'string'}]}, {items: {type: 'number'}}],
+      unevaluatedItems: false,
+    },
   }
 
   test('has no type errors in a strict project', async () => {
@@ -339,6 +355,12 @@ suite('keywords as older drafts and OpenAPI have them', () => {
     expect(await valid({extends: [A, {$ref: '#/definitions/B'}], definitions: {B}}, values)).toEqual([{a: '', b: ''}])
   })
 
+  test('divisibleBy and disallow', async () => {
+    expect(await valid({divisibleBy: 2}, [2, 3, 'a'])).toEqual([2, 'a'])
+    expect(await valid({disallow: 'string'}, ['a', 1])).toEqual([1])
+    expect(await valid({disallow: ['string', {minimum: 2}]}, ['a', 1, 3])).toEqual([1])
+  })
+
   test('required: true in a property makes it required', async () => {
     const schema = {
       type: 'object',
@@ -400,6 +422,8 @@ suite('patterns', () => {
     expect(await valid({pattern: '^[\\p{L}\\-\\"]+$'}, values)).toEqual(['é-', 'a'])
     expect(await valid({pattern: '^\\w\\-$'}, ['a-', 'a'])).toEqual(['a-'])
     expect(await valid({pattern: '^[\\p{L}\\_\\-]+$'}, ['é_-', '1'])).toEqual(['é_-'])
+    // An emoji is one character
+    expect(await valid({pattern: '^.\\@[😀😁]$'}, ['😀@😁', 'a@b'])).toEqual(['😀@😁'])
     await expect(rootOf({pattern: '\\p{Nothing}'})).rejects.toThrow('is not a regular expression')
   })
 })
@@ -439,6 +463,67 @@ suite('large unions', () => {
   })
 })
 
+suite('long lists', () => {
+  const names = Array.from({length: 120}, (_, i) => `p${i}`)
+  const all = Object.fromEntries(names.map(_ => [_, 1]))
+
+  test('of items, required properties and dependencies', async () => {
+    const items = names.map((_, i) => (i % 2 ? {type: 'string'} : {type: 'number'}))
+    const good = names.map((_, i) => (i % 2 ? '' : 1))
+    const bad = [...good.slice(0, 119), 1]
+    expect(await valid({type: 'array', items}, [good, bad, [1], [1, 1]])).toEqual([good, [1]])
+    expect((await rootOf({type: 'array', items})).errors(bad)).toEqual([{message: 'must be a string', path: [119]}])
+
+    const {p119: _, ...most} = all
+    expect(await valid({type: 'object', required: names}, [all, most])).toEqual([all])
+    const dependentRequired = Object.fromEntries(names.map((_, i) => [_, [names[(i + 1) % 120]]]))
+    expect(await valid({type: 'object', dependentRequired}, [all, most, {}])).toEqual([all, {}])
+  })
+
+  test('make no function so long that TypeScript takes minutes for it', async () => {
+    const text = {type: 'string', minLength: 1}
+    const object = {type: 'object', properties: Object.fromEntries(names.slice(0, 30).map(_ => [_, text]))}
+    const patternProperties = Object.fromEntries(names.map(_ => [`^${_}$`, object]))
+    const code = await generate({type: 'object', patternProperties})
+    const lengths = code.split(/^function /m).map(_ => _.split('\n').length)
+    expect(Math.max(...lengths)).toBeLessThan(5000)
+    expect(await valid({type: 'object', patternProperties}, [{p119: {p1: 'a'}}, {p119: {p1: ''}}])).toHaveLength(1)
+  })
+})
+
+suite('errors', () => {
+  test('do not call a key unknown if a union that knows it failed', async () => {
+    const root = await rootOf({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {x: {}},
+      anyOf: [
+        {properties: {a: {type: 'string'}}, required: ['a']},
+        {properties: {b: {}, c: {}}, required: ['b', 'c']},
+      ],
+      unevaluatedProperties: false,
+    })
+    expect(root.errors({x: 'x', a: 1}).map(_ => _.path)).toEqual([['a']])
+    expect(root.errors({a: '', d: 1})).toEqual([{message: 'is not allowed', path: ['d']}])
+  })
+
+  test('blame no member if several are as close, in any order', async () => {
+    const members = [['a'], ['b'], ['c', 'd']].map(required => ({type: 'object', required}))
+    for (const anyOf of [members, [...members].reverse()]) {
+      expect((await rootOf({anyOf})).errors({})).toEqual([{message: 'matches none of the allowed forms', path: []}])
+    }
+  })
+
+  test('say so if a value is nested too deeply', async () => {
+    const root = await rootOf({type: 'array', items: {$ref: '#'}})
+    const deep = JSON.parse('['.repeat(200_000) + ']'.repeat(200_000))
+    expect(root.is(deep)).toBe(false)
+    expect(root.errors(deep)).toEqual([{message: 'is nested too deeply', path: []}])
+    expect(() => root.parse(deep)).toThrow('The value is nested too deeply')
+    expect(root.is([[]])).toBe(true)
+  })
+})
+
 suite('which types get a validator', () => {
   test('one with equal schemas in several places, but none with different ones', async () => {
     const refs = (A: object, B: object) => ({
@@ -474,6 +559,20 @@ suite('which types get a validator', () => {
     const {Thing} = await validatorsOf(things(needs('p'), needs('q')))
     expect(Thing === undefined || (Thing.is({id: 1, p: 1}) && !Thing.is({id: 1, q: 1}))).toBe(true)
     expect(await generate(things(needs('p'), needs('q')))).toMatch(/No validator for Thing: |"Thing1"/)
+  })
+
+  test('none if the type is narrower than the schema, or the schema than the definition', async () => {
+    const member = {title: 'Item', anyOf: [{type: 'number'}, {type: 'string'}]}
+    const narrowed = await generate({type: 'number', anyOf: [member, {type: 'integer'}]})
+    expect(narrowed).toContain('export type Item = number')
+    expect(narrowed).toContain('// No validator for Item: ')
+    const Thing = {type: 'object', properties: {q: {type: 'string'}}}
+    const used = await validatorsOf({
+      type: 'object',
+      properties: {b: {$ref: '#/definitions/Thing', minProperties: 2}},
+      definitions: {Thing},
+    })
+    expect(used.Thing?.is({q: 'b'}) ?? true).toBe(true)
   })
 
   test('recursive types with similar names', async () => {
@@ -696,7 +795,6 @@ suite('a hostile schema', () => {
 suite('isOneType', () => {
   test('takes simple types, and nothing that TypeScript could take for a statement', () => {
     const types = [
-      'Date // as returned by the API',
       "import('./x').Foo<A>['b'][]",
       "| 'a'\n  | 'b;'\n  | -1",
       'A & (B | C)[] | "\\n"',
@@ -714,7 +812,6 @@ suite('isOneType', () => {
       '{\n  [key: string]: unknown\n  readonly a?: 1,\n  new: 2, "b-c": 3; readonly: 4}',
       '[first: string, second?: number, ...rest: A[]]',
       '[string, number?, ...A[]]',
-      'A /* x */ | B',
     ]
     // (each of these was code that ran, or a syntax error)
     const others = [
@@ -727,7 +824,7 @@ suite('isOneType', () => {
       ...['{-readonly [a: string]: A}', '{a: 1; [K in A]: B}', '{[K in A]: B; a: 1}', 'intrinsic[A]', 'this<A>'],
       ...['A extends B ? C : D', '<T>() => T', 'infer A', 'A<>', '[a: A?]', '{a?\n(): A}', '{get a(): A}'],
       ...['https://evil/x.js', '//evil/x.js', '/x.js', 'data:text/javascript,evil()'].map(_ => `import("${_}").A`),
-      'import("./x")',
+      ...['import("./x")', 'A // x', 'A /* x */ | B', "`it's`", '`//`'],
     ]
     expect(types.filter(_ => !isOneType(_))).toEqual([])
     expect(others.filter(isOneType)).toEqual([])
@@ -770,5 +867,25 @@ suite('isOneType', () => {
       return diagnostics?.length || outputText.replace('export {};', '').trim()
     })
     expect(wrong).toEqual([])
+  })
+
+  test('takes no text that ends up as an error in the output', async () => {
+    const TEXTS = [
+      '`a${"b"}c`',
+      "'//'",
+      '"/*"',
+      "'\\''",
+      '(a: A) => B',
+      'keyof A',
+      'A | B',
+      '{a: "`"\nb: C}',
+      'readonly A[]',
+    ]
+    for (const [i, tsType] of TEXTS.entries()) {
+      const other = {tsType: TEXTS[(i + 1) % TEXTS.length]}
+      const list = {type: 'array', items: {allOf: [{type: 'array', items: {tsType}}, {allOf: [other, {tsType}]}]}}
+      const code = await generate({type: 'object', properties: {list, one: {anyOf: [{tsType}, other]}}})
+      expect(ts.transpileModule(code, {reportDiagnostics: true}).diagnostics).toEqual([])
+    }
   })
 })

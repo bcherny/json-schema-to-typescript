@@ -48,7 +48,7 @@ A `format`, such as `email`, isn't checked, as the specification leaves that ope
 
 ## Schemas that you didn't write
 
-The output is code that runs, so nothing in a schema can add code to it. A `tsType` can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`. Others are an error.
+The output is code that runs, so nothing in a schema can add code to it. A `tsType` can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`. Others are an error, and so is one with a comment.
 
 A `pattern` runs as it is written. Some take very long for the wrong text, such as `^(a+)+$`. Give these a `maxLength` in the same schema: it is checked first.
 

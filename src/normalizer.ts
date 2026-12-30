@@ -245,7 +245,7 @@ rules.set(
 // parent's `type`, a typed one is narrowed to the types both admit, and a member left with no
 // type at all can never match and is dropped. Runs this early so that the rules below normalize
 // an inherited `array` like a declared one.
-rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, _o, _k, _p, dereferencedPaths) => {
+rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, options, _k, _p, dereferencedPaths) => {
   const {type} = schema
   if ((typeof type !== 'string' && !Array.isArray(type)) || !(schema.anyOf || schema.oneOf)) {
     return
@@ -307,7 +307,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         }
         // The bound carries through a member that leaves the typing to an `anyOf`/`oneOf` of
         // its own: on the member itself when it is ours alone, on a copy when not
-        const target = owned && !member[Shared] ? member : copyOf(member)
+        // (a validator checks what was written, so the narrowed type may not count as the type of that)
+        const target = owned && !member[Shared] && !options.validators ? member : copyOf(member)
         seen.add(member)
         const narrowedAny = constrain(target, 'anyOf', seen)
         const narrowedOne = constrain(target, 'oneOf', seen)

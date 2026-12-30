@@ -41,12 +41,29 @@ interface Validator<T> {
 }`
 
 // (also in src/cli.ts, which knows our output by the `vendor`)
-const VALIDATOR = `function validator<T>(name: string, check: (v: any, e?: any, p?: any) => boolean): Validator<T> {
+const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?: any) => boolean): Validator<T> {
+  // (a value from a stranger may have so many lists in lists that the stack is full)
+  const assertFull = (error: unknown): void => {
+    if (!(error instanceof RangeError)) throw error
+  }
+  const check = (value: unknown): boolean => {
+    try {
+      return run(value)
+    } catch (error) {
+      assertFull(error)
+      return false
+    }
+  }
   const errors = (value: unknown): Issue[] => {
-    if (check(value)) return []
     const found: any[] = []
-    /* start */
-    check(value, found, [])
+    try {
+      if (run(value)) return []
+      /* start */
+      run(value, found, [])
+    } catch (error) {
+      assertFull(error)
+      return [{message: "is nested too deeply", path: []}]
+    }
     return found.map(({message, path}) => ({message, path}))
   }
   const show = ({message, path}: Issue): string =>
@@ -117,7 +134,7 @@ export function printValidators(
       ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
     ),
     ...named(INTERFACES).split('\n\n'),
-    withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `    ${start}\n`),
+    withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
     ...declarations,
     // (their layout is for size and not for reading, whatever a project's style is)
   ]
@@ -143,10 +160,31 @@ function schemaFor(
   if (schema === undefined) {
     return new Error('no schema is just for it')
   }
+  if (isUseOf(schema, ast.standaloneName, linked)) {
+    return new Error('its schema is only used with more beside the $ref')
+  }
   // (these can say more than the type: that a string has a pattern, for example)
   return others.every(_ => isSameSchema(_, schema, linked))
     ? {schema}
     : new Error('it is the type of several schemas that allow different values')
+}
+
+/** Whether a schema adds to what it refers to, but has the name of that */
+function isUseOf(schema: unknown, name: string, {links, pointerOf}: Linked): boolean {
+  if (!isPlainObject(schema) || typeof (schema as {$ref?: unknown}).$ref !== 'string') {
+    return false
+  }
+  const {$id, $ref, title} = schema as Record<string, string | undefined>
+  const target = links.get($ref!)?.target?.node
+  if (title !== undefined || $id !== undefined || !isPlainObject(target)) {
+    return false
+  }
+  const normalize = (_: unknown) =>
+    String(_)
+      .replace(/[^A-Za-z0-9]|\d+$/g, '')
+      .toLowerCase()
+  const names = [(target as {title?: unknown}).title, pointerOf(target as object)?.slice(-1)[0]]
+  return names.some(_ => _ !== undefined && normalize(_) === normalize(name))
 }
 
 /** What a schema that is only a `$ref` leads to */

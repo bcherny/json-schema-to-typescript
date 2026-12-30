@@ -1,11 +1,11 @@
 /*
  * With the `validators` option, a file is code that runs, so a `tsType` from a stranger may not be more than a type.
  * After an error, TypeScript reads the rest of a type as a statement, and still prints that. So this has to refuse all
- * that TypeScript doesn't take. It knows only the simple types that people write in a schema, since each other one is a
+ * that TypeScript doesn't take, and all that src/syntax.ts may misread, such as a comment with a quote in it. It knows only the simple types that people write in a schema, since each other one is a
  * chance to get that wrong. This is no loss: such a type can have a name in another file.
  */
 
-const SPACE = /(?:[ \t\r\n]|\/\/[^\r\n\u2028\u2029]*(?=[\r\n]|$)|\/\*[^]*?\*\/)*/y
+const SPACE = /[ \t\r\n]*/y
 const TOKEN =
   /[A-Za-z_$][\w$]*|(?:0|[1-9]\d*)(?:\.\d+)?(?![\w$.])|"(?:[^"\\\r\n\u2028\u2029]|\\["'\\nrt/])*"|'(?:[^'\\\r\n\u2028\u2029]|\\["'\\nrt/])*'|=>|\.\.\.|[-|&?:.,;<>()[\]{}`]/y
 
@@ -91,7 +91,7 @@ class TypeReader {
     const token = this.next
     SPACE.lastIndex = this.at
     const space = SPACE.exec(this.text)![0]
-    this.isOnNewLine = /[\r\n\u2028\u2029]/.test(space)
+    this.isOnNewLine = /[\r\n]/.test(space)
     this.at += space.length
     if (this.at === this.text.length) {
       this.next = ''
@@ -343,10 +343,13 @@ class TypeReader {
         this.type()
         this.assert(this.next === '}')
         at = this.at
-      } else if (this.text[at++] === '`') {
-        this.at = at
+      } else if (this.text[at] === '`') {
+        this.at = at + 1
         this.advance()
         return
+      } else {
+        this.assert(!/["'/*]/.test(this.text[at]))
+        at++
       }
     }
   }

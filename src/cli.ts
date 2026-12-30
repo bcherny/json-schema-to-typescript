@@ -385,9 +385,7 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
   await processFiles(
     files.map(file => [
       file,
-      isOneFile(argOut)
-        ? argOut
-        : join(argOut!, relative(base, dirname(file)), `${stripExtension(basename(file))}${extensionFor(argv)}`),
+      isOneFile(argOut) ? argOut : join(argOut!, relative(base, dirname(file)), outputName(file, argv)),
     ]),
     base,
     argOut,
@@ -414,16 +412,20 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
   watcher?.watchTree(argIn)
   const files = getPaths(argIn).map((file): [string, string | undefined] => [
     file,
-    isOneFile(argOut)
-      ? argOut
-      : `${pathTransform(argOut!, argIn, file)}/${stripExtension(basename(file))}${extensionFor(argv)}`,
+    isOneFile(argOut) ? argOut : `${pathTransform(argOut!, argIn, file)}/${outputName(file, argv)}`,
   ])
   await processFiles(files, argIn, argOut, argv, schemas => assertInside(argOut, argIn, schemas))
 }
 
 /** (a `.d.ts` file can't have code in it) */
-function extensionFor({validators}: Partial<Options>): string {
-  return validators ? '.ts' : '.d.ts'
+function outputName(file: string, {validators}: Partial<Options>): string {
+  const name = `${stripExtension(basename(file))}${validators ? '.ts' : '.d.ts'}`
+  if (validators && DECLARATION_FILE.test(name)) {
+    throw new UsageError(
+      `--validators writes code, which a .d.ts file can't have, but "${file}" would become "${name}". Rename the schema, or give it an --output of its own.`,
+    )
+  }
+  return name
 }
 
 /** Whether several schemas go into one output: standard output, or a TypeScript file */
@@ -564,7 +566,7 @@ async function processFiles(
 function isGenerated(text: string): boolean {
   return (
     [GENERATED, 'vendor: "json-schema-to-typescript"'].some(_ => text.includes(_)) ||
-    /^\/\/ No validator for \S+: (?:an enum is a value already, so|no schema is just for it|it is the type of several schemas that)/m.test(
+    /^\/\/ No validator for \S+: (?:an enum is a value already, so|no schema is just for it|its schema is only used|it is the type of several schemas that)/m.test(
       text,
     )
   )
