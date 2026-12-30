@@ -27,7 +27,7 @@ import {
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
-import {hasTag, log, testPattern} from './utils'
+import {hasTag, log, testPattern, UserError} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -305,6 +305,9 @@ function generateTypeText(ast: AST, options: Options): TypeText {
     case 'UNION':
       return generateSetOperation(ast, options)
     case 'CUSTOM_TYPE':
+      if (ast.refusal !== undefined) {
+        throw new UserError(ast.refusal)
+      }
       return syntax.verbatim(ast.params)
   }
 }

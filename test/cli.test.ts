@@ -675,6 +675,13 @@ suite('CLI', () => {
     '  "title" : A\n  properties: {a: {type: string}}',
     STDIN_CWD,
   )
+  cliTest(
+    'YAML on stdin that is only a reference',
+    `node ${CLI}`,
+    ({stdout}) => expect(stdout).toContain('export type'),
+    "$ref: '#/$defs/a'\n$defs: {a: {type: string}}",
+    STDIN_CWD,
+  )
   cliFailTest(
     'a message on stdin is no YAML',
     'node dist/src/cli.js',

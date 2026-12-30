@@ -8,7 +8,7 @@ import {
   SCHEMA_LIST_KEYWORDS,
   TYPE_RELEVANT_KEYWORDS,
 } from './keywords'
-import {type ApiKind, isApiKind, isDescribing, isOpenAPI, kindIn} from './openapi'
+import {type ApiKind, isApiKind, isDescribing, isOpenAPI, kindIn, mergeMarks} from './openapi'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
 import {decodePercent, decodeSegment, encodeSegment, inDocumentPointerValue, locationOf, splitRef} from './pointer'
@@ -1104,6 +1104,7 @@ export function inlineReferences(
       }
     }
     copySource(node, result)
+    mergeMarks(result, node, base)
     // (a name that stands for an `$id` goes with that)
     copyNameForId((node.$id ?? node.id) === undefined ? base : node, result)
     results.set(node, result)
@@ -1141,6 +1142,7 @@ export function inlineReferences(
       }
     }
     carryDefaults(result, own, base)
+    mergeMarks(result, own as JSONSchema, base)
     return result
   }
 
@@ -1269,9 +1271,16 @@ export function isLinked($ref: unknown): boolean {
 }
 
 /** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
-/** Whether references can lead there by a name, and not only by its path */
-function hasName({$anchor, $dynamicAnchor, $id}: JSONSchema): boolean {
-  return [$anchor, $dynamicAnchor, $id].some(_ => typeof _ === 'string')
+/** Whether references can lead somewhere in there by a name, and not only by its path */
+function hasName(value: unknown, passed = new Set<unknown>()): boolean {
+  if (!isContainer(value) || passed.has(value)) {
+    return false
+  }
+  passed.add(value)
+  return (
+    [value.$anchor, value.$dynamicAnchor, value.$id].some(_ => typeof _ === 'string') ||
+    Object.values(value).some(_ => hasName(_, passed))
+  )
 }
 
 export function looksLikeSchema(value: JSONSchema): boolean {

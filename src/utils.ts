@@ -677,7 +677,9 @@ const MAX_YAML_MESSAGE = 1000
 
 /** A line that starts with one of the keys that a schema or an API has, unlike a message such as `Error: not found` */
 const YAML_KEY = new RegExp(
-  `^[ \\t]*(["']?)(?:${['openapi', 'swagger', ...Object.keys(KEYWORDS)].map(_ => _.replace(/\$/g, '\\$')).join('|')})\\1[ \\t]*:(?:\\s|$)`,
+  `^[ \\t]*(["']?)(?:\\$\\w+|openapi|swagger|contains|${Object.keys(KEYWORDS)
+    .filter(_ => /^\w+$/.test(_))
+    .join('|')})\\1[ \\t]*:(?:\\s|$)`,
   'm',
 )
 

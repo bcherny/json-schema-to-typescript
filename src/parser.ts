@@ -38,7 +38,7 @@ import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
-import {whyOnlySimpleTypes} from './optionValidator'
+import {hasCode, whyOnlySimpleTypes} from './optionValidator'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -457,10 +457,12 @@ function parseNonLiteral(
         type: 'BOOLEAN',
       }
     case 'CUSTOM_TYPE':
-      if (whyOnlySimpleTypes(options) && !schema[Api]?.isOurType && !isOneType(schema.tsType!)) {
-        throw new UserError(
-          `The tsType ${JSON.stringify(schema.tsType)} is not a type ${whyOnlySimpleTypes(options)}, so only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`,
-        )
+      const refusal =
+        whyOnlySimpleTypes(options) && !schema[Api]?.isOurType && !isOneType(schema.tsType!)
+          ? `The tsType ${JSON.stringify(schema.tsType)} is not a type ${whyOnlySimpleTypes(options)}, so only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`
+          : undefined
+      if (refusal !== undefined && hasCode(options)) {
+        throw new UserError(refusal)
       }
       return {
         comment: schema.description,
@@ -468,6 +470,7 @@ function parseNonLiteral(
         keyName,
         params: schema.tsType!,
         ...naming,
+        ...(refusal !== undefined && {refusal}), // (it may be in another file, which isn't for this output)
         type: 'CUSTOM_TYPE',
       }
     case 'NAMED_ENUM': {

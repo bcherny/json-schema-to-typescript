@@ -262,6 +262,7 @@ suite('operations', () => {
                 other: {$ref: '#/components/schemas/Pet/properties/size'},
               },
             },
+            More: {...REF('Pet'), minProperties: 1, required: ['size']},
             Address: {type: 'object', properties: {$ref: '#/components/schemas/Shared/$defs/fields'}},
             Shared: {$defs: {fields: {street: {type: 'string'}, default: {type: 'boolean'}}}},
           },
@@ -273,6 +274,7 @@ suite('operations', () => {
     expect(errorsIn(text, `import type {Pet} from './api'\nexport const a: Pet = {other: 's'}`)).toHaveLength(1)
     expect(declarationOf(text, 'Address')).toContain('default?: boolean')
 
+    expect(text).not.toMatch(/other: string/)
     // (so what another one asks for still counts)
     const rules = await generate(
       {
@@ -494,6 +496,25 @@ suite('components', () => {
     const tsType = 'string}; alert(1); type B = {'
     const responses = {R: {description: 'OK', tsType}}
     await expect(generate({components: {responses, schemas: {A: REF('R', 'responses')}}})).rejects.toThrow('may have')
+    // (one of your own schemas can still have any, if it has an output of its own)
+    const Foo = {
+      title: 'Foo',
+      type: 'object',
+      additionalProperties: false,
+      properties: {a: {tsType: 'A extends B ? 1 : 2'}},
+    }
+    const files = {
+      'api.json': documentOf({components: {schemas: {A: {type: 'object', properties: {b: {$ref: 'foo.json'}}}}}}),
+      'foo.json': Foo,
+    }
+    await withFiles(
+      Object.fromEntries(Object.entries(files).map(([name, _]) => [name, JSON.stringify(_)])),
+      async dir => {
+        const own = await compileFromFile(join(dir, 'api.json'), {cwd: dir, declareExternallyReferenced: false})
+        expect(own).toContain('b?: Foo;')
+        await expect(compileFromFile(join(dir, 'api.json'), {cwd: dir})).rejects.toThrow('may have')
+      },
+    )
     // (as is a name that could be taken for code)
     const get = {operationId: '\u2028`${alert(1)}`', responses: OK}
     expect(errorsIn(await generate({paths: {'/a': {get}}}, {validators: true}), 'export {}')).toEqual([])
@@ -1144,7 +1165,8 @@ suite('files', () => {
           openapi: 3.1.0
           info: {title: Pets, version: 1.0.0}
           components: {schemas: {L: {$ref: 'parts.yaml#link'}}}`,
-        'parts.yaml': 'components: {schemas: {links: {$anchor: link, type: object, properties: {a: {type: string}}}}}',
+        'parts.yaml':
+          'components: {schemas: {links: {properties: {self: {$anchor: link, type: object, properties: {a: {type: string}}}}}}}',
       },
       async dir => {
         const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})

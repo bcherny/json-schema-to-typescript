@@ -1028,6 +1028,16 @@ function setMark(schema: JSONSchema, mark: ApiMark): JSONSchema {
   return schema
 }
 
+/** For a schema that is made of `own` and what that adds to, `base` */
+export function mergeMarks(schema: JSONSchema, own: JSONSchema, base: JSONSchema): void {
+  if (own[Api] || base[Api]) {
+    const properties = nodeIn(own as Node, 'properties')
+    const inherited = [...(base[Api]?.withoutDefault ?? [])].filter(_ => !hasOwn(Object(properties[_]), 'default'))
+    const withoutDefault = new Set([...inherited, ...(own[Api]?.withoutDefault ?? [])])
+    setMark(schema, {...base[Api], ...own[Api], withoutDefault})
+  }
+}
+
 function copyMark(from: JSONSchema, to: JSONSchema): JSONSchema {
   return from[Api] ? setMark(to, from[Api]) : to
 }
