@@ -1487,7 +1487,7 @@ suite('CLI', () => {
       expect((await generate('--bannerComment ""')).stderr).toBe('')
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       writeFileSync(join(directory, 'schemas/env.d.ts'), 'declare const a: 1')
-      expect((await generate()).stderr).toContain('skipped "schemas/env.d.ts"')
+      expect((await generate()).stderr).toMatch(/skipped "schemas[\\/]+env.d.ts"/)
       writeFileSync(join(directory, 'schemas/env.d.ts'), '{"title": "Env"}')
       writeFileSync(join(directory, 'schemas/a.d.json'), '{}')
       expect((await generate()).stderr).toBe('')
