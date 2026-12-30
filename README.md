@@ -7,7 +7,7 @@
 
 > Turn [JSON Schema](https://json-schema.org) into TypeScript types, from the command line or from code.
 
-These docs describe version 18, a preview that you can [try now](CHANGELOG.md). `npm install` gives you version 17, which has [its own README](https://github.com/bcherny/json-schema-to-typescript/blob/v17.0.2/README.md).
+Upgrading from version 17 or earlier? Your types will change: see [the upgrade guide](docs/upgrading.md).
 
 ## Example
 
@@ -98,7 +98,7 @@ By default, objects allow extra properties unless the schema says otherwise. To 
 - [API](docs/api.md): the functions, and running in a browser
 - [Options](docs/options.md): every option, and `$ref`s to other files
 - [JSON Schema support](docs/json-schema.md): what each keyword becomes, how types are named, and what isn't supported
-- [Upgrading](docs/upgrading.md) from version 15, 16 or 17
+- [Upgrading](docs/upgrading.md) from an older version
 - [Changelog](CHANGELOG.md)
 
 ## Alternatives
