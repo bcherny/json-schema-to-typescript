@@ -1,7 +1,7 @@
 {
   "name": "json-schema-to-typescript",
   "version": "18.1.0",
-  "description": "Turn JSON Schema into TypeScript types, and into validators that check data at run time",
+  "description": "Turn JSON Schema and OpenAPI into TypeScript types, and into validators that check data at run time",
   "main": "dist/src/index.js",
   "bin": {
     "json-schema-to-typescript": "dist/src/cli.js",
@@ -53,7 +53,8 @@
     "api",
     "interface",
     "typing",
-    "share"
+    "share",
+    "openapi"
   ],
   "author": "Boris Cherny <boris@borischerny.com> (https://borischerny.com)",
   "license": "MIT",
