@@ -927,29 +927,50 @@ function disagreeOnEnum(ast: TInterface): boolean {
  * intersection than as an `interface` with an error: one with a `tsType`, for example, or with no value left.
  */
 function disagreeOnValues(ast: TInterface, options: Options): boolean {
-  if (hasTypedRest(ast)) {
+  if (hasTypedRest(ast) || extendsItself(ast)) {
     return false
   }
   const own = ownPropertiesOf(ast)
-  const found = new Map<string, TInterfaceParam>()
+  const found = new Map(own)
+  const left = new Map<string, Set<string>>()
   let isDisagreement = false
   for (const base of ast.superTypes) {
     for (const [key, param] of propertiesOf(base)) {
-      const ownParam = own.get(key)
-      const other = ownParam ?? found.get(key) ?? param
+      const other = found.get(key) ?? param
       found.set(key, other)
-      const isSame = isSameValue(param.ast, other.ast)
-      const [values, others] = [valuesOf(param.ast), valuesOf(other.ast)]
-      const isHardToTell = !isSame && !(values && others && overlap(values, others))
-      if (isHardToTell || isReadonly(param.isReadOnly, options) !== isReadonly(other.isReadOnly, options)) {
+      if (param === other) {
+        continue
+      }
+      if (isReadonly(param.isReadOnly, options) !== isReadonly(other.isReadOnly, options)) {
         return false
       }
-      isDisagreement ||= ownParam
-        ? !isSame && !isAny(ownParam.ast) && !haveAll(values!, others!)
+      const isSame = isSameValue(param.ast, other.ast)
+      const [values, others] = [valuesOf(param.ast), valuesOf(other.ast)]
+      if (values && others) {
+        const common = inBoth(values, left.get(key) ?? others)
+        if (!common.size) {
+          return false
+        }
+        left.set(key, common)
+      } else if (!isSame) {
+        return false
+      }
+      isDisagreement ||= own.has(key)
+        ? !isSame && !isAny(other.ast) && !haveAll(values!, others!)
         : !isSame || param.isRequired !== other.isRequired
     }
   }
   return isDisagreement
+}
+
+function extendsItself(ast: TInterface): boolean {
+  const bases = new Set<TInterface>(ast.superTypes)
+  for (const base of bases) {
+    if (base.type === 'INTERFACE') {
+      base.superTypes.forEach(_ => bases.add(_))
+    }
+  }
+  return bases.has(ast)
 }
 
 /** Whether `ast` or one of its bases has a type for all other properties */
@@ -1011,17 +1032,21 @@ function haveAll(values: Set<string>, others: Set<string>): boolean {
   return [...others].every(_ => has(values, _))
 }
 
-function overlap(values: Set<string>, others: Set<string>): boolean {
-  return [...others].some(_ => has(values, _)) || [...values].some(_ => has(others, _))
+function inBoth(values: Set<string>, others: Set<string>): Set<string> {
+  return new Set([...[...values].filter(_ => has(others, _)), ...[...others].filter(_ => has(values, _))])
 }
 
 /** Whether both surely have the same values */
-function isSameValue(a: AST, b: AST): boolean {
+function isSameValue(a: AST, b: AST, seen = new Set<AST>()): boolean {
   const [values, others] = [valuesOf(a), valuesOf(b)]
   return (
     isSameNode(a, b) ||
     (values !== undefined && others !== undefined && haveAll(values, others) && haveAll(others, values)) ||
-    (a.type === 'ARRAY' && b.type === 'ARRAY' && a.isReadOnly === b.isReadOnly && isSameValue(a.params, b.params))
+    (a.type === 'ARRAY' &&
+      b.type === 'ARRAY' &&
+      a.isReadOnly === b.isReadOnly &&
+      !seen.has(a) &&
+      isSameValue(a.params, b.params, seen.add(a)))
   )
 }
 
@@ -1036,12 +1061,20 @@ function ownPropertiesOf(ast: TInterface): Map<string, TInterfaceParam> {
 }
 
 /** The properties of `ast`. Its own replace those of its bases */
-function propertiesOf(ast: TInterface, seen = new Set<AST>()): Map<string, TInterfaceParam> {
-  if (ast.type !== 'INTERFACE' || seen.has(ast)) {
-    return new Map()
+function propertiesOf(
+  ast: TInterface,
+  found = new Map<string, TInterfaceParam>(),
+  seen = new Set<AST>(),
+): Map<string, TInterfaceParam> {
+  if (ast.type === 'INTERFACE' && !seen.has(ast)) {
+    seen.add(ast)
+    ownPropertiesOf(ast).forEach((_, key) => found.has(key) || found.set(key, _))
+    ast.superTypes
+      .slice()
+      .reverse()
+      .forEach(_ => propertiesOf(_, found, seen))
   }
-  seen.add(ast)
-  return new Map([...ast.superTypes.flatMap(_ => [...propertiesOf(_, seen)]), ...ownPropertiesOf(ast)])
+  return found
 }
 
 function isProperty(param: TInterfaceParam): boolean {

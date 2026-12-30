@@ -18,6 +18,15 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
   Nothing changes in a project without such a file.
+- **A draft 3 schema that [`extends`](https://datatracker.ietf.org/doc/html/draft-zyp-json-schema-03#section-5.26) others compiles in more cases where they disagree,** for example on whether a property is required ([#1012](https://github.com/bcherny/json-schema-to-typescript/pull/1012)). TypeScript doesn't let an `interface` extend both, so it is a `type` now:
+
+  ```ts
+  // {"extends": [{"$ref": "a.json"}, {"$ref": "b.json"}]}, and only b.json requires "id"
+  export interface C extends A, B {}  // before: error TS2320
+  export type C = A & B               // after
+  ```
+
+  Types that compiled stay the same. If you use `skipLibCheck`, which hid the error, and add to such an `interface`, write `type Mine = C & {…}` instead.
 
 ## 18.0.0
 
