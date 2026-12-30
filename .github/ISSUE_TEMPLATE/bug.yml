@@ -6,12 +6,17 @@ body:
   - type: markdown
     attributes:
       value: |
-        Trying the schema in the [browser demo](https://borischerny.com/json-schema-to-typescript-browser/) first is the quickest check of whether the problem is in the library or in your setup.
+        Quickest: paste the schema into the [playground](https://bcherny.github.io/json-schema-to-typescript/) and click **Report on GitHub** there. It fills in most of this form.
+  - type: input
+    id: playground
+    attributes:
+      label: Playground link
+      description: From **Copy link** in the playground, if the problem happens there too. Leave it out if the schema is confidential, as the link contains it.
   - type: textarea
     id: schema
     attributes:
       label: Schema
-      description: The smallest JSON Schema that shows the problem. If it spans several files or is too big to paste, put a link under "Anything else" instead.
+      description: The smallest JSON Schema that shows the problem. If it is in the playground link, write "see the link". If it spans several files, put a link to them under "Anything else".
       render: json
     validations:
       required: true
@@ -58,15 +63,6 @@ body:
     attributes:
       label: Operating system
       description: With its version, e.g. macOS 15, Windows 11, Ubuntu 24.04.
-  - type: dropdown
-    id: demo
-    attributes:
-      label: Browser demo
-      description: Does the browser demo linked at the top give the same result for this schema?
-      options:
-        - Same result
-        - Different result
-        - Did not try
   - type: textarea
     id: context
     attributes:

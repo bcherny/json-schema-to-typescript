@@ -1,5 +1,5 @@
 {
-  "name": "Default additionalProperties to false",
+  "name": "Default additionalProperties to false, but not for an object that names no keys",
   "in": {
     "$id": "foo",
     "type": [
@@ -28,7 +28,7 @@
         "$id": "a"
       },
       "b": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "required": [],
         "type": "object"
       }

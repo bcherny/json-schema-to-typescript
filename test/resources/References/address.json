@@ -1,0 +1,1 @@
+{"title": "Address", "type": "object", "properties": {"c": {"type": "string"}}, "additionalProperties": false}

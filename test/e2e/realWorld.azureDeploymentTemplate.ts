@@ -1,5 +1,4 @@
 export const options = {
-  format: false,
 }
 
 export const input = {

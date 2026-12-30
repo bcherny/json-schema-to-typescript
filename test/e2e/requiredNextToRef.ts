@@ -45,8 +45,7 @@ export const input = {
     // recursive definitions, required into from outside and from inside the cycle
     tree: {allOf: [{$ref: '#/definitions/node'}], required: ['children']},
     list: {$ref: '#/definitions/item'},
-    // a member or branch that may be something other than an object is left alone: `required`
-    // says nothing about its non-object instances, and `Maybe & {a: string}` would exclude them
+    // `required` says nothing about values that aren't objects, and `Maybe & {a: string}` would exclude them
     nullableRef: {allOf: [{$ref: '#/definitions/maybe'}], required: ['a']},
     nullableBranch: {anyOf: [{$ref: '#/definitions/maybe'}, {type: 'string'}], required: ['a']},
   },

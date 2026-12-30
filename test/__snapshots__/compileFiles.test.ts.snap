@@ -86,7 +86,18 @@ import type {B} from "./b.js";
 
 export interface C {
   next?: A;
-  all?: (A | B | C)[];
+  all?: (
+    | (A & {
+        all?: never;
+      })
+    | (B & {
+        all?: never;
+        v?: never;
+      })
+    | (C & {
+        v?: never;
+      })
+  )[];
 }
 "
 `;
@@ -165,26 +176,26 @@ exports[`compileFiles sametitle: test/resources/Imports/sametitle/two.json 1`] =
 `;
 
 exports[`compileFiles sametitle: test/resources/Imports/sametitle/user.json 1`] = `
-"import type {Thing1 as Thing2} from "./defs.js";
-import type {Thing} from "./one.js";
-import type {Thing as Thing1} from "./two.js";
+"import type {Thing1 as DefsThing} from "./defs.js";
+import type {Thing as OneThing} from "./one.js";
+import type {Thing as TwoThing} from "./two.js";
 
 export interface User {
-  a?: Thing;
-  b?: Thing1;
-  c?: Thing2;
+  a?: OneThing;
+  b?: TwoThing;
+  c?: DefsThing;
 }
 "
 `;
 
 exports[`compileFiles doublealias: test/resources/Imports/doublealias/main.json 1`] = `
-"import type {Thing as Thing1} from "./p.js";
-import type {Thing as Thing2} from "./q.js";
+"import type {Thing as PThing} from "./p.js";
+import type {Thing as QThing} from "./q.js";
 
 export interface Main {
   mine?: Thing;
-  p?: Thing1;
-  q?: Thing2;
+  p?: PThing;
+  q?: QThing;
 }
 export interface Thing {
   m?: string;
@@ -301,9 +312,6 @@ exports[`compileFiles positions: test/resources/Imports/positions/use.json 1`] =
 
 export interface Use {
   items?: Obj[];
-  /**
-   * @minItems 2
-   */
   tuple?: [Named, MaybeObj, ...unknown[]];
   any?: Custom | ObjList;
   all?: Obj & {
@@ -312,8 +320,8 @@ export interface Use {
   either?: Either;
   str?: Str;
   nullable?: MaybeObj;
+  [k: \`x-\${string}\`]: Named;
   [k: string]:
-    | Named
     | Obj
     | Obj[]
     | [Named, MaybeObj, ...unknown[]]
@@ -325,6 +333,7 @@ export interface Use {
     | Either
     | Str
     | MaybeObj
+    | Named
     | undefined;
 }
 "
@@ -446,7 +455,7 @@ export type ProxyResourceBase = ARMResourceBase & {
   [k: string]: unknown;
 };
 export type ResourceLocations =
-  | string
+  | (string & {})
   | "East Asia"
   | "Southeast Asia"
   | "Central US"
@@ -650,7 +659,7 @@ export interface AdditionalUnattendContent {
   /**
    * The component name. Currently, the only allowable value is Microsoft-Windows-Shell-Setup.
    */
-  componentName?: "Microsoft-Windows-Shell-Setup" | string;
+  componentName?: "Microsoft-Windows-Shell-Setup" | (string & {});
   /**
    * Specifies the XML formatted content that is added to the unattend.xml file for the specified path and component. The XML must be less than 4KB and must include the root element for the setting or feature that is being inserted.
    */
@@ -658,11 +667,11 @@ export interface AdditionalUnattendContent {
   /**
    * The pass name. Currently, the only allowable value is OobeSystem.
    */
-  passName?: "OobeSystem" | string;
+  passName?: "OobeSystem" | (string & {});
   /**
    * Specifies the name of the setting to which the content applies. Possible values are: FirstLogonCommands and AutoLogon.
    */
-  settingName?: "AutoLogon" | "FirstLogonCommands" | string;
+  settingName?: "AutoLogon" | "FirstLogonCommands" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -721,7 +730,7 @@ export interface CreationData {
   /**
    * This enumerates the possible sources of a disk's creation.
    */
-  createOption: "Empty" | "Attach" | "FromImage" | "Import" | "Copy" | string;
+  createOption: "Empty" | "Attach" | "FromImage" | "Import" | "Copy" | (string & {});
   /**
    * The source image used for creating the disk.
    */
@@ -761,11 +770,11 @@ export interface DataDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * Specifies how the virtual machine should be created.<br><br> Possible values are:<br><br> **Attach** \\u2013 This value is used when you are using a specialized disk to create the virtual machine.<br><br> **FromImage** \\u2013 This value is used when you are using an image to create the virtual machine. If you are using a platform image, you also use the imageReference element described above. If you are using a marketplace image, you  also use the plan element previously described.
    */
-  createOption: "FromImage" | "Empty" | "Attach" | string;
+  createOption: "FromImage" | "Empty" | "Attach" | (string & {});
   /**
    * Specifies the size of an empty data disk in gigabytes. This element can be used to overwrite the size of the disk in a virtual machine image. <br><br> This value cannot be larger than 1023 GB
    */
@@ -813,7 +822,7 @@ export interface ManagedDiskParameters {
   /**
    * Specifies the storage account type for the managed disk. Possible values are: Standard_LRS or Premium_LRS.
    */
-  storageAccountType?: "Standard_LRS" | "Premium_LRS" | string;
+  storageAccountType?: "Standard_LRS" | "Premium_LRS" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -885,7 +894,7 @@ export interface DiskProperties {
   /**
    * The Operating System type.
    */
-  osType?: "Windows" | "Linux" | string;
+  osType?: "Windows" | "Linux" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -951,7 +960,7 @@ export interface DiskSku {
   /**
    * The sku name.
    */
-  name?: "Standard_LRS" | "Premium_LRS" | string;
+  name?: "Standard_LRS" | "Premium_LRS" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1059,7 +1068,7 @@ export interface HardwareProfile {
     | "Standard_NV6"
     | "Standard_NV12"
     | "Standard_NV24"
-    | string;
+    | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1073,7 +1082,7 @@ export interface ImageDataDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * Specifies the size of empty data disks in gigabytes. This element can be used to overwrite the name of the disk in a virtual machine image. <br><br> This value cannot be larger than 1023 GB
    */
@@ -1087,7 +1096,7 @@ export interface ImageDataDisk {
   /**
    * Specifies the storage account type for the managed disk. Possible values are: Standard_LRS or Premium_LRS.
    */
-  storageAccountType?: "Standard_LRS" | "Premium_LRS" | string;
+  storageAccountType?: "Standard_LRS" | "Premium_LRS" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1101,7 +1110,7 @@ export interface ImageOSDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * Specifies the size of empty data disks in gigabytes. This element can be used to overwrite the name of the disk in a virtual machine image. <br><br> This value cannot be larger than 1023 GB
    */
@@ -1110,16 +1119,16 @@ export interface ImageOSDisk {
   /**
    * The OS State.
    */
-  osState: "Generalized" | "Specialized" | string;
+  osState: "Generalized" | "Specialized" | (string & {});
   /**
    * This property allows you to specify the type of the OS that is included in the disk if creating a VM from a custom image. <br><br> Possible values are: <br><br> **Windows** <br><br> **Linux**.
    */
-  osType: "Windows" | "Linux" | string;
+  osType: "Windows" | "Linux" | (string & {});
   snapshot?: SubResource | string;
   /**
    * Specifies the storage account type for the managed disk. Possible values are: Standard_LRS or Premium_LRS.
    */
-  storageAccountType?: "Standard_LRS" | "Premium_LRS" | string;
+  storageAccountType?: "Standard_LRS" | "Premium_LRS" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1188,7 +1197,7 @@ export interface InstanceViewStatus {
   /**
    * The level code.
    */
-  level?: "Info" | "Warning" | "Error" | string;
+  level?: "Info" | "Warning" | "Error" | (string & {});
   /**
    * The detailed status message, including for alerts and error messages.
    */
@@ -1278,11 +1287,11 @@ export interface OSDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * Specifies how the virtual machine should be created.<br><br> Possible values are:<br><br> **Attach** \\u2013 This value is used when you are using a specialized disk to create the virtual machine.<br><br> **FromImage** \\u2013 This value is used when you are using an image to create the virtual machine. If you are using a platform image, you also use the imageReference element described above. If you are using a marketplace image, you  also use the plan element previously described.
    */
-  createOption: "FromImage" | "Empty" | "Attach" | string;
+  createOption: "FromImage" | "Empty" | "Attach" | (string & {});
   /**
    * Specifies the size of an empty data disk in gigabytes. This element can be used to overwrite the size of the disk in a virtual machine image. <br><br> This value cannot be larger than 1023 GB
    */
@@ -1306,7 +1315,7 @@ export interface OSDisk {
   /**
    * This property allows you to specify the type of the OS that is included in the disk if creating a VM from user-image or a specialized VHD. <br><br> Possible values are: <br><br> **Windows** <br><br> **Linux**.
    */
-  osType?: "Windows" | "Linux" | string;
+  osType?: "Windows" | "Linux" | (string & {});
   /**
    * Describes the uri of a disk.
    */
@@ -1419,7 +1428,7 @@ export interface WinRMListener {
   /**
    * Specifies the protocol of listener. <br><br> Possible values are: <br>**http** <br><br> **https**.
    */
-  protocol?: "Http" | "Https" | string;
+  protocol?: "Http" | "Https" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1513,7 +1522,7 @@ export interface UpgradePolicy {
   /**
    * Specifies the mode of an upgrade to virtual machines in the scale set.<br /><br /> Possible values are:<br /><br /> **Manual** - You  control the application of updates to virtual machines in the scale set. You do this by using the manualUpgrade action.<br /><br /> **Automatic** - All virtual machines in the scale set are  automatically updated at the same time.
    */
-  mode?: "Automatic" | "Manual" | "Rolling" | string;
+  mode?: "Automatic" | "Manual" | "Rolling" | (string & {});
   /**
    * The configuration parameters used while performing a rolling upgrade.
    */
@@ -1595,7 +1604,7 @@ export interface VirtualMachineIdentity {
   /**
    * The type of identity used for the virtual machine. Currently, the only supported type is 'SystemAssigned', which implicitly creates an identity.
    */
-  type?: "SystemAssigned" | string;
+  type?: "SystemAssigned" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1636,11 +1645,11 @@ export interface VirtualMachineScaleSetDataDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * The create option.
    */
-  createOption: "FromImage" | "Empty" | "Attach" | string;
+  createOption: "FromImage" | "Empty" | "Attach" | (string & {});
   /**
    * Specifies the size of an empty data disk in gigabytes. This element can be used to overwrite the size of the disk in a virtual machine image. <br><br> This value cannot be larger than 1023 GB
    */
@@ -1666,7 +1675,7 @@ export interface VirtualMachineScaleSetManagedDiskParameters {
   /**
    * Specifies the storage account type for the managed disk. Managed OS disk storage account type can only be set when you create the scale set. Possible values are: Standard_LRS or Premium_LRS.
    */
-  storageAccountType?: "Standard_LRS" | "Premium_LRS" | string;
+  storageAccountType?: "Standard_LRS" | "Premium_LRS" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1770,7 +1779,7 @@ export interface VirtualMachineScaleSetIdentity {
   /**
    * The type of identity used for the virtual machine scale set. Currently, the only supported type is 'SystemAssigned', which implicitly creates an identity.
    */
-  type?: "SystemAssigned" | string;
+  type?: "SystemAssigned" | (string & {});
   [k: string]: unknown;
 }
 /**
@@ -1814,7 +1823,7 @@ export interface VirtualMachineScaleSetIPConfigurationProperties {
   /**
    * Available from Api-Version 2017-03-30 onwards, it represents whether the specific ipconfiguration is IPv4 or IPv6. Default is taken as IPv4.  Possible values are: 'IPv4' and 'IPv6'.
    */
-  privateIPAddressVersion?: "IPv4" | "IPv6" | string;
+  privateIPAddressVersion?: "IPv4" | "IPv6" | (string & {});
   /**
    * Describes a virtual machines scale set IP Configuration's PublicIPAddress configuration
    */
@@ -1935,11 +1944,11 @@ export interface VirtualMachineScaleSetOSDisk {
   /**
    * Specifies the caching requirements. <br><br> Possible values are: <br><br> **None** <br><br> **ReadOnly** <br><br> **ReadWrite** <br><br> Default: **None for Standard storage. ReadOnly for Premium storage**.
    */
-  caching?: "None" | "ReadOnly" | "ReadWrite" | string;
+  caching?: "None" | "ReadOnly" | "ReadWrite" | (string & {});
   /**
    * Specifies how the virtual machines in the scale set should be created.<br><br> The only allowed value is: **FromImage** \\u2013 This value is used when you are using an image to create the virtual machine. If you are using a platform image, you also use the imageReference element described above. If you are using a marketplace image, you  also use the plan element previously described.
    */
-  createOption: "FromImage" | "Empty" | "Attach" | string;
+  createOption: "FromImage" | "Empty" | "Attach" | (string & {});
   /**
    * Describes the uri of a disk.
    */
@@ -1955,7 +1964,7 @@ export interface VirtualMachineScaleSetOSDisk {
   /**
    * This property allows you to specify the type of the OS that is included in the disk if creating a VM from user-image or a specialized VHD. <br><br> Possible values are: <br><br> **Windows** <br><br> **Linux**.
    */
-  osType?: "Windows" | "Linux" | string;
+  osType?: "Windows" | "Linux" | (string & {});
   /**
    * Specifies the container urls that are used to store operating system disks for the scale set.
    */

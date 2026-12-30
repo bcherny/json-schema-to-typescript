@@ -1,4 +1,4 @@
-// Applicators this tool does not implement -- `not`, `if`/`then`/`else`, `dependencies` -- decide
+// Applicators this tool does not implement -- most `not`s (see not.ts), `if`s about any property's values, `dependencies` -- decide
 // which values validate, never which type they are: a schema with nothing else that shapes a type
 // is `unknown` like the empty schema (see anyForValidationOnlySchemas.ts), not an object. Next to
 // a keyword that does give a type, or as one `allOf` member among others that do, they change
@@ -32,7 +32,7 @@ export const input = {
     },
     inAllOf: {allOf: [{not: {type: 'null'}}, {type: 'number'}]},
     inAllOfWithRequired: {
-      description: 'What is left once the `not` members are set aside is an object that requires `a`',
+      description: 'An object with `a`, and without `b` and `c`',
       required: ['a'],
       allOf: [{not: {required: ['b']}}, {not: {required: ['c']}}],
     },
@@ -49,7 +49,7 @@ export const input = {
       oneOf: [{type: 'string'}, {not: {type: 'string'}}],
     },
     anyOfBesideProperties: {
-      description: 'Next to `properties`, such an `anyOf` adds nothing: no picked branches, just the object',
+      description: 'With or without `a`: next to `properties`, such an `anyOf` adds nothing',
       type: 'object',
       properties: {a: {type: 'string'}},
       anyOf: [{required: ['a']}, {not: {required: ['a']}}],

@@ -97,6 +97,16 @@ jobs:
       run: bun run build:server
     - name: Fuzz seeds 1..500
       run: bun run fuzz:ci
+    # Always the same cases, so that it fails on no pull request by chance. daily.yml tries new ones.
+    - name: Fuzz the command line
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:cli
+    - name: Check random values against the types
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:values
+    - name: Compare validators with Ajv on random values
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:validators
     - name: Upload the fuzz report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7
@@ -112,7 +122,8 @@ jobs:
   # default options and under every other one, and compare with the checked-in
   # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
-  # to record with `node test/conformance/run.js --update`. About 60 s of checks;
+  # to record with `node test/conformance/run.js --update`. Last, do the same for the
+  # schemas and files on SchemaStore (test/schemastore/README.md). About 90 s of checks;
   # Linux only, since neither depends on the platform.
   output:
     runs-on: ubuntu-latest
@@ -138,6 +149,12 @@ jobs:
       # also when the corpus step failed, so one run reports both
       if: ${{ !cancelled() }}
       run: bun run conformance --report conformance-report.json
+    - name: Validators in the official JSON Schema tests
+      if: ${{ !cancelled() }}
+      run: bun run conformance:validators
+    - name: Public schemas and their example files, from a pinned commit of SchemaStore
+      if: ${{ !cancelled() }}
+      run: bun run schemastore
     - name: Upload the conformance report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7
@@ -146,12 +163,98 @@ jobs:
         path: conformance-report.json
         if-no-files-found: ignore
 
+  # Compile large schemas with the build of this change and with that of the commit it
+  # goes on top of, in turns on the same machine, and fail if this one is clearly slower
+  # or takes clearly more memory (bench/README.md). About 2 minutes.
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Build
+      run: bun install --frozen-lockfile && bun run build:server
+    - name: Build what it goes on top of
+      id: before
+      # (a pull request is checked out as a merge: its first parent is the base branch)
+      run: |
+        git worktree add ../before HEAD^1
+        cd ../before
+        if bun install --frozen-lockfile && bun run build:server; then
+          echo "built=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Nothing to compare with, as the commit before this one doesn't build."
+        fi
+    - name: Compare the two
+      if: steps.before.outputs.built
+      # 2 is for slower, and anything else for an error
+      run: |
+        status=0
+        node bench/bench.mjs --against ../before || status=$?
+        if [ $status = 2 ] && { [ "$GITHUB_EVENT_NAME" = push ] || git log --format=%B HEAD^1..HEAD | grep -F '[slower]'; }; then
+          echo "::warning::Clearly slower than before, which was accepted in the pull request."
+        elif [ $status = 2 ]; then
+          echo "::error::Clearly slower than before. See bench/README.md for what to do."
+          exit 1
+        else
+          exit $status
+        fi
+
+  # Bundle the package for browsers without any setup, and run it in the Chrome that GitHub's machines have.
+  browser:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    - name: Build
+      run: bun run build:server
+    - name: Run it in Chrome
+      run: bun run browser
+
+  # Build the playground as playground.yml does. The tests in `build` cover what it does.
+  playground:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Use Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+    - name: Build the library
+      run: bun run build:server
+    - name: Build and type-check the playground
+      working-directory: playground
+      run: bun install --frozen-lockfile && bun run typecheck && bun run build
+
   # Aggregate check. Branch protection requires this one job instead of each
   # matrix job by name, so the matrix can change without editing the required
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, newest-dependencies, bun, package, fuzz, output]
+    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, browser, playground]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed
