@@ -104,6 +104,9 @@ jobs:
     - name: Check random values against the types
       if: ${{ !cancelled() }}
       run: bun run fuzz:values
+    - name: Compare validators with Ajv on random values
+      if: ${{ !cancelled() }}
+      run: bun run fuzz:validators
     - name: Upload the fuzz report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7
@@ -146,6 +149,9 @@ jobs:
       # also when the corpus step failed, so one run reports both
       if: ${{ !cancelled() }}
       run: bun run conformance --report conformance-report.json
+    - name: Validators in the official JSON Schema tests
+      if: ${{ !cancelled() }}
+      run: bun run conformance:validators
     - name: Public schemas and their example files, from a pinned commit of SchemaStore
       if: ${{ !cancelled() }}
       run: bun run schemastore

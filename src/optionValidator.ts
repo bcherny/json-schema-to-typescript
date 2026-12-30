@@ -79,8 +79,15 @@ export function validateOptions({
   exportSchema,
   formatTypes,
   maxItems,
+  removeOptionalIfDefaultExists,
   style,
+  validators,
 }: Partial<Options>): void {
+  if (validators && removeOptionalIfDefaultExists) {
+    throw new UserError(
+      "The options validators and removeOptionalIfDefaultExists can't go together: validators don't fill in defaults, so such a property can be missing.",
+    )
+  }
   validateRefOptions($refOptions ?? {})
   validateStyle(style ?? {})
   // (the CLI hands over an array for a repeated flag)
@@ -117,11 +124,17 @@ export function validateOptions({
   }
 }
 
+/** Whether the output is more than types */
+export function hasCode({exportSchema, validators}: Partial<Options>): boolean {
+  return Boolean(exportSchema || validators)
+}
+
 /** A `.d.ts` file only says which values there are elsewhere, so nothing can be exported from one */
-export function assertCanHoldSchema(outputPath: string | undefined, {exportSchema}: Partial<Options>): void {
-  if (exportSchema && outputPath !== undefined && /\.d\.[cm]?ts$/i.test(outputPath)) {
+export function assertCanHoldCode(outputPath: string | undefined, options: Partial<Options>): void {
+  if (hasCode(options) && outputPath !== undefined && /\.d\.[cm]?ts$/i.test(outputPath)) {
+    const addition = options.validators ? 'the code that validators adds' : 'the schema that exportSchema adds'
     throw new UserError(
-      `"${outputPath}" can't hold the schema that exportSchema adds, as a .d.ts file has no values. Use ${JSON.stringify(outputPath.replace(/\.d(?=\.[cm]?ts$)/i, ''))} instead.`,
+      `"${outputPath}" can't hold ${addition}, as a .d.ts file has no values. Use ${JSON.stringify(outputPath.replace(/\.d(?=\.[cm]?ts$)/i, ''))} instead.`,
     )
   }
 }

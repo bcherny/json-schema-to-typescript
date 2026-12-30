@@ -812,18 +812,21 @@ suite('exportSchema on the command line', () => {
 
   test('a new banner is no reason to leave a file alone', async () => {
     const args = ['-i', 'schemas', '-o', 'src', '--bannerComment=// New']
-    for (const [type, title] of [
-      [true, 'Changed'],
-      ['ajv', 'Person'],
+    for (const [type, mine] of [
+      [true, ''],
+      ['ajv', ''],
+      [true, 'export const work = 1\n'],
+      ['ajv', "import {work} from './work'\nwork()\n"],
     ] as const) {
-      const old = await compile({...PERSON, title}, 'Person', {exportSchema: type, bannerComment: '// Old'})
+      const old = await compile({...PERSON, required: []}, 'Person', {exportSchema: type, bannerComment: '// Old'})
+      const file = old.replace('\n', `\n${mine}`)
       const {status, texts} = await run(
-        {...FILES, 'schemas/person.json': PERSON, 'src/person.ts': old},
+        {...FILES, 'schemas/person.json': PERSON, 'src/person.ts': file},
         [...args, `--exportSchema=${type}`],
         ['src/person.ts'],
       )
-      expect(status).toBe(0)
-      expect(texts[0]).toStartWith('// New')
+      expect(status).toBe(mine ? 1 : 0)
+      expect(texts[0]).toStartWith(mine ? '// Old' : '// New')
     }
   })
 
@@ -860,6 +863,21 @@ suite('exportSchema on the command line', () => {
     const {status, stderr} = await run({...FILES, 'types/person.ts': old}, ['-i', 'schemas', '-o', 'types'], [])
     expect(status).toBe(0)
     expect(stderr).toMatch(/^warning: "types\/+person.ts" is left from --exportSchema/)
+  })
+
+  test('tells of a file with validators that is left, whatever its banner', async () => {
+    const old = await compile(PERSON, 'Person', {validators: true, bannerComment: ''})
+    const {stderr} = await run({...FILES, 'types/person.ts': old}, ['-i', 'schemas', '-o', 'types'], [])
+    expect(stderr).toMatch(/^warning: "types\/+person.ts" is left from/)
+  })
+
+  // The output is code that runs, and a schema may come from a stranger
+  test('a tsType can only be a simple type', async () => {
+    const withType = (tsType: string) => compile({type: 'object', properties: {a: {tsType}}}, 'A', {exportSchema: true})
+    expect(await withType('Map<string, Date>')).toContain('a?: Map<string, Date>')
+    await expect(withType('string}\nconsole.log(1)\ninterface X {b: string')).rejects.toThrow(
+      'is not a type that the option exportSchema takes',
+    )
   })
 
   test('a .d.ts file is an error, also in a config file', async () => {

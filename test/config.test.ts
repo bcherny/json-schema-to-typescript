@@ -120,6 +120,25 @@ suite('json2ts with a config file', () => {
     expect(p.succeed()).toBe('Updated 2 files (N ms)\n')
   })
 
+  test('validators: true writes code that checks data, and not into a .d.ts file', () => {
+    const p = project(SCHEMAS)
+    const string = "input: () => ({type: 'string'}), validators: true"
+    p.config(`[{input: 'schemas', output: 'src', validators: true}, {${string}, output: 'code/order.ts'}]`)
+    p.succeed()
+    expect(p.read('src/person.ts')).toContain('export const Person: Validator<Person>')
+    expect(p.read('code/order.ts')).toContain('export const Order: Validator<Order>')
+    expect(p.succeed()).toBe('No types changed (N ms)\n')
+
+    p.write('src/person.ts', 'export const mine = 1')
+    expect(p.fail()).toContain('"src/person.ts" would be replaced')
+    for (const entry of [string, "input: 'schemas/person.json', validators: true"]) {
+      p.config(`{${entry}, output: 'order.d.ts'}`)
+      expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
+    }
+    p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
+    expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
+  })
+
   test('names a type after its output if nothing else names it', () => {
     const p = project()
     p.config("{input: () => ({type: 'string'}), output: 'types/order-line.d.ts'}")
@@ -200,42 +219,28 @@ suite('json2ts with a config file', () => {
     p.config("{input: 'schemas', output: 'types'}")
     const input = '{"title": "FromInput"}'
     expect(p.run(['-'], {input}).stdout).toContain('FromInput')
-    // (`spawnSync` of Bun hands over a file)
-    const piped = spawn('node', [CLI], {cwd: p.top})
-    piped.stderr.on('data', data => (p.output += data))
-    piped.stdin.end(input)
-    expect(await new Promise<number | null>(_ => piped.once('close', _))).toBe(1)
-    expect(p.output).toContain('run json2ts - (with a dash)')
-    expect(p.read('types/address.d.ts')).toBeUndefined()
     const file = openSync(join(p.top, 'a.json'), 'r')
     const {stdout} = spawnSync('node', [CLI], {cwd: p.top, stdio: [file, 'pipe', 'pipe'], encoding: 'utf-8'})
     closeSync(file)
     expect(stdout).toContain('FromInput')
   })
 
-  test('is not bothered by what else is on standard input', async () => {
-    const p = project(SCHEMAS)
+  test('leaves what is on standard input to others, and says so where it may be a schema', () => {
+    const p = project({...SCHEMAS, 'a.json': '{"title": "FromInput"}'})
     p.config("{input: 'schemas', output: 'types'}")
-    const pipe = async (args: string, input: string) => {
-      const child = spawn('node', [CLI, ...args.split(' ').filter(Boolean)], {cwd: p.top})
-      child.stdin.end(input)
-      return new Promise<number | null>(_ => child.once('close', _))
+    const sh = (command: string) =>
+      spawnSync('sh', ['-c', command.replace(/json2ts/g, `node '${CLI}'`)], {cwd: p.top, encoding: 'utf-8'})
+    if (process.platform !== 'win32') {
+      expect(sh('printf "a\\nb\\n" | while read x; do echo $x; json2ts --check >&2 || json2ts >&2; done').stdout).toBe(
+        'a\nb\n',
+      )
+      const {status, stderr} = sh('cat a.json | json2ts > out.ts')
+      expect(status).toBe(0)
+      expect(stderr).toContain('run json2ts - (with a dash)')
+      expect(stderr).toContain('No types changed')
+      expect(p.read('out.ts')).toBe('')
     }
-    // As a Git hook gets it, and a loop over a file (which is `input` here)
-    expect(await pipe('', 'refs/heads/a 1234 refs/heads/a 5678\n')).toBe(0)
-    expect(await pipe('--check', '{"title": "FromInput"}')).toBe(0)
-    expect(p.run(['--check'], {input: 'a.json\nb.json\n'})).toMatchObject({status: 0, stderr: ''})
-    expect(await pipe('', 'title: FromInput\n')).toBe(1)
-  })
-
-  test('says what it did elsewhere than in a file meant for types', () => {
-    const p = project(SCHEMAS)
-    p.config("{input: 'schemas', output: 'types'}")
-    const file = openSync(join(p.top, 'out.ts'), 'w')
-    const {stderr} = spawnSync('node', [CLI], {cwd: p.top, stdio: ['pipe', file, 'pipe'], encoding: 'utf-8'})
-    closeSync(file)
-    expect(stderr).toStartWith('Updated 2 files')
-    expect(p.read('out.ts')).toBe('')
+    expect(p.run(['--check'], {input: 'a.json\n'})).toMatchObject({status: 0, stderr: ''})
   })
 
   test('fails if a promise never resolves, and ends if something is left open', () => {
