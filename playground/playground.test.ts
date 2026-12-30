@@ -6,7 +6,7 @@ import {DEFAULT_OPTIONS} from '../src'
 import {EXAMPLES} from './src/examples'
 import {formatJSON, isYAML} from './src/language'
 import {fromHash, toHash, TooLarge} from './src/link'
-import {defaultOf, OPTIONS, toCommand, toLibraryOptions} from './src/options'
+import {OPTIONS, toCommand, toLibraryOptions} from './src/options'
 import type {Request, Response} from './src/protocol'
 
 const linkTo = (text: string) => `#code=${deflateRawSync(text).toString('base64url')}`
@@ -49,16 +49,9 @@ describe('links', () => {
   })
 })
 
-test('extra properties are off for an OpenAPI document, as in the library', () => {
-  const [option] = OPTIONS
-  expect(option!.key).toBe('additionalProperties')
-  expect(
-    ['{"openapi": "3.1.1"}', 'info: {}\nopenapi: 3.0.4', '{\n  "openapi": "3.0.0"'].map(_ => defaultOf(option!, _)),
-  ).toEqual([false, false, false])
-  expect(['{"type": "object"}', '{\n"openapi": {"type": "string"}}'].map(_ => defaultOf(option!, _))).toEqual([
-    true,
-    true,
-  ])
+test('a link keeps that extra properties are allowed, which is not the default for an OpenAPI document', async () => {
+  const state = {schema: '{}', options: {additionalProperties: true}}
+  expect(await fromHash(await toHash(state))).toEqual(state)
 })
 
 test('the options have the defaults of the library', () => {

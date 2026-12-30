@@ -3,7 +3,7 @@ import {createInput, createOutput} from './editors'
 import {EXAMPLES} from './examples'
 import {formatJSON, isYAML} from './language'
 import {fromHash, State, toHash, TooLarge} from './link'
-import {defaultOf, Option, Options, OPTIONS, toCommand, Value} from './options'
+import {Option, Options, OPTIONS, toCommand, Value} from './options'
 import type {Problem, Response} from './protocol'
 
 declare const COMMIT: string
@@ -18,6 +18,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const picker = $<HTMLSelectElement>('example')
 
 let options: Options = {}
+/** Whether what was compiled last is an OpenAPI document, in which objects are closed unless it or the option says otherwise */
+let isOpenAPI = false
 /** The example that is shown, until it is edited */
 let example: {id: string; schema: string} | undefined
 /** The sites that `$ref`s may download from. Not in the link, so that a link can't allow any */
@@ -44,7 +46,6 @@ function update() {
   picker.value = example?.id ?? ''
   $('format').hidden = isYAML(text)
   $('command').textContent = toCommand(options, isYAML(text))
-  showOptions('additionalProperties') // (whose default is up to the document)
   compile(text, options, hosts)
   saveLater()
 }
@@ -56,6 +57,10 @@ function show(response: Response) {
   $('message').textContent = [notice, problem?.message].filter(Boolean).join('\n')
   const host = problem?.host
   $('allow').hidden = !host
+  if ('isOpenAPI' in response) {
+    isOpenAPI = response.isOpenAPI
+    showOptions('additionalProperties')
+  }
   $('output').classList.toggle('stale', Boolean(problem))
   $('time').textContent = 'ms' in response ? duration(response.ms) : ''
   if (host) {
@@ -321,7 +326,8 @@ function createControl({key, default: standard, choices}: Option): {
 
 function showOptions(only?: string) {
   for (const {option, control} of controls.filter(_ => only === undefined || _.option.key === only)) {
-    control.set(options[option.key] ?? defaultOf(option, input.text()))
+    const standard = option.key === 'additionalProperties' ? !isOpenAPI : option.default
+    control.set(options[option.key] ?? standard)
   }
 }
 

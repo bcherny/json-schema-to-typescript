@@ -28,12 +28,7 @@ export const OPTIONS: Option[] = [
 
 export type Value = Option['default']
 
-/** For an OpenAPI document, the library closes objects unless it is told not to */
-export function defaultOf({key, default: standard}: Option, text: string): Value {
-  return key === 'additionalProperties' ? !/^[ \t{]*["']?openapi["']?\s*:\s*["']?3/m.test(text) : standard
-}
-
-/** The ones that aren't at their default, by key. `additionalProperties` is there once it is set, see `defaultOf` */
+/** The ones that aren't at their default, by key. `additionalProperties` is there once it is set, as its default is `false` for an OpenAPI document */
 export type Options = Record<string, Value>
 
 /** What a link says an option is, or undefined for anything that it can't be */

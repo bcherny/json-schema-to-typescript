@@ -10,7 +10,6 @@ import {
   useTitlesAsComments,
 } from './openapi'
 import type {Style} from './layout'
-import {isOneType} from './typeText'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
@@ -231,7 +230,6 @@ export async function dereference(
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
-    eachSchema(assertSafe)
     readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
     if (removeOptionalIfDefaultExists) {
@@ -309,15 +307,6 @@ export async function dereference(
     }),
     exportedSchema,
     written: writtenDocuments,
-  }
-}
-
-/** API documents often come from somebody else, and their types are mostly written to a `.ts` file, which can hold code */
-function assertSafe({tsType}: JSONSchema): void {
-  if (typeof tsType === 'string' && !isOneType(tsType)) {
-    throw new UserError(
-      `The tsType ${JSON.stringify(tsType)} is not a type that an OpenAPI document may have. As such documents often come from somebody else, only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`,
-    )
   }
 }
 

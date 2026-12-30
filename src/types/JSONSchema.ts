@@ -38,6 +38,8 @@ export interface ApiMark {
   isDefaultOptional?: boolean
   /** The properties that have a `default` only because what they refer to has one */
   withoutDefault?: ReadonlySet<string>
+  /** Whether `tsType` is ours, and not from the document */
+  isOurType?: boolean
 }
 
 export interface JSONSchema extends JSONSchema4 {

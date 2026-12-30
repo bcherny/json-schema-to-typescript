@@ -668,6 +668,19 @@ suite('CLI', () => {
     '# A schema\ntitle: A\nproperties:\n  a: {type: string}',
     STDIN_CWD,
   )
+  cliTest(
+    'YAML on stdin that is indented and quoted',
+    `node ${CLI}`,
+    ({stdout}) => expect(stdout).toContain('a?: string;'),
+    '  "title" : A\n  properties: {a: {type: string}}',
+    STDIN_CWD,
+  )
+  cliFailTest(
+    'a message on stdin is no YAML',
+    'node dist/src/cli.js',
+    ({stderr}) => expect(stderr).toContain('Error parsing JSON from standard input'),
+    'Error: not found',
+  )
 
   // A $ref to a file that does not exist: the resolver's message names the file, which is
   // all the user needs; the error's stack and fields (code, source, toJSON…) are noise

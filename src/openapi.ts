@@ -156,7 +156,8 @@ export function readDiscriminators(
   /** The schema that a member of a list stands for, whatever it adds to that */
   const targetOf = (member: unknown): unknown => follow(linkOf(member)?.target ? linkOf(member)!.target!.node : member)
   // (a file is named after the one that refers to it, and not after another name for that)
-  const direct = (_: string) => linkOf(schemas[_])?.target?.node ?? schemas[_]
+  const direct = (_: string) =>
+    (Object.keys(Object(schemas[_])).every(isDescribing) && linkOf(schemas[_])?.target?.node) || schemas[_]
   for (const nodeOf of [(_: string) => schemas[_], direct, (_: string) => follow(schemas[_])]) {
     Object.keys(schemas).forEach(_ => names.has(nodeOf(_)) || names.set(nodeOf(_), _))
   }
@@ -701,7 +702,7 @@ class ApiReader {
     const {target, beside} = this.follow(node)
     const name = isDeclaration && target === node ? undefined : this.names.get(target)
     if (name !== undefined) {
-      return describe({tsType: name}, {...target, ...beside})
+      return describe(typeCalled(name), {...target, ...beside})
     }
     if (this.reading.has(target)) {
       return {} // (in circles, and with no name to refer to)
@@ -747,7 +748,7 @@ class ApiReader {
     const known = this.operationNames.get(operation)
     // (paths can share an operation, with a `$ref` or in YAML, and have other parameters)
     if (known !== undefined && isSameMap(shared, this.sharedParameters.get(operation)!)) {
-      return describe({tsType: known}, operation)
+      return describe(typeCalled(known), operation)
     }
     // (two that share an id are a mistake, but one that many documents have)
     if (typeof operationId !== 'string' || hasOwn(this.operations, operationId)) {
@@ -765,7 +766,7 @@ class ApiReader {
     this.sharedParameters.set(operation, shared)
     setOwn(this.operations, operationId, {}) // (its place in the list)
     setOwn(this.operations, operationId, this.describeOperation(operation, shared))
-    return describe({tsType: name}, operation)
+    return describe(typeCalled(name), operation)
   }
 
   private describeOperation(operation: Node, shared: Map<string, Node>): JSONSchema {
@@ -1010,6 +1011,11 @@ function describe(schema: JSONSchema, {summary, description, deprecated}: Node):
 function object(properties: Record<string, unknown>, required = Object.keys(properties), mark?: ApiMark): JSONSchema {
   const schema = {type: 'object', properties, required, additionalProperties: false} as JSONSchema
   return mark ? setMark(schema, mark) : schema
+}
+
+/** (its text is ours, whatever is in the names in it) */
+function typeCalled(name: string): JSONSchema {
+  return setMark({tsType: name}, {isOurType: true})
 }
 
 function named(name: string, schema: JSONSchema): JSONSchema {

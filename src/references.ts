@@ -383,7 +383,11 @@ export async function linkReferences(
         visit(value, resource, kind)
       } else if (kind === 'map') {
         visit(value, resource, 'schema')
-      } else if (isOfApi && (key === 'example' || key.startsWith('x-') || (kind === 'unknown' && key === 'links'))) {
+      } else if (
+        isOfApi &&
+        (key === 'example' || key.startsWith('x-') || (kind === 'unknown' && key === 'links')) &&
+        (kind === 'schema' || !hasName(value))
+      ) {
         continue // (for data in OpenAPI. If this is a name for a schema after all, a reference leads there)
       } else if (!JSON_DATA_KEYWORDS.has(key)) {
         visit(value, resource, kind === 'unknown' ? kind : (HOLDS.get(key) ?? 'unknown'))
@@ -1265,6 +1269,11 @@ export function isLinked($ref: unknown): boolean {
 }
 
 /** Whether there is more to it than an `id`, which much that isn't a schema has: `{id: "common.json", version: 2}` */
+/** Whether references can lead there by a name, and not only by its path */
+function hasName({$anchor, $dynamicAnchor, $id}: JSONSchema): boolean {
+  return [$anchor, $dynamicAnchor, $id].some(_ => typeof _ === 'string')
+}
+
 export function looksLikeSchema(value: JSONSchema): boolean {
   return Object.keys(value).some(_ => _ !== 'id' && _ !== '$id' && (hasOwn(KEYWORDS, _) || _ === '$ref'))
 }

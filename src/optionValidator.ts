@@ -124,6 +124,21 @@ export function validateOptions({
   }
 }
 
+/**
+ * In the options for an OpenAPI document. Such a document often comes from somebody else, and its types are mostly
+ * written to a `.ts` file, which can hold code
+ */
+export const OnlySimpleTypes = Symbol('OnlySimpleTypes')
+
+/** Why a `tsType` can only be a type that src/typeText.ts knows, if so */
+export function whyOnlySimpleTypes(options: Partial<Options> & {[OnlySimpleTypes]?: boolean}): string | undefined {
+  return hasCode(options)
+    ? `that the option ${options.validators ? 'validators' : 'exportSchema'} takes. The output is then code that runs`
+    : options[OnlySimpleTypes]
+      ? 'that an OpenAPI document may have. Such documents often come from somebody else'
+      : undefined
+}
+
 /** Whether the output is more than types */
 export function hasCode({exportSchema, validators}: Partial<Options>): boolean {
   return Boolean(exportSchema || validators)

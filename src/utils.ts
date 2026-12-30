@@ -1,4 +1,11 @@
-import {Intersection, JSONSchema, JSONSchemaTypeName, LinkedJSONSchema, NormalizedJSONSchema} from './types/JSONSchema'
+import {
+  Api,
+  Intersection,
+  JSONSchema,
+  JSONSchemaTypeName,
+  LinkedJSONSchema,
+  NormalizedJSONSchema,
+} from './types/JSONSchema'
 import {isPlainObject} from './objects'
 import {patternsFor} from './patterns'
 import {jsYaml, jsYaml4Schema} from './yaml'
@@ -62,10 +69,14 @@ export function withParts(schema: LinkedJSONSchema): LinkedJSONSchema[] {
  * required. (A schema that this one is a part of doesn't count: a definition has one type, whatever refers to it.)
  */
 export function hasDefault(schema: LinkedJSONSchema, key: string): boolean {
-  return withParts(schema).some(({properties}) => {
-    const property = properties && hasOwn(properties, key) ? properties[key] : undefined
-    return property !== undefined && isPlainObject(property) && 'default' in property
-  })
+  return withParts(schema).some(_ => givesDefault(_, key))
+}
+
+/** The same for the schema's own `properties` alone */
+export function givesDefault(schema: JSONSchema, key: string): boolean {
+  const {properties} = schema
+  const property = isPlainObject(properties) && hasOwn(properties!, key) ? properties![key] : undefined
+  return isPlainObject(property) && 'default' in property! && !schema[Api]?.withoutDefault?.has(key)
 }
 
 /** Each subschema keyword's position in `traverse`'s visiting order; -1 for the keywords it passes over */
@@ -664,12 +675,18 @@ export function parseYAML(text: string): unknown {
 /** Longer than any with a few lines of 80 characters */
 const MAX_YAML_MESSAGE = 1000
 
+/** A line that starts with one of the keys that a schema or an API has, unlike a message such as `Error: not found` */
+const YAML_KEY = new RegExp(
+  `^[ \\t]*(["']?)(?:${['openapi', 'swagger', ...Object.keys(KEYWORDS)].map(_ => _.replace(/\$/g, '\\$')).join('|')})\\1[ \\t]*:(?:\\s|$)`,
+  'm',
+)
+
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
   // (standard input has no name to go by. An error in what starts like JSON is best explained as one in JSON)
   const isYAML =
     filename == null
-      ? !/^\s*[{["<]/.test(contents) && /^['"]?[\w$-]+['"]?:(\s|$)/m.test(contents)
+      ? !/^\s*[{[<]/.test(contents) && YAML_KEY.test(contents)
       : filename.endsWith('.yaml') || filename.endsWith('.yml')
   const source = filename == null ? 'from standard input' : `in file "${filename}"`
   if (isYAML) {

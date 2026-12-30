@@ -272,6 +272,24 @@ suite('operations', () => {
     expect(errorsIn(text, `import type {Pet} from './api'\nexport const a: Pet = {size: 's'}`)).toEqual([])
     expect(errorsIn(text, `import type {Pet} from './api'\nexport const a: Pet = {other: 's'}`)).toHaveLength(1)
     expect(declarationOf(text, 'Address')).toContain('default?: boolean')
+
+    // (so what another one asks for still counts)
+    const rules = await generate(
+      {
+        components: {
+          schemas: {
+            Pet: {type: 'object', properties: {size: {type: 'string', default: 'm'}}},
+            Toy: {
+              type: 'object',
+              properties: {size: {$ref: '#/components/schemas/Pet/properties/size'}, unit: {type: 'string'}},
+              dependentRequired: {size: ['unit']},
+            },
+          },
+        },
+      },
+      {removeOptionalIfDefaultExists: true},
+    )
+    expect(errorsIn(rules, `import type {Toy} from './api'\nexport const a: Toy = {size: 's'}`)).toHaveLength(1)
   })
 
   test('nor in a copy, or for rules between properties', async () => {
@@ -473,6 +491,12 @@ suite('components', () => {
     await expect(withType('string}; alert(1); type B = {')).rejects.toThrow(
       'is not a type that an OpenAPI document may have',
     )
+    const tsType = 'string}; alert(1); type B = {'
+    const responses = {R: {description: 'OK', tsType}}
+    await expect(generate({components: {responses, schemas: {A: REF('R', 'responses')}}})).rejects.toThrow('may have')
+    // (as is a name that could be taken for code)
+    const get = {operationId: '\u2028`${alert(1)}`', responses: OK}
+    expect(errorsIn(await generate({paths: {'/a': {get}}}, {validators: true}), 'export {}')).toEqual([])
   })
 
   test('objects are closed unless the document or the options say otherwise', async () => {
@@ -1078,6 +1102,7 @@ suite('files', () => {
           components:
             schemas:
               Animal: {$ref: '#/components/schemas/Cat'}
+              BigCat: {$ref: ./Cat.yaml, required: [size]}
               Cat: {$ref: ./Cat.yaml}
               Pet: {$ref: ./Pet.yaml}`,
         'Pet.yaml': 'oneOf: [{$ref: ./Cat.yaml}]\ndiscriminator: {propertyName: kind}',
@@ -1109,6 +1134,21 @@ suite('files', () => {
       async dir => {
         const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
         expect(output).toContain('"application/json": string;')
+      },
+    ))
+
+  test('a schema that is called like something with data, by its $anchor', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.1.0
+          info: {title: Pets, version: 1.0.0}
+          components: {schemas: {L: {$ref: 'parts.yaml#link'}}}`,
+        'parts.yaml': 'components: {schemas: {links: {$anchor: link, type: object, properties: {a: {type: string}}}}}',
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(output).toContain('a?: string;')
       },
     ))
 
