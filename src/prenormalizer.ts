@@ -1,5 +1,5 @@
 import {typeName} from './names'
-import {DefinitionKeywords, Excluded, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
+import {Api, DefinitionKeywords, Excluded, JSONSchema, LinkedJSONSchema, ListsToJudge} from './types/JSONSchema'
 import {isLinked} from './references'
 import {eachSchemaNode, hasType, isPlainObject, traverse} from './utils'
 import {
@@ -62,10 +62,18 @@ export function normalizeNullable(schema: JSONSchema, enumName?: string): JSONSc
   if (inner.readOnly === true) {
     schema.readOnly = true
   }
+  // (as does a `default`, for `removeOptionalIfDefaultExists`)
+  if ('default' in inner) {
+    schema.default = inner.default
+  }
   const linked: LinkedJSONSchema = schema as LinkedJSONSchema
   if (linked[Excluded]) {
     ;(inner as LinkedJSONSchema)[Excluded] = linked[Excluded] // (its lists have moved)
     delete linked[Excluded]
+  }
+  if (schema[Api]) {
+    inner[Api] = schema[Api]
+    delete schema[Api]
   }
   schema.anyOf = [inner, {type: 'null'}]
   return inner
@@ -153,6 +161,9 @@ refRules.set('Compose a `$ref` with the siblings that extend its target', schema
       assertions[key] = schema[key]
       delete schema[key]
     }
+  }
+  if (schema[Api]) {
+    assertions[Api] = schema[Api]
   }
   // `unevaluatedProperties` counts the properties of all members, so it can't be the index signature of one: that would
   // hold for the others' properties too, as in `A & {[k: string]: never}`. It can only close what the member declares

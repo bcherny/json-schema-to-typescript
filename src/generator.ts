@@ -27,7 +27,7 @@ import {
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
-import {hasTag, log, testPattern, toSafeString} from './utils'
+import {hasTag, log, testPattern} from './utils'
 
 /** Characters, about, that a union of tuples may repeat; above it, it is one tuple with optional items */
 const MAX_TUPLE_REPETITION = 100_000
@@ -213,7 +213,7 @@ function generateTypeText(ast: AST, options: Options): TypeText {
   log('magenta', 'generator', ast)
 
   if (hasStandaloneName(ast)) {
-    return syntax.reference(toSafeString(ast.standaloneName))
+    return syntax.reference(ast.standaloneName)
   }
 
   switch (ast.type) {
@@ -667,6 +667,7 @@ function generateInterface(ast: TInterface, options: Options, isDeclaration = fa
   const names = syntax.propertyNames(
     params.filter(_ => !_.isIndexSignature).map(_ => _.keyName),
     styleOf(options),
+    ast.hasNumericKeys,
   )
 
   function propertyType(param: TInterfaceParam): TypeText {
@@ -807,10 +808,7 @@ function generateStandaloneEnum(ast: TEnum, options: Options): Doc {
     value:
       ast.type === 'LITERAL' && isPlainObject(ast.params) ? JSON.stringify(ast.params) : typeText(ast, options).doc,
   }))
-  return withComment(
-    ast,
-    syntax.enumDeclaration(toSafeString(ast.standaloneName), options.enableConstEnums, members, style),
-  )
+  return withComment(ast, syntax.enumDeclaration(ast.standaloneName, options.enableConstEnums, members, style))
 }
 
 /** (A base that is made of `ast` itself has nothing to add, and `type A = string | (A & {…})` does not compile) */
@@ -1128,10 +1126,10 @@ function contradicts(signature: TInterfaceParam, other: TInterfaceParam): boolea
 }
 
 function generateStandaloneInterface(ast: TNamedInterface, options: Options): Doc {
-  const name = toSafeString(ast.standaloneName)
+  const name = ast.standaloneName
   const isInterface = isDeclaredAsInterface(ast, options)
   const body = generateInterface(ast, options, isInterface)
-  const bases = ast.superTypes.map(superType => toSafeString(superType.standaloneName))
+  const bases = ast.superTypes.map(superType => superType.standaloneName)
   return withComment(
     ast,
     isInterface
@@ -1171,5 +1169,5 @@ function isClosedEmptyObject(ast: TInterface): boolean {
 
 function generateStandaloneType(ast: ASTWithStandaloneName, options: Options): Doc {
   const type = typeText(omitStandaloneName(ast), options)
-  return withComment(withItemsComment(ast), syntax.typeAlias(toSafeString(ast.standaloneName), type, styleOf(options)))
+  return withComment(withItemsComment(ast), syntax.typeAlias(ast.standaloneName, type, styleOf(options)))
 }

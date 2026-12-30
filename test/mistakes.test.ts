@@ -348,16 +348,16 @@ suite('command line', () => {
     expect(run([], '.', '{}').stderr).toBe('')
   })
 
-  test('says where to look for the schemas in an OpenAPI document', async () => {
-    const link = 'docs/api.md#openapi-documents'
-    expect(readFileSync(join(__dirname, '../docs/api.md'), 'utf8')).toContain('\n## OpenAPI documents\n')
+  test('says what to do with an OpenAPI document of another version', async () => {
+    const link = 'docs/openapi.md#good-to-know'
+    expect(readFileSync(join(__dirname, '../docs/openapi.md'), 'utf8')).toContain('\n## Good to know\n')
     const document = '"info": {"title": "Pets", "version": "1"}, "paths": {}'
-    for (const version of ['"openapi": "3.0.3"', '"openapi": "3.1.0"', '"swagger": "2.0"']) {
-      const {status, stderr} = run([], '.', `{${version}, ${document}}`)
-      expect(status).toBe(0)
-      expect(stderr).toContain(link)
-      expect(stderr).not.toContain('Is it a schema?')
-    }
+    const old = run([], '.', `{"swagger": "2.0", ${document}}`)
+    expect(old.status).toBe(0)
+    expect(old.stderr).toContain(link)
+    expect(old.stderr).not.toContain('Is it a schema?')
+    expect(run([], '.', `{"openapi": "4.0.0", ${document}}`).stderr).toContain('of a version that json2ts')
+    expect(run([], '.', `{"openapi": "3.1.0", ${document}}`).stderr).toBe('')
     await withFiles({'a.yaml': 'swagger: 2.0\ninfo: {title: Pets}\ndefinitions: {}'}, async dir =>
       expect(run(['a.yaml'], dir).stderr).toContain(link),
     )
@@ -370,17 +370,11 @@ suite('command line', () => {
     expect(run([], '.', '{"type": "object", "properties": {"openapi": {}, "info": {}}}').stderr).toBe('')
   })
 
-  test('--unreachableDefinitions declares the schemas in an OpenAPI 2 document, but not in version 3', async () => {
+  test('--unreachableDefinitions declares the schemas in an OpenAPI 2 document', async () => {
     const pet = '{"Pet": {"type": "object", "properties": {"id": {"type": "integer"}}}}'
     const v2 = run(['--unreachableDefinitions'], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
     expect(v2.stderr).toBe('')
     expect(v2.stdout).toContain('export interface Pet {')
-    const v3 = run(
-      ['--unreachableDefinitions'],
-      '.',
-      `{"openapi": "3.1.0", "info": {}, "components": {"schemas": ${pet}}}`,
-    )
-    expect(v3.stderr).toContain('is an OpenAPI document')
   })
 
   test('reads a Prettier config from a folder above the output', () =>

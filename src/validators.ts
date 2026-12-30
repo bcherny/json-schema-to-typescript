@@ -15,9 +15,9 @@ export interface Linked {
   $schema?: unknown
 }
 
-/** A schema that gets a validator of its own, under a name that is safe to use in code */
+/** A schema that gets a validator of its own, with a name that is safe to use in code if its function is to have one */
 export interface ValidatorRoot {
-  name: string
+  name?: string
   schema: unknown
 }
 
@@ -365,7 +365,11 @@ export function generateValidators(
   const generator = new ValidatorGenerator(
     linked,
     taken,
-    new Map(roots.flatMap(({name, schema}) => (taken.has(`check${name}`) ? [] : [[schema, `check${name}`] as const]))),
+    new Map(
+      roots.flatMap(({name, schema}) =>
+        name === undefined || taken.has(`check${name}`) ? [] : [[schema, `check${name}`] as const],
+      ),
+    ),
   )
   const checks = roots.map(({schema}) => generator.functionFor(schema, generator.enter(root)))
   generator.assertEnds()

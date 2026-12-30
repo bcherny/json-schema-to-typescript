@@ -4,6 +4,7 @@ import {KEYWORDS, SchemaHolds, SCHEMA_HOLDING_KEYWORDS} from './keywords'
 import {findJSONError, Range, SourceText} from './locate'
 import {fs, path as paths} from './node'
 import {isPlainObject} from './objects'
+import {type ApiKind, isOpenAPI, kindIn} from './openapi'
 import {decodeSegment, splitRef} from './pointer'
 import {describeValue} from './resolver'
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
@@ -146,7 +147,11 @@ function findMistakes(e: Error, path: string | null, text: string, options: Part
   )
   const isDefault = !resolvers.length && !$refOptions.parse && !$refOptions.dereference?.externalReferenceResolution
   const finder = new Finder(main, isDefault && !/^[a-z][a-z\d+.-]+:/i.test(cwd ?? ''))
-  finder.visit(main.schema, [], main)
+  if (isOpenAPI(main.schema)) {
+    finder.visitApi('openapi:document', {node: main.schema, path: [], file: main})
+  } else {
+    finder.visit(main.schema, [], main)
+  }
   const used = new Set(finder.found)
   finder.visitDefinitions()
 
@@ -246,6 +251,30 @@ class Finder {
         this.definitions.push({node: node[keyword], path: [...path, keyword], file})
       } else if (node[keyword] !== undefined) {
         this.visitHeld(keyword, holds, {node: node[keyword], path: [...path, keyword], file}, isUnused)
+      }
+    }
+  }
+
+  /** Visits the schemas in a part of an OpenAPI document */
+  visitApi(kind: ApiKind, {node, path, file}: Target): void {
+    if (typeof node !== 'object' || node === null || this.visited.has(node)) {
+      return
+    }
+    this.visited.add(node)
+    if (isRef(node)) {
+      const target = this.follow(node.$ref, path, file)
+      if (target) {
+        this.visitApi(kind, target)
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      const [held, at] = [kindIn(kind, key), [...path, key]]
+      if (held === 'schema') {
+        this.visit(value, at, file)
+      } else if (held === 'map') {
+        this.visitHeld(key, 'schemaMap', {node: value, path: at, file}, false)
+      } else if (held) {
+        this.visitApi(held, {node: value, path: at, file})
       }
     }
   }

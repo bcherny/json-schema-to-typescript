@@ -24,20 +24,13 @@ For a complete program, see the [example](https://github.com/bcherny/json-schema
 
 ## OpenAPI documents
 
-For an [OpenAPI](https://www.openapis.org) document, use [openapi-typescript](https://github.com/openapi-ts/openapi-typescript): it types the endpoints too. If you only need the schemas under `components.schemas`, list them as `definitions`:
+`compile` and `compileFromFile` also take an [OpenAPI](openapi.md) document, and type its paths too:
 
 ```js
-import {readFileSync} from 'node:fs'
-import {compile} from 'json-schema-to-typescript'
+import {compileFromFile} from 'json-schema-to-typescript'
 
-const document = JSON.parse(readFileSync('openapi.json', 'utf8'))
-const definitions = Object.fromEntries(
-  Object.keys(document.components.schemas).map(name => [name, {$ref: `#/components/schemas/${name}`}]),
-)
-const ts = await compile({...document, definitions}, 'Api', {unreachableDefinitions: true})
+const ts = await compileFromFile('openapi.yaml')
 ```
-
-The output also has `export type Api = unknown`, for the document itself. OpenAPI 2 (Swagger) needs no code: `json2ts -i swagger.json --unreachableDefinitions`.
 
 ## In a browser
 

@@ -4,6 +4,7 @@ import type {AST, ASTWithStandaloneName} from './types/AST'
 import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
+import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {hasOwn, isPlainObject, UserError} from './utils'
 import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
 
@@ -103,10 +104,12 @@ export function printValidators(
   /** What else is in the file */
   text: string,
 ): string[] {
-  const [own, others] = [types.filter(_ => _ === root), types.filter(_ => _ !== root)]
-  const {$schema} = (documents.root ?? {}) as {$schema?: unknown}
+  const isApi = isOpenAPI(documents.root)
+  const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
+  const [own, others] = [typed.filter(_ => _ === root), typed.filter(_ => _ !== root)]
+  const $schema = isApi ? dialectOf(documents.root) : (documents.root as {$schema?: unknown} | undefined)?.$schema
   documents = {...documents, linked: {...documents.linked, validateFormats, $schema}}
-  const roots: ValidatorRoot[] = []
+  const roots: (ValidatorRoot & {name: string})[] = []
   const comments: string[] = []
   for (const type of [...own, ...others]) {
     const schema = schemaFor(type, documents, type === root)
@@ -116,7 +119,8 @@ export function printValidators(
       roots.push({name: type.standaloneName, schema: schema.schema})
     }
   }
-  if (!roots.length) {
+  const bodies = isApi ? bodiesOf(documents.root, documents.linked.links) : []
+  if (!roots.length && !bodies.length) {
     return comments
   }
   const taken = new Set(types.map(_ => _.standaloneName))
@@ -138,7 +142,7 @@ export function printValidators(
     )
   }
   const {declarations, checks, limitsTries, skipsFormats, withGlobals} = generateValidators(
-    roots,
+    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, documents.linked)}))],
     documents.linked,
     documents.root,
     new Set([...taken, ...imported]),
@@ -155,6 +159,7 @@ export function printValidators(
     ...roots.map(
       ({name}, i) => `export const ${name}: ${validator}<${name}> = /* @__PURE__ */ validator("${name}", ${checks[i]})`,
     ),
+    ...(bodies.length ? [printBodies(bodies, validator, checks.slice(roots.length))] : []),
     ...named(INTERFACES).split('\n\n'),
     withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
     ...declarations,
@@ -164,6 +169,42 @@ export function printValidators(
     ...comments,
     ...printed.map(_ => `// prettier-ignore\n${_}${semi && /^(?:(?:export )?const|let) /.test(_) ? ';' : ''}`),
   ]
+}
+
+/**
+ * A value next to the type `operations`, with a validator where that has the type of a JSON body:
+ * `operations.getPet.responses[200].content["application/json"]`
+ */
+function printBodies(bodies: Body[], validator: string, checks: string[]): string {
+  type Tree = Map<string, Tree | string>
+  const tree: Tree = new Map()
+  bodies.forEach(({name, keys}, i) => {
+    let at = tree
+    for (const key of keys.slice(0, -1)) {
+      at.set(key, at.get(key) ?? new Map())
+      at = at.get(key) as Tree
+    }
+    const path = (keys: string[]) =>
+      keys.map(_ => `[${/^(0|[1-9]\d{0,14})$/.test(_) ? _ : JSON.stringify(_)}]`).join('')
+    // (which may be left out)
+    const type =
+      keys[1] === 'requestBody'
+        ? `NonNullable<operations${path(keys.slice(0, 2))}>${path(keys.slice(2))}`
+        : `operations${path(keys)}`
+    // (`as` tells the type also to `isolatedDeclarations`)
+    at.set(
+      keys[keys.length - 1],
+      `/* @__PURE__ */ validator(${JSON.stringify(name)}, ${checks[i]}) as ${validator}<${type}>`,
+    )
+  })
+  const print = (tree: Tree, indent: string): string =>
+    `{\n${[...tree]
+      .map(
+        ([key, _]) =>
+          `${indent}  ${key === '__proto__' ? '["__proto__"]' : JSON.stringify(key)}: ${typeof _ === 'string' ? _ : print(_, `${indent}  `)}`,
+      )
+      .join(',\n')}\n${indent}}`
+  return `export const operations = ${print(tree, '')}`
 }
 
 /** The schema that a type is for, as it was written, or why (also in src/cli.ts, which knows our output by this) there is none */
@@ -215,9 +256,9 @@ function isUseOf(schema: unknown, name: string, linked: Linked): boolean {
       .replace(/[^\p{L}\p{N}]/gu, '')
       .toLowerCase()
   // (a definition has its own name, unless what it refers to has a title)
-  const [holder, key] = pointerOf(schema as object)?.slice(-2) ?? []
+  const [parent, holder, key] = [undefined, undefined, ...(pointerOf(schema as object) ?? [])].slice(-3)
   const isNamed =
-    /^(?:definitions|\$defs)$/.test(holder ?? '') &&
+    (/^(?:definitions|\$defs)$/.test(holder ?? '') || (parent === 'components' && holder === 'schemas')) &&
     (letters(key) === letters(name) || [...targets].every(_ => _.title === undefined))
   if (!rest.length || isNamed) {
     return false
@@ -232,10 +273,11 @@ function follow(schema: unknown, linked: Linked): unknown {
   const seen = new Set<unknown>()
   while (isPlainObject(schema) && !seen.has(schema)) {
     seen.add(schema)
-    const [key, ...others] = Object.keys(schema as object).filter(_ => !isSilent(_, schema, linked))
-    const target =
-      key === '$ref' && !others.length ? linked.links.get((schema as {$ref: string}).$ref)?.target : undefined
-    if (!target) {
+    const {$ref, type} = schema as {$ref?: string; type?: unknown}
+    const target = linked.links.get($ref!)?.target
+    const isSame = (key: string) =>
+      key === '$ref' || (key === 'type' && isDeepEqual(type, (target?.node as {type?: unknown} | undefined)?.type))
+    if (!target || !Object.keys(schema as object).every(_ => isSame(_) || isSilent(_, schema, linked))) {
       break
     }
     schema = target.node

@@ -281,6 +281,31 @@ suite('references within a document', () => {
     expect(await compile(schema as JSONSchema, 'Root')).toContain('type List1 = [List1, ...List1[]];')
   })
 
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
+  test('a definition in its own `anyOf` or `oneOf` compiles, or the error names it', async () => {
+    const A = {$ref: '#/definitions/A'}
+    const B = {$ref: '#/definitions/B'}
+    const compiled = (definition: unknown, others = {}) =>
+      compile({properties: {b: B}, definitions: {B: definition, ...others}} as JSONSchema, 'Root')
+    const fine = {type: 'object', anyOf: [B, {required: ['a']}]}
+    expect(await compiled(fine)).toContain('b?: B;')
+    const list = {anyOf: [{type: 'object', anyOf: {$ref: '#/definitions/B/anyOf'}}, {required: ['a']}]}
+    expect(await compiled(list)).toContain('b?: B;')
+
+    const cause = 'The cause may be a schema that is in its own "anyOf" or "oneOf", which has no end: '
+    const endless = {type: ['object', 'null'], anyOf: [A, {type: 'object', oneOf: [A]}]}
+    for (const [definition, others, places] of [
+      [{type: ['object', 'null'], anyOf: [B, {type: 'object', oneOf: [B]}]}, {}, '#/definitions/B'],
+      [{items: {type: 'number'}, anyOf: [B, {type: 'string', anyOf: [B]}]}, {Alias: B}, '#/definitions/B'],
+      [{anyOf: [{...B, type: ['boolean', 'number', 'integer']}]}, {}, '#/definitions/B'],
+      [fine, {A: endless}, '#/definitions/B, #/definitions/A'],
+    ] as const) {
+      const error = await compiled(definition, others).then(String, _ => _)
+      expect(error).toBeInstanceOf(RangeError)
+      expect(error.message).toEndWith(cause + places)
+    }
+  })
+
   test('an anchor in a nullable schema with a $ref', async () => {
     const schema = {
       properties: {a: {$ref: '#z'}},
