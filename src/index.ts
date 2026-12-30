@@ -734,5 +734,7 @@ function optionsKey(options: Options): string | undefined {
 
 export {defineConfig} from './defineConfig'
 export type {Config, FileConfig, FunctionConfig} from './defineConfig'
+export {vitePlugin} from './vite'
+export type {VitePlugin} from './vite'
 export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'

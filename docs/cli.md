@@ -53,6 +53,22 @@ npx json2ts --check  # fail if they aren't, for CI
 - [Node.js runs the config](https://nodejs.org/api/typescript.html), and the `.ts` and `.json` files that it imports. It can't run enums, or the `paths` of a `tsconfig.json`.
 - The config is code, so don't run `json2ts` without an input in a directory that you don't trust.
 
+### With Vite
+
+The plugin generates what the config file lists before a build, and keeps it up to date while the dev server runs. Mistakes in a schema fail the build, and show up on the page as you develop.
+
+```js
+// vite.config.ts
+import {defineConfig} from 'vite'
+import {vitePlugin as json2ts} from 'json-schema-to-typescript'
+
+export default defineConfig({plugins: [json2ts()]})
+```
+
+The config file has to be in Vite's `root`, or in the directory that you run Vite in.
+
+### Without the config file
+
 If you pass an input, or any other flag, the config isn't used. For a schema on standard input, pass a dash: `cat foo.json | npx json2ts - > foo.d.ts`.
 
 ## Mistakes in a schema
