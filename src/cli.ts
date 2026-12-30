@@ -305,7 +305,8 @@ async function main(argv: minimist.ParsedArgs) {
     await run()
     const written = new Set(results.flatMap(([, outputPath]) => outputPath || []))
     if (written.size) {
-      printSuccess(`Wrote ${describeFiles(written, results)}`, written, console.error) // (a script may use its stdout)
+      // (not to standard error: some tools take a command that writes there for one that failed, such as Rush)
+      printSuccess(`Wrote ${describeFiles(written, results)}`, written, console.log)
     }
   } catch (e) {
     printError(e)
@@ -1277,6 +1278,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --exportSchema, --exportSchema=ajv
       Export the schema too, as a constant (PersonSchema for Person), to check data
       with. 'ajv' gives it the type that Ajv needs. The output is a .ts file then.
+      With --validators, Person then works as the schema of a tool for an AI model.
   --inferStringEnumKeysFromValues
       Create enums from JSON enums instead of union types
   --formatTypes.FORMAT=TYPE

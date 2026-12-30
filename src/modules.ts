@@ -40,18 +40,19 @@ export interface SchemaOfType {
  * The finished output: types and what they import and, with `exportSchema`, the schemas
  *
  * @param types what `generate` returns
- * @param validators what `printValidators` returns
+ * @param printValidators gets the names of the constants for `schemas`, and returns the validators
  */
 export function toModule(
   types: string[],
   imports: string[],
   schemas: SchemaOfType[],
   options: Options,
-  validators: string[] = [],
+  printValidators: (names: string[]) => string[] = () => [],
 ): string {
   const {bannerComment, exportSchema} = options
   const style = options.style as Style
   const constants: string[] = []
+  let constantNames: string[] = []
   if (exportSchema) {
     const taken = new Set([...namesIn([bannerComment, ...imports].join('\n')), ...types.flatMap(namesDeclaredIn)])
     const nameLike = (wanted: string) => {
@@ -73,6 +74,7 @@ export function toModule(
     for (const _ of [...byType, ...schemas.filter(_ => _.name !== undefined)]) {
       names.set(_, nameLike(`${_.name ?? _.typeName}Schema`))
     }
+    constantNames = schemas.map(_ => names.get(_)!)
     for (const _ of schemas) {
       const {schema, typeName} = _
       const type = ajvType && `${ajvType}<${typeName}>`
@@ -80,7 +82,7 @@ export function toModule(
     }
   }
   const header = [bannerComment, ...imports].filter(Boolean).join('\n')
-  return toFile([header, ...types, ...validators, ...constants], style)
+  return toFile([header, ...types, ...printValidators(constantNames), ...constants], style)
 }
 
 /**

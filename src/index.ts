@@ -97,6 +97,7 @@ export interface Options {
   /**
    * Export the schema too, as a constant that is called after its type: `PersonSchema` for `Person`. It includes what
    * `$ref`s to other files lead to. With `'ajv'`, its type tells [Ajv](https://ajv.js.org) which type it checks for.
+   * With `validators`, `Person` also hands the schema over to libraries that need it, such as for the tools of an AI model.
    *
    * The output is then more than types, so it belongs in a `.ts` file, not in a `.d.ts` one.
    */
@@ -417,15 +418,17 @@ export async function compileDocument(
   ).then(({ast, unreachableDefinitions, exportedSchema, options, reservedNames, written, time}) => {
     const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
     const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
-    const validators = written
-      ? printValidators(
-          [...types, ...interfaces, ...enums.flat()],
-          written,
-          ast,
-          options,
-          [options.bannerComment, ...declarations].join('\n'),
-        )
-      : []
+    const validators = ([name]: string[]) =>
+      written
+        ? printValidators(
+            [...types, ...interfaces, ...enums.flat()],
+            written,
+            ast,
+            options,
+            [options.bannerComment, ...declarations].join('\n'),
+            name === undefined ? undefined : {name, schema: exportedSchema},
+          )
+        : []
     const schemas = [{schema: exportedSchema, typeName: ast.standaloneName!}]
     const generated = toModule(declarations, [], schemas, options, validators)
     log('magenta', 'generator', time(), '✅ Result:', generated)
