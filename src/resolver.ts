@@ -4,6 +4,7 @@ import {ExternalTags} from './externalTypes'
 import {describeApi, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
 import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
+import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
 import type {Linked} from './validators'
 import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
@@ -24,7 +25,16 @@ import {
 import {memoize} from './memoize'
 import {nameAfterFile} from './names'
 import {cwd as workingDirectory, path} from './node'
-import {cloneDeepPlain, hasOwn, isPlainObject, log, RefError, stripExtension, UserReferenceError} from './utils'
+import {
+  cloneDeepPlain,
+  hasOwn,
+  isPlainObject,
+  log,
+  RefError,
+  stripExtension,
+  UserError,
+  UserReferenceError,
+} from './utils'
 
 export type DereferencedPaths = WeakMap<JSONSchema, string>
 
@@ -67,11 +77,13 @@ export async function dereference(
   schema: JSONSchema,
   {
     cwd,
+    exportSchema: isExported = false,
     $refOptions,
     removeOptionalIfDefaultExists = false,
     style,
   }: {
     cwd: string
+    exportSchema?: boolean | string
     $refOptions: RefOptions
     removeOptionalIfDefaultExists?: boolean
     style?: Partial<Style>
@@ -99,6 +111,8 @@ export async function dereference(
   externalDocuments?: ExternalDocuments
   /** The `$id`s that led to a file, or to `schema` itself, instead of a download, and the URLs of those files */
   documentsById: ReadonlyMap<string, string[]>
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
 }> {
   log('green', 'dereferencer', 'Dereferencing input schema:', cwd, schema)
   const rootRef = {$ref: schema.$ref} as JSONSchema // (as it was written)
@@ -168,9 +182,15 @@ export async function dereference(
   if (written !== undefined) {
     stampSource(schema, fileKey(location))
   }
+  const writtenSchema = isExported && set?.externalKey === undefined ? cloneDeepPlain(schema) : undefined
   // (two APIs in one output would both have a type `paths`)
   const isApi = !set?.isOneFile && isOpenAPI(schema)
-  const {links, documents, pointerOf, nodeAt, eachSchema} = await linkReferences(
+  if (isApi && isExported) {
+    throw new UserError(
+      'The option exportSchema is for a JSON Schema, and this is an OpenAPI document, which is no schema. To check requests and responses, use the option validators.',
+    )
+  }
+  const linked = await linkReferences(
     schema,
     location,
     read,
@@ -194,6 +214,8 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
+  const {links, documents, pointerOf, nodeAt, eachSchema} = linked
+  const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
@@ -262,6 +284,7 @@ export async function dereference(
     dereferencedSchema: markSharedNodes(dereferencedSchema),
     externalDocuments: compiledFiles && files,
     documentsById,
+    exportedSchema,
     written: writtenDocuments,
   }
 }

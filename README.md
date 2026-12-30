@@ -78,7 +78,7 @@ import {defineConfig} from 'json-schema-to-typescript'
 export default defineConfig({input: 'schemas', output: 'types'})
 ```
 
-Then `npx json2ts` generates the types, `npx json2ts --watch` keeps them up to date, and `npx json2ts --check` checks them in CI.
+Then `npx json2ts` generates the types, `npx json2ts --watch` keeps them up to date, and `npx json2ts --check` checks them in CI. There is also a [Vite plugin](docs/cli.md#with-vite).
 
 From [code](docs/api.md):
 

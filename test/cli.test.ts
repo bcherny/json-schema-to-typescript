@@ -1427,8 +1427,20 @@ suite('CLI', () => {
   cliErrorTest(
     '--validators with a .d.ts output is an error',
     'node dist/src/cli.js ./test/resources/ReferencedType.json ./test/resources/Validators.d.ts --validators',
-    "--validators writes code, which a .d.ts file can't have. Use --output ./test/resources/Validators.ts instead.",
+    `"./test/resources/Validators.d.ts" can't hold the code that validators adds, as a .d.ts file has no values. Use "./test/resources/Validators.ts" instead.`,
   )
+
+  test('--validateFormats is up to the schema, unless it is given', async () => {
+    const generate = async (schema: string, flags = '') =>
+      (await run(`node ${CLI} --validators ${flags}`, schema)).stdout
+    const [older, newer] = ['draft-07', 'draft/2020-12'].map(
+      _ => `{"$schema": "https://json-schema.org/${_}/schema", "type": "string", "format": "date"}`,
+    )
+    expect(await generate(older)).toContain('isDate(')
+    expect(await generate(newer)).not.toContain('isDate(')
+    expect(await generate(newer, '--validateFormats')).toContain('isDate(')
+    expect(await generate(older, '--no-validateFormats')).not.toContain('isDate(')
+  })
 
   test('--validators writes .ts files to a directory, and replaces none that somebody wrote', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'validators-'))
@@ -1451,15 +1463,17 @@ suite('CLI', () => {
       expect((await generate('--bannerComment ""')).stderr).toBe('')
       expect((await generate('--bannerComment "// Ours"')).stderr).toBe('')
       writeFileSync(join(directory, 'schemas/env.d.ts'), 'declare const a: 1')
-      expect((await generate()).stderr).not.toContain('would become')
-      rmSync(join(directory, 'schemas/env.d.ts'))
+      expect((await generate()).stderr).toContain('skipped "schemas/env.d.ts"')
+      writeFileSync(join(directory, 'schemas/env.d.ts'), '{"title": "Env"}')
       writeFileSync(join(directory, 'schemas/a.d.json'), '{}')
-      expect((await generate()).stderr).toContain('would become "a.d.ts"')
+      expect((await generate()).stderr).toBe('')
+      expect(readdirSync(join(directory, 'out')).sort()).toEqual(['a.ts', 'env.ts', 'person.ts'])
+      rmSync(join(directory, 'schemas/env.d.ts'))
       rmSync(join(directory, 'schemas/a.d.json'))
       writeFileSync(output, '// No validator for dates yet\n')
-      expect((await generate()).stderr).toContain("doesn't look generated")
+      expect((await generate()).stderr).toContain('would be replaced')
       writeFileSync(output, 'export class Person {}')
-      expect((await generate()).stderr).toContain("doesn't look generated")
+      expect((await generate()).stderr).toContain('would be replaced')
       expect(readFileSync(output, 'utf-8')).toBe('export class Person {}')
     } finally {
       rmSync(directory, {recursive: true})

@@ -122,6 +122,25 @@ suite('json2ts with a config file', () => {
     expect(p.succeed()).toBe('Updated 2 files (N ms)\n')
   })
 
+  test('validators: true writes code that checks data, and not into a .d.ts file', () => {
+    const p = project(SCHEMAS)
+    const string = "input: () => ({type: 'string'}), validators: true"
+    p.config(`[{input: 'schemas', output: 'src', validators: true}, {${string}, output: 'code/order.ts'}]`)
+    p.succeed()
+    expect(p.read('src/person.ts')).toContain('export const Person: Validator<Person>')
+    expect(p.read('code/order.ts')).toContain('export const Order: Validator<Order>')
+    expect(p.succeed()).toBe('No types changed (N ms)\n')
+
+    p.write('src/person.ts', 'export const mine = 1')
+    expect(p.fail()).toContain('"src/person.ts" would be replaced')
+    for (const entry of [string, "input: 'schemas/person.json', validators: true"]) {
+      p.config(`{${entry}, output: 'order.d.ts'}`)
+      expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
+    }
+    p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
+    expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
+  })
+
   test('names a type after its output if nothing else names it', () => {
     const p = project()
     p.config("{input: () => ({type: 'string'}), output: 'types/order-line.d.ts'}")
@@ -331,6 +350,19 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
     await p.until(() => !!p.read('a.d.ts')?.includes('A = number'))
     p.write('schema.js', "module.exports = {type: 'number', title: 'B'}")
     await p.until(() => !!p.read('a.d.ts')?.includes('B = number'))
+  }, 60_000)
+
+  test('something in the way of the types, from the start', async () => {
+    const p = project({
+      'a.json': '{"title": "A", "type": "string"}',
+      'json2ts.config.ts': "export default {input: 'a.json', output: 'a.d.ts'}",
+    })
+    mkdirSync(join(p.top, 'a.d.ts'))
+    await p.watch()
+    expect(p.output).toContain('which is a directory')
+    expect(p.output).toContain('No types changed')
+    rmSync(join(p.top, 'a.d.ts'), {recursive: true})
+    await p.until(() => p.output.includes('Updated a.d.ts'))
   }, 60_000)
 
   test('Bun, which has no hooks', async () => {

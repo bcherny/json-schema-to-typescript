@@ -4,7 +4,7 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 // instead is a syntax error before 5.3, with `skipLibCheck` or without.
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
-import {Style, toFile} from './layout'
+import type {Style} from './layout'
 import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
@@ -38,11 +38,11 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {validateOptions} from './optionValidator'
+import {assertCanHoldCode, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
-import {generateModules, Module} from './modules'
+import {generateModules, Module, toModule} from './modules'
 import {generateOneFile} from './oneFile'
 import {allOrMistakes, explain, throwInFile} from './mistakes'
 import {printValidators} from './validatorFile'
@@ -93,6 +93,13 @@ export interface Options {
    * Create enums from JSON enums with eponymous keys
    */
   inferStringEnumKeysFromValues: boolean
+  /**
+   * Export the schema too, as a constant that is called after its type: `PersonSchema` for `Person`. It includes what
+   * `$ref`s to other files lead to. With `'ajv'`, its type tells [Ajv](https://ajv.js.org) which type it checks for.
+   *
+   * The output is then more than types, so it belongs in a `.ts` file, not in a `.d.ts` one.
+   */
+  exportSchema: boolean | 'ajv'
   /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
@@ -154,6 +161,11 @@ export interface Options {
    * `Person.is(value)`, `Person.parse(value)` and `Person.errors(value)`. The output is then a `.ts` file.
    */
   validators: boolean
+  /**
+   * With `validators`: whether they check a string's `format`, such as `date`. By default, that is up to the JSON Schema
+   * draft in `$schema`: they do, unless it is 2019-09 or later.
+   */
+  validateFormats?: boolean
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -170,6 +182,7 @@ export const DEFAULT_OPTIONS: Options = {
   declareExternallyReferenced: true,
   enableConstEnums: true,
   inferStringEnumKeysFromValues: false,
+  exportSchema: false,
   formatTypes: {},
   ignoreMinAndMaxItems: false,
   maxItems: 20,
@@ -193,6 +206,7 @@ export const DEFAULT_OPTIONS: Options = {
   undefinedOptionalProperties: false,
   unknownAny: true,
   validators: false,
+  validateFormats: undefined,
 }
 
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
@@ -212,7 +226,7 @@ export async function compileText(text: string, filename: string | null, options
     const schema = parseFileAsJSONSchema(filename, text)
     // (standard input has no name, so it gets the one that other schemas without one get)
     const name = filename === null ? 'NoName' : stripExtension(filename)
-    return await compileDocument(schema, name, allOptions, filename ?? undefined)
+    return await compileDocument(schema, name, allOptions, {file: filename ?? undefined})
   } catch (e) {
     throw explain(e, filename && path.resolve(filename), text, allOptions)
   }
@@ -239,6 +253,7 @@ export async function compileFiles(
 ): Promise<string[]> {
   validateOptions(options)
   rejectValidators(options)
+  files.forEach(_ => assertCanHoldCode(_.outputPath, options))
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -301,8 +316,16 @@ function compileSet(
         isOneFile && !options.unreachableDefinitions
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
-      const {ast, unreachableDefinitions, options: full, reservedNames} = await compiled
-      return {file, outputPath, ast, unreachableDefinitions, options: full, reservedNames: [...reservedNames.keys()]}
+      const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames} = await compiled
+      return {
+        file,
+        outputPath,
+        ast,
+        unreachableDefinitions,
+        exportedSchema,
+        options: full,
+        reservedNames: [...reservedNames.keys()],
+      }
     }),
   )
 }
@@ -363,14 +386,14 @@ function pathsFor(name: string | undefined, cwd = ''): string[] {
 }
 
 /**
- * @param file the path that `schema` was read from, if that is known
+ * @param source where `schema` was read from, if it was: it is changed then, and otherwise copied, as it is the caller's
  * @internal
  */
 export async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options>,
-  file?: string,
+  source?: {file: string | undefined},
 ): Promise<string> {
   validateOptions(options)
 
@@ -379,7 +402,8 @@ export async function compileDocument(
   // shape (e.g. `exclusiveMaximum` is never interpreted as a boolean vs. a
   // number), so this cast doesn't change runtime behavior -- see #359.
   // (not kept here, as it is no longer needed once it is parsed: see `compileToAST`)
-  const clone = () => cloneDeepPlain(schema) as JSONSchema4
+  const clone = () => (source ? schema : cloneDeepPlain(schema)) as JSONSchema4
+  const file = source?.file
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
@@ -389,7 +413,7 @@ export async function compileDocument(
     file === undefined ? stripSchemaExtension(name ?? '') : name,
     options,
     compiledFiles,
-  ).then(({ast, unreachableDefinitions, options, reservedNames, written, time}) => {
+  ).then(({ast, unreachableDefinitions, exportedSchema, options, reservedNames, written, time}) => {
     const {enums, interfaces, types} = findDeclarations(ast, unreachableDefinitions)
     const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
     const validators = written
@@ -397,11 +421,12 @@ export async function compileDocument(
           [...types, ...interfaces, ...enums.flat()],
           written,
           ast,
-          options.style,
+          options,
           [options.bannerComment, ...declarations].join('\n'),
         )
       : []
-    const generated = toFile([options.bannerComment, ...declarations, ...validators], options.style)
+    const schemas = [{schema: exportedSchema, typeName: ast.standaloneName!}]
+    const generated = toModule(declarations, [], schemas, options, validators)
     log('magenta', 'generator', time(), '✅ Result:', generated)
     return generated
   })
@@ -449,6 +474,8 @@ interface Compiled {
   externalDocuments?: ExternalDocuments
   /** Only with the `validators` option */
   written?: DereferencedDocuments
+  /** Only with `exportSchema` */
+  exportedSchema?: unknown
   time(): string
 }
 
@@ -511,13 +538,14 @@ async function parseDocument(
   if (!isUrl(set?.externalKey ?? '')) {
     nameAfterFile(schema, name, !compiledFiles.areKnown)
   }
-  const {dereferencedPaths, dereferencedSchema, externalDocuments, documentsById, written} = await dereference(
-    schema,
-    _options,
-    set,
-    _options.declareExternallyReferenced ? undefined : compiledFiles,
-    _options.validators && set === undefined,
-  )
+  const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, externalDocuments, written} =
+    await dereference(
+      schema,
+      _options,
+      set,
+      _options.declareExternallyReferenced ? undefined : compiledFiles,
+      _options.validators && set === undefined,
+    )
   if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {
       log('green', 'dereferencer', time(), '✅ No change')
@@ -553,6 +581,7 @@ async function parseDocument(
     unreachableDefinitions: parsedDefinitions,
     reservedNames: definitionNames(normalized, _options),
     documentsById,
+    exportedSchema,
     options: _options,
     externalDocuments,
     written,
@@ -758,5 +787,7 @@ function optionsKey(options: Options): string | undefined {
 
 export {defineConfig} from './defineConfig'
 export type {Config, FileConfig, FunctionConfig} from './defineConfig'
+export {vitePlugin} from './vite'
+export type {VitePlugin} from './vite'
 export {UserError, ValidationError} from './utils'
 export type {FileInfo, Parser, RefOptions, Resolver} from './files'

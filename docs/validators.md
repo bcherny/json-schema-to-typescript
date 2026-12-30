@@ -6,6 +6,8 @@ Types are gone when your program runs, so they can't tell whether a request or a
 npx json2ts -i person.json -o person.ts --validators
 ```
 
+In a [config file](cli.md#config-file) or in code, set `validators: true`.
+
 Each type then comes with a value of the same name. The file needs no package at run time, and is a `.ts` file, because a `.d.ts` file can't have code in it.
 
 ```ts
@@ -44,7 +46,11 @@ A validator checks what the schema says. The type can say something else:
 - **`tsType` and `formatTypes`.** Data isn't converted. If they make a date a `Date`, it is still a string.
 - **`additionalProperties: false`, the option.** It only changes the types. Write `"additionalProperties": false` in the schema.
 
-A `format`, such as `email`, isn't checked, as the specification leaves that open. Use a `pattern`.
+## Formats
+
+These values of `format` are checked: `date`, `date-time`, `time`, `email`, `uri` and `uuid`. Dates and times are as in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6), so a time needs a time zone: `2026-12-30T12:00:00Z`. For others, use a `pattern`.
+
+If your schema's `$schema` is draft 2019-09 or later, formats are **not** checked, because [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) wants that off by default. Turn it on with `--validateFormats` (`validateFormats: true`), or off for every draft with `--no-validateFormats`.
 
 ## Schemas that you didn't write
 

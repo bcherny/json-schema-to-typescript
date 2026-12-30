@@ -363,6 +363,13 @@ suite('keywords as older drafts and OpenAPI have them', () => {
     const $schema = 'http://json-schema.org/draft-07/schema#'
     expect(await valid({$schema, divisibleBy: 2, disallow: ['number', 'admin']}, [3])).toEqual([3])
     expect(await valid({disallow: true}, [3])).toEqual([3])
+    // Other names for the drafts that have them, and a mistake in one that does
+    for (const older of ['http://json-schema.org/draft-02/schema#', 'http://json-schema.org/schema#']) {
+      expect(await valid({$schema: older, divisibleBy: 2}, [2, 3])).toEqual([2])
+    }
+    const draft3 = 'http://json-schema.org/draft-03/schema#'
+    await expect(rootOf({$schema: draft3, disallow: ['string', 'int']})).rejects.toThrow('"int"')
+    await expect(rootOf({$schema: draft3, disallow: true})).rejects.toThrow('"disallow" must be')
   })
 
   test('required: true in a property makes it required', async () => {
@@ -430,6 +437,11 @@ suite('patterns', () => {
     expect(await valid({pattern: '^a{1\\,2}$'}, ['a{1,2}', 'a'])).toEqual(['a{1,2}'])
     const pairs = '^(?:[\\w\\ ]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])+$'
     expect(await valid({pattern: pairs}, ['hi 😀', '!'])).toEqual(['hi 😀'])
+    const range = '^[\\uD83D\\uDE00-\\uD83D\\uDE4F\\_]+$'
+    expect(await valid({pattern: range}, ['😀_', 'a'])).toEqual(['😀_'])
+    expect(await valid({pattern: '^[\\w\\ \\uD83D\\uDE00]$'}, ['😀', '!'])).toEqual(['😀'])
+    expect(await valid({pattern: '^[\\p{L}\\{\\,\\}]+$'}, ['é{,}', '1'])).toEqual(['é{,}'])
+    expect(await valid({pattern: '^[{\\,]\\{\\,.\\}$'}, ['{{,😀}', ',{,ab}'])).toEqual(['{{,😀}'])
     // An emoji is one character
     expect(await valid({pattern: '^.\\@[😀😁]$'}, ['😀@😁', 'a@b'])).toEqual(['😀@😁'])
     await expect(rootOf({pattern: '\\p{Nothing}'})).rejects.toThrow('is not a regular expression')
@@ -468,6 +480,76 @@ suite('large unions', () => {
       {kind: 120, value: 1},
     ]
     expect(await valid({oneOf: members}, values)).toEqual([values[0], values[2]])
+  })
+})
+
+test('go together with exportSchema, whose constants have names of their own', async () => {
+  const schema = {
+    title: 'Person',
+    type: 'object',
+    properties: {a: {title: 'PersonSchema', type: 'object', properties: {b: {type: 'string', minLength: 2}}}},
+  } as const
+  for (const exportSchema of [true, 'ajv'] as const) {
+    const code = await compile(schema, 'A', {validators: true, exportSchema})
+    expect(code).toMatch(/^export const PersonSchema1: /m)
+    const {Person, PersonSchema} = loadValidators(code)
+    expect([Person.is({a: {b: 'c'}}), PersonSchema.is({b: 'cd'})]).toEqual([false, true])
+  }
+})
+
+suite('formats', () => {
+  const [draft7, draft2020] = [
+    'http://json-schema.org/draft-07/schema#',
+    'https://json-schema.org/draft/2020-12/schema',
+  ]
+  const values = ['2026-12-30', '2026-02-30', 'yesterday', 1]
+  const right = ['2026-12-30', 1]
+
+  // (test/conformance/validators.js has the official test cases)
+  test('are checked in the drafts that want them to be, or as the option says', async () => {
+    const date = {format: 'date'}
+    expect(await valid(date, values)).toEqual(right)
+    expect(await valid({$schema: draft7, ...date}, values)).toEqual(right)
+    expect(await valid({$schema: draft2020, ...date}, values)).toEqual(values)
+    expect(await valid({$schema: draft2020, ...date}, values, {validateFormats: true})).toEqual(right)
+    expect(await valid(date, values, {validateFormats: false})).toEqual(values)
+    expect(await valid({format: 'toString'}, ['a'])).toEqual(['a'])
+  })
+
+  test('are checked beside other keywords', async () => {
+    expect(await valid({anyOf: [{format: 'date'}, {const: 'yesterday'}]}, values)).toEqual([
+      '2026-12-30',
+      'yesterday',
+      1,
+    ])
+    expect(await valid({type: 'string', nullable: true, format: 'date'}, [...values, null])).toEqual([
+      '2026-12-30',
+      null,
+    ])
+    const definitions = {Text: {type: 'string'}}
+    expect(await valid({$ref: '#/definitions/Text', format: 'date', definitions}, values)).toEqual(['2026-12-30'])
+  })
+
+  test('a comment says if they are not checked, unless that was asked for', async () => {
+    const compiled = (schema: object, options?: Partial<Options>) =>
+      compile(schema, 'A', {validators: true, ...options})
+    const newer = {$schema: draft2020, type: 'string', format: 'date'}
+    expect(await compiled(newer)).toContain("// Formats, such as date, aren't checked")
+    for (const code of [
+      await compiled(newer, {validateFormats: false}),
+      await compiled(newer, {validateFormats: true}),
+      await compiled({...newer, format: 'color'}),
+      await compiled({type: 'string', format: 'date'}),
+    ]) {
+      expect(code).not.toContain('// Formats')
+    }
+  })
+
+  test('make two schemas with one type differ', async () => {
+    const Id = {title: 'Id', type: 'object', properties: {a: {type: 'string', format: 'uuid'}}}
+    const other = {...Id, properties: {a: {type: 'string', format: 'email'}}}
+    const code = await compile({type: 'object', properties: {x: Id, y: other}}, 'Root', {validators: true})
+    expect(code).toMatch(/No validator for Id|export const Id1/)
   })
 })
 
@@ -529,6 +611,41 @@ suite('errors', () => {
       unevaluatedProperties: false,
     })
     expect(root.errors({a: 'a', x: 1, zzz: 1}).map(_ => _.path)).toEqual([['x'], ['zzz']])
+  })
+
+  test('say what a format wants', async () => {
+    const root = await rootOf({type: 'object', properties: {born: {type: 'string', format: 'date'}}})
+    expect(root.errors({born: 'yesterday'})).toEqual([{message: 'must be a date, such as 2026-12-30', path: ['born']}])
+  })
+
+  test('blame no key that the right kind, number or list would allow', async () => {
+    const $schema = 'https://json-schema.org/draft/2020-12/schema'
+    const root = await rootOf({
+      $schema,
+      type: 'object',
+      properties: {kind: {enum: ['a', 'b']}, x: {type: 'string'}},
+      required: ['kind'],
+      allOf: ['a', 'b'].map(kind => ({
+        if: {properties: {kind: {const: kind}}, required: ['kind']},
+        then: {properties: {[`size${kind}`]: {}}},
+      })),
+      unevaluatedProperties: false,
+    })
+    expect(root.errors({kind: 'A', sizea: 1}).map(_ => _.path)).toEqual([['kind']])
+    expect(root.errors({kind: 'a', sizeb: 1}).map(_ => _.path)).toEqual([['sizeb']])
+    expect(root.is({kind: 'a', sizea: 1})).toBe(true)
+    const list = await rootOf({$schema, contains: {type: 'number'}, unevaluatedItems: false})
+    expect(list.errors(['1']).map(_ => _.path)).toEqual([[]])
+    expect(list.errors([1, '1']).map(_ => _.path)).toEqual([[1]])
+    const dependent = await rootOf({
+      $schema,
+      type: 'object',
+      required: ['card'],
+      properties: {card: {}},
+      dependentSchemas: {card: {properties: {address: {}}}},
+      unevaluatedProperties: false,
+    })
+    expect(dependent.errors({address: 1}).map(_ => _.path)).toEqual([['card']])
   })
 
   test('blame no member if several are as close, in any order', async () => {
@@ -597,6 +714,7 @@ suite('which types get a validator', () => {
       definitions: {Thing},
     })
     expect(used.Thing?.is({q: 'b'}) ?? true).toBe(true)
+    const unique = {uniqueItems: true, format: 'set'}
     // A definition that adds to one with a similar name has its own, and so has one with nothing to check beside its $ref
     const definitions = {
       UserV1: {...Thing},
@@ -612,6 +730,18 @@ suite('which types get a validator', () => {
     const others = await validatorsOf({type: 'object', properties, definitions: structuredClone(definitions)})
     expect(Object.keys(others)).toEqual(expect.arrayContaining(['UserV2', '社員', 'Same']))
     expect(others.UserV2.is({})).toBe(false)
+    // But one that takes over the title of the other has no name of its own
+    const titled = await validatorsOf({
+      type: 'object',
+      properties: {a: {$ref: '#/definitions/StrictThing'}, tags: {$ref: '#/definitions/Tags', ...unique}},
+      definitions: {
+        Thing: {title: 'Thing', ...Thing},
+        StrictThing: {$ref: '#/definitions/Thing', minProperties: 2},
+        Tags: {type: 'array', items: {type: 'string'}},
+      },
+    })
+    expect(titled.Thing?.is({q: 'b'}) ?? true).toBe(true)
+    expect(titled.Tags?.is(['a', 'a']) ?? true).toBe(true)
   })
 
   test('recursive types with similar names', async () => {

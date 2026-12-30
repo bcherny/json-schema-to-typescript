@@ -942,6 +942,10 @@ suite('files', () => {
 })
 
 suite('validators', () => {
+  test('exportSchema is an error that leads here', async () => {
+    await expect(generate(PETS, {exportSchema: true})).rejects.toThrow('use the option validators')
+  })
+
   test('a status that is no number', async () => {
     const response = {description: 'OK', ...JSON_OF({type: 'string'})}
     const get = {operationId: 'a', responses: {'007': response, 200: response}}

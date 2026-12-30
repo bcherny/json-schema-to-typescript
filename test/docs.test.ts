@@ -34,7 +34,7 @@ const isProgram = ({language, code}: Example) =>
   language === 'js' || (language === 'ts' && /^import (?!type )/m.test(code))
 
 // What `./types/person.js` is in the examples. (The test below checks that we generate it.)
-const PERSON = examples.get('README.md')!.find(_ => _.language === 'ts')!.code
+const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
 // And `./person.js`, with validators
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
 // And `./api.js`
@@ -50,7 +50,7 @@ declare function loadSchema(url: string): Promise<string>
   const files = scripts.map(({place}) => resolve(`${place.replace(/\W/g, '-')}.mts`))
   const sources = new Map([
     ...scripts.map(({code}, i) => [files[i], code.includes('import ') ? code : PRELUDE + code] as const),
-    [resolve('types/person.d.ts'), PERSON],
+    [resolve('types/person.ts'), PERSON],
   ])
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
