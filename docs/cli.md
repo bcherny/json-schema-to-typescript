@@ -6,7 +6,7 @@
 # one file, JSON or YAML
 npx json2ts -i foo.json -o foo.d.ts
 
-# stdin and stdout
+# stdin (JSON or YAML) and stdout
 cat foo.json | npx json2ts > foo.d.ts
 
 # a directory, or a glob (quote it, so that your shell doesn't expand it)

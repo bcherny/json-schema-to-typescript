@@ -1554,7 +1554,8 @@ function parseSchema(
       (options.removeOptionalIfDefaultExists &&
         !isBoolean(value) &&
         'default' in value &&
-        !schema[Api]?.isDefaultOptional),
+        !schema[Api]?.isDefaultOptional &&
+        !schema[Api]?.withoutDefault?.has(key)),
     isUnreachableDefinition: false,
     defaultText: defaultTextOf(schema.properties!, key),
     siblingPatterns,

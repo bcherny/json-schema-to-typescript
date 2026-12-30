@@ -3,7 +3,7 @@ import {createInput, createOutput} from './editors'
 import {EXAMPLES} from './examples'
 import {formatJSON, isYAML} from './language'
 import {fromHash, State, toHash, TooLarge} from './link'
-import {Option, Options, OPTIONS, toCommand, Value} from './options'
+import {defaultOf, Option, Options, OPTIONS, toCommand, Value} from './options'
 import type {Problem, Response} from './protocol'
 
 declare const COMMIT: string
@@ -44,6 +44,7 @@ function update() {
   picker.value = example?.id ?? ''
   $('format').hidden = isYAML(text)
   $('command').textContent = toCommand(options, isYAML(text))
+  showOptions('additionalProperties') // (whose default is up to the document)
   compile(text, options, hosts)
   saveLater()
 }
@@ -287,7 +288,8 @@ const controls = OPTIONS.map(option => {
   control.element.addEventListener('change', () => {
     const value = control.get()
     const {[option.key]: _, ...others} = options
-    options = value === undefined || value === option.default ? others : {...others, [option.key]: value}
+    const isDefault = value === option.default && option.key !== 'additionalProperties'
+    options = value === undefined || isDefault ? others : {...others, [option.key]: value}
     update()
   })
   return {option, control}
@@ -317,9 +319,9 @@ function createControl({key, default: standard, choices}: Option): {
   return {element, get: () => element.checked, set: value => (element.checked = Boolean(value))}
 }
 
-function showOptions() {
-  for (const {option, control} of controls) {
-    control.set(options[option.key] ?? option.default)
+function showOptions(only?: string) {
+  for (const {option, control} of controls.filter(_ => only === undefined || _.option.key === only)) {
+    control.set(options[option.key] ?? defaultOf(option, input.text()))
   }
 }
 

@@ -661,6 +661,14 @@ suite('CLI', () => {
     '{"type": nope',
   )
 
+  cliTest(
+    'YAML on stdin',
+    `node ${CLI}`,
+    ({stdout}) => expect(stdout).toContain('a?: string;'),
+    '# A schema\ntitle: A\nproperties:\n  a: {type: string}',
+    STDIN_CWD,
+  )
+
   // A $ref to a file that does not exist: the resolver's message names the file, which is
   // all the user needs; the error's stack and fields (code, source, toJSON…) are noise
   cliFailTest(

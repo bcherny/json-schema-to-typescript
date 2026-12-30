@@ -79,6 +79,8 @@ A `format`, such as `email` or `date-time`, isn't checked unless you pass `--val
 
 A schema that is `required` and `readOnly` is asked for in requests too, although only responses have to have it.
 
+The property that a [`discriminator`](https://spec.openapis.org/oas/v3.1.1.html#discriminator-object) names is asked for even if the document doesn't say that it is `required`, since OpenAPI needs it to tell the schemas apart.
+
 ## Switch from openapi-typescript
 
 Replace the package and the command, and generate the file again:
@@ -125,5 +127,6 @@ Its other options have no counterpart yet, such as `--read-write-markers`, `--ex
 - A schema that is only another name for one, or only `true`, has no type of its own. Use `components['schemas']['Alias']`.
 - With `--inferStringEnumKeysFromValues`, a discriminator gets an enum of its own in each schema.
 - With `--imports`, an API and the schemas next to it only share types if they are compiled with the same `additionalProperties`. So pass `--no-additionalProperties` or `--additionalProperties` for both. A discriminator has no say in the types of a schema that is imported.
+- A [`tsType`](json-schema.md#choose-the-type-yourself) in the document can only be [a simple type](validators.md#schemas-that-you-didnt-write), as such documents often come from somebody else.
 - Each API needs an output of its own. With [several inputs in one output](cli.md#many-schemas-one-output), only the schemas are there that another file refers to.
 - For OpenAPI 2 (Swagger), `npx json2ts -i swagger.json --unreachableDefinitions` types the schemas, but not the paths. To get those, [convert it to OpenAPI 3](https://github.com/swagger-api/swagger-converter) first.

@@ -666,7 +666,13 @@ const MAX_YAML_MESSAGE = 1000
 
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
-  if (filename != null && (filename.endsWith('.yaml') || filename.endsWith('.yml'))) {
+  // (standard input has no name to go by. An error in what starts like JSON is best explained as one in JSON)
+  const isYAML =
+    filename == null
+      ? !/^\s*[{["<]/.test(contents) && /^['"]?[\w$-]+['"]?:(\s|$)/m.test(contents)
+      : filename.endsWith('.yaml') || filename.endsWith('.yml')
+  const source = filename == null ? 'from standard input' : `in file "${filename}"`
+  if (isYAML) {
     const yaml = jsYaml()
     const load = (text: string) => yaml.load(text, {schema: jsYaml4Schema(yaml)}) as JSONSchema4
     try {
@@ -681,7 +687,7 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
         }
       }
       // js-yaml's message carries the reason, the position and a caret under the offending line
-      throw new SyntaxMistake(`Error parsing YAML in file "${filename}": ${messageOf(e)}`, 'YAML')
+      throw new SyntaxMistake(`Error parsing YAML ${source}: ${messageOf(e)}`, 'YAML')
     }
   }
   try {
@@ -690,10 +696,7 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
     // JSON.parse's message quotes the text around the error (a line break in it would break the
     // line) and, where it can, says the line and column
     const reason = messageOf(e).replace(/[\r\n]/g, c => (c === '\n' ? '\\n' : '\\r'))
-    throw new SyntaxMistake(
-      `Error parsing JSON ${filename == null ? 'from standard input' : `in file "${filename}"`}: ${reason}`,
-      'JSON',
-    )
+    throw new SyntaxMistake(`Error parsing JSON ${source}: ${reason}`, 'JSON')
   }
 }
 

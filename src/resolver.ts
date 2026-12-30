@@ -1,8 +1,16 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {describeApi, dropSharedDefaults, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
+import {
+  describeApi,
+  dropSharedDefaults,
+  isOpenAPI,
+  markSharedDefaults,
+  readDiscriminators,
+  useTitlesAsComments,
+} from './openapi'
 import type {Style} from './layout'
+import {isOneType} from './typeText'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
@@ -218,13 +226,17 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
-  const {links, documents, pointerOf, nodeAt, eachSchema} = linked
+  const {links, documents, pointerOf, nodeAt, eachSchema, keep} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
-    readDiscriminators(api, links, nodeAt)
+    eachSchema(assertSafe)
+    readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
+    if (removeOptionalIfDefaultExists) {
+      eachSchema(markSharedDefaults)
+    }
     schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
     documents.find(_ => _.root === api)!.root = schema
   }
@@ -300,6 +312,15 @@ export async function dereference(
   }
 }
 
+/** API documents often come from somebody else, and their types are mostly written to a `.ts` file, which can hold code */
+function assertSafe({tsType}: JSONSchema): void {
+  if (typeof tsType === 'string' && !isOneType(tsType)) {
+    throw new UserError(
+      `The tsType ${JSON.stringify(tsType)} is not a type that an OpenAPI document may have. As such documents often come from somebody else, only simple types are allowed. Give this one a name in a file of your own, and refer to that, as in import('./my-types').MyType.`,
+    )
+  }
+}
+
 /** Links the documents once more, without a change to what they say */
 async function linkWritten(
   root: unknown,
@@ -316,7 +337,7 @@ async function linkWritten(
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
   if (isOpenAPI(root)) {
-    readDiscriminators(root, linked.links, linked.nodeAt)
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
   }
   return {
     linked,
@@ -325,7 +346,10 @@ async function linkWritten(
       pointer
         .split('/')
         .slice(1)
-        .reduce<any>((node, _) => node?.[_.replace(/~1/g, '/').replace(/~0/g, '~')], roots.get(file)),
+        .reduce<any>(
+          (node, _) => (linked.asWritten.get(node) ?? node)?.[_.replace(/~1/g, '/').replace(/~0/g, '~')],
+          roots.get(file),
+        ),
   }
 }
 
