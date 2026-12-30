@@ -4,6 +4,11 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.2.0
+
+- **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
+- **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
+
 ## 18.1.0
 
 - **Check data with your types.** Types can't tell whether a request or a file has the right shape, since they are gone when your program runs. With `--validators`, or `validators: true` in code or a config file, the output also has the code that checks it, dates and emails included. You need no other package. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md).
@@ -70,7 +75,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
-To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
+To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead, which is also in the package as `docs/upgrading.md`):
 
 1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
 2. Delete the old output and generate it again. Fix the mistakes that are now errors.
