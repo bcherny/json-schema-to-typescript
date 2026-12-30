@@ -139,6 +139,38 @@ function holdsData(key: string): boolean {
   )
 }
 
+/** The draft that a schema says it is written for, with 8 for 2019-09 and 9 for 2020-12. Undefined if it doesn't say */
+function draftOf(schema: unknown): number | undefined {
+  const $schema = isNode(schema) ? schema.$schema : undefined
+  const [, old, year] =
+    /^https?:\/\/json-schema\.org\/(?:draft-0([3-7])|draft\/(2019-09|2020-12))\//.exec(String($schema)) ?? []
+  return old ? Number(old) : year ? (year === '2019-09' ? 8 : 9) : undefined
+}
+
+/** The first draft that has a keyword. (Older ones allow anything there, and Ajv nothing) */
+const NEW_KEYWORDS = new Map([
+  ...['const', 'contains', 'propertyNames'].map(_ => [_, 6] as const),
+  ...['if', 'then', 'else'].map(_ => [_, 7] as const),
+  ...['dependentRequired', 'dependentSchemas', 'maxContains', 'minContains'].map(_ => [_, 8] as const),
+  ...['unevaluatedItems', 'unevaluatedProperties'].map(_ => [_, 8] as const),
+  ['prefixItems', 9],
+])
+
+/** Whether a keyword that is right in one draft isn't, or says something else, in another */
+function isChanged(key: string, value: unknown, from: number, to: number): boolean {
+  switch (key) {
+    case 'exclusiveMaximum':
+    case 'exclusiveMinimum':
+      return typeof value === 'boolean' ? from < 6 && to >= 6 : from >= 6 && to < 6
+    case 'items':
+      return Array.isArray(value) && from < 9 && to === 9
+    default: {
+      const first = NEW_KEYWORDS.get(key)
+      return first !== undefined && from >= first && to < first
+    }
+  }
+}
+
 /** The reference as it was before we resolved it */
 function asWritten({$ref, written}: Reference): Node {
   return written ? {[written.keyword]: written.$ref} : {$ref}
@@ -163,9 +195,11 @@ class Bundler {
   private parents = new Set<unknown>()
   /** Whether what is converted is where it was written */
   private isInMain = true
+  /** The file that it is from, if not */
+  private document: Document
 
   constructor(private readonly linked: Linked) {
-    this.main = linked.documents[0]
+    this.main = this.document = linked.documents[0]
     const targets = targetsOf(linked)
     this.tellKind = kindTeller(linked, targets)
     const root = isNode(this.main.root) ? this.main.root : {}
@@ -224,6 +258,9 @@ class Bundler {
     }
     const node = value as Node
     const isRoot = node === this.main.root
+    if (kind === 'schema' && !this.isInMain) {
+      this.assertSameMeaning(node)
+    }
     const copy: Node = {}
     let target: unknown
     const reference = this.referenceOf(node)
@@ -255,6 +292,18 @@ class Bundler {
     }
     const converted = isPlainObject(target) ? {...(target as object), ...copy} : copy
     return kind === 'schema' ? this.withoutDynamicRef(node, converted) : converted
+  }
+
+  /** Validators read all of a schema by the rules of one draft */
+  private assertSameMeaning(node: Node): void {
+    const from = draftOf(this.document.root)
+    const to = draftOf(this.main.root)
+    const key = from !== undefined && to !== undefined && Object.keys(node).find(_ => isChanged(_, node[_], from, to))
+    if (key) {
+      throw new UserError(
+        `Unable to export the schema: "${this.document.location}", which a $ref leads to, is written for another draft of JSON Schema, where "${key}" can be something else. Use the same "$schema" in both files.`,
+      )
+    }
   }
 
   /** Whether that names the schema `node`, which then has no use. Where there are no schemas, `id` is most likely data */
@@ -368,11 +417,14 @@ class Bundler {
   }
 
   private elsewhere<T>(path: string, convert: () => T): T {
-    const {isInMain} = this
+    const {document, isInMain} = this
     this.isInMain = this.isOfMain(path)
+    const [location] = splitRef(path)
+    this.document = (!this.isInMain && this.linked.documents.find(_ => _.location === location)) || this.main
     try {
       return convert()
     } finally {
+      this.document = document
       this.isInMain = isInMain
     }
   }

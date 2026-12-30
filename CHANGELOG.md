@@ -50,7 +50,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   }
   ```
 
-- **Faster.** `json2ts` takes about 10 to 15% less time, and gives the same types.
+- **Faster.** `json2ts` takes about 10% less time, and gives the same types.
 
 ## 18.0.0
 

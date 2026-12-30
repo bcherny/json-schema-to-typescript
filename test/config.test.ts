@@ -213,6 +213,31 @@ suite('json2ts with a config file', () => {
     expect(stdout).toContain('FromInput')
   })
 
+  test('is not bothered by what else is on standard input', async () => {
+    const p = project(SCHEMAS)
+    p.config("{input: 'schemas', output: 'types'}")
+    const pipe = async (args: string, input: string) => {
+      const child = spawn('node', [CLI, ...args.split(' ').filter(Boolean)], {cwd: p.top})
+      child.stdin.end(input)
+      return new Promise<number | null>(_ => child.once('close', _))
+    }
+    // As a Git hook gets it, and a loop over a file (which is `input` here)
+    expect(await pipe('', 'refs/heads/a 1234 refs/heads/a 5678\n')).toBe(0)
+    expect(await pipe('--check', '{"title": "FromInput"}')).toBe(0)
+    expect(p.run(['--check'], {input: 'a.json\nb.json\n'})).toMatchObject({status: 0, stderr: ''})
+    expect(await pipe('', 'title: FromInput\n')).toBe(1)
+  })
+
+  test('says what it did elsewhere than in a file meant for types', () => {
+    const p = project(SCHEMAS)
+    p.config("{input: 'schemas', output: 'types'}")
+    const file = openSync(join(p.top, 'out.ts'), 'w')
+    const {stderr} = spawnSync('node', [CLI], {cwd: p.top, stdio: ['pipe', file, 'pipe'], encoding: 'utf-8'})
+    closeSync(file)
+    expect(stderr).toStartWith('Updated 2 files')
+    expect(p.read('out.ts')).toBe('')
+  })
+
   test('fails if a promise never resolves, and ends if something is left open', () => {
     const p = project()
     p.config("{input: () => new Promise<object>(() => {}), output: 'a.ts'}")
@@ -386,6 +411,25 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
       await Bun.sleep(150)
     }
     await p.until(() => !!p.read('a.d.ts')?.includes('v4'))
+  }, 60_000)
+
+  test('the schemas of one entry are deleted', async () => {
+    const p = project({...SCHEMAS, 'other/a.json': '{"title": "A", "type": "string"}', 'b.json': '{"title": "B"}'})
+    p.config(`[
+      {input: 'schemas', output: 'types'},
+      {input: 'other', output: 'others', imports: true},
+      {input: 'b.json', output: 'b.d.ts'},
+    ]`)
+    await p.watch()
+    rmSync(join(p.top, 'other'), {recursive: true})
+    rmSync(join(p.top, 'b.json'))
+    await p.until(() => p.output.includes('There is no "other" any more') && p.output.includes('no "b.json" any more'))
+    await p.until(() => p.read('others/a.d.ts') === undefined)
+    p.write('schemas/address.json', ADDRESS.replace('city', 'town'))
+    await p.until(() => !!p.read('types/address.d.ts')?.includes('town'))
+    p.write('other/a.json', '{"title": "A", "type": "number"}')
+    p.write('b.json', '{"title": "B", "type": "number"}')
+    await p.until(() => !!p.read('others/a.d.ts')?.includes('number') && !!p.read('b.d.ts')?.includes('number'))
   }, 60_000)
 
   test('two entries go on to have one output', async () => {

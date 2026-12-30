@@ -236,7 +236,7 @@ async function main(argv: minimist.ParsedArgs) {
       return
     }
     // With other flags it reads standard input, as it does without a config file. So does `json2ts < schema.json`
-    if (args.every(_ => _ === '--check' || _ === '--watch') && !isInputFile()) {
+    if (args.every(_ => _ === '--check' || _ === '--watch') && (args.length || !isInputFile())) {
       const config = findConfig()
       if (config) {
         return await runConfig(new ConfigFile(config), {check: argv.check, watch: argv.watch})
@@ -339,23 +339,29 @@ function assertNotWatched(isWatch: boolean | undefined): void {
 
 /** Whether standard input is a file. Nothing but `<` in a shell makes it one, while in CI it is often a pipe */
 function isInputFile(): boolean {
+  return isFile(0) && fstatSync(0).size > 0
+}
+
+function isFile(descriptor: number): boolean {
   try {
-    const input = fstatSync(0)
-    return input.isFile() && input.size > 0
+    return fstatSync(descriptor).isFile()
   } catch {
     return false // (closed)
   }
 }
 
+/** How a schema starts: `{`, or a key in YAML. (A Git hook gets the names of branches there, and a loop its own list) */
+const SCHEMA_START = /^\s*(\{|(#.*\s+|---\s+)*["']?[$\w-]+["']?:\s)/
+
 /**
- * Whether something was written to standard input: `cat schema.json | json2ts` is for that schema. Only known once it
- * is there, as a pipe may stay open and empty.
+ * Whether a schema was written to standard input: `cat schema.json | json2ts` is for that one. Only known once it is
+ * there, as a pipe may stay open and empty.
  */
 function watchInput(): () => Promise<boolean> {
   let hasInput = false
   try {
     if (!process.stdin.isTTY) {
-      process.stdin.on('error', () => undefined).once('data', () => (hasInput = true))
+      process.stdin.on('error', () => undefined).once('data', _ => (hasInput = SCHEMA_START.test(String(_))))
       const {unref} = process.stdin as {unref?: () => void}
       unref?.call(process.stdin)
     }
@@ -377,7 +383,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     assertNotWatched(argv.watch)
     isCheck = true
   }
-  const hasInput = argv.watch ? async () => false : watchInput()
+  const hasInput = argv.watch || argv.check ? async () => false : watchInput()
   let entries: Config[] | undefined
   const run = async () => {
     const loaded = await loadConfig(config)
@@ -427,7 +433,9 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   }
   const [file] = updated
   const change = !updated.size ? 'No types changed' : `Updated ${updated.size === 1 ? file : `${updated.size} files`}`
-  console.log(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
+  // (with `slow | json2ts > types.ts`, this would be all that is in the file)
+  const print = isFile(1) ? console.error : console.log
+  print(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
 }
@@ -478,6 +486,10 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
   try {
     if (watcher) {
       watcher.watchPath(input) // (it may not be there yet)
+      const path = isGlob(input) ? globBase(input) : input
+      if (mayBeEmpty() && !existsSync(path)) {
+        return () => reportMissing(path, output, configName)
+      }
       assertWatchable(input, output)
     }
     const compile = inputCompiler(input, output, {...entry, input})
@@ -485,6 +497,13 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
   } catch (e) {
     return inConfig(e)
   }
+}
+
+/** Deleted while watching, it is an error of this entry alone */
+async function reportMissing(input: string, output: string, configName: string): Promise<Compiled> {
+  const fail = () => Promise.reject(new UsageError(`${configName}: There is no "${input}" any more.`))
+  await watcher!.compile([[input, output]], {}, fail)
+  return {results: [], inputs: []}
 }
 
 async function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
@@ -835,7 +854,12 @@ function assertNoOtherCode(types: string, outputPath: string, {bannerComment, ex
   }
   const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim()
   const text = lines(textOf(outputPath))
-  const isOurs = text.includes(GENERATED) || (text.startsWith(lines(bannerComment ?? '')) && hasExportedSchema(text))
+  const banner = lines(bannerComment ?? DEFAULT_OPTIONS.bannerComment)
+  const isOurs =
+    text.includes(GENERATED) ||
+    EXPORTED_SCHEMA.test(text) ||
+    (text.startsWith(banner) && hasExportedSchema(text)) ||
+    text.endsWith(lines(types).slice(banner.length)) // (only the banner is new)
   if (text && !isCheck && !isOurs && !watcher?.hasWritten(outputPath) && !isUpToDate(types, outputPath)) {
     throw new UsageError(
       `"${outputPath}" would be replaced, and it may be somebody's work, as it isn't what this writes. Delete or rename it, or choose another --output.`,
@@ -843,10 +867,13 @@ function assertNoOtherCode(types: string, outputPath: string, {bannerComment, ex
   }
 }
 
-/** Whether there is a constant as we write it. (Others write `export const a: JSONSchemaType<A> = {…}`, but don't cast it) */
+/** A constant with the type that nobody else gives one */
+const EXPORTED_SCHEMA = /^export const \S+Schema\d*:\s\{\s*\[keyword: string\]: any;?\s*\} =/m
+
+/** Whether there is a constant as we may have written it. (Others write `export const a: JSONSchemaType<A> = {…}`, but don't cast it) */
 function hasExportedSchema(text: string): boolean {
   return (
-    /^export const \S+Schema\d*:\s(?:\{\s*\[keyword: string\]: any;?\s*\}|boolean) =/m.test(text) ||
+    /^export const \S+Schema\d*:\sboolean =/m.test(text) ||
     (/^export const \S+Schema\d*: JSONSchemaType\d*<\S+> =/m.test(text) && /[\w}] as any;?$/.test(text))
   )
 }
