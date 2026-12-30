@@ -104,6 +104,9 @@ export class Watcher {
   private readonly unwatchable = new Set<string>()
   private readonly warned = new Set<string>()
 
+  /** What was compiled before this was set to another value is compiled again */
+  generation = 0
+
   /** Whether the first run is over. From then on, it's fine if there are no schemas */
   isStarted = false
 
@@ -111,6 +114,7 @@ export class Watcher {
   private fingerprints = new Map<string, string>()
   private realPaths = new Map<string, string | undefined>()
   private used = new Map<string, Compiled>()
+  private claimed = new Set<string>()
   private current = new Set<string>()
 
   // Of all runs since a line was last printed
@@ -139,6 +143,7 @@ export class Watcher {
       this.fingerprints = new Map()
       this.realPaths = new Map()
       this.used = new Map()
+      this.claimed = new Set()
       this.current = new Set()
       this.wantedBefore = this.wanted
       this.wanted = new Map()
@@ -281,19 +286,26 @@ export class Watcher {
   /**
    * What `compile` gives for `files`, or gave the last time if nothing that it read has changed. Undefined if it
    * failed. It has to use the options that it is passed, which tell this what `$ref`s lead to.
+   *
+   * @param isOnline whether it may work the next time if it fails, though no file has changed
    */
   async compile<T>(
     files: Files,
     options: Partial<Options>,
     compile: (options: Partial<Options>) => Promise<T>,
+    isOnline = false,
   ): Promise<T | undefined> {
-    const key = JSON.stringify(files)
+    let key = JSON.stringify([this.generation, files])
+    while (this.claimed.has(key)) {
+      key += ' ' // (two entries of a config can have the same files, with other options)
+    }
+    this.claimed.add(key)
     const before = this.compiled.get(key)
     const isSame =
       before !== undefined &&
       !(before.isOnline && before.error !== undefined && this.hasChanged(before)) &&
       [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
-    const compiled = isSame ? before : await this.compileAgain(files, options, compile)
+    const compiled = isSame ? before : await this.compileAgain(files, options, compile, isOnline)
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
       compiled.isErrorTold = true // it was only tried again
     } else {
@@ -316,8 +328,9 @@ export class Watcher {
     files: Files,
     options: Partial<Options>,
     compile: (options: Partial<Options>) => Promise<unknown>,
+    isOnline: boolean,
   ): Promise<Compiled> {
-    const compiled: Compiled = {files, read: new Map(), isOnline: false, isErrorTold: false}
+    const compiled: Compiled = {files, read: new Map(), isOnline, isErrorTold: false}
     const onRead = (file: string) => {
       if (!compiled.read.has(file)) {
         compiled.read.set(file, this.fingerprint(file))
