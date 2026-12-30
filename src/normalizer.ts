@@ -245,12 +245,6 @@ rules.set(
 // parent's `type`, a typed one is narrowed to the types both admit, and a member left with no
 // type at all can never match and is dropped. Runs this early so that the rules below normalize
 // an inherited `array` like a declared one.
-//
-// A definition can be a member of itself, as `B` is in `{type: ['object', 'null'], anyOf: [{$ref: '#/$defs/B'}, …]}`. A
-// copy of it for objects holds it again. So all copies within a copy share a list of what is copied already: a member,
-// and the type that it is for. (One list for the whole document would give unrelated unions a type in common)
-const copiesWithin = new WeakMap<LinkedJSONSchema, Map<LinkedJSONSchema, Map<string, LinkedJSONSchema>>>()
-
 rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, _o, _k, _p, dereferencedPaths) => {
   const {type} = schema
   if ((typeof type !== 'string' && !Array.isArray(type)) || !(schema.anyOf || schema.oneOf)) {
@@ -259,40 +253,19 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   // The copies and lists this rule makes. Whatever one of them ends up holding that was not made
   // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
   const made = new Set<object>()
-  const copyOf = (
-    member: LinkedJSONSchema,
-    holder: LinkedJSONSchema,
-    change?: Pick<LinkedJSONSchema, 'type'>,
-  ): LinkedJSONSchema => {
+  const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = copyMember(member, {...member, ...change})
     copyNameForId(member, copy)
     if (schema[ExternalOrigin] !== undefined) {
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }
     made.add(copy)
-    copiesWithin.set(copy, copiesWithin.get(holder) ?? new Map())
     const limits = itemLimits.get(member)
     if (limits) {
       itemLimits.set(copy, limits)
     }
     return copy
   }
-  /** The copy of `member` for the given `type` that is in the same copy as `holder` */
-  const knownCopy = (member: LinkedJSONSchema, holder: LinkedJSONSchema, type: LinkedJSONSchema['type']) => {
-    const copy = copiesWithin.get(holder)?.get(member)?.get(String(type))
-    if (copy) {
-      markShared(copy)
-    }
-    return copy
-  }
-  const noteCopy = (copy: LinkedJSONSchema, member: LinkedJSONSchema, type: LinkedJSONSchema['type']) => {
-    const copies = copiesWithin.get(copy)!
-    copies.set(member, (copies.get(member) ?? new Map<string, LinkedJSONSchema>()).set(String(type), copy))
-    return copy
-  }
-  /** `member` with another `type` */
-  const retype = (member: LinkedJSONSchema, holder: LinkedJSONSchema, type: LinkedJSONSchema['type']) =>
-    knownCopy(member, holder, type) ?? noteCopy(copyOf(member, holder, {type}), member, type)
   const settle = (node: object) =>
     Object.values(node).forEach(held => {
       if ((Array.isArray(held) || isPlainObject(held)) && !made.has(held)) {
@@ -321,25 +294,21 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
       // alone so the definition keeps its name and type. Any other member is replaced by a
       // typed COPY rather than written to, so an object shared by other means (YAML
       // anchors, programmatic callers) is not retyped everywhere else it appears.
-      const dereferenced = dereferencedPaths.has(member)
+      // So is one that is a member of itself, as a copy of it would hold it again, without end.
+      const dereferenced = dereferencedPaths.has(member) || isInItself(member)
       if (member.type === undefined) {
         // An untyped member already parses as an open object, so an `object` parent has
         // nothing to add (and its required-only members are the parser's to narrow).
         if (typeof type === 'string' && type !== 'object' && !hasOwnType(member) && !dereferenced) {
           changed = true
-          return [retype(member, owner, type)]
+          return [copyOf(member, {type})]
         }
         if (dereferenced || !(member.anyOf || member.oneOf)) {
           return [member]
         }
         // The bound carries through a member that leaves the typing to an `anyOf`/`oneOf` of
         // its own: on the member itself when it is ours alone, on a copy when not
-        const known = knownCopy(member, owner, type)
-        if (known) {
-          changed = true
-          return [known]
-        }
-        const target = owned && !member[Shared] ? member : copyOf(member, owner)
+        const target = owned && !member[Shared] ? member : copyOf(member)
         seen.add(member)
         const narrowedAny = constrain(target, 'anyOf', seen)
         const narrowedOne = constrain(target, 'oneOf', seen)
@@ -352,7 +321,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
           return [member]
         }
         changed = true
-        return [noteCopy(target, member, type)]
+        return [target]
       }
       const narrowed = narrowType(member, type)
       if (narrowed === false) {
@@ -363,7 +332,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
         return [member]
       }
       changed = true
-      return [retype(member, owner, narrowed)]
+      return [copyOf(member, {type: narrowed})]
     })
     if (!changed) {
       return false
@@ -384,6 +353,18 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const seen = new Set([schema])
   constrain(schema, 'anyOf', seen)
   constrain(schema, 'oneOf', seen)
+})
+
+/** Whether `schema` is in its own `anyOf` or `oneOf`, or in that of a member */
+const isInItself = memoize((schema: LinkedJSONSchema): boolean => {
+  const membersOf = (_: LinkedJSONSchema) => [_.anyOf, _.oneOf].flatMap(_ => (Array.isArray(_) ? _ : []))
+  const reached = new Set(membersOf(schema))
+  for (const member of reached) {
+    if (isPlainObject(member)) {
+      membersOf(member).forEach(_ => reached.add(_)) // (the loop gets to these too)
+    }
+  }
+  return reached.has(schema)
 })
 
 /** An `anyOf`/`oneOf` list, knowing whether another schema holds it too (see `markSharedNodes`, resolver.ts) */
