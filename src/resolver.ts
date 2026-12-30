@@ -1,7 +1,14 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {describeApi, dropSharedDefaults, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
+import {
+  describeApi,
+  dropSharedDefaults,
+  isOpenAPI,
+  markSharedDefaults,
+  readDiscriminators,
+  useTitlesAsComments,
+} from './openapi'
 import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
@@ -218,13 +225,16 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
         )
-  const {links, documents, pointerOf, nodeAt, eachSchema} = linked
+  const {links, documents, pointerOf, nodeAt, eachSchema, keep} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
-    readDiscriminators(api, links, nodeAt)
+    readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
+    if (removeOptionalIfDefaultExists) {
+      eachSchema(markSharedDefaults)
+    }
     schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
     documents.find(_ => _.root === api)!.root = schema
   }
@@ -316,7 +326,7 @@ async function linkWritten(
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
   if (isOpenAPI(root)) {
-    readDiscriminators(root, linked.links, linked.nodeAt)
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
   }
   return {
     linked,
@@ -325,7 +335,10 @@ async function linkWritten(
       pointer
         .split('/')
         .slice(1)
-        .reduce<any>((node, _) => node?.[_.replace(/~1/g, '/').replace(/~0/g, '~')], roots.get(file)),
+        .reduce<any>(
+          (node, _) => (linked.asWritten.get(node) ?? node)?.[_.replace(/~1/g, '/').replace(/~0/g, '~')],
+          roots.get(file),
+        ),
   }
 }
 

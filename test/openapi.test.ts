@@ -250,6 +250,50 @@ suite('operations', () => {
     expect(output).toContain('@default "a"')
   })
 
+  test('nor that of a property that it refers to, but one that is called `default` is no default', async () => {
+    const text = await generate(
+      {
+        components: {
+          schemas: {
+            Pet: {
+              type: 'object',
+              properties: {
+                size: {type: 'string', default: 'm'},
+                other: {$ref: '#/components/schemas/Pet/properties/size'},
+              },
+            },
+            More: {...REF('Pet'), minProperties: 1, required: ['size']},
+            Address: {type: 'object', properties: {$ref: '#/components/schemas/Shared/$defs/fields'}},
+            Shared: {$defs: {fields: {street: {type: 'string'}, default: {type: 'boolean'}}}},
+          },
+        },
+      },
+      {removeOptionalIfDefaultExists: true},
+    )
+    expect(errorsIn(text, `import type {Pet} from './api'\nexport const a: Pet = {size: 's'}`)).toEqual([])
+    expect(errorsIn(text, `import type {Pet} from './api'\nexport const a: Pet = {other: 's'}`)).toHaveLength(1)
+    expect(declarationOf(text, 'Address')).toContain('default?: boolean')
+
+    expect(text).not.toMatch(/other: string/)
+    // (so what another one asks for still counts)
+    const rules = await generate(
+      {
+        components: {
+          schemas: {
+            Pet: {type: 'object', properties: {size: {type: 'string', default: 'm'}}},
+            Toy: {
+              type: 'object',
+              properties: {size: {$ref: '#/components/schemas/Pet/properties/size'}, unit: {type: 'string'}},
+              dependentRequired: {size: ['unit']},
+            },
+          },
+        },
+      },
+      {removeOptionalIfDefaultExists: true},
+    )
+    expect(errorsIn(rules, `import type {Toy} from './api'\nexport const a: Toy = {size: 's'}`)).toHaveLength(1)
+  })
+
   test('nor in a copy, or for rules between properties', async () => {
     const properties = {codec: REF('Codec'), rate: {type: 'number'}}
     const output = await generate(
@@ -436,6 +480,27 @@ suite('components', () => {
     expect(output).toContain('export type Error = boolean;')
   })
 
+  test('its name is its key, also if it has an `id`', async () => {
+    const text = await generate({components: {schemas: {Pet: {id: 'pet-model', type: 'object', properties: {}}}}})
+    expect(text).toContain('export interface Pet {')
+  })
+
+  // Such documents often come from somebody else
+  test('a tsType can only be a type', async () => {
+    const withType = (tsType: string) =>
+      generate({components: {schemas: {A: {type: 'object', properties: {a: {tsType}}}}}})
+    expect(await withType('Map<string, Date>')).toContain('a?: Map<string, Date>')
+    await expect(withType('string}; alert(1); type B = {')).rejects.toThrow(
+      'is not a type that an OpenAPI document may have',
+    )
+    const tsType = 'string}; alert(1); type B = {'
+    const responses = {R: {description: 'OK', tsType}}
+    await expect(generate({components: {responses, schemas: {A: REF('R', 'responses')}}})).rejects.toThrow('may have')
+    // (as is a name that could be taken for code)
+    const get = {operationId: '\u2028`${alert(1)}`', responses: OK}
+    expect(errorsIn(await generate({paths: {'/a': {get}}}, {validators: true}), 'export {}')).toEqual([])
+  })
+
   test('objects are closed unless the document or the options say otherwise', async () => {
     const schemas = {
       A: {type: 'object', properties: {a: {type: 'string'}}},
@@ -573,6 +638,15 @@ suite('components', () => {
     expect(declarationOf(output, 'Pet')).toContain('other?: Kind | null;')
     expect(declarationOf(output, 'Pet')).toContain('own?: MyKind;')
     expect(declarationOf(output, 'Pet')).toContain('part?: number;')
+  })
+
+  test('a path that refers to an extension', async () => {
+    const text = await generate({
+      paths: {'x-health': {get: {responses: OK}}, '/health': {$ref: '#/paths/x-health'}},
+    })
+    expect(
+      errorsIn(text, `import type {paths} from './api'\nexport type A = paths['/health']['get']['responses'][200]`),
+    ).toEqual([])
   })
 
   test('a path that leads back to itself', async () => {
@@ -1021,6 +1095,97 @@ suite('files', () => {
       },
     ))
 
+  test('a file has the name of the component that refers to it, not that of an alias for that', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.1.0
+          info: {title: Pets, version: 1.0.0}
+          components:
+            schemas:
+              Animal: {$ref: '#/components/schemas/Cat'}
+              BigCat: {$ref: ./Cat.yaml, required: [size]}
+              Cat: {$ref: ./Cat.yaml}
+              Pet: {$ref: ./Pet.yaml}`,
+        'Pet.yaml': 'oneOf: [{$ref: ./Cat.yaml}]\ndiscriminator: {propertyName: kind}',
+        'Cat.yaml': 'type: object\nrequired: [kind]\nproperties: {kind: {type: string}}',
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(output).toContain('kind: "Cat";')
+      },
+    ))
+
+  test('what is data stays so in a file with several paths', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.1.0
+          info: {title: Pets, version: 1.0.0}
+          paths: {/a: {$ref: 'paths.yaml#/a'}}`,
+        'paths.yaml': `
+          a:
+            get:
+              responses:
+                200:
+                  description: OK
+                  links: {x: {requestBody: {$ref: nowhere.yaml}}}
+                  content:
+                    application/json: {schema: {type: string}, example: {$ref: nowhere.yaml}, x-a: {$ref: nowhere.yaml}}`,
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(output).toContain('"application/json": string;')
+      },
+    ))
+
+  test('a schema that is called like something with data, by its $anchor', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.1.0
+          info: {title: Pets, version: 1.0.0}
+          components: {schemas: {L: {$ref: 'parts.yaml#link'}}}`,
+        'parts.yaml':
+          'components: {schemas: {links: {properties: {self: {$anchor: link, type: object, properties: {a: {type: string}}}}}}}',
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(output).toContain('a?: string;')
+      },
+    ))
+
+  test('a schema next to an API is read as a schema, whichever is read first', async () => {
+    const files: Record<string, unknown> = {
+      'api.json': documentOf({components: {schemas: {A: {type: 'string'}}}}),
+      'other.json': {type: 'object', properties: {y: {type: 'string', 'x-a': {$ref: './nowhere.json'}}}},
+    }
+    const schema = {
+      type: 'object',
+      properties: {a: {$ref: 'api.json#/components/schemas/A'}, b: {$ref: 'other.json'}},
+    } as JSONSchema
+    const errors = await Promise.all(
+      Object.keys(files).map(slow => {
+        const read = async ({url}: {url: string}) => {
+          const name = url.split('/').pop()!
+          if (name === slow) {
+            await new Promise(_ => setTimeout(_, 50))
+          }
+          if (!files[name]) {
+            throw new Error(`No ${name}`)
+          }
+          return structuredClone(files[name])
+        }
+        const resolver = {order: 1, canRead: /\.json$/, read}
+        return compile(schema, 'Root', {$refOptions: {resolve: {file: resolver as any}}}).then(
+          () => 'none',
+          () => 'nowhere',
+        )
+      }),
+    )
+    expect(errors[0]).toBe(errors[1])
+  })
+
   test('an example is data in every file', () =>
     withFiles(
       {
@@ -1029,7 +1194,7 @@ suite('files', () => {
           info: {title: Pets, version: 1.0.0}
           components: {schemas: {Pet: {$ref: 'all.yaml#/Pet'}, Example: {$ref: 'all.yaml#/example'}}}`,
         'all.yaml': `
-          Pet: {type: object, properties: {name: {type: string}}, example: {$ref: ./nowhere.json}}
+          Pet: {type: object, properties: {name: {type: string}}, example: {$ref: ./nowhere.json, $id: a}}
           example: {type: object, properties: {pet: {$ref: '#/Pet'}}}`,
         'order.json': '{"properties": {"pet": {"$ref": "api.yaml#/components/schemas/Pet"}}}',
       },
@@ -1143,6 +1308,28 @@ suite('validators', () => {
     )
     const {UserV1: first, UserV2: second} = loadValidators(text) as any
     expect([first.is({}), second.is({}), second.is({name: 'a'})]).toEqual([true, false, true])
+  })
+
+  test('the validator of a type is for its own schema, also where a list lost one that extends it', async () => {
+    const tag = (key: string) => ({
+      type: 'object',
+      properties: {tag: {type: 'object', required: [key], properties: {[key]: {type: 'string'}}}},
+    })
+    const text = await generate(
+      {
+        components: {
+          schemas: {
+            Pet: {oneOf: [REF('Cat'), REF('Dog')], discriminator: {propertyName: 'kind'}},
+            Cat: {allOf: [REF('Pet'), tag('a'), tag('b')]},
+            Dog: {type: 'object', properties: {tag: {$ref: '#/components/schemas/Cat/allOf/1/properties/tag'}}},
+          },
+        },
+      },
+      {validators: true},
+    )
+    expect(declarationOf(text, 'Tag')).toContain('a: string')
+    const {Tag} = loadValidators(text) as any
+    expect([Tag.is({a: 'x'}), Tag.is({b: 'x'})]).toEqual([true, false])
   })
 
   test('a status that is no number', async () => {

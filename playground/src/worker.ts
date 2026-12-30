@@ -1,4 +1,5 @@
 import {compile} from '../../dist/src/index.js'
+import {isOpenAPI} from '../../dist/src/openapi.js'
 import {parseFileAsJSONSchema, parseYAML} from '../../dist/src/utils.js'
 import {isYAML} from './language'
 import {toLibraryOptions} from './options'
@@ -17,8 +18,8 @@ addEventListener('message', async ({data}: MessageEvent<ToWorker>) => {
   const start = performance.now()
   let response: Response
   try {
-    const typescript = await toTypeScript(data)
-    response = {id: data.id, typescript, ms: performance.now() - start}
+    const {typescript, isOpenAPI} = await toTypeScript(data)
+    response = {id: data.id, typescript, isOpenAPI, ms: performance.now() - start}
   } catch (error) {
     response = {id: data.id, problem: toProblem(error, data)}
   }
@@ -31,13 +32,13 @@ let refused: Problem | undefined
 /** Or to a file */
 let missing: Problem | undefined
 
-async function toTypeScript({text, options, hosts}: Request): Promise<string> {
+async function toTypeScript({text, options, hosts}: Request): Promise<{typescript: string; isOpenAPI: boolean}> {
   refused = missing = undefined
   if (!text.trim()) {
-    return ''
+    return {typescript: '', isOpenAPI: false}
   }
   const schema = parseFileAsJSONSchema(isYAML(text) ? 'schema.yaml' : 'schema.json', text)
-  return compile(schema, 'Schema', {
+  const typescript = await compile(schema, 'Schema', {
     ...toLibraryOptions(options),
     bannerComment: '',
     cwd: '/',
@@ -46,6 +47,7 @@ async function toTypeScript({text, options, hosts}: Request): Promise<string> {
       resolve: {file: false, http: false, page: {canRead: true, read: ({url}) => download(url, hosts)}},
     },
   })
+  return {typescript, isOpenAPI: isOpenAPI(schema)}
 }
 
 /** A link can hold any schema, so opening one mustn't be enough to send a request to a site of its choice */

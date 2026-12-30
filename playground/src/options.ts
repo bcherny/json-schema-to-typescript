@@ -28,7 +28,7 @@ export const OPTIONS: Option[] = [
 
 export type Value = Option['default']
 
-/** The ones that aren't at their default, by key */
+/** The ones that aren't at their default, by key. `additionalProperties` is there once it is set, as its default is `false` for an OpenAPI document */
 export type Options = Record<string, Value>
 
 /** What a link says an option is, or undefined for anything that it can't be */
