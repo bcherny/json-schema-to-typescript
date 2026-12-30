@@ -1171,6 +1171,23 @@ suite('if, then and else', () => {
     expect(types).toMatch(/type Step = [^]*x\?: \{\} \| null;/)
   })
 
+  test('thens that share a closed schema do not list what it excludes for each value', async () => {
+    const kinds = Array.from({length: 60}, (_, i) => `k${i}`)
+    const Common = {title: 'Common', type: 'object', properties: {kind: {}}, ...CLOSED}
+    const types = await compileWith({
+      type: 'object',
+      properties: {kind: {enum: kinds}, ...Object.fromEntries(kinds.map(_ => [`p_${_}`, text]))},
+      required: ['kind'],
+      definitions: {Common},
+      allOf: kinds.map(_ => ({
+        if: {properties: {kind: {const: _}}},
+        then: {allOf: [{$ref: '#/definitions/Common'}], required: [`r_${_}`]},
+      })),
+    })
+    expect(types.split('\n').length).toBeLessThan(1000)
+    expect(types).toContain('r_k59: unknown;')
+  })
+
   test('a type stays where closed thens would exclude too many properties', async () => {
     const kinds = Array.from({length: 30}, (_, i) => `k${i}`)
     const types = await compileWith({

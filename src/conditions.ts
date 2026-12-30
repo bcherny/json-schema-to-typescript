@@ -285,6 +285,11 @@ function findUnions(
   const names = namesIn(everywhere)
   const ids = new Map<object, number>()
   const idOf = (_: object) => ids.get(_) ?? ids.set(_, ids.size).get(_)!
+  /** The same for cases that get the same member */
+  const identify = ({required, excluded, properties, isClosed}: Case): string => {
+    const described = properties.map(([name, _]) => [name, _.tsType ?? (saysNothing(_) ? '' : idOf(_))])
+    return JSON.stringify([required, excluded, described, isClosed])
+  }
   const keys = new Map<object, Set<string>>()
   const keysOf = (_: object) => keys.get(_) ?? keys.set(_, new Set(Object.keys(_))).get(_)!
 
@@ -325,15 +330,6 @@ function findUnions(
       const excluded = [...demands.excluded].filter(
         _ => isNews(_) && !isDefaulted(_) && !declared(_).some(_ => (_ as unknown) === false),
       )
-      if (!isSimple) {
-        // (once for all values that lead to the same branch, as they share a member)
-        const id = JSON.stringify(excluded)
-        countExcluded += counted.has(id) ? 0 : excluded.length
-        counted.add(id)
-        if (countExcluded > MAX_EXCLUDED) {
-          return undefined
-        }
-      }
       const properties = [...demands.properties].flatMap(([name, [one, ...others]]): [string, Schema][] =>
         canType &&
         isNews(name) &&
@@ -373,6 +369,15 @@ function findUnions(
           }
         }
       }
+      if (!isSimple) {
+        // (once for all values that share a member)
+        const id = identify(one)
+        countExcluded += counted.has(id) ? 0 : excluded.length
+        counted.add(id)
+        if (countExcluded > MAX_EXCLUDED) {
+          return undefined
+        }
+      }
       found.push(one)
       properties.forEach(([name]) => news.add(name))
     }
@@ -381,8 +386,7 @@ function findUnions(
     }
     const byId = new Map<string, Case>()
     for (const one of found) {
-      const described = one.properties.map(([name, _]) => [name, _.tsType ?? (saysNothing(_) ? '' : idOf(_))])
-      const id = JSON.stringify([one.required, one.excluded, described, one.isClosed])
+      const id = identify(one)
       if (byId.has(id)) {
         byId.get(id)!.states.push(...one.states)
       } else {
