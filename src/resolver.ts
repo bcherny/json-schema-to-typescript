@@ -1,7 +1,7 @@
 import {readDefaults} from './defaults'
 import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
-import {describeApi, isOpenAPI, markSharedDefaults, readDiscriminators, useTitlesAsComments} from './openapi'
+import {describeApi, dropSharedDefaults, isOpenAPI, readDiscriminators, useTitlesAsComments} from './openapi'
 import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
@@ -221,9 +221,6 @@ export async function dereference(
   if (api) {
     readDiscriminators(api, links, nodeAt)
     eachSchema(useTitlesAsComments)
-    if (removeOptionalIfDefaultExists) {
-      eachSchema(_ => markSharedDefaults(_, links))
-    }
     schema = describeApi(api, links, style ?? {}, removeOptionalIfDefaultExists)
     documents.find(_ => _.root === api)!.root = schema
   }
@@ -247,6 +244,9 @@ export async function dereference(
     documents.map(_ => _.root),
     _ => links.get((_ as JSONSchema).$ref!)?.target?.node,
   )
+  if (api && removeOptionalIfDefaultExists) {
+    dropSharedDefaults(links, pointerOf)
+  }
   if (compiledFiles) {
     tagDocuments(schema, documents, externalTags, compiledFiles, set)
   }

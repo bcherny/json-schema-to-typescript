@@ -247,6 +247,28 @@ suite('operations', () => {
     const output = await generate({components: {schemas}}, {removeOptionalIfDefaultExists: true}, '3.0.3')
     expect(declarationOf(output, 'Call')).toContain('codec?: Codec;')
     expect(declarationOf(output, 'Call')).toContain('size: number | null;')
+    expect(output).toContain('@default "a"')
+  })
+
+  test('nor in a copy, or for rules between properties', async () => {
+    const properties = {codec: REF('Codec'), rate: {type: 'number'}}
+    const output = await generate(
+      {
+        components: {
+          schemas: {
+            Codec: {type: 'string', default: 'a'},
+            Call: {type: 'object', properties: {codec: REF('Codec')}},
+            Copy: {type: 'object', properties: {call: {...REF('Call'), maxProperties: 3}}},
+            Need: {type: 'object', properties, dependentRequired: {codec: ['rate']}},
+          },
+        },
+      },
+      {removeOptionalIfDefaultExists: true},
+    )
+    expect(output).not.toContain('codec: Codec')
+    const use = (need: string) => `import type {Need} from './api'\nexport const n: Need = ${need}`
+    expect(errorsIn(output, use(`{codec: 'a'}`))).toHaveLength(1)
+    expect(errorsIn(output, use('{rate: 1}'))).toEqual([])
   })
 
   test('that also goes for a schema that leads back to itself', async () => {
@@ -535,17 +557,22 @@ suite('components', () => {
   test('3.0 ignores what is beside a reference, but for nullable', async () => {
     const schemas = {
       Kind: {type: 'string', enum: ['a', 'b']},
+      More: {...REF('Kind'), properties: {b: {type: 'integer'}}},
       Pet: {
         type: 'object',
         properties: {
           kind: {type: 'object', ...REF('Kind')},
           other: {nullable: true, enum: ['c'], ...REF('Kind')},
+          own: {tsType: 'MyKind', ...REF('Kind')},
+          part: {$ref: '#/components/schemas/More/properties/b'},
         },
       },
     }
     const output = await generate({components: {schemas}}, {}, '3.0.3')
     expect(declarationOf(output, 'Pet')).toContain('kind?: Kind;')
     expect(declarationOf(output, 'Pet')).toContain('other?: Kind | null;')
+    expect(declarationOf(output, 'Pet')).toContain('own?: MyKind;')
+    expect(declarationOf(output, 'Pet')).toContain('part?: number;')
   })
 
   test('a path that leads back to itself', async () => {
@@ -649,6 +676,49 @@ suite('discriminators', () => {
     })
     expect(declarationOf(output, 'Reference')).toContain('kind: "reference" | null;')
     expect(declarationOf(output, 'Donated')).toContain('kind: "card" | "gift" | "cash";')
+  })
+
+  test('one list of values for several unions, and one that has null', async () => {
+    const mapping = {cat: '#/components/schemas/Cat', dog: '#/components/schemas/Dog'}
+    const orNull = {anyOf: [{type: 'string', enum: ['cat', 'dog', 'fish']}, {type: 'null'}]}
+    const text = await generate(
+      {
+        components: {
+          schemas: {
+            Kind: {type: 'string', enum: ['cat', 'dog', 'fish']},
+            Cat: kind(REF('Kind')),
+            Dog: kind(orNull),
+            Fish: kind(REF('Kind')),
+            Furry: {oneOf: [REF('Cat'), REF('Dog')], discriminator: {propertyName: 'kind', mapping}},
+            Wet: {
+              oneOf: [REF('Fish')],
+              discriminator: {propertyName: 'kind', mapping: {fish: '#/components/schemas/Fish'}},
+            },
+            Either: {type: 'object', required: ['kind'], properties: {kind: orNull}},
+            Any: {
+              oneOf: [REF('Either'), REF('Furred')],
+              discriminator: {propertyName: 'kind', mapping: {cat: 'Furred'}},
+            },
+            Furred: kind({type: 'string', enum: ['cat']}),
+          },
+        },
+      },
+      {validators: true},
+    )
+    expect(declarationOf(text, 'Cat')).toContain('kind: "cat";')
+    expect(declarationOf(text, 'Fish')).toContain('kind: "fish";')
+    expect(declarationOf(text, 'Either')).toContain('kind: "dog" | "fish" | null;')
+    expect((loadValidators(text) as any).Either.is({kind: null})).toBe(true)
+  })
+
+  test('one that extends it with more beside a reference', async () => {
+    const output = await typesOf({
+      Pet: {...kind({type: 'string', enum: ['cat', 'dog']}), discriminator: {propertyName: 'kind'}},
+      Cat: {...REF('Pet'), properties: {lives: {type: 'integer'}}},
+    })
+    expect(errorsIn(output, `import type {Cat} from './api'\nexport const c: Cat = {kind: 'cat', lives: 9}`)).toEqual(
+      [],
+    )
   })
 
   test('one that extends both a union and the one with the discriminator', async () => {
@@ -901,6 +971,29 @@ suite('files', () => {
         const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
         expect(declarationOf(output, 'Cat')).toContain('kind: "meow";')
         expect(declarationOf(output, 'Dog')).toContain('kind: "Hound";')
+      },
+    ))
+
+  // https://spec.openapis.org/oas/v3.0.4.html#reference-object
+  test('a file with a $schema goes by that, also if an API of 3.0 refers to it', () =>
+    withFiles(
+      {
+        'api.yaml': `
+          openapi: 3.0.3
+          info: {title: Pets, version: 1.0.0}
+          components: {schemas: {Pet: {$ref: pet.json}}}`,
+        'pet.json': JSON.stringify({
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          $ref: '#/$defs/Base',
+          required: ['name'],
+          $defs: {Base: {type: 'object', properties: {name: {type: 'string'}}}},
+        }),
+      },
+      async dir => {
+        const output = await compileFromFile(join(dir, 'api.yaml'), {bannerComment: '', cwd: dir})
+        expect(
+          errorsIn(output, `import type {components} from './api'\nexport const p: components['schemas']['Pet'] = {}`),
+        ).toHaveLength(1)
       },
     ))
 

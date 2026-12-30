@@ -36,8 +36,6 @@ export interface ApiMark {
   hasNumericKeys?: boolean
   /** Whether a property with a `default` stays optional whatever the options are: one can leave out a parameter */
   isDefaultOptional?: boolean
-  /** The properties whose `default` is that of a schema that others refer to as well */
-  sharedDefaults?: ReadonlySet<string>
 }
 
 export interface JSONSchema extends JSONSchema4 {

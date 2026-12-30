@@ -213,17 +213,8 @@ export async function linkReferences(
 ): Promise<Linked> {
   /** Whether a document so far is an OpenAPI one, whose files don't say so themselves */
   let isOfApi = false
-  /** Or one of 3.0, by which nothing beside a `$ref` counts */
-  let isOfOldApi = false
-  /** What was changed in one of those, as it isn't what it says */
-  const changes: {node: JSONSchema; key: string; from: unknown}[] = []
-  const change = (node: JSONSchema, key: string, to?: unknown) => {
-    changes.push({node, key, from: node[key]})
-    node[key] = to
-    if (to === undefined) {
-      delete node[key]
-    }
-  }
+  /** Where one of those had `null` for a schema */
+  const leftEmpty: {node: JSONSchema; key: string}[] = []
   const links = new Map<string, Reference>()
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
@@ -263,7 +254,6 @@ export async function linkReferences(
     const refOverridesSiblings = definitions !== undefined && $defs === undefined
     const isApi = isOpenAPI(root)
     isOfApi ||= isApi
-    isOfOldApi ||= isApi && /^3(\.0|$)/.test(String((root as {openapi?: unknown}).openapi))
     // (no version of OpenAPI has `id`)
     const draft =
       typeof $schema === 'string'
@@ -322,11 +312,6 @@ export async function linkReferences(
       places.set(node, (place = placeOf()))
     }
     place.kind = kind
-    if (isOfOldApi && kind === 'schema' && typeof node.$ref === 'string') {
-      // https://spec.openapis.org/oas/v3.0.4.html#reference-object (but for what many write there, and that is harmless)
-      const others = Object.keys(node).filter(_ => !isDescribing(_))
-      others.forEach(_ => change(node, _))
-    }
     if (kind === 'schema' && isObject(node)) {
       resource = readNames(node as JSONSchema, resource)
     } else if (kind === 'unknown') {
@@ -370,7 +355,8 @@ export async function linkReferences(
     const keys = Object.keys(node)
     for (const key of kind === 'openapi:document' && node.components ? new Set(['components', ...keys]) : keys) {
       if (isOfApi && kind === 'map' && node[key] === null) {
-        change(node, key, {}) // (a schema that was left empty in YAML)
+        node[key] = {} // (a schema that was left empty in YAML)
+        leftEmpty.push({node, key})
       }
       const value = node[key] as JSONSchema
       if (!isContainer(value)) {
@@ -874,16 +860,10 @@ export async function linkReferences(
       return false
     }
     // (as it was written)
-    const changed = changes.map(({node, key}) => node[key])
-    changes.forEach(({node, key, from}) => (node[key] = from))
+    const schemas = leftEmpty.map(({node, key}) => node[key])
+    leftEmpty.forEach(({node, key}) => (node[key] = null))
     const isSame = isDeepEqual(other, root)
-    changes.forEach(({node, key}, i) => {
-      if (changed[i] === undefined) {
-        delete node[key]
-      } else {
-        node[key] = changed[i]
-      }
-    })
+    leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
     return isSame
   }
   await load()
@@ -898,6 +878,17 @@ export async function linkReferences(
     document.isMain = document === main || isDeepEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
+  if (isOpenAPI(root)) {
+    // By OpenAPI 3.0, nothing beside a `$ref` counts: https://spec.openapis.org/oas/v3.0.4.html#reference-object
+    // (But references can lead to what is there, and there may be keywords of ours. A file with a `$schema` is no part)
+    for (const {node, reference} of refs) {
+      const {$schema, openapi = (root as {openapi?: unknown}).openapi} = Object(reference.resource.document.root)
+      if (reference.kind === 'schema' && $schema === undefined && /^3(\.0|$)/.test(String(openapi))) {
+        const others = Object.keys(node).filter(_ => !isDescribing(_) && _ !== 'tsType' && _ !== 'tsEnumNames')
+        others.forEach(_ => delete node[_])
+      }
+    }
+  }
   const ledTo = new Map<Document, Set<Document>>()
   const lead = ({document}: Resource, target?: Target) => {
     const to = target && resourceOf(target.node)?.document
