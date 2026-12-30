@@ -3,10 +3,10 @@
 From version 9 or later, in one step. (From an older one too, but what was `any` is then `unknown`. To keep `any`, set the option `unknownAny: false`.) Your generated types will change, because each version follows the JSON Schema specification more closely.
 
 1. Update to Node.js 22.19 and TypeScript 4.4, or later.
-2. Install version 18, a preview for now:
+2. Install version 18:
 
    ```sh
-   npm install json-schema-to-typescript@next
+   npm install json-schema-to-typescript@18
    ```
 
 3. Delete the generated files, and generate them again. If that fails, see [Errors when you generate types](#errors-when-you-generate-types).
