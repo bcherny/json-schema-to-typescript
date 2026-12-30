@@ -84,8 +84,8 @@ const MAX_INLINE = 400
 /** A text that is a regular expression, made of others. (Each takes linear time, as no part can match in two ways) */
 const regex = (...parts: string[]) => `/^${parts.join('')}$/i`
 const IPV4 = String.raw`(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!])|(?=]))){4}`
-/** (without counting the parts) */
-const IPV6 = String.raw`(?:[\da-f]{0,4}:){2,8}(?:[\da-f]{0,4}(?=])|${IPV4})`
+/** (without counting the parts, except that only a `::` at the start or the end makes room for an eighth colon) */
+const IPV6 = String.raw`(?:(?:[\da-f]{0,4}:){2,7}(?:[\da-f]{0,4}(?=])|${IPV4})|(?:[\da-f]{1,4}:){7}:|:(?::[\da-f]{1,4}){7})`
 const ATOM = "[\\w!#$%&'*+/=?^`{|}~-]+"
 const LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`
 const EMAIL = regex(

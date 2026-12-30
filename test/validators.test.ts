@@ -547,6 +547,15 @@ suite('formats', () => {
     expect((await valid({format: 'uri'}, uris)).length).toBe(3)
     const mails = ['a@[IPv6:1:2:3:4:5:6:7::]']
     expect(await valid({format: 'email'}, mails)).toEqual(mails)
+    const tooLong = ['1:2:3:4:5:6:7:8:9', '1:2:3:4:5:6:7:8:', '1:2:3:4:5:6:7:8:1.2.3.4', '1:2:3:4:5:6:7:8::']
+    const hosts = tooLong.map(_ => `http://[${_}]/`)
+    expect(await valid({format: 'uri'}, hosts)).toEqual([])
+    expect(
+      await valid(
+        {format: 'email'},
+        tooLong.map(_ => `a@[IPv6:${_}]`),
+      ),
+    ).toEqual([])
     // (draft 3 has no time zone there)
     const $schema = 'http://json-schema.org/draft-03/schema#'
     expect(await valid({$schema, format: 'time'}, ['12:00:00'])).toEqual(['12:00:00'])
