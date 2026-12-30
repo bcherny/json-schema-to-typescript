@@ -387,10 +387,14 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
       results,
       compiled.flatMap(_ => _.inputs),
     )
+    await tellPlugin({outputs: results.flatMap(([, output]) => (output ? [resolve(output)] : []))})
     entries = loaded
   }
+  // Started by the Vite plugin, it ends with that. (But the channel alone doesn't keep it from ending)
+  process.once('disconnect', () => process.exit())
+  process.channel?.unref()
   if (argv.watch) {
-    watcher = new Watcher(printError)
+    watcher = new Watcher(printError, true, errors => void tellPlugin({mistakes: errors.flatMap(describeError)}))
     await watcher.start(run)
   }
   // Node stops once there is nothing left that could happen, as if all were well
@@ -411,6 +415,13 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
   console.log(isCheck ? 'The types are up to date' : `${change} (${Math.round(performance.now())} ms)`)
   // (what the config imports may have left a timer or a connection open)
   process.stdout.write('', () => process.exit(0))
+}
+
+/** What the Vite plugin gets to know, if that started this process */
+export type Message = {outputs: string[]} | {mistakes: string[]}
+
+function tellPlugin(message: Message): Promise<unknown> {
+  return new Promise(done => (process.send ? process.send({json2ts: message}, undefined, undefined, done) : done(null)))
 }
 
 /** Whether `--watch` goes on without schemas: they may be deleted, but not missing from the start */
@@ -509,6 +520,10 @@ function assertDistinctOutputs(results: Compiled['results'], configName: string)
     }
     seen.set(path, types)
   }
+}
+
+function describeError(e: unknown): string[] {
+  return isUserError(e) || isSystemError(e) || e instanceof ValidationError ? mistakesOf(e) : [String(e)]
 }
 
 function printError(e: unknown): void {
@@ -817,7 +832,12 @@ function writeResults(results: (readonly [string, string | undefined])[], inputs
     if (!outputPath) {
       continue
     }
-    assertWritable(outputPath, schemas, directories)
+    try {
+      assertWritable(outputPath, schemas, directories)
+    } catch (e) {
+      watcher?.watchPath(outputPath) // (what is in the way may go)
+      throw e
+    }
     for (let parent = dirname(outputPath); parent !== dirname(parent); parent = dirname(parent)) {
       if (outputs.has(resolve(parent))) {
         throw new UsageError(

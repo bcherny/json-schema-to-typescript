@@ -333,6 +333,19 @@ suite('json2ts --watch with a config file, in a corner case:', () => {
     await p.until(() => !!p.read('a.d.ts')?.includes('B = number'))
   }, 60_000)
 
+  test('something in the way of the types, from the start', async () => {
+    const p = project({
+      'a.json': '{"title": "A", "type": "string"}',
+      'json2ts.config.ts': "export default {input: 'a.json', output: 'a.d.ts'}",
+    })
+    mkdirSync(join(p.top, 'a.d.ts'))
+    await p.watch()
+    expect(p.output).toContain('which is a directory')
+    expect(p.output).toContain('No types changed')
+    rmSync(join(p.top, 'a.d.ts'), {recursive: true})
+    await p.until(() => p.output.includes('Updated a.d.ts'))
+  }, 60_000)
+
   test('Bun, which has no hooks', async () => {
     const p = project({
       'schema.ts': "export {schema} from './other'",
