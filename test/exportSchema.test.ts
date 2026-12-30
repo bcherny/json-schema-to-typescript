@@ -285,6 +285,14 @@ suite('the exported schema is what was written', () => {
     expect(schema.$defs.b).toEqual({type: 'string'})
   })
 
+  test('without our own keywords, also in lists under unknown keywords', async () => {
+    const [a, b] = [{type: 'string', tsType: false}, {firstOf: [{type: 'string', tsType: 'Date'}]}]
+    expect(await exported({type: 'object', properties: {a, b}} as unknown as JSONSchema)).toEqual({
+      type: 'object',
+      properties: {a: {type: 'string'}, b: {firstOf: [{type: 'string'}]}},
+    })
+  })
+
   test('data that only an unknown keyword refers to', async () => {
     const color = {const: {id: 'red', tsType: 'a'}}
     const a = {properties: {color, b: {$ref: 'b.json'}}, 'x-example': {$ref: '#/properties/color/const'}}
@@ -575,13 +583,26 @@ suite('what a validator could not find is put into the definitions', () => {
       'x-owners': [{$id: 'team', title: 'A'}],
       components: {schemas: {id: true, tsType: true, A: {type: 'string'}}},
     }
+    const schemas = {...kept.components.schemas, $id: true}
     const [a, b] = ['id', 'A'].map(_ => ({$ref: `#/components/schemas/${_}`}))
     const schema = await exportedFromFile({
-      'a.json': {...kept, properties: {a, b, c: {$ref: 'b.json'}}},
+      'a.json': {...kept, components: {schemas}, properties: {a, b, c: {$ref: 'b.json'}}},
       'b.json': {type: 'number'},
     })
     expect(schema).toMatchObject(kept)
     expect(new Ajv({strict: false}).compile(schema)({b: 1})).toBe(false)
+  })
+
+  test('with dynamic references as they were written where validators do not look', async () => {
+    const $schema = 'https://json-schema.org/draft/2020-12/schema'
+    const T = {type: 'array', items: {$dynamicRef: 'tree.json#node'}}
+    const schema = await exportedFromFile({
+      'a.json': {$schema, properties: {b: {$ref: 'b.json'}}, components: {schemas: {T}}, 'x-docs': {$ref: 'c.json'}},
+      'b.json': {type: 'string'},
+      'c.json': {$schema, properties: {t: {$ref: 'a.json#/components/schemas/T'}}},
+      'tree.json': {$schema, $dynamicAnchor: 'node', type: 'number'},
+    })
+    expect(schema.components.schemas.T).toEqual(T)
   })
 
   test('without the $id of data that a path leads through', async () => {

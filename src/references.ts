@@ -81,7 +81,7 @@ export interface Reference {
   /** Whether that only matters if the reference is used */
   isLazy?: boolean
   /** Of a dynamic reference: what it was, and what that leads to if nothing is dynamic. `$ref` is what we made of it */
-  written?: {$ref: string; target?: Target}
+  written?: {keyword: '$dynamicRef' | '$recursiveRef'; $ref: string; target?: Target}
 }
 
 /** Where a node is: what holds it (none for a document), by which key; and what `visit` found it to be */
@@ -805,8 +805,9 @@ export async function linkReferences(
     if (!target) {
       continue
     }
-    const $ref = (node.$dynamicRef ?? node.$recursiveRef)!
-    const written = {$ref, target: follow($ref, resource)}
+    const keyword = node.$dynamicRef === undefined ? ('$recursiveRef' as const) : ('$dynamicRef' as const)
+    const $ref = node[keyword]!
+    const written = {keyword, $ref, target: follow($ref, resource)}
     const reference: Reference = {$ref: target.path, resource, kind: 'schema', target, written}
     delete node.$dynamicRef
     delete node.$recursiveRef

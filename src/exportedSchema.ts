@@ -16,8 +16,8 @@ import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils
 
 type Node = Record<string, unknown>
 
-/** What is to be where a value is. An `unknownMap` is one of schemas, under a keyword that we don't know */
-type Place = Kind | 'unknownMap'
+/** What is to be where a value is. An `unknownMap` is one of schemas, and an `unknownList` any, under an unknown keyword */
+type Place = Kind | 'unknownMap' | 'unknownList'
 
 const OWN_KEYWORDS = new Set(['tsEnumNames', 'tsType'])
 const LISTS = new Set(['allOf', 'anyOf', 'items', 'oneOf'])
@@ -105,8 +105,9 @@ function kindTeller({kindOf}: Linked, targets: Map<Node, Target>): (value: unkno
 
 function isOwnKeyword(key: string, node: Node, kind: Place): boolean {
   // (what is under an unknown keyword can be anything, and a boolean can be a schema)
-  const isSchema = kind === 'schema' || (kind === 'unknown' && looksLikeSchema(node))
-  return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key]) && typeof node[key] !== 'boolean'
+  const canBeSchema = (kind === 'unknown' || kind === 'unknownList') && typeof node[key] !== 'boolean'
+  const isSchema = kind === 'schema' || (canBeSchema && looksLikeSchema(node))
+  return isSchema && OWN_KEYWORDS.has(key) && !isPlainObject(node[key])
 }
 
 function kindUnder(key: string, kind: Place, held: unknown): Place {
@@ -114,15 +115,20 @@ function kindUnder(key: string, kind: Place, held: unknown): Place {
     case 'map':
       return 'schema'
     case 'schema':
-      return holdsData(key) ? 'data' : (HOLDS.get(key) ?? (Array.isArray(held) ? 'data' : 'unknown'))
+      return holdsData(key) ? 'data' : (HOLDS.get(key) ?? (Array.isArray(held) ? 'unknownList' : 'unknown'))
     case 'unknownMap':
       return 'unknown'
     case 'unknown':
-      // As Ajv does, which looks for names there
-      if (JSON_DATA_KEYWORDS.has(key) || (Array.isArray(held) && !LISTS.has(key))) {
+      if (JSON_DATA_KEYWORDS.has(key)) {
         return 'data'
       }
+      // As Ajv does, which looks for names under unknown keywords, but not in all lists
+      if (Array.isArray(held) && !LISTS.has(key)) {
+        return 'unknownList'
+      }
       return HOLDS.get(key) === 'map' ? 'unknownMap' : kind
+    case 'unknownList':
+      return JSON_DATA_KEYWORDS.has(key) ? 'data' : kind
     default:
       return kind
   }
@@ -132,6 +138,11 @@ function holdsData(key: string): boolean {
   return (
     JSON_DATA_KEYWORDS.has(key) || (hasOwn(KEYWORDS, key) && KEYWORDS[key as keyof typeof KEYWORDS].holds === 'data')
   )
+}
+
+/** The reference as it was before we resolved it */
+function asWritten({$ref, written}: Reference): Node {
+  return written ? {[written.keyword]: written.$ref} : {$ref}
 }
 
 class Bundler {
@@ -217,8 +228,10 @@ class Bundler {
     const copy: Node = {}
     let target: unknown
     const reference = this.referenceOf(node)
-    if (reference) {
-      const {$ref, inlined} = isLookedAt(kind) ? this.convertReference(reference) : {$ref: reference.$ref}
+    if (reference && !isLookedAt(kind)) {
+      Object.assign(copy, asWritten(reference))
+    } else if (reference) {
+      const {$ref, inlined} = this.convertReference(reference)
       if (inlined !== undefined && !isPlainObject(inlined)) {
         return inlined
       }
@@ -247,11 +260,14 @@ class Bundler {
 
   /** Whether that names the schema `node`, which then has no use. Where there are no schemas, `id` is most likely data */
   private isName(key: string, node: Node, kind: Place): boolean {
+    const isPassed = this.passed.has(node)
+    if (key === '$id' && node[key] === true && isPassed && !isLookedAt(kind)) {
+      return true // (a schema that is called so, which Ajv would take for the name of the map, and crash)
+    }
     if (typeof node[key] !== (key === '$recursiveAnchor' ? 'boolean' : 'string')) {
       return false
     }
-    const isPassed = this.passed.has(node)
-    if (kind === 'schema' || (kind === 'unknown' && isPassed)) {
+    if (kind === 'schema' || (kind.startsWith('unknown') && kind !== 'unknownMap' && isPassed)) {
       return NAMES.has(key)
     }
     // (Ajv also looks for those under keywords that it doesn't know, and for an `$id` wherever a path leads through)
@@ -294,8 +310,9 @@ class Bundler {
       return value
     }
     const reference = this.referenceOf(value)
-    const entries = this.inside(value, () => Object.entries(value).map(([key, _]) => [key, this.copyData(_)]))
-    return {...Object.fromEntries(entries), ...(reference && {$ref: reference.$ref})}
+    const held = Object.entries(value).filter(([key]) => key !== '$ref' || !reference)
+    const entries = this.inside(value, () => held.map(([key, _]) => [key, this.copyData(_)]))
+    return {...(reference && asWritten(reference)), ...Object.fromEntries(entries)}
   }
 
   private referenceOf(node: unknown): Reference | undefined {
