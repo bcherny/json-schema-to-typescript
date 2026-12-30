@@ -2,6 +2,7 @@ import {carryDefaults, noteDropped} from './defaults'
 import {isAddress, nameOf, rootNameFromFile, typeName} from './names'
 import {
   copyExternalOrigin,
+  copyMember,
   copyNameForId,
   DefinitionKey,
   NamedByKey,
@@ -37,6 +38,7 @@ import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
+import {readExclusions} from './exclusive'
 import {closeMembers, collectSchemas} from './members'
 import {applyNots} from './not'
 import {Options} from './'
@@ -252,7 +254,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   // here, the original holds too: `settle` marks that `[Shared]` once the node is in place.
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
-    const copy = {...member, ...change}
+    const copy = copyMember(member, {...member, ...change})
     copyNameForId(member, copy)
     if (schema[ExternalOrigin] !== undefined) {
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
@@ -1023,9 +1025,11 @@ export function normalize(
   const schemas = collectSchemas(rootSchema)
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   const applyConditions = readConditions(rootSchema, schemas, options)
+  const applyExclusions = readExclusions(schemas, options)
   applyNots(rootSchema, schemas, options)
   close.before?.()
   applyConditions?.()
+  applyExclusions.forEach(_ => _())
   const found: Found = {extends: false, itemLimits: false, nullable: false}
   passes.forEach(({rules, isNeeded}, i) => {
     if (!isNeeded(found, options)) {

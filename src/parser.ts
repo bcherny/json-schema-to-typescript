@@ -20,7 +20,9 @@ import {
   Intersection,
   Shared,
   Source,
+  copyMember,
   copyNameForId,
+  excludedKeysOf,
   NameForId,
   NamedByKey,
   Origin,
@@ -438,7 +440,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         ...naming,
-        params: parseBranches(schema.anyOf!, schema, scope, options, processed, keyForMembers),
+        params: parseBranches('anyOf', schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -533,7 +535,7 @@ function parseNonLiteral(
         deprecated: schema.deprecated,
         keyName,
         ...naming,
-        params: parseBranches(schema.oneOf!, schema, scope, options, processed, keyForMembers),
+        params: parseBranches('oneOf', schema, scope, options, processed, keyForMembers),
         type: 'UNION',
       }
     }
@@ -753,7 +755,7 @@ function arrayKey(schema: NormalizedJSONSchema | JSONSchema4Type, key: string | 
  * @see https://github.com/bcherny/json-schema-to-typescript/issues/395
  */
 function parseBranches(
-  members: NormalizedJSONSchema[],
+  keyword: 'anyOf' | 'oneOf',
   schema: NormalizedJSONSchema,
   scope: Scope,
   options: Options,
@@ -761,8 +763,13 @@ function parseBranches(
   key?: string,
 ): AST[] {
   const keys = undeclaredRequired(schema)
-  return members.map(member => {
-    const ast = parseMember(member, schema, scope, options, processed, key)
+  return schema[keyword]!.map(member => {
+    // (nothing holds for what isn't an object)
+    const excluded = excludedKeysOf(schema, keyword, member)
+    const ast = withoutKeys(
+      parseMember(member, schema, scope, options, processed, key),
+      excluded.length && isObjectSchema(member) ? excluded : [],
+    )
     // The keys the branch doesn't declare go on the intersection instead, once, when `schema` was
     // split off of one (see `parseRequired`), and never on a branch that may match something other
     // than objects: `required` asks nothing of those, and the intersection would exclude them
@@ -913,24 +920,31 @@ const OBJECT_TYPES: ReadonlySet<SchemaType> = new Set([
   'UNNAMED_SCHEMA',
 ])
 
-function isObjectSchema(schema: NormalizedJSONSchema, seen = new Set<NormalizedJSONSchema>()): boolean {
-  if (!isPlainObject(schema) || seen.has(schema) || !isObjectOnly(schema)) {
+function isObjectSchema(schema: NormalizedJSONSchema, known = new Map<NormalizedJSONSchema, boolean>()): boolean {
+  if (!isPlainObject(schema) || !isObjectOnly(schema)) {
     return false
   }
-  seen.add(schema)
+  if (!known.has(schema)) {
+    known.set(schema, false) // (for one that leads to itself)
+    known.set(schema, findIsObject(schema, known))
+  }
+  return known.get(schema)!
+}
+
+function findIsObject(schema: NormalizedJSONSchema, known: Map<NormalizedJSONSchema, boolean>): boolean {
   // a schema that also renders as something other than an object type (an enum, an array by its
   // `items`, a `tsType`...), or whose `anyOf`/`oneOf` has a branch that may match something other
   // than objects, is objects-only only if its `type` says so
   if (
     [...schema[Types]].some(type => !OBJECT_TYPES.has(type)) ||
-    [schema.anyOf, schema.oneOf].some(branches => branches?.some(branch => !isObjectSchema(branch, new Set(seen))))
+    [schema.anyOf, schema.oneOf].some(branches => branches?.some(branch => !isObjectSchema(branch, known)))
   ) {
     return schema.type === 'object'
   }
   return (
     schema.type === 'object' ||
     declaresInterface(schema) ||
-    ((schema[Intersection] ?? schema).allOf ?? []).some(member => isObjectSchema(member, seen))
+    ((schema[Intersection] ?? schema).allOf ?? []).some(member => isObjectSchema(member, known))
   )
 }
 
@@ -949,14 +963,7 @@ function requireKeys(keys: string[], typeOf: (key: string) => KeyType | undefine
   new Set(keys).forEach(key => {
     const type = typeOf(key)
     if (type !== undefined) {
-      params.push({
-        ...type,
-        isIndexSignature: false,
-        isPatternProperty: false,
-        isRequired: true,
-        isUnreachableDefinition: false,
-        keyName: key,
-      })
+      params.push({...type, ...onlyKeyParam(key), isRequired: true})
     }
   })
   return params
@@ -968,6 +975,41 @@ function requireKeys(keys: string[], typeOf: (key: string) => KeyType | undefine
  */
 function declaredType(declaration: NormalizedJSONSchema, key: string, options: Options, processed: Processed): KeyType {
   return {ast: parse(declaration, options, key, processed), isReadOnly: isReadOnly(declaration)}
+}
+
+function onlyKeyParam(keyName: string) {
+  return {isIndexSignature: false, isPatternProperty: false, isUnreachableDefinition: false, keyName}
+}
+
+/** `ast` for objects that don't have the `keys`: with `b?: never` in it or, if it has a name or isn't one interface, next to it */
+function withoutKeys(ast: AST, keys: string[]): AST {
+  if (!keys.length || isUnknown(ast)) {
+    return ast // (`unknown & {b?: never}` would allow no other keys)
+  }
+  const params = keys.map(key => ({...onlyKeyParam(key), ast: {type: 'NEVER'} as const, isRequired: false}))
+  if (ast.type !== 'INTERFACE' || hasStandaloneName(ast)) {
+    const {comment, deprecated} = hasStandaloneName(ast) ? {} : ast // (a name comes with its own)
+    return {comment, deprecated, params: [ast, interfaceOf(params)], type: 'INTERSECTION'}
+  }
+  // (a copy, as the schema can also be a member of another list)
+  // (it may list one as optional, though no valid object has it)
+  const isProperty = (_: TInterfaceParam) => !_.isIndexSignature && !_.isPatternProperty && !_.isUnreachableDefinition
+  const own = ast.params.filter(_ => !isProperty(_) || !keys.includes(_.keyName)).map(_ => ({..._}))
+  const [named, rest] = [true, false].map(is => own.filter(_ => isProperty(_) === is))
+  return {...ast, params: [...named, ...params, ...rest], superTypes: [...ast.superTypes]}
+}
+
+/** Whether the optimizer makes `ast` an `unknown` */
+function isUnknown(ast: AST, known = new Map<AST, boolean>()): boolean {
+  if (ast.type !== 'INTERSECTION' && ast.type !== 'UNION') {
+    return ast.type === 'UNKNOWN' || ast.type === 'ANY'
+  }
+  if (!known.has(ast)) {
+    known.set(ast, false) // (for one that leads to itself. Without members, it is still being parsed)
+    const isOne = (_: AST) => isUnknown(_, known)
+    known.set(ast, ast.type === 'UNION' ? ast.params.some(isOne) : ast.params.length > 0 && ast.params.every(isOne))
+  }
+  return known.get(ast)!
 }
 
 function interfaceOf(params: TInterfaceParam[]): TInterface {
@@ -1254,7 +1296,7 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
   if (!narrowed || isNamed(normalized, options) || normalized[Shared] || normalized[Intersection]) {
     return [member]
   }
-  const copy: LinkedJSONSchema = {...member, type: narrowed}
+  const copy = copyMember(member, {...member, type: narrowed})
   copyNameForId(member, copy)
   perTypeCopies.add(copy)
   for (const key of ['anyOf', 'oneOf'] as const) {
