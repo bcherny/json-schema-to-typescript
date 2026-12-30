@@ -24,9 +24,11 @@ const {data} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})
 
 It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validators`, it also checks requests and responses. If you use openapi-typescript, which [hasn't had an update since September](https://github.com/openapi-ts/openapi-typescript/issues/2874), you can [switch by replacing one command](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
 
-### Fixes
+### Also in this version
 
 - **With `removeOptionalIfDefaultExists`, a `nullable` property that has a `default` is required too,** like any other with a `default`: `size: number | null`, not `size?: number | null` ([#1032](https://github.com/bcherny/json-schema-to-typescript/pull/1032)).
+- **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
+- **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
 
 ## 18.1.0
 
@@ -94,7 +96,7 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validato
 
 Editing a schema no longer renames unrelated types, types follow the JSON Schema specification more closely, mistakes in schemas and flags are reported, and the install is about 14 MB smaller.
 
-To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead):
+To upgrade (from version 16 or earlier, or from json-schema-to-typescript-lite, follow [the upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) instead, which is also in the package as `docs/upgrading.md`):
 
 1. Use TypeScript 4.4 or later. If you set `format`, `style` or `$refOptions`, or use Prettier or Lodash without listing them in your `package.json`, read "The package" below.
 2. Delete the old output and generate it again. Fix the mistakes that are now errors.

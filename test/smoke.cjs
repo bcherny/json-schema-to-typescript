@@ -8,14 +8,15 @@
 
 const assert = require('assert')
 const {execFileSync, spawnSync} = require('child_process')
-const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
+const {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require('fs')
 const {tmpdir} = require('os')
 const {join, resolve} = require('path')
 
 const PACKAGE = resolve(process.argv[2] ?? join(__dirname, '..'))
 const {compile, compileFromFile} = require(PACKAGE)
 
-const CLI = join(PACKAGE, require(join(PACKAGE, 'package.json')).bin.json2ts)
+const {bin} = require(join(PACKAGE, 'package.json'))
+const CLI = join(PACKAGE, bin.json2ts)
 const YAML_SCHEMA = join(__dirname, 'resources', 'Schema.yaml')
 
 async function main() {
@@ -45,6 +46,10 @@ async function main() {
 
   const fromCli = execFileSync(process.execPath, [CLI, YAML_SCHEMA], {encoding: 'utf-8'})
   assert.match(fromCli, /export interface ExampleSchema/)
+
+  // The command's two names, and the docs that the README links to
+  assert.equal(bin['json-schema-to-typescript'], bin.json2ts)
+  assert.ok(existsSync(join(PACKAGE, 'docs', 'cli.md')))
 
   // The config file is TypeScript, which Node runs by itself, and is loaded with hooks that are new in Node 22
   const project = mkdtempSync(join(tmpdir(), 'json2ts-smoke-'))

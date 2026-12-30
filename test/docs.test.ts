@@ -1,8 +1,8 @@
 import {beforeAll, describe, expect, test} from 'bun:test'
 import {spawnSync} from 'child_process'
-import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
-import {dirname, join, resolve} from 'path'
+import {dirname, join, posix, resolve} from 'path'
 import ts from 'typescript'
 import {compile} from '../src'
 import {hasOnly} from './e2eCases'
@@ -39,6 +39,19 @@ const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// type
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
 // And `./api.js`
 const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
+
+test('the docs only link to files that are in the npm package', () => {
+  const {files}: {files: string[]} = JSON.parse(readFileSync('package.json', 'utf8'))
+  // (npm adds the README itself. The others are for people who work on this library, and have the repository)
+  const packed = [...files, 'README.md', 'CONTRIBUTING.md', 'ARCHITECTURE.md']
+  const missing = DOCS.flatMap(file =>
+    [...readFileSync(file, 'utf8').matchAll(/\]\((?!\w+:|#)([^)#]+)/g)]
+      .map(_ => posix.join(posix.dirname(file), _[1]))
+      .filter(_ => !existsSync(_) || !packed.some(path => _ === path || _.startsWith(`${path}/`)))
+      .map(_ => `${file} links to ${_}`),
+  )
+  expect(missing).toEqual([])
+})
 
 // Most are JavaScript, for everyone to copy, but have to work in a strict TypeScript project too
 suite('the code in the docs has no type errors', () => {

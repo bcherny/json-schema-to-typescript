@@ -32,12 +32,12 @@ If you can't update Node.js yet, stay on version 16: `npm install json-schema-to
 
 | What you see | Since | Why, and what to do |
 |-|-|-|
-| No type `Address1` | 17, 18 | A `$ref` with a description no longer copies the type: use `Address`. Different types that want the same name are now called after their place, such as `HomeAddress`. |
-| No type `Symbol`, or `Symbol` is now the built-in one | 17 | `Array`, `Map`, `Object`, `Promise`, `RegExp`, `Set` and `Symbol` get a number, so that they don't hide the built-in type: use `Symbol1`, or change the schema's `title`. |
-| No type `HttpsExampleComOrderJson` | 18 | A type is no longer named after a whole URL in `$id`, but after its file or the end of the URL: use `Order`. To keep a name, set it as the schema's `title`. |
-| No type `FamilyName` | 18 | The title of a plain type, such as `string`, is now a comment. Use `string`, or move the schema to `definitions` to keep the name. |
+| `has no exported member 'Address1'` | 17, 18 | A `$ref` with a description no longer copies the type: use `Address`. Different types that want the same name are now called after their place, such as `HomeAddress`. |
+| `has no exported member 'Symbol'`, or `Symbol` is now the built-in one | 17 | `Array`, `Map`, `Object`, `Promise`, `RegExp`, `Set` and `Symbol` get a number, so that they don't hide the built-in type: use `Symbol1`, or change the schema's `title`. |
+| `has no exported member 'HttpsExampleComOrderJson'` | 18 | A type is no longer named after a whole URL in `$id`, but after its file or the end of the URL: use `Order`. To keep a name, set it as the schema's `title`. |
+| `has no exported member 'FamilyName'` | 18 | The title of a plain type, such as `string`, is now a comment. Use `string`, or move the schema to `definitions` to keep the name. |
 | `Cannot find module './types/address'` | 18 | With a glob, the output keeps your folders: look in `types/v2/address`. |
-| No type `User`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |
+| `has no exported member 'User'`, from `compileFromFile('user.schema.json')` | 18 | A dot no longer cuts off the name: use `UserSchema`. To keep `User`, set it as the schema's `title`. |
 | `Duplicate identifier 'PersonFriendsItem'`, where you put the output of several `compile()` calls into one file | 18 | The items of an array with `maxItems` can get a type of their own, named after the type around them. Give each schema its own name: its `title` or, without one, the name you pass to `compile()`. For schemas that share definitions, use `json2ts -i schemas/ -o types.d.ts`, which writes each type once. |
 | `An interface can only extend an object type` | 17, 18 | The type is now a union. Write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`. |
 | `'x' is of type 'unknown'` | 17 | The schema doesn't say what type `x` is. It used to be an object. Add a `type`, or check the value in your code. |
