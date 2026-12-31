@@ -72,6 +72,7 @@ function main({report}) {
 
   compliance(dir)
   schemaStore(dir)
+  realApis(dir)
   installSizes()
   realSchemas(dir)
 }
@@ -172,6 +173,36 @@ function schemaStore(dir) {
     console.log(
       `| ${name} | ${failed} | ${share(sum(rows, c => c[1] - c[0]), valid)} | ${share(sum(rows, c => c[3] - c[2]), invalid)} |`,
     )
+  }
+  console.log()
+}
+
+// ---------------------------------------------------------------- real APIs
+
+/** openapi-typescript downloads the examples in this document, so its result would depend on that server */
+const NEEDS_NETWORK = 'cpy.re/peertube'
+
+/** The types of the OpenAPI documents of real APIs: see test/apis */
+function realApis(dir) {
+  const compared = [
+    {name: 'json-schema-to-typescript', run: 'ours'},
+    {name: 'openapi-typescript', run: 'openapiTypescriptApi'},
+  ]
+  const results = compared.map(l => {
+    const file = join(dir, `apis-${l.run}.json`)
+    rmSync(file, {force: true})
+    const args = ['test/apis/run.js', '--all', '--report', file]
+    if (l.run !== 'ours') args.push('--compiler', `${LIBRARIES}#${l.run}`)
+    const {status, stdout, stderr} = spawnSync(process.execPath, args, {cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28})
+    if (status) throw new Error(`${l.run}: ${stdout}${stderr}`)
+    return {...l, rows: JSON.parse(readFileSync(file, 'utf8')).filter(r => r.name !== NEEDS_NETWORK)}
+  })
+  console.log(`### ${results[0].rows.length} real APIs\n`)
+  console.log('| | fails | types with errors | types without errors |\n|-|-|-|-|')
+  for (const {name, rows} of results) {
+    const count = (...states) => rows.filter(r => states.includes(r.state)).length
+    const [ok, errors] = [count('ok'), count('type errors', 'incomplete')]
+    console.log(`| ${name} | ${rows.length - ok - errors} | ${errors} | ${ok} |`)
   }
   console.log()
 }

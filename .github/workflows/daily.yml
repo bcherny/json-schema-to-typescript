@@ -42,6 +42,23 @@ jobs:
       if: ${{ !cancelled() }}
       run: bun run fuzz:validators --start ${{ github.run_id }} --seeds 10000
 
+  # Every document of test/apis. ci.yml runs a part of them, to be quick
+  apis:
+    if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - run: bun install --frozen-lockfile
+    - run: bun run build:server
+    - run: bun run apis --all
+
   newest-dependencies:
     if: github.repository == 'bcherny/json-schema-to-typescript' && github.event.schedule != '47 6 * * 1'
     uses: ./.github/workflows/newest-dependencies.yml

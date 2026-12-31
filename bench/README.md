@@ -50,5 +50,6 @@ Use `--profile cpu` to find what is slow. If the change is worth the time it tak
 | k8s | 626 definitions with `unreachableDefinitions` |
 | tsconfig | `allOf` of `$ref`s, and many enums |
 | githubWorkflow | `oneOf` and `patternProperties` |
+| manyDefinitions | 2,000 definitions that refer to each other in an `allOf` |
 
-The last three are in [fixtures/](fixtures/README.md); the others are `realWorld.*` files in [test/e2e](../test/e2e). To add one, put it in either place and add a line to `CASES` in [bench.mjs](bench.mjs).
+[bench.mjs](bench.mjs) makes manyDefinitions. The three before it are in [fixtures/](fixtures/README.md); the others are `realWorld.*` files in [test/e2e](../test/e2e). To add one, put it in either place and add a line to `CASES` in [bench.mjs](bench.mjs).

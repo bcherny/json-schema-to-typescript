@@ -64,6 +64,15 @@ json-schema-to-ts is left out, because TypeScript takes too long on the larger s
 | json-schema-to-ts | 3 | 0.5 MB |
 | openapi-typescript | 32 | 15.7 MB |
 
+## 2,636 real APIs
+
+From 2026-12-31: json-schema-to-typescript 18.3.0, openapi-typescript 7.13.0 and openapi-directory 1.3.17, checked with TypeScript 7.0.2.
+
+| | fails | types with errors | types without errors |
+|-|-|-|-|
+| json-schema-to-typescript | 0 | 0 | 2,636 |
+| openapi-typescript | 2 | 27 | 2,607 |
+
 ## 14 real schemas
 
 | | schemas typed | time to generate 8 | time to type-check 8 | memory for those 8 |

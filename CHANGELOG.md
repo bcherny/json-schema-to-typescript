@@ -4,6 +4,10 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.4.0
+
+- **Large schemas compile faster** if many `$ref`s have a description beside them, as in many OpenAPI documents. For Amazon EC2's API, `json2ts` takes about 3 seconds instead of 6. The types stay the same.
+
 ## 18.3.0
 
 - **Use a generated validator as a tool for an AI model.** Pass `--validators` and `--exportSchema` together, and the [AI SDK](https://ai-sdk.dev) and version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) take `Person` as it is. They tell the model what the input looks like, check it, and know its type. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#tools-for-ai-models) ([#1042](https://github.com/bcherny/json-schema-to-typescript/pull/1042)).
