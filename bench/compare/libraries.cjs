@@ -96,15 +96,18 @@ function toOpenAPI(schema) {
   }
 }
 
+async function openapiTypescriptApi(document, options) {
+  const {default: openapiTS, astToString} = await import(
+    pathToFileURL(join(PACKAGES, 'openapi-typescript', 'dist', 'index.mjs'))
+  )
+  return astToString(await openapiTS(document, {silent: true, ...options}))
+}
+
 const openapiTypescript =
   options =>
-  async ({schema}) => {
-    const {default: openapiTS, astToString} = await import(
-      pathToFileURL(join(PACKAGES, 'openapi-typescript', 'dist', 'index.mjs'))
-    )
-    return `${astToString(await openapiTS(toOpenAPI(schema), {silent: true, ...options}))}
+  async ({schema}) =>
+    `${await openapiTypescriptApi(toOpenAPI(schema), options)}
 export type Root = components["schemas"]["Root"]`
-  }
 
 const version = name => JSON.parse(readFileSync(join(PACKAGES, name, 'package.json'), 'utf8')).version
 
@@ -113,6 +116,8 @@ module.exports = {
   jsonSchemaToTs: jsonSchemaToTs(''),
   jsonSchemaToTsAllKeywords: jsonSchemaToTs('{parseNotKeyword: true; parseIfThenElseKeywords: true}'),
   openapiTypescript: openapiTypescript({}),
+  /** Takes an OpenAPI document: for test/apis/run.js --compiler */
+  openapiTypescriptApi: document => openapiTypescriptApi(document),
   openapiTypescriptOpen: openapiTypescript({additionalProperties: true}),
   openapiTypescriptLoose: openapiTypescript({additionalProperties: true, defaultNonNullable: false}),
   ours,

@@ -95,6 +95,13 @@ npx json2ts -i openapi.yaml -o api.ts --ignoreMinAndMaxItems --removeOptionalIfD
 
 The input can also be [a URL](cli.md#a-schema-at-a-url), such as `http://localhost:3000/openapi.json`.
 
+We ran both tools on the OpenAPI files of 2,636 real APIs, from GitHub and Stripe to Amazon ([how](https://github.com/bcherny/json-schema-to-typescript/blob/master/bench/compare/README.md#real-apis)):
+
+| | json2ts 18.3.0 | openapi-typescript 7.13.0 |
+|-|-|-|
+| The tool fails | 0 | 2 |
+| The types have errors | 0 | 27 |
+
 The two flags keep the types close to what you had. Without them, the types follow the file more closely:
 
 - A list with `"minItems": 1` becomes `[T, ...T[]]`, so TypeScript reports an empty list.
