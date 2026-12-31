@@ -698,18 +698,19 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
   }
   if ('maxItems' in schema && (options.ignoreMinAndMaxItems || options.maxItems === -1)) {
     const {items, maxItems} = schema
-    // (nor does an upper bound within its length add anything to it: it says that there are no others)
-    const isClosed =
+    // A tuple keeps its upper bound too, if that isn't beyond its own length. This says so without a `maxItems`, for
+    // which the type would list every length, however long
+    if (
       options.maxItems !== -1 &&
       Array.isArray(items) &&
       typeof maxItems === 'number' &&
       maxItems >= 0 &&
       maxItems <= items.length
-    if (isClosed) {
+    ) {
       schema.items = items.slice(0, maxItems)
-    } else {
-      delete schema.maxItems
+      schema.additionalItems = false
     }
+    delete schema.maxItems
   }
 })
 
@@ -800,7 +801,8 @@ rules.set('Add JSDoc comments for the minItems and maxItems that the type leaves
   // A tuple (or a union of them) shows both, once the rules above are done, bar a `minItems` beyond its own items
   const isArray =
     !('tsType' in schema || hasType(schema, 'any')) && (schema.type === undefined || hasType(schema, 'array'))
-  const showsMax = isArray && typeof maxItems === 'number'
+  const isClosed = Array.isArray(items) && additionalItems === false && limits.maxItems === items.length
+  const showsMax = isArray && (typeof maxItems === 'number' || isClosed)
   const showsMin =
     isArray &&
     minItems !== undefined &&

@@ -20,6 +20,14 @@ suite('a tuple whose union of lengths would be too long has optional items inste
     expect((await compiled(matrix, options)).length).toBeLessThan(500_000)
   })
 
+  // (docs/options.md recommends the option for schemas that take long)
+  test('also with a `maxItems` that `ignoreMinAndMaxItems` keeps', async () => {
+    const closed = (length: number, items: object) => tupleOf(length, items, {maxItems: length})
+    const options = {ignoreMinAndMaxItems: true}
+    expect((await compiled(closed(30, closed(30, {type: 'number'})), options)).length).toBeLessThan(500_000)
+    expect((await compiled(closed(2000, {type: 'number'}), options)).length).toBeLessThan(100_000)
+  })
+
   test('the items that must be there are not optional, and the rest item stays', async () => {
     const long = 'x'.repeat(110_000)
     const schema = tupleOf(3, {enum: [long, 1]}, {minItems: 1, additionalItems: {type: 'string'}})
