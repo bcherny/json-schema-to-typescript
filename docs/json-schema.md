@@ -8,7 +8,7 @@
 | `type: "string"`, `"number"`, `"integer"`, `"boolean"`, `"null"` | `string`, `number`, `number`, `boolean`, `null` |
 | `type: ["string", "null"]` | `string \| null` |
 | `enum: ["a", 1]`, `const: "a"` | `"a" \| 1`, `"a"` (or a TypeScript `enum`, see [`tsEnumNames`](#choose-the-type-yourself)) |
-| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, but your editor suggests `"a"` |
+| `anyOf: [{enum: ["a"]}, {type: "string"}]` | `"a" \| (string & {})`: any string, but your editor suggests `"a"`. In [OpenAPI](openapi.md) files: `"a" \| string` |
 | `required` | a property without `?` |
 | `additionalProperties` | `[k: string]: T`, a type for all other properties |
 | `patternProperties` | a type for the properties whose names match: ``[k: `x-${string}`]: T`` for `^x-`. TypeScript can't express some patterns, such as `^[a-z]+$`. The type then allows more names, and a comment shows the pattern |

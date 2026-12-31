@@ -24,6 +24,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
+import {isForApi} from './optionValidator'
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
@@ -329,7 +330,7 @@ function generateSetOperation(ast: TIntersection | TUnion, options: Options): Ty
     // spurious, differently-spelled extra member.
     return ast.type === 'UNION' ? syntax.keyword('never') : generateInterface(vacuousInterface(options), options)
   }
-  const isOfOpenUnion = isOpen(ast)
+  const isOfOpenUnion = isOpen(ast) && !isForApi(options)
   const members = ast.params.map(_ => generateMember(_, options, isOfOpenUnion))
   if (members.length === 1) {
     return members[0]
@@ -351,7 +352,10 @@ function generateMember(ast: AST, options: Options, isOfOpenUnion = false): Type
   return {...type, comment: type.comment ?? memberComment(member)}
 }
 
-/** Whether `ast` is a union of some strings and any `string` */
+/**
+ * Whether `ast` is a union of some strings and any `string`. That is printed with `(string & {})`, but for an API:
+ * openapi-fetch goes through all that a response holds, and would take `string & {}` for an object
+ */
 function isOpen(ast: AST): boolean {
   return ast.type === 'UNION' && ast.params.some(_ => setOperationMember(_).type === 'STRING') && listsStrings(ast)
 }
@@ -601,7 +605,7 @@ function generateIndexSignatureType(
     return undefined
   }
 
-  const isOfOpenUnion = isOpen(indexSignature.ast)
+  const isOfOpenUnion = isOpen(indexSignature.ast) && !isForApi(options)
   const seen = new Set<string>()
   const members: TypeText[] = []
   const differing = findDifferingDefaults(memberASTs, options)

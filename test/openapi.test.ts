@@ -940,6 +940,19 @@ suite('clients', () => {
     ).toEqual([])
   })
 
+  // openapi-fetch goes through all that a response holds, and takes `string & {}` for an object
+  test('openapi-fetch gives a string for any string of which the document lists some', async () => {
+    const open = {anyOf: [{type: 'string', enum: ['a', 'b']}, {type: 'string'}]}
+    const schema = {type: 'object', required: ['open'], properties: {open}, additionalProperties: open}
+    const responses = {200: {description: 'OK', content: {'application/json': {schema}}}}
+    const code = `
+      import createClient from 'openapi-fetch'
+      import type {paths} from './api'
+      const {data} = await createClient<paths>().GET('/a')
+      export const all: string[] = data ? [data.open, data.other] : []`
+    expect(errorsIn(await generate({paths: {'/a': {get: {responses}}}}), code)).toEqual([])
+  })
+
   test.each([
     `await client.GET('/pets')`,
     `await client.POST('/pets/{id}', {params})`,
