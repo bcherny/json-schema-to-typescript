@@ -38,6 +38,7 @@ suite('published types', () => {
       'the type of another library': "interface Schema {type?: string; items?: Schema}; compile({} as Schema, 'A')",
       'an object with any keys': "compile({} as Record<string, unknown>, 'A')",
       'a boolean': "compile(true, 'A')",
+      'the option format, from older versions': "compile({}, 'A', {format: false})",
       'its own type': "import type {JSONSchema} from './dist/src/index.js'; compile({} as JSONSchema, 'A')",
     }
     const rejected = {

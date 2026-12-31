@@ -582,23 +582,46 @@ suite('CLI', () => {
   // An unknown flag used to be ignored without a word, so a misspelt one looked like it had worked
   cliFailTest(
     'unknown flags are a one-line usage error naming each as it was typed, without its value',
-    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-formt --no-format --unknownAny.x=1 -x --token secret',
+    'node dist/src/cli.js ./test/resources/ReferencedType.json --unknown-any=false --no-formt --format.x --unknownAny.x=1 -x --token secret',
     ({code, stdout, stderr}) => {
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toBe(
-        'error: Unknown option: --unknown-any, --no-formt, --no-format, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
+        'error: Unknown option: --unknown-any, --no-formt, --format.x, --unknownAny.x, -x, --token. Run json2ts --help for the list of options.\n',
       )
     },
   )
 
+  // Scripts that were written for version 17 or older pass it. It takes no value, so the input can come after it
+  for (const flag of ['--format', '--no-format', '--format=false', '--format false']) {
+    cliTest(
+      `${flag} does nothing`,
+      `node ${CLI} ${flag} ReferencedType.json`,
+      ({stderr, stdout}) => {
+        expect(stderr).toBe('')
+        expect(stdout).toContain('export interface ExampleSchema')
+      },
+      undefined,
+      STDIN_CWD,
+    )
+  }
+
   cliFailTest(
-    'the format flag, which version 18 removed, gets an error that says so',
-    'node dist/src/cli.js ./test/resources/ReferencedType.json --no-format',
+    'without the modules of Node.js, nothing is downloaded either',
+    `node -e ${quote}process.getBuiltinModule = undefined; require(\`./dist/src\`).compile({$ref: \`http://127.0.0.1:1/a.json\`}, \`A\`).catch(_ => { console.error(_.message); process.exit(1) })${quote}`,
     ({code, stderr}) => {
       expect(code).toBe(1)
-      expect(stderr).toBe(
-        'error: Unknown option: --no-format. Version 18 removed it, because the output is always laid out. Run json2ts --help for the list of options.\n',
+      expect(stderr).toContain('which a $ref leads to: this version needs Node.js 22.19 or later')
+    },
+  )
+
+  cliFailTest(
+    'without the modules of Node.js, the error says which version is needed',
+    `node -e ${quote}process.getBuiltinModule = undefined; process.argv.push(\`json2ts\`, \`package.json\`); require(\`./dist/src/cli.js\`)${quote}`,
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toMatch(
+        /^error: Unable to read file "package.json" \(this version needs Node.js 22.19 or later, and you have \d+\.\d+\.\d+\. json-schema-to-typescript@16 works on Node.js 16 to 20\)\n$/,
       )
     },
   )

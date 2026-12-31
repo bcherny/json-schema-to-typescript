@@ -221,7 +221,8 @@ function validateConfig(config: unknown, name: string): Config[] {
     // One that is undefined counts as not given
     const given = Object.fromEntries(Object.entries(entry).filter(([, _]) => _ !== undefined))
     for (const key in given) {
-      if (!KEYS.has(key)) {
+      // (`format` does nothing, as in all other places that take options)
+      if (!KEYS.has(key) && key !== 'format') {
         fail(`there is no option "${key}".${didYouMean(key, KEYS)}`)
       }
     }
