@@ -1306,6 +1306,101 @@ suite('CLI', () => {
     }
   })
 
+  test('--check fails if types are left from a schema that is gone', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'json2ts-left-'))
+    const json2ts = (...args: string[]) => spawnSync('node', [CLI, ...args], {cwd: directory, encoding: 'utf-8'}).stderr
+    const write = (path: string, text: string) => {
+      mkdirSync(dirname(join(directory, path)), {recursive: true})
+      writeFileSync(join(directory, path), text)
+    }
+    const leftOver = (...files: string[]) =>
+      `error: No schema makes these files any more:\n\n${files.map(_ => `  ${_}\n`).join('')}\nDelete them. If another command makes them, have it write to a directory outside this one.\n`
+    try {
+      for (const path of ['a.json', 'b.json', 'v1/c.json']) {
+        write(`schemas/${path}`, '{"type": "string"}')
+      }
+      expect(json2ts('schemas', 'types')).toBe('')
+      const types = readFileSync(join(directory, 'types/a.d.ts'), 'utf-8')
+      // What somebody else made, or keeps in there
+      write('types/mine.d.ts', 'export type Mine = 1')
+      write('types/quote.d.ts', `export const text: ${JSON.stringify(types)}`)
+      write('types/api.ts', types)
+      write('types/node_modules/x/index.d.ts', types)
+      expect(json2ts('schemas', 'types', '--check')).toBe('')
+
+      rmSync(join(directory, 'schemas/v1'), {recursive: true})
+      rmSync(join(directory, 'schemas/b.json'))
+      expect(json2ts('schemas', 'types', '--check')).toBe(leftOver('types/b.d.ts', 'types/v1/c.d.ts'))
+      expect(json2ts('schemas/**/*.json', './types/', '--check')).toBe(leftOver('types/b.d.ts', 'types/v1/c.d.ts'))
+      // This glob makes no folders
+      expect(json2ts('schemas/*.json', './types/', '--check')).toBe(leftOver('types/b.d.ts'))
+      // This one leaves out a schema that is there
+      write('schemas/b.json', '{"type": "string"}')
+      expect(json2ts('schemas/a*.json', 'types', '--check')).toBe('')
+      rmSync(join(directory, 'schemas/b.json'))
+      // Copies of types, in what a build made
+      write('types/dist/b.d.ts', types)
+      write('types/lib/b.d.ts', types)
+      write('types/.cache/b.d.ts', types)
+      expect(json2ts('schemas', 'types', '--check')).toBe(leftOver('types/b.d.ts', 'types/v1/c.d.ts'))
+      expect(existsSync(join(directory, 'types/b.d.ts'))).toBe(true)
+      // (only the types of one schema are asked for)
+      expect(json2ts('schemas/a.json', 'types/a.d.ts', '--check')).toBe('')
+
+      write('schemas/a.json', '{"type": "number"}')
+      expect(json2ts('schemas', 'types', '--check')).toMatch(/^error: These types[^]*a\.d\.ts\n[^]*\n\nNo schema makes/)
+
+      // Types next to their schemas, and what `tsc` made of them
+      write('src/x.json', '{"type": "string"}')
+      write('src/y.json', '{"type": "string"}')
+      expect(json2ts('src/*.json', 'src', '--exportSchema')).toBe('')
+      write('src/y.js', '')
+      write('src/api/z.ts', readFileSync(join(directory, 'src/x.ts'), 'utf-8'))
+      expect(json2ts('src/*.json', 'src', '--exportSchema', '--check')).toBe('')
+      rmSync(join(directory, 'src/y.json'))
+      expect(json2ts('src/*.json', 'src', '--exportSchema', '--check')).toBe(leftOver('src/y.ts'))
+
+      // This glob can't have made these
+      write('src/api.d.ts', types)
+      write('src/w.schema.d.ts', types)
+      expect(json2ts('src/*.schema.json', 'src')).toContain('there are no files that match')
+      write('src/v.schema.json', '{"type": "string"}')
+      expect(json2ts('src/*.schema.json', 'src')).toBe('')
+      expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
+      write('src/w.schema.css', '')
+      expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
+
+      // A link that leads to itself is where the schema was
+      if (process.platform !== 'win32') {
+        write('links/a.json', '{"type": "string"}')
+        write('links/b.json', '{"type": "string"}')
+        expect(json2ts('links/*.json', 'linked')).toBe('')
+        rmSync(join(directory, 'links/b.json'))
+        symlinkSync('b.json', join(directory, 'links/b.json'))
+        expect(json2ts('links/*.json', 'linked', '--check')).toBe(leftOver('linked/b.d.ts'))
+      }
+
+      // A folder has the name of the schema that is gone
+      write('split/user.json', '{"type": "string"}')
+      expect(json2ts('split', 'users')).toBe('')
+      rmSync(join(directory, 'split/user.json'))
+      write('split/user/address.json', '{"type": "string"}')
+      // And the options have changed, so its types have another extension
+      expect(json2ts('split', 'users', '--exportSchema')).toBe('')
+      expect(json2ts('split', 'users', '--exportSchema', '--check')).toBe(leftOver('users/user.d.ts'))
+
+      // A schema that has moved, and types with code
+      expect(json2ts('schemas', 'code', '--validators', '--bannerComment=')).toBe('')
+      expect(json2ts('schemas', 'code', '--exportSchema')).toBe('')
+      write('schemas/v2/a.json', '{"type": "number"}')
+      rmSync(join(directory, 'schemas/a.json'))
+      expect(json2ts('schemas', 'code', '--exportSchema')).toBe('')
+      expect(json2ts('schemas', 'code', '--exportSchema', '--check')).toBe(leftOver('code/a.ts'))
+    } finally {
+      rimraf.sync(directory)
+    }
+  })
+
   // js-yaml's message carries the reason, the line and column, and a caret under the line
   cliFailTest(
     'a malformed YAML file is one error naming the file, the reason and the position',

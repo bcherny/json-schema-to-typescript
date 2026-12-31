@@ -12,6 +12,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
   ```
 
+- **`--check` also fails if a schema is gone and its types are still there.** It lists those files, for you to delete. If another command writes to the same directory, or to a folder in it, have it write somewhere else, or list both in a [config file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file) ([#1048](https://github.com/bcherny/json-schema-to-typescript/pull/1048)).
 - **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
 - **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
 

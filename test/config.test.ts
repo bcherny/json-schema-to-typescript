@@ -156,6 +156,22 @@ suite('json2ts with a config file', () => {
     p.succeed()
     expect(p.succeed('--check')).toBe('The types are up to date\n')
     expect(p.fail('--check', '--watch')).toContain("--check can't be combined with --watch")
+
+    // Two entries can share a directory
+    p.config("[{input: 'schemas', output: 'types'}, {input: 'schemas/person.json', output: 'types/other.d.ts'}]")
+    p.succeed()
+    expect(p.succeed('--check')).toBe('The types are up to date\n')
+    p.config("{input: 'schemas', output: 'types'}")
+    expect(p.fail('--check')).toContain('No schema makes these files any more:\n\n  types/other.d.ts\n')
+
+    // Of a build folder, only what is next to our types counts
+    const types = p.read('types/other.d.ts')!
+    p.config("[{input: 'schemas', output: 'all'}, {input: 'schemas', output: 'all/dist/types'}]")
+    p.succeed()
+    p.write('all/dist/other.d.ts', types)
+    expect(p.succeed('--check')).toBe('The types are up to date\n')
+    p.write('all/dist/types/other.d.ts', types)
+    expect(p.fail('--check')).toContain('any more:\n\n  all/dist/types/other.d.ts\n\n')
   })
 
   test('writes nothing if one entry fails, and tells the mistakes in all of them', () => {

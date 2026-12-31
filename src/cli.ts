@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs'
-import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
+import {basename, extname, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
 import {ConfigFile, createConfig, findConfig, withoutTags} from './config'
 import type {Config, FunctionConfig} from './defineConfig'
 import {
@@ -52,6 +52,8 @@ import type {Watcher} from './watch'
 
 // Not imported, as most runs need neither, and loading them takes a tenth of the time for a small schema
 const loadGlob = () => require('tinyglobby') as typeof import('tinyglobby')
+const loadMatcher = () =>
+  require('picomatch') as (pattern: string, options: {posix: boolean}) => (path: string) => boolean
 const loadWatch = () => require('./watch') as typeof import('./watch')
 
 // cwd and style are deliberately left out of the CLI defaults: processFile()
@@ -98,6 +100,18 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/i
 interface Compiled {
   results: (readonly [string, string | undefined])[]
   inputs: string[]
+  /** If each schema has a file of its own: the directory for those, and how their names end */
+  directory?: OutputDirectory
+}
+
+interface OutputDirectory {
+  path: string
+  /** The schemas are below this directory, and their types have the same folders */
+  base: string
+  /** Whether a schema at this path would be one of the input's */
+  isInput: (path: string) => boolean
+  /** Whether the types are in `.ts` files, with code, and not in `.d.ts` files */
+  hasCode: boolean
 }
 
 /** A line of the default `bannerComment` */
@@ -298,7 +312,7 @@ async function main(argv: minimist.ParsedArgs) {
     const run = async () => {
       const compiled = await compile()
       results = compiled.results
-      writeResults(results, compiled.inputs)
+      writeResults(results, compiled.inputs, compiled.directory ? [compiled.directory] : [])
     }
     if (argv.watch) {
       assertWatchable(argIn, argOut)
@@ -417,6 +431,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     writeResults(
       results,
       compiled.flatMap(_ => _.inputs),
+      compiled.flatMap(_ => _.directory ?? []),
     )
     await tellPlugin({outputs: results.flatMap(([, output]) => (output ? [resolve(output)] : []))})
     entries = loaded
@@ -769,7 +784,14 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
     base,
     argOut,
     argv,
+    globMatcher(argIn),
   )
+}
+
+/** Whether `glob(pattern)` would list a file at a path, were it there */
+function globMatcher(pattern: string): (path: string) => boolean {
+  const matches = loadMatcher()(posix.normalize(pattern), {posix: true}) // (as tinyglobby does it)
+  return path => matches(posix.normalize(path.split(sep).join('/')))
 }
 
 /**
@@ -793,7 +815,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
     file,
     isOneFile(argOut) ? argOut : `${pathTransform(argOut!, argIn, file)}/${outputName(file, argv)}`,
   ])
-  return processFiles(files, argIn, argOut, argv, schemas => assertInside(argOut, argIn, schemas))
+  return processFiles(files, argIn, argOut, argv, undefined, schemas => assertInside(argOut, argIn, schemas))
 }
 
 /** What the output for a schema is called in a directory */
@@ -822,13 +844,15 @@ function assertInside(argOut: string | undefined, argIn: string, files: [string,
 /**
  * Compiles each file to its output path -- one file at a time, or, with
  * `--imports`, as one set of modules that import shared types from each other. All go into one
- * output if `argOut` is a file, or if there is none and they go to stdout. All are below the directory `base`. `assertAllowed` gets those that are schemas.
+ * output if `argOut` is a file, or if there is none and they go to stdout. All are below the directory `base`, and `isInput` says which
+ * could be. `assertAllowed` gets those that are schemas.
  */
 async function processFiles(
   files: [string, string | undefined][],
   base: string,
   argOut: string | undefined,
   argv: Partial<Options> & {imports?: boolean; input?: string; _?: string[]},
+  isInput: (path: string) => boolean = () => true,
   assertAllowed?: (files: [string, string | undefined][]) => void,
 ): Promise<Compiled> {
   if (watcher) {
@@ -934,6 +958,7 @@ async function processFiles(
   return {
     results: results.filter((_): _ is [string, string | undefined] => _[0] !== undefined),
     inputs: files.map(([file]) => file),
+    directory: isOneFile(argOut) ? undefined : {path: argOut!, base, isInput, hasCode: hasCode(argv)},
   }
 }
 
@@ -985,8 +1010,8 @@ function isUpToDate(types: string, outputPath: string): boolean {
   return normalize(readFileSync(outputPath)) === normalize(Buffer.from(types))
 }
 
-/** Throws if a file doesn't have the types that would be written to it */
-function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
+/** Throws if a file doesn't have the types that would be written to it, or is left from a schema that is gone */
+function assertUpToDate(results: Compiled['results'], directories: OutputDirectory[]): void {
   const stale = new Map<string, string>()
   for (const [types, outputPath] of results) {
     if (!statSync(outputPath!, {throwIfNoEntry: false})?.isFile()) {
@@ -995,26 +1020,124 @@ function assertUpToDate(results: (readonly [string, string | undefined])[]): voi
       stale.set(outputPath!, outputPath!)
     }
   }
-  if (stale.size) {
-    const files = [...stale.values()].map(_ => `  ${_}\n`).join('')
-    throw new UsageError(`These types are out of date:\n\n${files}\nTo update them, run the same without --check.`)
+  const leftOver = findLeftOver(results, directories)
+  const list = (files: Iterable<string>) => [...files].map(_ => `  ${_}\n`).join('')
+  const mistakes = [
+    stale.size &&
+      `These types are out of date:\n\n${list(stale.values())}\nTo update them, run the same without --check.`,
+    leftOver.length &&
+      `No schema makes these files any more:\n\n${list(leftOver)}\nDelete them. If another command makes them, have it write to a directory outside this one.`,
+  ].filter(Boolean)
+  if (mistakes.length) {
+    throw new UsageError(mistakes.join('\n\n'))
   }
 }
 
+/** Folders that a build or a tool fills, maybe with copies of our types */
+const BUILD_FOLDER = /^(?:\..*|node_modules|dist|build|out|lib|esm?|cjs|coverage)$/
+
+/** The files in `directories` that we made from a schema that the input had, and that is gone */
+function findLeftOver(results: Compiled['results'], directories: OutputDirectory[]): string[] {
+  const written = results.flatMap(([, output]) => (output && existsSync(output) ? [output] : []))
+  const outputs = new Set(written.map(idOf))
+  const parents = new Set(written.map(_ => resolve(dirname(_))))
+  const found = new Map<string, string>()
+  // `isBuild`: only the folders that types go to now are ours there
+  const look = (from: OutputDirectory, folder: string, isBuild: boolean) => {
+    const directory = join(from.path, folder)
+    for (const item of ifReadable(() => readdirSync(directory, {withFileTypes: true})) ?? []) {
+      const path = join(directory, item.name)
+      if (item.isDirectory()) {
+        const isBuildFolder = isBuild || BUILD_FOLDER.test(item.name)
+        if (!isBuildFolder || [...parents].some(_ => isWithin(resolve(path), _))) {
+          look(from, join(folder, item.name), isBuildFolder)
+        }
+        continue
+      }
+      if (isBuild && !parents.has(resolve(directory))) {
+        continue
+      }
+      const [name, extension] = splitOutput(item.name)
+      // (with code, types without it can be from before that was asked for)
+      if (!item.isFile() || !(extension === '.d.ts' || (extension === '.ts' && from.hasCode))) {
+        continue
+      }
+      const wasInput = SCHEMA_EXTENSIONS.some(_ => from.isInput(join(from.base, folder, name + _)))
+      const text = wasInput ? ifReadable(() => readFileSync(path, 'utf-8')) : undefined
+      if (
+        text !== undefined &&
+        startsWithBanner(text) &&
+        !outputs.has(idOf(path)) &&
+        !directories.some(_ => hasSchema(_, path))
+      ) {
+        found.set(idOf(path), path.split(sep).join('/'))
+      }
+    }
+  }
+  directories.forEach(_ => look(_, '.', false))
+  return [...found.values()].sort()
+}
+
+/** What a schema's name can end in */
+const SCHEMA_EXTENSIONS = ['.json', '.yaml', '.yml', '.json5', '.jsonc', '.jsonschema', '.schema', '']
+
+/** `a.d.ts` is `['a', '.d.ts']` */
+function splitOutput(name: string): [string, string] {
+  const extension = name.endsWith('.d.ts') ? '.d.ts' : extname(name)
+  return [name.slice(0, name.length - extension.length), extension]
+}
+
+/** Whether there is a schema that `output` can be the types of, even one that is passed over */
+function hasSchema({path, base, isInput}: OutputDirectory, output: string): boolean {
+  if (!isWithin(resolve(path), resolve(output))) {
+    return false
+  }
+  const folder = join(base, relative(path, dirname(output)))
+  const [name, extension] = splitOutput(basename(output))
+  return (ifReadable(() => readdirSync(folder)) ?? []).some(
+    _ =>
+      splitOutput(outputName(_, {validators: extension === '.ts'}))[0] === name &&
+      !/\.[cm]?[jt]sx?$/i.test(_) && // (what `tsc` makes of the types, or the types themselves)
+      isInput(join(folder, _)) &&
+      isFileAt(join(folder, _)),
+  )
+}
+
+function isFileAt(path: string): boolean {
+  return ifReadable(() => statSync(path))?.isFile() ?? false
+}
+
+/** `undefined` if a file or directory is gone by now, isn't ours to read, or is a link that leads nowhere */
+function ifReadable<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch (e) {
+    if (isSystemError(e) && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code!)) {
+      return undefined
+    }
+    throw e
+  }
+}
+
+/** Whether we made a file, for certain: the default banner is in the comments that it starts with */
+function startsWithBanner(text: string): boolean {
+  return /^(?:\s|\/\*[^]*?\*\/|\/\/.*)*/.exec(text)![0].includes(GENERATED)
+}
+
 /** Writes nothing at all if one of them can't be written, or would replace a schema */
-function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
+function writeResults(results: Compiled['results'], inputs: string[], directories: OutputDirectory[]): void {
   if (isCheck) {
-    return assertUpToDate(results)
+    return assertUpToDate(results, directories)
   }
   const schemas = new Set(inputs.filter(existsSync).map(idOf)) // (`--watch` goes on without one that is gone)
   const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
-  const directories = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
+  const parents = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
   for (const [, outputPath] of results) {
     if (!outputPath) {
       continue
     }
     try {
-      assertWritable(outputPath, schemas, directories)
+      assertWritable(outputPath, schemas, parents)
     } catch (e) {
       watcher?.watchPath(outputPath) // (what is in the way may go)
       throw e
@@ -1327,7 +1450,8 @@ Boolean values can be set to false using the 'no-' prefix.
       The comment at the top of each file, or the path of a file that has it
       (eg. --bannerComment ./banner.txt)
   --check
-      Write nothing, and fail if OUT_FILE isn't up to date. For CI
+      Write nothing, and fail if OUT_FILE isn't up to date, or if the output
+      directory has types whose schema is gone. For CI
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type
