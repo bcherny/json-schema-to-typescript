@@ -19,6 +19,7 @@ import {
   describeValue,
   ExternalDocuments,
   fileKey,
+  linkSet,
   SchemaSet,
 } from './resolver'
 import {isOpenAPI} from './openapi'
@@ -254,7 +255,6 @@ export async function compileFiles(
   options: Partial<Options> = {},
 ): Promise<string[]> {
   validateOptions(options)
-  rejectValidators(options)
   files.forEach(_ => assertCanHoldCode(_.outputPath, options))
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
@@ -278,7 +278,6 @@ export async function compileFiles(
  */
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
-  rejectValidators(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
   return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
 }
@@ -289,14 +288,14 @@ export async function compileToOneFile(filenames: string[], options: Partial<Opt
  * @param isOneFile whether they are for one output. Another file may refer to a definition that its own file doesn't
  * use, so all of those are looked at then, but one that nothing refers to may be malformed.
  */
-function compileSet(
+async function compileSet(
   members: {name: string; file: string; outputPath: string}[],
   options: Partial<Options>,
   isOneFile = false,
 ): Promise<Module[]> {
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
-  return allOrMistakes(
+  const modules = await allOrMistakes(
     members.map(async ({name, file, outputPath}): Promise<Module> => {
       const text = contents.get(file)!
       const set: SchemaSet = {file, files: contents, isOneFile}
@@ -318,8 +317,9 @@ function compileSet(
         isOneFile && !options.unreachableDefinitions
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
-      const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames} = await compiled
+      const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames, written} = await compiled
       return {
+        name,
         file,
         outputPath,
         ast,
@@ -327,17 +327,21 @@ function compileSet(
         exportedSchema,
         options: full,
         reservedNames: [...reservedNames.keys()],
+        written: written && {...written, isAlone: true},
       }
     }),
   )
-}
-
-function rejectValidators(options: Partial<Options>): void {
-  if (options.validators) {
-    throw new UserError(
-      'The validators option needs a file of its own for each schema: it works with a directory as the output, and without imports.',
-    )
+  // (an OpenAPI document has its own already, unless it is only a schema like the others)
+  const others = modules.filter(_ => options.validators && !_.written)
+  if (others.length) {
+    const documents = members.map(_ => [_.file, parseFileAsJSONSchema(_.file, contents.get(_.file)!)] as const)
+    const isApi = ([, document]: (typeof documents)[number]) => isOpenAPI(document)
+    // (what the first one is decides how the others are read)
+    const sorted = [...documents.filter(_ => !isApi(_)), ...documents.filter(isApi)]
+    const linked = await linkSet(new Map(sorted), others[0].options)
+    others.forEach(_ => (_.written = {...linked(_.file), isAlone: false}))
   }
+  return modules
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -420,15 +424,17 @@ export async function compileDocument(
     const declarations = generate(ast, options, unreachableDefinitions, undefined, reservedNames.keys())
     const validators = ([name]: string[]) =>
       written
-        ? printValidators(
-            [...types, ...interfaces, ...enums.flat()],
-            written,
-            ast,
-            options,
-            [options.bannerComment, ...declarations].join('\n'),
-            name === undefined ? undefined : {name, schema: exportedSchema},
-          )
-        : []
+        ? {
+            code: printValidators(
+              [...types, ...interfaces, ...enums.flat()],
+              written,
+              ast,
+              options,
+              [options.bannerComment, ...declarations].join('\n'),
+              name === undefined ? undefined : {name, schema: exportedSchema},
+            ),
+          }
+        : {code: []}
     const schemas = [{schema: exportedSchema, typeName: ast.standaloneName!}]
     const generated = toModule(declarations, [], schemas, options, validators)
     log('magenta', 'generator', time(), '✅ Result:', generated)
@@ -521,7 +527,8 @@ async function parseDocument(
   }
 
   const _options = withDefaults(options)
-  if (!set?.isOneFile && isOpenAPI(schema)) {
+  const isApi = !set?.isOneFile && isOpenAPI(schema)
+  if (isApi) {
     // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
     _options.additionalProperties = options.additionalProperties ?? false
     _options.unreachableDefinitions = true
@@ -549,7 +556,7 @@ async function parseDocument(
       _options,
       set,
       _options.declareExternallyReferenced ? undefined : compiledFiles,
-      _options.validators && set === undefined,
+      _options.validators && (set === undefined || (isApi && set.externalKey === undefined)),
     )
   if (isVerbose()) {
     if (isDeepEqual(schema, dereferencedSchema)) {

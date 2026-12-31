@@ -135,8 +135,11 @@ suite('json2ts with a config file', () => {
       p.config(`{${entry}, output: 'order.d.ts'}`)
       expect(p.fail()).toContain('"order.d.ts" can\'t hold the code that validators adds')
     }
-    p.config("{input: 'schemas', output: 'src', validators: true, imports: true}")
-    expect(p.fail()).toContain('The validators option needs a file of its own for each schema')
+    p.config("{input: 'schemas', output: 'lib', validators: true, imports: true}")
+    p.succeed()
+    p.config("{input: 'schemas', output: 'all.ts', validators: true}")
+    p.succeed()
+    expect(p.read('all.ts')).toContain('export const Person: Validator<Person>')
   })
 
   test('names a type after its output if nothing else names it', () => {

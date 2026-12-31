@@ -123,11 +123,11 @@ jobs:
   # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
   # to record with `node test/conformance/run.js --update`. Last, do the same for the
-  # schemas and files on SchemaStore (test/schemastore/README.md). About 90 s of checks;
+  # schemas and files on SchemaStore (test/schemastore/README.md). About 5 minutes of checks;
   # Linux only, since neither depends on the platform.
   output:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
     - uses: actions/checkout@v7
@@ -155,6 +155,9 @@ jobs:
     - name: Public schemas and their example files, from a pinned commit of SchemaStore
       if: ${{ !cancelled() }}
       run: bun run schemastore
+    - name: Validators on the same schemas and files
+      if: ${{ !cancelled() }}
+      run: bun run schemastore:validators
     - name: Upload the conformance report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7

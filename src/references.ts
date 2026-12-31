@@ -211,11 +211,14 @@ export async function linkReferences(
     idsOfFiles,
     onFound,
     isDynamicKept = false,
+    others = [],
   }: {
     idsOfFiles?: () => Promise<ReadonlyMap<string, string[]>>
     onFound?: (id: string, document: Document) => void
     /** Whether to say in `dynamicLinks` what a dynamic reference can mean, instead of picking one target for a type */
     isDynamicKept?: boolean
+    /** Documents to link as well, whether or not `root` leads there */
+    others?: {root: unknown; location: string}[]
   } = {},
 ): Promise<Linked> {
   /** Where one of those had `null` for a schema */
@@ -883,6 +886,7 @@ export async function linkReferences(
     leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
     return isSame
   }
+  others.forEach(_ => addDocument(_.root, _.location))
   await load()
   await followAll()
   if (dynamicRefs.length && set) {

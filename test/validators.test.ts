@@ -7,7 +7,7 @@ import ts from 'typescript'
 import {compile, compileFiles, compileFromFile, compileToOneFile, JSONSchema, Options} from '../src'
 import {isOneType} from '../src/typeText'
 import {hasOnly} from './e2eCases'
-import {loadValidators} from './loadValidators'
+import {loadModules, loadValidators} from './loadValidators'
 import {STANDARD} from './standardSchema'
 
 const suite = hasOnly() ? describe.skip : describe
@@ -86,6 +86,7 @@ function typeErrorsIn(codes: Record<string, string>): string[] {
   const {fileExists, readFile} = host
   host.fileExists = _ => files.has(_) || fileExists(_)
   host.readFile = _ => files.get(_) ?? readFile(_)
+  host.directoryExists = undefined // (these files are in none)
   const program = ts.createProgram([...files.keys()], options, host)
   return ts.getPreEmitDiagnostics(program).map(_ => ts.flattenDiagnosticMessageText(_.messageText, '\n'))
 }
@@ -233,14 +234,224 @@ suite('validators', () => {
     }
   })
 
-  test('need a file for each schema', async () => {
-    const files = [{filename: 'a.json', outputPath: 'a.ts'}]
-    await expect((async () => compileFiles(files, {validators: true}))()).rejects.toThrow('a file of its own')
-    await expect(compileToOneFile(['a.json', 'b.json'], {validators: true})).rejects.toThrow('a file of its own')
-  })
-
   test('are not there without the option', async () =>
     expect(await compile(PERSON as JSONSchema, 'Root')).not.toContain('const'))
+})
+
+/** Compiles schemas in files of their own, into one output or into files that import each other */
+async function compileSet(schemas: Record<string, object>, options: Partial<Options> = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+  try {
+    const names = Object.keys(schemas)
+    const files = names.map(_ => join(directory, `${_}.json`))
+    names.forEach((name, i) => writeFileSync(files[i], JSON.stringify(schemas[name])))
+    const all = {bannerComment: '', ...options, validators: true}
+    const oneFile = await compileToOneFile(files, all)
+    const outputs = files.map((filename, i) => ({filename, outputPath: `${names[i]}.ts`}))
+    const codes = await compileFiles(outputs, all)
+    return {oneFile, imports: Object.fromEntries(names.map((name, i) => [name, codes[i]]))}
+  } finally {
+    rmSync(directory, {recursive: true})
+  }
+}
+
+/** The validators in each file of the output */
+const loadSet = (imports: Record<string, string>): Record<string, Record<string, Validator>> => {
+  const modules = loadModules(Object.fromEntries(Object.entries(imports).map(([name, code]) => [`./${name}.js`, code])))
+  return Object.fromEntries(Object.keys(imports).map(_ => [_, modules[`./${_}.js`]]))
+}
+
+suite('the validators of many schemas', () => {
+  const object = (title: string, properties: object, others: object = {}) => ({
+    title,
+    type: 'object',
+    properties,
+    ...others,
+  })
+  const CIRCLE = {
+    person: object(
+      'Person',
+      {name: {type: 'string', minLength: 1}, home: {$ref: 'address.json'}},
+      {required: ['name']},
+    ),
+    address: object('Address', {city: {$ref: 'city.json'}, owner: {$ref: 'person.json'}}),
+    city: object('City', {zip: {type: 'string', pattern: '^\\d+$'}, mayor: {$ref: 'person.json'}}, {required: ['zip']}),
+  }
+  const RIGHT = {name: 'Ada', home: {city: {zip: '1', mayor: {name: 'Bo'}}, owner: {name: 'Cy'}}}
+  const WRONG = {name: 'Ada', home: {city: {zip: 'x', mayor: {}}, owner: {name: ''}}}
+  const ISSUES = [
+    {message: 'must match the pattern ^\\d+$', path: ['home', 'city', 'zip']},
+    {message: 'is required', path: ['home', 'city', 'mayor', 'name']},
+    {message: 'must have at least 1 character', path: ['home', 'owner', 'name']},
+  ]
+
+  test('go into one output', async () => {
+    const {oneFile} = await compileSet(CIRCLE)
+    const {Address, City, Person, ...others} = loadValidators(oneFile)
+    expect(others).toEqual({})
+    expect(Person.is(RIGHT)).toBe(true)
+    expect(Person.errors(WRONG)).toEqual(ISSUES)
+    expect(Address.is(WRONG.home)).toBe(false)
+    expect(City.is({zip: '12'})).toBe(true)
+  })
+
+  test('go into files that import each other in a circle, whichever comes first', async () => {
+    const {imports} = await compileSet(CIRCLE)
+    expect(imports.person).toContain('import {Address} from "./address.js"')
+    expect(imports.person).not.toContain('\\d+')
+    for (const names of [Object.keys(CIRCLE), Object.keys(CIRCLE).reverse()]) {
+      const {address, city, person} = loadSet(Object.fromEntries(names.map(_ => [_, imports[_]])))
+      expect(person.Person.is(RIGHT)).toBe(true)
+      expect(person.Person.errors(WRONG)).toEqual(ISSUES)
+      expect(address.Address.is(WRONG.home)).toBe(false)
+      expect(city.City.is({zip: '12'})).toBe(true)
+    }
+  })
+
+  test('have no type errors, whatever the types are called', async () => {
+    const names = ['Error', 'Set', 'Validator', 'ValidationError', 'Object', 'check', 'checkError', 'e']
+    const SETS: Record<string, Record<string, object>> = {
+      circle: CIRCLE,
+      // (every one refers to all others)
+      names: Object.fromEntries(
+        names.map((name, i) => [
+          `file${i}`,
+          object(name, Object.fromEntries(names.map((_, j) => [_, {$ref: `file${j}.json`}])), {minProperties: i % 2}),
+        ]),
+      ),
+      sameName: {
+        a: object('A', {x: {$ref: '#/definitions/Thing'}}, {definitions: {Thing: object('Thing', {n: {minimum: 1}})}}),
+        b: object(
+          'B',
+          {x: {$ref: '#/definitions/Thing'}, a: {$ref: 'a.json#/definitions/Thing'}},
+          {
+            definitions: {Thing: object('Thing', {n: {minimum: 2}})},
+          },
+        ),
+      },
+      enums: {
+        color: {title: 'Color', type: 'string', enum: ['r', 'g'], tsEnumNames: ['Red', 'Green']},
+        car: object('Car', {color: {$ref: 'color.json'}, colors: {type: 'array', items: {$ref: 'color.json'}}}),
+      },
+    }
+    const files: Record<string, string> = {}
+    for (const [name, schemas] of Object.entries(SETS)) {
+      for (const exportSchema of [false, true]) {
+        const {imports, oneFile} = await compileSet(schemas, {exportSchema})
+        const folder = `${name}${exportSchema}`
+        files[`${folder}/one`] = oneFile
+        Object.entries(imports).forEach(([file, code]) => (files[`${folder}/${file}`] = code))
+        loadValidators(oneFile)
+        const loaded = loadSet(imports)
+        if (name === 'names') {
+          names.forEach((_, i) => {
+            const [validator] = Object.values(loaded[`file${i}`])
+            expect(validator.is({Set: {e: {Error: {}}}})).toBe(true)
+            expect(validator.is({Set: {}})).toBe(false)
+          })
+        }
+      }
+    }
+    expect(typeErrorsIn(files)).toEqual([])
+  })
+
+  test('are as Prettier wants them', async () => {
+    for (const semi of [true, false]) {
+      const style = {semi, singleQuote: true, tabWidth: 4}
+      const {imports, oneFile} = await compileSet(CIRCLE, {style})
+      const options = {bracketSpacing: false, printWidth: 120, trailingComma: 'none', ...style} as const
+      for (const code of [oneFile, ...Object.values(imports)]) {
+        expect(await format(code, {parser: 'typescript', ...options})).toBe(code)
+      }
+    }
+  })
+
+  test('tell types with one name and text apart if they allow different values', async () => {
+    const kind = (pattern: string) => ({definitions: {Kind: {type: 'string', pattern}}})
+    const schemas = {
+      person: object('Person', {kind: {$ref: '#/definitions/Kind'}}, kind('^p')),
+      company: object('Company', {kind: {$ref: '#/definitions/Kind'}}, kind('^c')),
+    }
+    const {imports, oneFile} = await compileSet(schemas)
+    const {Company, CompanyKind, Person, PersonKind} = loadValidators(oneFile)
+    expect([PersonKind.is('p'), PersonKind.is('c'), CompanyKind.is('c')]).toEqual([true, false, true])
+    expect([Person.is({kind: 'c'}), Company.is({kind: 'c'})]).toEqual([false, true])
+    const loaded = loadSet(imports)
+    expect([loaded.person.Kind.is('c'), loaded.company.Kind.is('c')]).toEqual([false, true])
+
+    const same = await compileSet({...schemas, company: {...schemas.company, ...kind('^p')}})
+    expect(Object.keys(loadValidators(same.oneFile)).sort()).toEqual(['Company', 'Kind', 'Person'])
+  })
+
+  test('hand their schemas over with exportSchema', async () => {
+    const {imports, oneFile} = await compileSet(CIRCLE, {exportSchema: true})
+    for (const validators of [loadValidators(oneFile), ...Object.values(loadSet(imports))]) {
+      const [name, validator]: [string, any] = Object.entries(validators)[0]
+      expect(validator['~standard'].jsonSchema.input({target: 'draft-07'})).toMatchObject({title: name})
+    }
+  })
+
+  test('mean by a dynamic reference what its own file does', async () => {
+    const $schema = 'https://json-schema.org/draft/2020-12/schema'
+    const {imports, oneFile} = await compileSet({
+      root: {
+        ...object('Root', {list: {$ref: 'list.json'}}),
+        $schema,
+        $defs: {item: {$dynamicAnchor: 'item', type: 'string'}},
+      },
+      list: {
+        ...object('List', {items: {type: 'array', items: {$dynamicRef: '#item'}}}),
+        $schema,
+        $defs: {item: {$dynamicAnchor: 'item', type: ['string', 'number']}},
+      },
+    })
+    const loaded = loadSet(imports)
+    for (const {List, Root} of [loadValidators(oneFile), {List: loaded.list.List, Root: loaded.root.Root}]) {
+      expect([List.is({items: [1]}), Root.is({list: {items: [1]}})]).toEqual([true, false])
+      expect([List.is({items: ['a']}), Root.is({list: {items: ['a']}})]).toEqual([true, true])
+    }
+  })
+
+  test('find each other by $id', async () => {
+    const {imports, oneFile} = await compileSet({
+      a: {...object('A', {b: {$ref: 'https://example.com/b'}}), $id: 'https://example.com/a'},
+      b: {...object('B', {n: {type: 'integer'}}), $id: 'https://example.com/b'},
+    })
+    for (const {A} of [loadValidators(oneFile), loadSet(imports).a]) {
+      expect([A.is({b: {n: 1}}), A.is({b: {n: 1.5}})]).toEqual([true, false])
+    }
+  })
+
+  test('check formats as the draft of each file says', async () => {
+    const day = {type: 'string', format: 'date'}
+    const {imports, oneFile} = await compileSet({
+      old: {...object('Old', {day}), $schema: 'http://json-schema.org/draft-07/schema#'},
+      young: {...object('Young', {day}), $schema: 'https://json-schema.org/draft/2020-12/schema'},
+    })
+    const loaded = loadSet(imports)
+    for (const {Old, Young} of [loadValidators(oneFile), {Old: loaded.old.Old, Young: loaded.young.Young}]) {
+      expect([Old.is({day: 'x'}), Young.is({day: 'x'})]).toEqual([false, true])
+    }
+  })
+
+  test('work beside an OpenAPI document', async () => {
+    const {imports} = await compileSet({
+      api: {
+        openapi: '3.1.0',
+        info: {title: 'Api', version: '1'},
+        paths: {},
+        components: {schemas: {Pet: object('Pet', {age: {type: 'integer'}, home: {$ref: 'city.json'}})}},
+      },
+      ...CIRCLE,
+    })
+    const {api, person} = loadSet(imports)
+    expect([api.Pet.is({age: 1, home: {zip: '1'}}), api.Pet.is({age: 1, home: {}})]).toEqual([true, false])
+    expect(person.Person.errors(WRONG)).toEqual(ISSUES)
+    expect(typeErrorsIn(imports)).toEqual([])
+  })
+
+  test('name the file of a schema that would check the same value forever', () =>
+    expect(compileSet({...CIRCLE, loop: {title: 'Loop', allOf: [{$ref: '#'}]}})).rejects.toThrow('loop.json'))
 })
 
 suite('the code of validators', () => {

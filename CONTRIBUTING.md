@@ -56,6 +56,7 @@ CI also runs these. Run `bun run build:server` first.
 | `bun run schemastore` | Over 1,000 public schemas compile, and real files fit their types ([more](test/schemastore/README.md)). Record improvements with `bun run schemastore --update` |
 | `bun run browser` | The package runs in Chrome, bundled without any setup. Set `CHROME` to its path if it isn't found |
 | `bun run conformance:validators` | [Validators](docs/validators.md) give the right answers in the official JSON Schema tests |
+| `bun run schemastore:validators` | Validators give the right answers for the example files of public schemas ([more](test/schemastore/README.md#validators)) |
 | `bun run fuzz:ci` | 500 random schemas compile without crashing or hanging ([more](test/fuzz/README.md)) |
 | `bun run fuzz:cli` | 2,000 random commands do what they should ([more](test/fuzz/README.md#the-command-line)) |
 | `bun run fuzz:values` | The types of 1,000 random schemas accept valid values ([more](test/fuzz/README.md#values)) |

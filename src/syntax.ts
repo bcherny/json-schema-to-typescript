@@ -364,7 +364,7 @@ export function enumDeclaration(
 }
 
 /** `import type {A, B as C} from "./d.js"` */
-export function importTypes(names: string[], from: string, style: Style): Doc {
+export function importNames(names: string[], from: string, style: Style, areTypes = true): Doc {
   const edge = style.bracketSpacing ? line : softline
   const list =
     names.length > 1
@@ -372,7 +372,7 @@ export function importTypes(names: string[], from: string, style: Style): Doc {
       : style.bracketSpacing
         ? `{ ${names[0]} }`
         : `{${names[0]}}`
-  return ['import type ', list, ' from ', quote(from, style), style.semi ? ';' : '']
+  return [areTypes ? 'import type ' : 'import ', list, ' from ', quote(from, style), style.semi ? ';' : '']
 }
 
 /** `export import A = B`, by which an `enum` gets a second name, to use as a value too */

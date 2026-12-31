@@ -1317,7 +1317,7 @@ Boolean values can be set to false using the 'no-' prefix.
       Generates code for definitions that aren't referenced by the schema
   --validators
       Also generate code that checks data against each type, as in
-      Person.parse(data). The output is then a .ts file. (Experimental)
+      Person.parse(data). The output is then a .ts file.
   --validateFormats
       With --validators: check formats, such as date, for every draft of JSON Schema.
       By default, they are checked unless $schema is 2019-09 or later

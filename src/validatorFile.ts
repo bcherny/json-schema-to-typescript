@@ -7,7 +7,7 @@ import {isDeepEqual} from './objects'
 import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {findMisfits} from './schemaTargets'
 import {hasOwn, isPlainObject, UserError} from './utils'
-import {isFormatChecked, generateValidators, isInternalName, Linked, ValidatorRoot} from './validators'
+import {GLOBALS, isFormatChecked, generateValidators, isInternalName, Linked} from './validators'
 
 /*
  * With the `validators` option, a file has a value next to each type, with the same name:
@@ -40,6 +40,10 @@ interface Validator<T> {
     validate(value: unknown): {value: T; issues?: undefined} | {issues: Issue[]}
     types?: {input: T; output: T}
   }
+  /* shared */
+  /** For the validators in the other generated files */
+  "~check"(v: any, e?: any, p?: any): boolean
+  /* end */
 }`
 
 // (also in src/cli.ts, which knows our output by the `vendor`)
@@ -60,7 +64,6 @@ const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?
     const found: any[] = []
     try {
       if (run(value)) return []
-      /* start */
       run(value, found, [])
     } catch (error) {
       assertFull(error)
@@ -84,6 +87,9 @@ const VALIDATOR = `function validator<T>(name: string, run: (v: any, e?: any, p?
       const message = "Not a valid " + name + ":" + (shown.length > 1 ? "\\n- " : " ") + shown.join("\\n- ")
       throw Object.assign(new Error(message), {name: "ValidationError", issues})
     },
+    /* shared */
+    "~check": run,
+    /* end */
     "~standard": {
       version: 1,
       vendor: "json-schema-to-typescript",
@@ -119,48 +125,106 @@ const CONVERTIBLE = `function convertible<T>(name: string, base: Validator<T>, s
   return {...base, "~standard": {...base["~standard"], jsonSchema: {input: convert, output: convert}}}
 }`
 
-/**
- * The declarations to add to a file for the types in it
- *
- * @param exported the schema that the file exports, and the name of the constant
- */
+/** The value to go with a type: a validator for `schema`, or why there is none */
+export interface Entry {
+  name: string
+  schema: unknown
+  /** The document that the schema is in */
+  root: unknown
+  /** The name of the constant that holds the exported schema, and that schema */
+  exported?: {name: string; schema: unknown}
+  /** Which file to name in an error, if there are several */
+  file?: string
+}
+
+interface FileOptions {
+  bannerComment?: string
+  style: Partial<Style>
+  validateFormats?: boolean | null
+}
+
+const INTERFACE_NAMES = ['Issue', 'Validator', 'ConvertibleValidator']
+
+/** Whether the code may use a name, or declare it */
+export function isReserved(name: string): boolean {
+  return isInternalName(name) || [...GLOBALS, ...INTERFACE_NAMES, 'convertible', 'globalThis'].includes(name)
+}
+
+/** Finds the validators of other files */
+export interface Importer {
+  /** What to call the one for a schema in this file, if there is one */
+  nameOf(schema: unknown): string | undefined
+  /** All names that `nameOf` may give, and those of the types that the file imports */
+  names: Iterable<string>
+}
+
+/** What to declare for the types of one file */
+export function entriesOf(
+  types: ASTWithStandaloneName[],
+  documents: DereferencedDocuments,
+  root: AST,
+  exported?: Entry['exported'],
+): Entry[] {
+  const typed = isOpenAPI(documents.root) ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
+  return [...typed.filter(_ => _ === root), ...typed.filter(_ => _ !== root)].map(type => ({
+    name: type.standaloneName,
+    schema: schemaFor(type, documents, type === root),
+    root: documents.root,
+    exported: type === root ? exported : undefined,
+  }))
+}
+
+/** The declarations to add to the output for a schema */
 export function printValidators(
   types: ASTWithStandaloneName[],
   documents: DereferencedDocuments,
   root: AST,
-  {
-    bannerComment,
-    style: {semi = true},
-    validateFormats,
-  }: {bannerComment?: string; style: Partial<Style>; validateFormats?: boolean | null},
+  options: FileOptions,
   /** What else is in the file */
   text: string,
-  exported?: {name: string; schema: unknown},
+  exported?: Entry['exported'],
 ): string[] {
   const isApi = isOpenAPI(documents.root)
-  const typed = isApi ? types.filter(_ => !API_TYPES.has(_.standaloneName)) : types
-  const [own, others] = [typed.filter(_ => _ === root), typed.filter(_ => _ !== root)]
   const $schema = isApi ? dialectOf(documents.root) : (documents.root as {$schema?: unknown} | undefined)?.$schema
-  documents = {...documents, linked: {...documents.linked, validateFormats, $schema}}
-  const roots: (ValidatorRoot & {name: string})[] = []
-  const comments: string[] = []
-  for (const type of [...own, ...others]) {
-    const schema = schemaFor(type, documents, type === root)
-    if (schema instanceof Error) {
-      comments.push(`// No validator for ${type.standaloneName}: ${schema.message}`)
-    } else {
-      roots.push({name: type.standaloneName, schema: schema.schema})
-    }
-  }
-  const bodies = isApi ? bodiesOf(documents.root, documents.linked.links) : []
+  const linked = {...documents.linked, validateFormats: options.validateFormats, draftFor: () => $schema}
+  return printEntries(
+    entriesOf(types, {...documents, linked}, root, exported),
+    linked,
+    options,
+    text,
+    types.map(_ => _.standaloneName),
+    {bodies: isApi ? bodiesOf(documents.root, linked.links) : [], root: documents.root},
+  )
+}
+
+/**
+ * The declarations to add to a file
+ *
+ * @param linked the documents of all schemas, with `validateFormats` and `draftFor`
+ * @param text what else is in the file
+ * @param typeNames of the types that the file declares
+ */
+export function printEntries(
+  entries: Entry[],
+  linked: Linked,
+  {bannerComment, style: {semi = true}}: FileOptions,
+  text: string,
+  typeNames: string[],
+  {bodies, root}: {bodies: Body[]; root?: unknown} = {bodies: []},
+  importer?: Importer,
+): string[] {
+  const roots = entries.filter(_ => !(_.schema instanceof Error))
+  const comments = entries.flatMap(({name, schema}) =>
+    schema instanceof Error ? `// No validator for ${name}: ${schema.message}` : [],
+  )
   if (!roots.length && !bodies.length) {
     return comments
   }
   // (`true` and `false` are schemas too, but not for a library that wants an object)
-  const convertibleName = isPlainObject(exported?.schema) && own.length ? own[0].standaloneName : undefined
-  const isConvertible = roots.some(_ => _.name === convertibleName)
-  const isNeeded = (name: string) => isInternalName(name) || (isConvertible && name === 'convertible')
-  const taken = new Set(types.map(_ => _.standaloneName))
+  const isConvertible = ({exported}: Entry) => isPlainObject(exported?.schema)
+  const hasConvertible = roots.some(isConvertible)
+  const isNeeded = (name: string) => isInternalName(name) || (hasConvertible && name === 'convertible')
+  const taken = new Set([...typeNames, ...(importer?.names ?? [])])
   // (one letter is only a variable within our functions, which nothing in there needs)
   const code = (bannerComment ?? '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
   const imported = [...code.matchAll(/\bimport\s([^'"]*?)\bfrom\b/g)]
@@ -178,33 +242,34 @@ export function printValidators(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
     )
   }
-  const {declarations, checks, limitsTries, skipsFormats, withGlobals} = generateValidators(
-    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, documents.linked)}))],
-    documents.linked,
-    documents.root,
+  const {declarations, checks, skipsFormats, withGlobals} = generateValidators(
+    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, linked), root}))],
+    linked,
     new Set([...taken, ...imported]),
+    importer && (_ => importer.nameOf(_)),
   )
-  const names = ['Issue', 'Validator', 'ConvertibleValidator']
-  const free = new Map(names.map(_ => [_, freeName(_, new Set([...taken, ...namesIn(text)]))]))
-  const [, validator, convertible] = names.map(_ => free.get(_)!)
+  const free = new Map(INTERFACE_NAMES.map(_ => [_, freeName(_, new Set([...taken, ...namesIn(text)]))]))
+  const [, validator, convertible] = INTERFACE_NAMES.map(_ => free.get(_)!)
   const named = (code: string) => code.replace(/\b(?:Issue|(?:Convertible)?Validator)\b/g, _ => free.get(_)!)
   if (skipsFormats) {
     comments.push(
       "// Formats, such as date, aren't checked: from draft 2019-09 on, JSON Schema has that off by default. The option validateFormats turns it on.",
     )
   }
-  const start = limitsTries ? 'tries = 0' : ''
+  const shared = (code: string) => (importer ? code : code.replace(/ *\/\* shared \*\/[^]*?\/\* end \*\/\n/g, ''))
+  const runtime = (code: string) => shared(named(code)).replace(/ *\/\* (?:shared|end) \*\/\n/g, '')
   const printed = [
-    ...roots.map(({name}, i) => {
+    ...roots.map((entry, i) => {
+      const {name, exported} = entry
       const value = `/* @__PURE__ */ validator("${name}", ${checks[i]})`
-      return name === convertibleName
+      return isConvertible(entry)
         ? `export const ${name}: ${convertible}<${name}> = /* @__PURE__ */ convertible("${name}", ${value}, () => ${exported!.name}, ${JSON.stringify(findMisfits(exported!.schema))})`
         : `export const ${name}: ${validator}<${name}> = ${value}`
     }),
     ...(bodies.length ? [printBodies(bodies, validator, checks.slice(roots.length))] : []),
-    ...named(INTERFACES).split('\n\n'),
-    ...(isConvertible ? [named(CONVERTIBLE_INTERFACE), withGlobals(named(CONVERTIBLE))] : []),
-    withGlobals(named(VALIDATOR)).replace(/ *\/\* start \*\/\n/, start && `      ${start}\n`),
+    ...runtime(INTERFACES).split('\n\n'),
+    ...(hasConvertible ? [named(CONVERTIBLE_INTERFACE), withGlobals(named(CONVERTIBLE))] : []),
+    withGlobals(runtime(VALIDATOR)),
     ...declarations,
     // (their layout is for size and not for reading, whatever a project's style is)
   ]
@@ -250,17 +315,23 @@ function printBodies(bodies: Body[], validator: string, checks: string[]): strin
   return `export const operations = ${print(tree, '')}`
 }
 
-/** The schema that a type is for, as it was written, or why (also in src/cli.ts, which knows our output by this) there is none */
-function schemaFor(
+/** Why a type has no validator. (Also in src/cli.ts, which knows our output by this) */
+export const NoSchema = {
+  ofEnum: new Error('an enum is a value already, so the name is taken'),
+  ofSeveral: new Error('it is the type of several schemas that allow different values'),
+}
+
+/** The schema that a type is for, as it was written, or why there is none */
+export function schemaFor(
   ast: ASTWithStandaloneName,
   {find, linked, root}: DereferencedDocuments,
   isRoot: boolean,
-): {schema: unknown} | Error {
+): unknown {
   if (ast.type === 'ENUM') {
-    return new Error('an enum is a value already, so the name is taken')
+    return NoSchema.ofEnum
   }
   if (isRoot) {
-    return {schema: root}
+    return root
   }
   const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
   if (schema === undefined || ast.isSourceUnknown) {
@@ -270,9 +341,7 @@ function schemaFor(
     return new Error('its schema is only used with more beside the $ref')
   }
   // (these can say more than the type: that a string has a pattern, for example)
-  return others.every(_ => isSameSchema(_, schema, linked))
-    ? {schema}
-    : new Error('it is the type of several schemas that allow different values')
+  return others.every(_ => isSameSchema(_, schema, linked)) ? schema : NoSchema.ofSeveral
 }
 
 /** Whether a schema adds to what it refers to, but has the name of that */
@@ -364,7 +433,12 @@ const OPEN = new Set([
 const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentRequired', 'dependentSchemas'])
 
 /** Whether two schemas allow the same values, as far as that is plain to see */
-function isSameSchema(a: unknown, b: unknown, linked: Linked, comparing = new Map<unknown, Set<unknown>>()): boolean {
+export function isSameSchema(
+  a: unknown,
+  b: unknown,
+  linked: Linked,
+  comparing = new Map<unknown, Set<unknown>>(),
+): boolean {
   ;[a, b] = [follow(a, linked), follow(b, linked)]
   if (a === b || comparing.get(a)?.has(b)) {
     return true

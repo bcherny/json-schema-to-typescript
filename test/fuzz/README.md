@@ -109,7 +109,7 @@ It says nothing about types that are too loose: [conformance](../conformance/REA
 
 ## Validators
 
-[validators.js](validators.js) makes random schemas and values, and compares the answers of the [validators](../../docs/validators.md) that we generate with those of Ajv.
+[validators.js](validators.js) makes random schemas and values, and compares the answers of the [validators](../../docs/validators.md) that we generate with those of Ajv. It also puts each definition in a file of its own, and expects the same answers from one output for all files, and from files that import each other.
 
 ```sh
 bun run build:server
