@@ -7,7 +7,7 @@ import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import type {Style} from './layout'
 import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
-import {cwd, fs, isVerbose, path} from './node'
+import {cwd, fs, isVerbose, path, whyNoFiles} from './node'
 import {optimize} from './optimizer'
 import {type Input, readAddress, type RefOptions} from './files'
 import {isDeepEqual} from './objects'
@@ -104,6 +104,11 @@ export interface Options {
    * The output is then more than types, so it belongs in a `.ts` file, not in a `.d.ts` one.
    */
   exportSchema: boolean | 'ajv'
+  /**
+   * Does nothing: the output is always laid out. Code that was written for version 17 or older may still set this.
+   * @deprecated Remove it
+   */
+  format?: boolean
   /**
    * Map from a string schema's [`format`](https://json-schema.org/understanding-json-schema/reference/string#format)
    * to the TypeScript type to emit for it, eg. `{'date-time': 'Date'}`. Like `tsType`, the type is
@@ -405,7 +410,7 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
 export function readSchemaFile(filename: string): string {
   try {
     if (!fs) {
-      throw new Error('there are no files in a browser')
+      throw new Error(whyNoFiles)
     }
     return fs.readFileSync(filename, 'utf8')
   } catch (error) {
