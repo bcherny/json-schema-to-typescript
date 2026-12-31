@@ -554,6 +554,82 @@ suite('the validators of many schemas', () => {
     }
   })
 
+  test('each have their own rules if one file is the type of another', async () => {
+    const {imports, oneFile} = await compileSet({
+      email: {title: 'Email', type: 'string', minLength: 1},
+      short: {$ref: 'email.json', maxLength: 9},
+    })
+    const all = Object.values(loadValidators(oneFile))
+    const answers = (validators: any[]) => validators.map(_ => ['', 'a', '0123456789'].map(_.is)).sort()
+    expect(answers(all)).toEqual([
+      [false, true, false],
+      [false, true, true],
+    ])
+    expect(answers(Object.values(loadSet(imports)).flatMap(_ => Object.values(_)))).toEqual(answers(all))
+    expect(typeErrorsIn({oneFile, ...imports})).toEqual([])
+  })
+
+  test('are left out for a definition with a mistake that nothing uses', async () => {
+    const Unused = {type: 'string', pattern: '(?i)^a'}
+    const definitions = {Unused, Too: object('Too', {u: {$ref: '#/definitions/Unused'}}), Fine: {type: 'string'}}
+    const {imports} = await compileSet({a: object('A', {}, {definitions}), b: object('B', {})})
+    expect(Object.keys(loadSet(imports).a).sort()).toEqual(['A', 'Fine'])
+    expect(imports.a).toContain('// No validator for Unused: there is a mistake in its schema')
+    const used = object('A', {u: {$ref: '#/definitions/Unused'}}, {definitions})
+    await expect(compileSet({a: used, b: object('B', {})})).rejects.toThrow('not a regular expression')
+  })
+
+  test('are the same whatever else is compiled', async () => {
+    const drafts = {4: 'http://json-schema.org/draft-04/schema#', 7: 'http://json-schema.org/draft-07/schema#'}
+    const newest = 'https://json-schema.org/draft/2020-12/schema'
+    const api = {openapi: '3.1.0', info: {title: 'Api', version: '1'}, paths: {}}
+    const common = {
+      definitions: {Mail: {type: 'string', format: 'email'}, props: {m: {type: 'string', format: 'email'}}},
+    }
+    const mail = {$ref: 'common.json#/definitions/Mail'}
+    const person = {...object('Person', {m: mail}), $schema: drafts[7]}
+    const withApi = {person, api: {...api, components: {schemas: {Pet: object('Pet', {m: mail})}}}}
+    const {Person} = loadSet((await compileSet(withApi, {}, {common})).imports).person
+    expect(Person.is({m: 'nope'})).toBe(false)
+
+    const properties = {$ref: 'common.json#/definitions/props'}
+    const map = await compileSet({a: {...object('A', properties), $schema: newest}, b: object('B', {})}, {}, {common})
+    expect([loadValidators(map.oneFile), loadSet(map.imports).a].map(_ => _.A.is({m: 'x'}))).toEqual([true, true])
+
+    const fifth = {type: 'integer', divisibleBy: 5}
+    const older = await compileSet(
+      {
+        a: {...object('A', {m: {$ref: 'x.json'}}), $schema: drafts[7]},
+        b: {...object('B', {m: {$ref: 'x.json'}}), $schema: drafts[4]},
+      },
+      {},
+      {x: fifth},
+    )
+    expect([loadValidators(older.oneFile), loadSet(older.imports).a].map(_ => _.A.is({m: 3}))).toEqual([true, true])
+
+    const $id = 'https://example.com/x'
+    const same = await compileSet({
+      z: {...object('Z', {v: {type: 'string'}}), $id},
+      a: {...object('A', {v: {type: 'number'}}), $id},
+      c: object('C', {x: {$ref: $id}}),
+    })
+    expect(same.imports.c).toContain('x?: A')
+    const {C} = loadSet(same.imports).c
+    expect([C.is({x: {v: 1}}), C.is({x: {v: 's'}})]).toEqual([true, false])
+
+    const k = object('K', {k: {type: 'string'}})
+    const copied = await compileSet({a: k, z: object('Z', {k: {$ref: 'copy.json'}})}, {}, {copy: k})
+    expect(Object.keys(loadSet(copied.imports).z)).toEqual(['Z', 'K'])
+  })
+
+  test('have no name in common with the type for Ajv', async () => {
+    const {imports} = await compileSet(
+      {a: object('A', {x: {not: {$ref: 'b.json'}}}), b: object('JSONSchemaType', {y: {type: 'string'}})},
+      {exportSchema: 'ajv'},
+    )
+    expect(imports.a).toContain('import {JSONSchemaType as JSONSchemaType1} from "./b.js"')
+  })
+
   test('name the file of a schema that would check the same value forever', () =>
     expect(compileSet({...CIRCLE, loop: {title: 'Loop', allOf: [{$ref: '#'}]}})).rejects.toThrow('loop.json'))
 })

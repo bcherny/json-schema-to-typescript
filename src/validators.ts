@@ -416,6 +416,8 @@ interface Reading {
   markedRequired: Set<unknown>
   /** Those with a `format` that isn't checked, as the draft says so */
   skipped: Set<unknown>
+  /** What is wrong with a schema, which can't be found out twice */
+  errors: Map<unknown, unknown>
 }
 
 const readings = new WeakMap<Links, Reading>()
@@ -462,7 +464,12 @@ class ValidatorGenerator {
     private readonly rootNames: Map<unknown, string>,
     private readonly importedName: (schema: unknown) => string | undefined = () => undefined,
   ) {
-    this.read_ = readings.get(linked.links) ?? {schemas: new Set(), markedRequired: new Set(), skipped: new Set()}
+    this.read_ = readings.get(linked.links) ?? {
+      schemas: new Set(),
+      markedRequired: new Set(),
+      skipped: new Set(),
+      errors: new Map(),
+    }
     readings.set(linked.links, this.read_)
     this.isDynamic = [...linked.dynamicLinks.values()].some(_ => !(_ instanceof Error) && _.anchor !== undefined)
   }
@@ -689,11 +696,23 @@ class ValidatorGenerator {
   /** A schema in the one form that the rest of this knows, whichever of those that the drafts allow it is written in */
   private read(value: object): Schema {
     const schema = value as Schema
+    if (this.read_.errors.has(schema)) {
+      throw this.read_.errors.get(schema)
+    }
     if (this.read_.schemas.has(schema)) {
       this.skipsFormats ||= this.read_.skipped.has(schema)
       return schema
     }
     this.read_.schemas.add(schema)
+    try {
+      return this.readNew(schema)
+    } catch (e) {
+      this.read_.errors.set(schema, e)
+      throw e
+    }
+  }
+
+  private readNew(schema: Schema): Schema {
     if (schema.required === (true as unknown)) {
       this.read_.markedRequired.add(schema)
     }
@@ -1692,7 +1711,7 @@ function draftOf(schema: Schema, linked: Linked): string | undefined {
 export const LEAVES_FORMATS = /draft\/20\d\d|spec\.openapis\.org/
 
 /** Those that are known to lack what draft 3 has: it means nothing in there */
-const LACKS_DRAFT_3 = /draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/
+export const LACKS_DRAFT_3 = /draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/
 
 /** Whether the keywords that two schemas share mean the same in the draft of each. (`isFormatChecked` tells for `format`) */
 export function areReadAlike(a: object, b: object, linked: Linked): boolean {

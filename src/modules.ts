@@ -10,7 +10,15 @@ import {namesIn} from './items'
 import {AST, ASTWithStandaloneName} from './types/AST'
 import {importNames, schemaConstant} from './syntax'
 import type {SchemaSource} from './types/JSONSchema'
-import {entriesOf, Entry, Importer, nameForImport, printEntries, printValidators as printAlone} from './validatorFile'
+import {
+  entriesOf,
+  Entry,
+  Importer,
+  nameForImport,
+  NoSchema,
+  printEntries,
+  printValidators as printAlone,
+} from './validatorFile'
 import {CHECK, findShareable} from './validators'
 
 /** The type by which Ajv knows what a schema checks for: https://ajv.js.org/guide/typescript.html */
@@ -47,7 +55,7 @@ export interface SchemaOfType {
  * The finished output: types and what they import and, with `exportSchema`, the schemas
  *
  * @param types what `generate` returns
- * @param printValidators gets the names of the constants for `schemas`, and returns the validators, and the imports if
+ * @param printValidators gets the names of the constants for `schemas` and the import for Ajv, and returns the validators, and the imports if
  * those need others
  */
 export function toModule(
@@ -55,7 +63,7 @@ export function toModule(
   imports: string[],
   schemas: SchemaOfType[],
   options: Options,
-  printValidators: (names: string[]) => {code: string[]; imports?: string[]} = () => ({code: []}),
+  printValidators: (names: string[], ajvImport: string[]) => {code: string[]; imports?: string[]} = () => ({code: []}),
 ): string {
   const {bannerComment, exportSchema} = options
   const style = options.style as Style
@@ -90,7 +98,7 @@ export function toModule(
       constants.push(print(schemaConstant(names.get(_)!, schema, type, style), style))
     }
   }
-  const validators = printValidators(constantNames)
+  const validators = printValidators(constantNames, ajvImport)
   const header = [bannerComment, ...ajvImport, ...(validators.imports ?? imports)].filter(Boolean).join('\n')
   return toFile([header, ...types, ...validators.code, ...constants], style)
 }
@@ -145,7 +153,16 @@ export function generateModules(modules: Module[]): string[] {
       renderImports(module, imports),
       [{schema: module.exportedSchema, typeName: module.ast.standaloneName!}],
       module.options,
-      ([constant]) => printValidators(module, findOwner, imports, entries.get(module), shareable, text, constant),
+      ([constant], ajvImport) =>
+        printValidators(
+          module,
+          findOwner,
+          imports,
+          entries.get(module),
+          shareable,
+          [text, ...ajvImport].join('\n'),
+          constant,
+        ),
     )
   })
 }
@@ -171,7 +188,7 @@ function findValidators(
   findOwner: ReturnType<typeof declarationFinder>,
 ): {entries: ReadonlyMap<Module, Entry[]>; shareable: Shareable} {
   const entries = new Map<Module, Entry[]>()
-  const own = modules.flatMap(module => {
+  let own = modules.flatMap(module => {
     const {ast, name: file, written} = module
     if (!written || written.isAlone) {
       return []
@@ -180,11 +197,30 @@ function findValidators(
     entries.set(module, all)
     return all
       .filter(({schema}) => isPlainObject(schema) && !(schema instanceof Error))
-      .map(entry => ({...entry, module}))
+      .map(entry => ({...entry, module, isRoot: entry.schema === written.root}))
   })
   const linked = own[0]?.module.written!.linked
   const shareable: Shareable = new Map()
-  const schemas = linked && findShareable(own, linked)
+  let schemas: ReadonlySet<unknown> = new Set()
+  try {
+    schemas = linked ? findShareable(own, linked) : schemas
+  } catch {
+    // A file's main type has to have a validator, and with it all that it uses. Of the others, those with a mistake have none
+    own = own.filter(entry => {
+      try {
+        findShareable([entry], linked)
+        return true
+      } catch (e) {
+        if (entry.isRoot) {
+          throw e
+        }
+        const all = entries.get(entry.module)!
+        all[all.findIndex(_ => _.name === entry.name)].schema = NoSchema.ofUnused
+        return false
+      }
+    })
+    schemas = findShareable(own, linked)
+  }
   for (const {schema, root, name, module} of own) {
     if (schemas.has(schema) && !shareable.has(schema) && linked.resourceOf(schema)?.document.root === root) {
       shareable.set(schema, {module, name})

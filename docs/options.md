@@ -64,7 +64,7 @@ await compileFromFile('order.json', {
 
 ### `$ref`s to localhost
 
-For security, URLs on localhost, in private networks, or with names or ports such as `*.internal` and `:8080` give the error `… is in a private network`. If you trust your schemas, allow them:
+For security, URLs on localhost, in private networks, or with names or ports such as `*.internal` and `:8080` give the error `… is in a private network`. The URL that you pass as the input can be any of these. If you trust your schemas, allow them in `$ref`s and redirects too:
 
 ```js
 await compileFromFile('foo.json', {

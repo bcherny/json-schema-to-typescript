@@ -217,7 +217,7 @@ function collect(modules: Module[], withUnused: boolean): Collected {
     }
     // A file that is only a `$ref` to a type in another one. (A title is the name of both)
     roots.get(owner.module)!.add(owner.ast)
-    if (ast.standaloneName === owner.ast.standaloneName) {
+    if (ast.standaloneName === owner.ast.standaloneName && !(options.validators && isNarrower(module, owner))) {
       sameName.push({ast: owner.ast, module, isRoot: true})
     } else {
       const alias = aliasOf(owner.ast, ast.standaloneName!)
@@ -328,6 +328,12 @@ function collect(modules: Module[], withUnused: boolean): Collected {
     }
   }
   return {declarations, all, links, mentions, fileAliases, sameName, provided}
+}
+
+/** Whether a file that is only a `$ref` for its type says more than that for a validator, such as a `maxLength` */
+function isNarrower({written}: Module, owner: Declared): boolean {
+  const schema = schemaFor(owner.ast, owner.module.written!, owner.ast === owner.module.ast)
+  return !(schema instanceof Error) && !isSameSchema(written!.root, schema, written!.linked)
 }
 
 /** Types of TypeScript's own that a `tsType` may well be made of */

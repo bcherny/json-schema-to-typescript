@@ -1,6 +1,7 @@
-import {download, DownloadOptions} from './download'
+import {download, DownloadOptions, HTTPError} from './download'
 import {builtin, fileURLToPath, fs, path} from './node'
-import {hasOwn, parseYAML, RefError} from './utils'
+import {toShown} from './pointer'
+import {hasOwn, parseYAML, RefError, UserReferenceError} from './utils'
 
 /*
  * Reads and parses the files and URLs that `$ref`s lead to. Users can add their own ways to do either, or change
@@ -100,19 +101,39 @@ const RESOLVERS: Record<string, Resolver> = {
     order: 200,
     canRead: /^https?:/i,
     read(this: DownloadOptions, {url}: FileInfo) {
-      return builtin ? download(url, this) : fetchText(url, this)
+      return downloadOrFetch(url, this)
     },
   },
 }
 
+/** @param typed see `download` */
+function downloadOrFetch(url: string, options: DownloadOptions, typed?: {location: string}): Promise<unknown> {
+  return builtin ? download(url, options, typed) : fetchText(url, options, typed)
+}
+
 /** For browsers, which don't have the modules of Node that `download` needs. They guard private networks themselves */
-async function fetchText(url: string, {headers, timeout = 60_000}: DownloadOptions): Promise<string> {
-  const response = await fetch(url, {
-    headers: headers ?? undefined,
+async function fetchText(
+  url: string,
+  {headers, timeout = 60_000}: DownloadOptions,
+  typed?: {location: string},
+): Promise<string> {
+  const address = new URL(url)
+  const sent = new Headers(headers ?? undefined)
+  if (address.username || address.password) {
+    // (`fetch` takes no address with a password)
+    const login = new TextEncoder().encode(decodeURIComponent(`${address.username}:${address.password}`))
+    sent.set('authorization', `Basic ${btoa(String.fromCharCode(...login))}`)
+    address.username = address.password = ''
+  }
+  const response = await fetch(address, {
+    headers: sent,
     signal: timeout ? AbortSignal.timeout(timeout) : undefined,
   })
   if (!response.ok) {
-    throw new Error(`HTTP status ${response.status}`)
+    throw new HTTPError(response.status)
+  }
+  if (typed && response.url) {
+    typed.location = response.url
   }
   return response.text()
 }
@@ -136,7 +157,7 @@ const PARSERS: Record<string, Parser> = {
 }
 
 function textOf(data: unknown): unknown {
-  return ArrayBuffer.isView(data) ? new TextDecoder().decode(data) : data
+  return ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data
 }
 
 /** An empty file is `undefined`; data that isn't text is what a resolver parsed itself */
@@ -159,8 +180,8 @@ export async function readDocument(
 ): Promise<{url: string; data: unknown; document: unknown}> {
   // (on Windows, `C:/x` or `//server/x`)
   const url = location.replace(/^file:(?:\/\/\/(?=[a-z]:)|\/\/(?=\/))?/i, '')
-  const file: FileInfo = {url, extension: /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''}
-  const path = toPath(location)
+  const file: FileInfo = {url, extension: extensionOf(url)}
+  const path = toShown(toPath(location))
 
   const resolvers = inUse(RESOLVERS, resolve).filter(_ => matches(_, _.canRead, file))
   if (!resolvers.length) {
@@ -195,6 +216,71 @@ export async function readDocument(
     },
   )
   return {url, data, document}
+}
+
+function extensionOf(url: string): string {
+  return /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''
+}
+
+/** What is at an address: its text, or an object that a user's own resolver gave */
+export interface Input {
+  data: unknown
+  /** The address, or what it redirected to, without a password */
+  location: string
+}
+
+/**
+ * Reads an address that the user gave as the input, and that can be on their own machine. In the same way as what a
+ * `$ref` leads to, or else a token for one would have to be passed in another way.
+ */
+export async function readAddress(address: string, {resolve}: RefOptions = {}): Promise<Input> {
+  const fail = (reason: string): never => {
+    throw new UserReferenceError(`Unable to read "${toShown(address)}": ${reason}`)
+  }
+  if (!URL.canParse(address)) {
+    throw new UserReferenceError('Unable to read the input: it starts like a URL, but it is not a valid one.')
+  }
+  const {href} = new URL(address)
+  const url = href.replace(/#.*/, '')
+  const file: FileInfo = {url, extension: extensionOf(url)}
+  const resolvers = inUse(RESOLVERS, resolve || {}).filter(_ => !_[OnlyListens] && matches(_, _.canRead, file))
+  if ((resolve as unknown) === false || resolve?.http === false) {
+    resolvers.push(RESOLVERS.http) // (that is about what schemas lead to)
+  }
+  const typed = {location: url}
+  const found = await firstOf(resolvers, async _ => {
+    const isDownload = _.read === RESOLVERS.http.read
+    const data = await (isDownload ? downloadOrFetch(url, _ as DownloadOptions, typed) : call(_, _.read, file))
+    if (data === undefined) {
+      throw new NoSuchFile('there is nothing')
+    }
+    return data
+  }).catch(error => fail(whyUnread(error, new URL(url))))
+  const data = textOf(found)
+  if (typeof data === 'string' && /^\uFEFF?\s*</.test(data)) {
+    fail('it is a web page or XML, and not a schema.')
+  }
+  const location = new URL(typed.location)
+  location.username = location.password = ''
+  return {data, location: location.href}
+}
+
+/** (without the error itself, which can have the whole address in it) */
+function whyUnread(error: unknown, {href, username, password, search}: URL): string {
+  const {code} = (error ?? {}) as NodeJS.ErrnoException
+  if (code === 'ECONNREFUSED') {
+    return 'nothing answers there (ECONNREFUSED). Is the server running?'
+  }
+  if (code === 'ENOTFOUND') {
+    return 'there is no site with that name (ENOTFOUND).'
+  }
+  // (`fetch` says which address it was)
+  const secrets = [
+    [href, toShown(href)],
+    [username || password ? `${username}:${password}@` : '', ''],
+    [search, '?…'],
+  ]
+  return secrets.reduce((text, [secret, shown]) => (secret ? text.split(secret).join(shown) : text), messageOf(error))
 }
 
 /** The built-in plugins as the options have them, and the user's own */

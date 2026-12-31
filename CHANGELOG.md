@@ -14,6 +14,12 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
 - **Validators are no longer experimental.** Minor versions [don't change](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#what-stays-the-same) how you use `is`, `parse`, `errors` and Standard Schema ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
+- **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) ([#1043](https://github.com/bcherny/json-schema-to-typescript/pull/1043)).
+
+  ```sh
+  npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
+  ```
+
 - **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
 - **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
 
@@ -28,6 +34,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   - `patternProperties` that aren't an object, such as `"patternProperties": "^a"`. This gave a wrong type ([#946](https://github.com/bcherny/json-schema-to-typescript/pull/946) by @chessing234).
   - `additionalProperties` or `unevaluatedProperties` that aren't a schema or a boolean, such as `"false"` in quotes. This gave a wrong type too (thanks to @chessing234 for [#939](https://github.com/bcherny/json-schema-to-typescript/pull/939)).
 - **Editors no longer show the description of an array's items as part of `@maxItems`.** The comment now has it before that tag ([#1002](https://github.com/bcherny/json-schema-to-typescript/pull/1002) by @Bres777).
+- **Large schemas compile faster** if many `$ref`s have a description beside them, as in many OpenAPI documents. For Amazon EC2's API, `json2ts` takes about 3 seconds instead of 6. The types stay the same ([#1044](https://github.com/bcherny/json-schema-to-typescript/pull/1044)).
 
 ## 18.3.0
 

@@ -228,7 +228,7 @@ function validateConfig(config: unknown, name: string): Config[] {
     const {input, output, imports, name: typeName} = given
     const isFunction = typeof input === 'function'
     if (!isFunction && !(typeof input === 'string' && input)) {
-      fail('"input" has to be the path of a schema, a directory or a glob, or a function that returns a schema.')
+      fail('"input" has to be the path of a schema, a directory, a glob or a URL, or a function that returns a schema.')
     }
     if (!(typeof output === 'string' && output)) {
       fail(`"output" has to be the path of a ${isFunction ? 'file' : 'file or directory'} for the types.`)

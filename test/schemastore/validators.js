@@ -60,7 +60,9 @@ async function main() {
         results.push(_)
         next()
       })
-      child.on('exit', code => (code ? fail(new Error(`a worker stopped with ${code}`)) : done()))
+      child.on('exit', (code, signal) =>
+        code === 0 ? done() : fail(new Error(`a worker stopped with ${code ?? signal}`)),
+      )
       next()
     })
   await Promise.all(Array.from({length: Number(jobs)}, worker))

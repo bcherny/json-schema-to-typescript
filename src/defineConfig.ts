@@ -10,7 +10,8 @@ export type Config = FileConfig | FunctionConfig
 
 export interface FileConfig extends Partial<Options> {
   /**
-   * A schema, a directory of them, or a glob. Relative to the working directory, like `output`.
+   * A schema, a directory of them, or a glob. Relative to the working directory, like `output`. Or the URL of a schema,
+   * which can be on your own machine.
    */
   input: string
   /**

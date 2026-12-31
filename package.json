@@ -29,6 +29,7 @@
     "corpus": "node test/corpus/run.js --e2e",
     "schemastore": "node test/schemastore/run.js",
     "schemastore:validators": "node test/schemastore/validators.js",
+    "apis": "node test/apis/run.js",
     "browser": "node test/browser/run.js",
     "conformance": "node test/conformance/run.js",
     "conformance:validators": "node test/conformance/validators.js",

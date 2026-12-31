@@ -11,7 +11,15 @@ import {
 import {type ApiKind, isApiKind, isDescribing, isOpenAPI, kindIn, mergeMarks} from './openapi'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
-import {decodePercent, decodeSegment, encodeSegment, inDocumentPointerValue, locationOf, splitRef} from './pointer'
+import {
+  decodePercent,
+  decodeSegment,
+  encodeSegment,
+  inDocumentPointerValue,
+  locationOf,
+  splitRef,
+  toShown,
+} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
@@ -211,7 +219,7 @@ export async function linkReferences(
     idsOfFiles,
     onFound,
     isDynamicKept = false,
-    others = [],
+    others,
   }: {
     idsOfFiles?: () => Promise<ReadonlyMap<string, string[]>>
     onFound?: (id: string, document: Document) => void
@@ -227,7 +235,7 @@ export async function linkReferences(
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
   const reading = new Map<string, Promise<void>>()
-  /** The files that references lead to by their path, and that don't exist */
+  /** The files and URLs that references lead to by their path, and that don't exist */
   const missingFiles = new Map<string, RefError>()
   /** What isn't a file here, and waits until all of those are read */
   const elsewhere: Found[] = []
@@ -485,7 +493,7 @@ export async function linkReferences(
     }
     // Whoever serves a schema should not get to read the files of who compiles it
     return !isLocal(document.location) && isLocal(location)
-      ? `to a local file, as it is in ${document.location}`
+      ? `to a local file, as it is in ${toShown(document.location)}`
       : undefined
   }
 
@@ -555,7 +563,8 @@ export async function linkReferences(
     }
   }
 
-  async function loadUrl({$ref, resource, node}: Found): Promise<void> {
+  async function loadUrl(found: Found): Promise<void> {
+    const {$ref, resource, node} = found
     const where = whereIs($ref, resource, node)
     if (!where) {
       return
@@ -564,12 +573,21 @@ export async function linkReferences(
     if (missingFile && isWithin(node, byId.get(where.location)?.node)) {
       throw missingFile // (`{$id: "https://example.com/address", $ref: "address"}` is not itself)
     }
-    if (!resourceAt(where, node)) {
-      await readOnce(where.location, kindOfFile($ref, node), resource.document).catch(error => {
-        throw missingFile
-          ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
-          : error
-      })
+    if (resourceAt(where, node)) {
+      return
+    }
+    try {
+      await readOnce(where.location, kindOfFile($ref, node), resource.document)
+      if (missingFiles.has(where.location)) {
+        if (whereIs($ref, resource, node)?.location === where.location) {
+          throw missingFiles.get(where.location)
+        }
+        elsewhere.push(found) // (it may be what it is by the `$id`)
+      }
+    } catch (error) {
+      throw missingFile && missingFile !== error
+        ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
+        : error
     }
   }
 
@@ -595,7 +613,7 @@ export async function linkReferences(
         addDocument(root, location, kind, from)
       }
     } catch (error) {
-      if (!(error instanceof RefError && error.isMissing && isLocal(location))) {
+      if (!(error instanceof RefError && error.isMissing)) {
         throw error
       }
       missingFiles.set(location, error)
@@ -619,7 +637,11 @@ export async function linkReferences(
   function findById(id: string): Resource | undefined {
     const own = [...new Set(documents.values())]
       .filter(_ => _ === main || isLocal(_.location))
-      .sort((a, b) => Number(b === main) - Number(a === main) || (a.location < b.location ? -1 : 1))
+      .sort((a, b) => {
+        // (none of several comes first, as each is the one being compiled for its own types)
+        const byMain = others ? 0 : Number(b === main) - Number(a === main)
+        return byMain || (a.location < b.location ? -1 : 1)
+      })
     for (const document of own) {
       const resource = resourceIn(document, id)
       if (resource) {
@@ -864,7 +886,7 @@ export async function linkReferences(
           : resource.document === main && !set
             ? undefined
             : location
-        const path = source === undefined ? undefined : toPath(source)
+        const path = source === undefined ? undefined : toShown(toPath(source))
         reference.isLazy = refusal !== undefined || isName(splitRef($ref)[1])
         reference.error = refusal
           ? new RefError(`Unable to follow $ref "${$ref}" ${refusal}`)
@@ -876,7 +898,8 @@ export async function linkReferences(
   const main = addDocument(root, location)
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) => {
-    if (locationOf('.', at) !== locationOf('.', location)) {
+    // (each document of several counts by itself)
+    if (others || locationOf('.', at) !== locationOf('.', location)) {
       return false
     }
     // (as it was written)
@@ -886,7 +909,7 @@ export async function linkReferences(
     leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
     return isSame
   }
-  others.forEach(_ => addDocument(_.root, _.location))
+  others?.forEach(_ => addDocument(_.root, _.location))
   await load()
   await followAll()
   if (dynamicRefs.length && set) {

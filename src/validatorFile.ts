@@ -335,6 +335,7 @@ function printBodies(bodies: Body[], validator: string, checks: string[]): strin
 export const NoSchema = {
   ofEnum: new Error('an enum is a value already, so the name is taken'),
   ofSeveral: new Error('it is the type of several schemas that allow different values'),
+  ofUnused: new Error('there is a mistake in its schema, which nothing uses'),
 }
 
 /** The schema that a type is for, as it was written, or why there is none */

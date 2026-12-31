@@ -14,8 +14,17 @@ import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
-import {LEAVES_FORMATS, type Linked} from './validators'
-import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
+import {LACKS_DRAFT_3, LEAVES_FORMATS, type Linked} from './validators'
+import {
+  collectIds,
+  Document,
+  type Resource,
+  InlineOptions,
+  inlineReferences,
+  linkReferences,
+  toLocation,
+  isUrl,
+} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -70,6 +79,8 @@ export type ExternalDocuments = ReadonlyMap<string, {path: string; contents: unk
 export interface CompiledFiles {
   paths: string[]
   areKnown: boolean
+  /** Where the schema is, if that is a URL. It can have a key in it, so it is not to be printed */
+  location?: string
 }
 
 /** The documents as they were written, for what needs more than their types: see `validators.ts` */
@@ -87,12 +98,14 @@ export async function dereference(
     cwd,
     exportSchema: isExported = false,
     $refOptions,
+    location: address,
     removeOptionalIfDefaultExists = false,
     style,
   }: {
     cwd: string
     exportSchema?: boolean | string
     $refOptions: RefOptions
+    location?: string
     removeOptionalIfDefaultExists?: boolean
     style?: Partial<Style>
   },
@@ -181,7 +194,7 @@ export async function dereference(
   }
 
   const {circular = true, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
-  const location = toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
+  const location = toLocation(set?.file ?? address ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
   const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
   const base = baseOf($refOptions)
   if (written !== undefined) {
@@ -339,11 +352,13 @@ async function linkWritten(
  * Links the files that are compiled together, as they were written. A schema that several of them use is one object then
  *
  * @param files what is in each, by its absolute path. It is changed
+ * @param isUsed whether these documents are for the validators of a file, and not only for what others refer to in it
  * @returns the documents, as seen from each of the files
  */
 export async function linkSet(
   files: SchemaSet['files'],
   {$refOptions, validateFormats}: {$refOptions: RefOptions; validateFormats?: boolean | null},
+  isUsed: (file: string) => boolean,
 ): Promise<(file: string) => DereferencedDocuments> {
   const resolve = {...$refOptions.resolve, set: resolverOf(byFileKey(files))}
   const downloads = {left: MAX_DOWNLOADS}
@@ -365,34 +380,38 @@ export async function linkSet(
     }
     return root
   }
-  const draftFor = draftsOfSet(linked, new Set([...files.keys()].map(rootOf)))
+  const paths = [...files.keys()]
+  const draftFor = draftsOfSet(linked, new Set(paths.map(rootOf)), new Set(paths.filter(isUsed).map(rootOf)))
   const find = finder(linked, roots)
   return file => ({linked: {...linked, validateFormats, draftFor}, root: rootOf(file), find})
 }
 
 /**
  * The draft for each document that doesn't say its own. A file of the set counts as if it were alone. Another one gets
- * the draft of the files that lead to it. If those differ, it gets one that leaves formats unchecked, or else none
+ * the draft of the files that lead to it. If those differ, it gets one that leaves formats unchecked, or else one of those
+ * that lack what draft 3 has, if all do
+ *
+ * @param used those of the set that count for the others
  */
 function draftsOfSet(
-  {documents, dynamicLinks, eachSchema, links, resourceOf}: Awaited<ReturnType<typeof linkReferences>>,
+  {documents, dynamicLinks, links, resourceOf}: Awaited<ReturnType<typeof linkReferences>>,
   own: ReadonlySet<unknown>,
+  used: ReadonlySet<unknown>,
 ): (root: unknown) => unknown {
   const draftOf = (root: unknown) =>
     isOpenAPI(root) ? dialectOf(root) : isPlainObject(root) ? (root as {$schema?: unknown}).$schema : undefined
   const drafts = new Map<unknown, Set<string>>()
   if (documents.length > own.size) {
     const next = new Map<unknown, Set<unknown>>()
-    const documentOf = (node: unknown) => resourceOf(node)?.document.root
-    const connect = (from: unknown, to: unknown) => {
-      const [holder, target] = [documentOf(from), documentOf(to)]
+    const connect = (from: Resource | undefined, to: unknown) => {
+      const [holder, target] = [from, resourceOf(to)].map(_ => _?.document.root)
       if (target !== undefined && target !== holder) {
         next.set(holder, (next.get(holder) ?? new Set()).add(target))
       }
     }
-    eachSchema(_ => typeof _.$ref === 'string' && connect(_, links.get(_.$ref)?.target?.node))
-    dynamicLinks.forEach((link, from) => link instanceof Error || connect(from, link.node))
-    for (const file of own) {
+    links.forEach(({resource, target}) => connect(resource, target?.node))
+    dynamicLinks.forEach((link, from) => link instanceof Error || connect(resourceOf(from), link.node))
+    for (const file of used) {
       const draft = draftOf(file)
       if (typeof draft !== 'string') {
         continue
@@ -409,7 +428,10 @@ function draftsOfSet(
       return draftOf(root)
     }
     const all = [...(drafts.get(root) ?? [])]
-    return all.length > 1 ? all.find(_ => LEAVES_FORMATS.test(_)) : all[0]
+    return (
+      all.find(_ => LEAVES_FORMATS.test(_)) ??
+      (all.length < 2 || all.every(_ => LACKS_DRAFT_3.test(_)) ? all[0] : undefined)
+    )
   }
 }
 
