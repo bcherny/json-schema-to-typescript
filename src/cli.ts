@@ -257,6 +257,7 @@ async function main(argv: minimist.ParsedArgs) {
     // Before anything is read: a flag without its value takes the path after it (`--style.semi schema.json`), and
     // standard input may never end
     validateOptions(argv as Partial<Options>)
+    argv.bannerComment = readBanner(argv.bannerComment)
     // Defend against unquoted glob expansion (or other shell mistakes) silently supplying extra
     // positional arguments. A positional that competes with an explicitly-passed --input/--output
     // flag for the same slot, or overflows past the two positional slots (input, output) this CLI
@@ -690,6 +691,20 @@ function isLink(path: string): boolean {
 // check if path is an existing directory, or a link to one
 function isDir(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory()
+}
+
+/** `--bannerComment` is the banner, or the path of a file that has it: one of several lines is hard to quote in a shell */
+function readBanner(banner: string): string {
+  if (existsSync(banner) && statSync(banner).isFile()) {
+    return readFileSync(banner, 'utf-8')
+      .replace(/^\uFEFF/, '')
+      .trimEnd()
+  }
+  // As a banner, this would be no comment but broken code
+  if (/^(?!\/[/*])[^\s;(){}'"`]+\.(txt|md|js|ts)$/i.test(banner)) {
+    throw new UsageError(`There is no file "${banner}" to read the --bannerComment from.`)
+  }
+  return banner
 }
 
 /** Two paths to one file have the same. (Not `realpath`: what `/dev/stdin` leads to may have no path) */
@@ -1265,6 +1280,9 @@ Boolean values can be set to false using the 'no-' prefix.
 
   --additionalProperties
       Default value for additionalProperties, when it is not explicitly set
+  --bannerComment=XXX
+      The comment at the top of each file, or the path of a file that has it
+      (eg. --bannerComment ./banner.txt)
   --check
       Write nothing, and fail if OUT_FILE isn't up to date. For CI
   --cwd=XXX

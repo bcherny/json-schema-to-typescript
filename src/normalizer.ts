@@ -405,6 +405,9 @@ rules.set('Treat `unevaluatedProperties` as `additionalProperties`', schema => {
   if (typeof schema !== 'object' || schema === null || schema.unevaluatedProperties === undefined) {
     return
   }
+  if (!isBoolean(schema.unevaluatedProperties) && !isPlainObject(schema.unevaluatedProperties ?? {})) {
+    return // `checkKeywords` reports it
+  }
   // A schema (rather than a boolean) becomes a typed index signature on the object's own
   // interface, and an intersection holds the `allOf`/`anyOf`/`oneOf` members' keys to it too
   // (`{[k: string]: string} & {x: number}` rejects {"x": 1}), so that form folds only where

@@ -71,6 +71,12 @@ To use your own type for a schema, write it as `tsType`:
 {"type": "string", "tsType": "Date"}
 ```
 
+If the type is from a package or another file, import it in the `tsType`:
+
+```json
+{"tsType": "import('@nestjs/common').StreamableFile"}
+```
+
 With the options `validators` or `exportSchema`, you can only use [simple types](validators.md#schemas-that-you-didnt-write).
 
 To get a TypeScript enum, give each value of an `enum` a name with `tsEnumNames`:
@@ -96,7 +102,7 @@ JSON Schema calls its versions drafts. These keywords are newer than draft 4. Th
 | Keyword | Since | What it does |
 |-|-|-|
 | `true` or `false` as a schema | draft 6 | `unknown` or `never` |
-| `propertyNames` | draft 6 | If it lists names, with `enum` or `const`, the object can only have those properties, and they are optional. `json2ts` [ignores](https://github.com/bcherny/json-schema-to-typescript/issues/337) other rules for names |
+| `propertyNames` | draft 6 | If it lists names, with `enum` or `const`, or an `anyOf` or `oneOf` of those, the object can only have those properties, and they are optional. `json2ts` [ignores](https://github.com/bcherny/json-schema-to-typescript/issues/337) other rules for names |
 | `$id`, `$anchor` | draft 6, 2019-09 | A name that a `$ref` can point to. If no `$id` matches, the `$ref` is a path from the file that it is in. If there is no such file, and the `$id` around it is an HTTP URL, `json2ts` downloads it from there |
 | `readOnly` | draft 7 | A `readonly` property, if you set the option [`readonlyKeyword`](options.md) |
 | `$defs` | 2019-09 | Same as `definitions` |

@@ -293,7 +293,6 @@ suite('invalid schemas', () => {
     }
   })
 
-<<<<<<< HEAD
   // "The value of this keyword MUST be an array."
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.1
   describe.each(['allOf', 'anyOf', 'oneOf'] as const)('%s must be a list of schemas', keyword => {
@@ -304,16 +303,26 @@ suite('invalid schemas', () => {
         `${keyword} must be a list of schemas, but it is an object (at key "a" in file "Test")`,
       )
     })
-=======
+  })
+
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2
   test.each([
-    ['^a', 'the string "^a"'],
-    [[{type: 'string'}], 'a list'],
-  ])('patternProperties: %j is an error, not a TypeError', async (patternProperties, found) => {
-    const error = compileInvalid({title: 'Test', type: 'object', patternProperties})
+    ['patternProperties', 'an object', '^a', 'the string "^a"'],
+    ['patternProperties', 'an object', [{type: 'string'}], 'a list'],
+    ['additionalProperties', 'a schema or a boolean', 'false', 'the string "false"'],
+    ['additionalProperties', 'a schema or a boolean', [{type: 'string'}], 'a list'],
+    ['unevaluatedProperties', 'a schema or a boolean', 'false', 'the string "false"'],
+  ])('%s must be %s: %j', async (keyword, expected, value, found) => {
+    const error = compileInvalid({title: 'Test', type: 'object', [keyword]: value})
     await expect(error).rejects.toBeInstanceOf(UserError)
     await expect(error).rejects.toThrow(
-      `patternProperties must be an object, but it is ${found} (at key "Test" in file "Test")`,
+      `${keyword} must be ${expected}, but it is ${found} (at key "Test" in file "Test")`,
     )
->>>>>>> refs/pr/946
+  })
+
+  // (a key with nothing after it in YAML)
+  test.each(['patternProperties', 'additionalProperties', 'unevaluatedProperties'])('%s: null', async keyword => {
+    const schema = {title: 'Test', type: 'object', properties: {a: {type: 'string'}}}
+    expect(await compileInvalid({...schema, [keyword]: null})).toBe(await compileInvalid(schema))
   })
 })
