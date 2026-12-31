@@ -763,9 +763,10 @@ function getItemsComment(ast: AST): string | undefined {
 }
 
 function generateComment(comment?: string | null, deprecated?: boolean | string, defaultText?: string): Doc {
-  const lines = comment == null ? [] : commentLines(comment)
+  const description = quoteNames(comment ?? '', isTagOfAuthor)
+  const lines = comment == null ? [] : commentLines(description)
   // A description that starts with the tag itself (`@deprecated Use b instead`) needs no second one
-  if (deprecated && !/^@deprecated(\s|:|$)/.test(comment ?? '')) {
+  if (deprecated && !/^@deprecated(\s|:|$)/.test(description)) {
     // Editors read what follows a tag as the text of that tag, so this one goes after the description. But a tag,
     // link or code sample in the description could swallow it there: then it goes first, where nothing can.
     // (The parser's own `@minItems 1` can't, and neither can `code` with no tag in it)
@@ -774,20 +775,35 @@ function generateComment(comment?: string | null, deprecated?: boolean | string,
     lines.splice(/[@`]/.test(rest) ? 0 : lines.length, 0, ...tag)
   }
   // (not if the description says so itself)
-  if (defaultText !== undefined && !/(^|\s)@default(Value)?\b/.test(comment ?? '')) {
+  if (defaultText !== undefined && !/(^|\s)@default(Value)?\b/.test(description)) {
     const isAfterTag = lines.length === 0 || /^\s*@\w/.test(lines[lines.length - 1])
     lines.push(...(isAfterTag ? [] : ['']), `@default ${defaultText}`)
   }
   return syntax.blockComment(lines)
 }
 
-/**
- * The `@deprecated` tag with its text. TypeScript would end the text at a name that starts with
- * `@` (`Use @nx/js.`), as if that was the next tag, so the name gets backticks if it has none.
- */
+/** The `@deprecated` tag with its text */
 function deprecation(text: string): string {
-  return `@deprecated ${text}`.replace(/`[^`]*`|(\s)(@\w(?:[\w./-]*\w)?)/g, (match, space?: string, name?: string) =>
-    name ? `${space}\`${name}\`` : match,
+  return `@deprecated ${quoteNames(text)}`
+}
+
+/**
+ * Puts each name that starts with `@` in backticks, if it has none. TypeScript would end the text there (`Use @nx/js.`),
+ * as if that was the next tag.
+ */
+function quoteNames(text: string, isTag: (name: string, before: string) => boolean = () => false): string {
+  return text.replace(
+    /`[^`]*`|(^|\s)(@\w(?:[\w./-]*\w)?)/g,
+    (match, space: string | undefined, name: string | undefined, offset: number) =>
+      name && !isTag(name, text.slice(0, offset) + space) ? `${space}\`${name}\`` : match,
+  )
+}
+
+/** Whether a description has `name` as a tag: at the start of a line, or `@deprecated` and `@default` after a sentence */
+function isTagOfAuthor(name: string, before: string): boolean {
+  return (
+    !name.includes('/') &&
+    (/(^|[\r\n])\s*$/.test(before) || (/^@(deprecated|default(Value)?)$/.test(name) && /[.!?]\s+$/.test(before)))
   )
 }
 
