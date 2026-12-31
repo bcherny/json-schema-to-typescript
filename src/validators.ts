@@ -740,7 +740,7 @@ class ValidatorGenerator {
     }
     const $schema = this.draftOf(schema) ?? ''
     // (they mean nothing in the drafts that are known to lack them)
-    if (!/draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/.test($schema)) {
+    if (!LACKS_DRAFT_3.test($schema)) {
       if (typeof schema.divisibleBy === 'number') {
         schema.multipleOf ??= schema.divisibleBy
       }
@@ -1688,6 +1688,26 @@ function draftOf(schema: Schema, linked: Linked): string | undefined {
   return typeof $schema === 'string' ? $schema : undefined
 }
 
+/** The drafts and dialects that have no `format` checked */
+export const LEAVES_FORMATS = /draft\/20\d\d|spec\.openapis\.org/
+
+/** Those that are known to lack what draft 3 has: it means nothing in there */
+const LACKS_DRAFT_3 = /draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/
+
+/** Whether the keywords that two schemas share mean the same in the draft of each. (`isFormatChecked` tells for `format`) */
+export function areReadAlike(a: object, b: object, linked: Linked): boolean {
+  const [$schema, other] = [a, b].map(_ => draftOf(_ as Schema, linked) ?? '')
+  const {contains, disallow, divisibleBy, type} = a as Schema
+  const isOfDraft3 = divisibleBy !== undefined || disallow !== undefined || listOf(type).some(isPlainObject)
+  return (
+    $schema === other ||
+    ((!isOfDraft3 ||
+      (LACKS_DRAFT_3.test($schema) === LACKS_DRAFT_3.test(other) &&
+        /draft-0[1-3]/.test($schema) === /draft-0[1-3]/.test(other))) &&
+      (contains === undefined || $schema.includes('2019-09') === other.includes('2019-09')))
+  )
+}
+
 /**
  * Whether the validators check the `format` of a schema. By default, that is up to its draft: up to draft 7, validators
  * should do so (https://json-schema.org/draft-07/draft-handrews-json-schema-validation-01#section-7.2), and from 2019-09
@@ -1701,7 +1721,7 @@ export function isFormatChecked(schema: object, linked: Linked): boolean {
     hasOwn(FORMATS, format) &&
     // (up to draft 3, a time has no time zone)
     !(format === 'time' && /draft-0[1-3]/.test($schema)) &&
-    (linked.validateFormats ?? !/draft\/20\d\d|spec\.openapis\.org/.test($schema))
+    (linked.validateFormats ?? !LEAVES_FORMATS.test($schema))
   )
 }
 

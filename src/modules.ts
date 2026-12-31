@@ -4,13 +4,13 @@ import {findDeclarations, generate, ModuleLinker} from './generator'
 import type {Options} from './index'
 import {path} from './node'
 import {print, Style, toFile} from './layout'
-import {DereferencedDocuments, fileKey} from './resolver'
+import {DereferencedDocuments, keyOfPath} from './resolver'
 import {isPlainObject} from './objects'
 import {namesIn} from './items'
 import {AST, ASTWithStandaloneName} from './types/AST'
 import {importNames, schemaConstant} from './syntax'
 import type {SchemaSource} from './types/JSONSchema'
-import {entriesOf, Entry, Importer, isReserved, printEntries, printValidators as printAlone} from './validatorFile'
+import {entriesOf, Entry, Importer, nameForImport, printEntries, printValidators as printAlone} from './validatorFile'
 import {CHECK, findShareable} from './validators'
 
 /** The type by which Ajv knows what a schema checks for: https://ajv.js.org/guide/typescript.html */
@@ -121,7 +121,7 @@ export function generateModules(modules: Module[]): string[] {
   const sameTypes = new SameTypes(links)
   links.forEach((owner, ast) => sameTypes.add(ast, owner))
   sameTypes.leaveOutOthers()
-  const shareable = findValidators(modules, findOwner)
+  const {entries, shareable} = findValidators(modules, findOwner)
   return modules.map(module => {
     const imports: Imports = new Map()
     const linker: ModuleLinker = {
@@ -139,13 +139,13 @@ export function generateModules(modules: Module[]): string[] {
       },
     }
     const body = generate(module.ast, module.options, module.unreachableDefinitions, linker, module.reservedNames)
-    const text = [...renderImports(module, imports), ...body].join('\n')
+    const text = [module.options.bannerComment, ...renderImports(module, imports), ...body].join('\n')
     return toModule(
       body,
       renderImports(module, imports),
       [{schema: module.exportedSchema, typeName: module.ast.standaloneName!}],
       module.options,
-      ([constant]) => printValidators(module, findOwner, imports, shareable, text, constant),
+      ([constant]) => printValidators(module, findOwner, imports, entries.get(module), shareable, text, constant),
     )
   })
 }
@@ -162,16 +162,25 @@ function declaredIn(module: Module, findOwner: ReturnType<typeof declarationFind
   return [...types, ...interfaces, ...enums.flat()]
 }
 
-/** Those for the schemas that are in the module's own file */
-function findValidators(modules: Module[], findOwner: ReturnType<typeof declarationFinder>): Shareable {
+/**
+ * What each module needs a validator for, and which of those it shares: those for the schemas in its own file. All at
+ * once, since generating code changes the schemas
+ */
+function findValidators(
+  modules: Module[],
+  findOwner: ReturnType<typeof declarationFinder>,
+): {entries: ReadonlyMap<Module, Entry[]>; shareable: Shareable} {
+  const entries = new Map<Module, Entry[]>()
   const own = modules.flatMap(module => {
     const {ast, name: file, written} = module
     if (!written || written.isAlone) {
       return []
     }
-    return entriesOf(declaredIn(module, findOwner), written, ast)
+    const all = entriesOf(declaredIn(module, findOwner), written, ast).map((_): Entry => ({..._, file}))
+    entries.set(module, all)
+    return all
       .filter(({schema}) => isPlainObject(schema) && !(schema instanceof Error))
-      .map(entry => ({...entry, module, file}))
+      .map(entry => ({...entry, module}))
   })
   const linked = own[0]?.module.written!.linked
   const shareable: Shareable = new Map()
@@ -181,7 +190,7 @@ function findValidators(modules: Module[], findOwner: ReturnType<typeof declarat
       shareable.set(schema, {module, name})
     }
   }
-  return shareable
+  return {entries, shareable}
 }
 
 /**
@@ -192,6 +201,8 @@ function printValidators(
   module: Module,
   findOwner: ReturnType<typeof declarationFinder>,
   types: Imports,
+  /** None for an OpenAPI document */
+  entries: Entry[] | undefined,
   shareable: Shareable,
   text: string,
   constant: string | undefined,
@@ -202,10 +213,10 @@ function printValidators(
   }
   const declared = declaredIn(module, findOwner)
   const exported = constant === undefined ? undefined : {name: constant, schema: exportedSchema}
-  if (written.isAlone) {
-    return {code: printAlone(declared, written, ast, options, text, exported)}
+  const typeNames = [...types.values()].flatMap(_ => [..._.keys()])
+  if (!entries) {
+    return {code: printAlone(declared, written, ast, options, text, exported, typeNames)}
   }
-  const entries = entriesOf(declared, written, ast, exported).map((_): Entry => ({..._, file: module.name}))
   const own = new Set(entries.map(_ => _.schema))
   const ownNames = declared.map(_ => _.standaloneName)
   const taken = new Set([...ownNames, ...ownNames.map(_ => `check${_}`), ...namesIn(text), ...module.reservedNames])
@@ -213,7 +224,6 @@ function printValidators(
     taken.add(constant)
   }
   const names = new Map<unknown, string>()
-  const typeNames = [...types.values()].flatMap(_ => [..._.keys()])
   const importer: Importer = {
     names: typeNames,
     nameOf(schema) {
@@ -228,10 +238,7 @@ function printValidators(
       const isIt = ([, theirs]: [string, string]) => theirs === other.name
       let name = [...(types.get(other.module) ?? [])].find(isIt)?.[0]
       if (name === undefined) {
-        name = other.name
-        for (let i = 1; taken.has(name) || isReserved(name); i++) {
-          name = `${other.name}${i}`
-        }
+        name = nameForImport(other.name, taken)
         taken.add(name)
       }
       names.set(schema, name)
@@ -239,7 +246,7 @@ function printValidators(
     },
   }
   const code = printEntries(
-    entries,
+    entries.map(_ => (_.schema === written.root && _.name === ast.standaloneName ? {..._, exported} : _)),
     written.linked,
     options,
     text,
@@ -287,7 +294,7 @@ export interface Declared {
 /** Finds the declaration of a type that `module` refers to, if that is in another module of the set */
 export function declarationFinder(modules: Module[]): (ast: AST, module: Module) => Declared | undefined {
   // `Source.file`, as stamped by the resolver, for each module
-  const keys = new Map(modules.map(_ => [_, fileKey(_.file)]))
+  const keys = new Map(modules.map(_ => [_, keyOfPath(_.file)]))
   const byKey = new Map(modules.map(_ => [keys.get(_)!, _]))
   /** The other module of the set that `ast`'s schema was read from, if that is where it is from */
   function ownerOf(ast: AST, module: Module): Module | undefined {

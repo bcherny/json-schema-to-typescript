@@ -7,7 +7,7 @@ import {isDeepEqual} from './objects'
 import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {findMisfits} from './schemaTargets'
 import {hasOwn, isPlainObject, UserError} from './utils'
-import {GLOBALS, isFormatChecked, generateValidators, isInternalName, Linked} from './validators'
+import {areReadAlike, GLOBALS, isFormatChecked, generateValidators, isInternalName, Linked} from './validators'
 
 /*
  * With the `validators` option, a file has a value next to each type, with the same name:
@@ -145,9 +145,23 @@ interface FileOptions {
 
 const INTERFACE_NAMES = ['Issue', 'Validator', 'ConvertibleValidator']
 
-/** Whether the code may use a name, or declare it */
+/** Whether the code may use a name, or declare it. The interfaces can get a number */
 export function isReserved(name: string): boolean {
-  return isInternalName(name) || [...GLOBALS, ...INTERFACE_NAMES, 'convertible', 'globalThis'].includes(name)
+  return isInternalName(name) || [...GLOBALS, 'convertible', 'globalThis'].includes(name) || isOfInterface(name)
+}
+
+function isOfInterface(name: string): boolean {
+  return INTERFACE_NAMES.includes(name.replace(/\d+$/, ''))
+}
+
+/** What to call the validator of another file, close to its own name */
+export function nameForImport(name: string, taken: ReadonlySet<string>): string {
+  const base = isOfInterface(name) ? `${name}Validator` : name
+  let free = base
+  for (let i = 1; taken.has(free) || isReserved(free); i++) {
+    free = `${base}${i}`
+  }
+  return free
 }
 
 /** Finds the validators of other files */
@@ -183,6 +197,8 @@ export function printValidators(
   /** What else is in the file */
   text: string,
   exported?: Entry['exported'],
+  /** Those of the types that the file imports */
+  importedNames: string[] = [],
 ): string[] {
   const isApi = isOpenAPI(documents.root)
   const $schema = isApi ? dialectOf(documents.root) : (documents.root as {$schema?: unknown} | undefined)?.$schema
@@ -192,7 +208,7 @@ export function printValidators(
     linked,
     options,
     text,
-    types.map(_ => _.standaloneName),
+    [...types.map(_ => _.standaloneName), ...importedNames],
     {bodies: isApi ? bodiesOf(documents.root, linked.links) : [], root: documents.root},
   )
 }
@@ -202,7 +218,7 @@ export function printValidators(
  *
  * @param linked the documents of all schemas, with `validateFormats` and `draftFor`
  * @param text what else is in the file
- * @param typeNames of the types that the file declares
+ * @param typeNames of the types that the file has
  */
 export function printEntries(
   entries: Entry[],
@@ -451,6 +467,9 @@ export function isSameSchema(
   }
   if ([a, b].some(_ => hasOwn(_ as object, '$dynamicRef') || hasOwn(_ as object, '$recursiveRef'))) {
     return false // (the same words mean something else in another place)
+  }
+  if (!areReadAlike(a as object, b as object, linked)) {
+    return false
   }
   comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
   const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)

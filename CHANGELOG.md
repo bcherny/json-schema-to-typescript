@@ -6,14 +6,14 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.4.0
 
-- **Generate validators for many schemas together.** `--validators` now works with [one output for all schemas](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#many-schemas-one-output) and with `--imports`, also if the files refer to each other in a circle. In code, `compileToOneFile()` and `compileFiles()` take `validators` too.
+- **Generate validators for many schemas together.** `--validators` now works with [one output for all schemas](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#many-schemas-one-output) and with `--imports`, also if the files refer to each other in a circle. In code, `compileToOneFile()` and `compileFiles()` take `validators` too ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
 
   ```sh
   npx json2ts -i schemas/ -o types.ts --validators
   npx json2ts -i schemas/ -o types/ --validators --imports
   ```
 
-- **Validators are no longer experimental.** Minor versions [don't change](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#what-stays-the-same) how you use `is`, `parse`, `errors` and Standard Schema.
+- **Validators are no longer experimental.** Minor versions [don't change](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#what-stays-the-same) how you use `is`, `parse`, `errors` and Standard Schema ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
 - **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
 - **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
 

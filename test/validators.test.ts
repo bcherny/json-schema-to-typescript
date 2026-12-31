@@ -239,12 +239,19 @@ suite('validators', () => {
 })
 
 /** Compiles schemas in files of their own, into one output or into files that import each other */
-async function compileSet(schemas: Record<string, object>, options: Partial<Options> = {}) {
-  const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+async function compileSet(
+  schemas: Record<string, object>,
+  options: Partial<Options> = {},
+  /** Files that are not compiled, but can be referred to */
+  others: Record<string, object> = {},
+  prefix = 'validators-',
+) {
+  const directory = mkdtempSync(join(tmpdir(), prefix))
   try {
     const names = Object.keys(schemas)
     const files = names.map(_ => join(directory, `${_}.json`))
     names.forEach((name, i) => writeFileSync(files[i], JSON.stringify(schemas[name])))
+    Object.keys(others).forEach(_ => writeFileSync(join(directory, `${_}.json`), JSON.stringify(others[_])))
     const all = {bannerComment: '', ...options, validators: true}
     const oneFile = await compileToOneFile(files, all)
     const outputs = files.map((filename, i) => ({filename, outputPath: `${names[i]}.ts`}))
@@ -448,6 +455,103 @@ suite('the validators of many schemas', () => {
     expect([api.Pet.is({age: 1, home: {zip: '1'}}), api.Pet.is({age: 1, home: {}})]).toEqual([true, false])
     expect(person.Person.errors(WRONG)).toEqual(ISSUES)
     expect(typeErrorsIn(imports)).toEqual([])
+  })
+
+  test('check files with a percent code in their path', async () => {
+    const {imports, oneFile} = await compileSet(CIRCLE, {}, {}, 'my%20validators-')
+    for (const {Person} of [loadValidators(oneFile), loadSet(imports).person]) {
+      expect([Person.is(RIGHT), Person.is(5), Person.is({})]).toEqual([true, false, false])
+    }
+  })
+
+  test('import what an extends has', async () => {
+    const properties = {id: {type: 'string', minLength: 2}, x: {type: 'string'}, y: {type: 'string'}}
+    const {imports} = await compileSet({
+      child: {...object('Child', {z: {type: 'string'}}), extends: object('Base', properties, {required: ['id']})},
+      other: object('Other', {b: {$ref: 'child.json#/extends'}}),
+    })
+    const {child, other} = loadSet(imports)
+    expect(child.Base.is({id: 'ab'})).toBe(true)
+    expect(other.Other.errors({b: {id: 'x'}})).toEqual([
+      {message: 'must have at least 2 characters', path: ['b', 'id']},
+    ])
+    expect(typeErrorsIn(imports)).toEqual([])
+  })
+
+  test('have names of their own beside what the banner or an OpenAPI document imports', async () => {
+    const custom = 'export interface Validator {a?: string}\nexport interface Issue {a?: string}'
+    const {imports, oneFile} = await compileSet(CIRCLE, {
+      bannerComment: 'import type {Issue, Validator} from "./custom.js"\nexport type Mine = Issue | Validator',
+    })
+    expect(typeErrorsIn({custom, oneFile, ...imports})).toEqual([])
+
+    const api = {openapi: '3.1.0', info: {title: 'Api', version: '1'}, paths: {}}
+    const withError = await compileSet({
+      api: {...api, components: {schemas: {Pet: object('Pet', {e: {$ref: 'error.json'}, s: {$ref: 'set.json'}})}}},
+      error: object('Error', {message: {type: 'string'}}),
+      set: object('Set', {message: {type: 'string'}}),
+    })
+    expect(typeErrorsIn(withError.imports)).toEqual([])
+
+    const issues = await compileSet({
+      a: object('Issue', {x: {not: {$ref: 'b.json'}}}),
+      b: object('Issue', {y: {type: 'string'}}, {required: ['y']}),
+    })
+    expect(typeErrorsIn(issues.imports)).toEqual([])
+    const {Issue} = loadSet(issues.imports).a
+    expect([Issue.is({x: {y: 'a'}}), Issue.is({x: {}})]).toEqual([false, true])
+  })
+
+  test('are left out for a type that is only used with more beside the $ref, also if it gets another name', async () => {
+    const kind = (key: string) => ({definitions: {Kind: {type: 'object', properties: {[key]: {type: 'string'}}}}})
+    const use = (file: string) => ({k: {$ref: `${file}.json#/definitions/Kind`, minProperties: 3}})
+    const {oneFile} = await compileSet(
+      {person: object('Person', use('p')), company: object('Company', use('c'))},
+      {},
+      {p: kind('p'), c: kind('c')},
+    )
+    expect(oneFile).toContain('interface PersonKind')
+    expect(Object.keys(loadValidators(oneFile)).sort()).toEqual(['Company', 'Person'])
+    expect(loadValidators(oneFile).Person.is({k: {}})).toBe(false)
+  })
+
+  test('check a file that is not compiled as those do that refer to it', async () => {
+    const person = {
+      ...object('Person', {m: {$ref: 'common.json#/$defs/Mail'}}),
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+    }
+    const common = {$defs: {Mail: {type: 'string', format: 'email'}}}
+    const other = object('Other', {})
+    const old = {...object('Old', {}), $schema: 'http://json-schema.org/draft-07/schema#'}
+    const {imports, oneFile} = await compileSet({person, other, old}, {}, {common})
+    for (const {Person} of [loadValidators(oneFile), loadSet(imports).person]) {
+      expect(Person.is({m: 'nope'})).toBe(true)
+    }
+  })
+
+  test('tell definitions apart that their drafts read differently', async () => {
+    const definitions = {Kind: {type: 'object', properties: {n: {type: 'integer', divisibleBy: 5}}}}
+    const schema = (title: string, draft: string) => ({
+      ...object(title, {k: {$ref: '#/definitions/Kind'}}, {definitions}),
+      $schema: `http://json-schema.org/${draft}/schema#`,
+    })
+    const {oneFile} = await compileSet({a: schema('A', 'draft-03'), b: schema('B', 'draft-07')})
+    const {A, AKind, B, BKind} = loadValidators(oneFile)
+    expect([A, AKind, B, BKind].map((_, i) => _.is(i % 2 ? {n: 3} : {k: {n: 3}}))).toEqual([false, false, true, true])
+  })
+
+  test('find other files by $id from an OpenAPI document, and leave its formats alone', async () => {
+    const Pet = object('Pet', {home: {$ref: 'https://example.com/address'}, born: {type: 'string', format: 'date'}})
+    const {imports, oneFile} = await compileSet({
+      api: {openapi: '3.1.0', info: {title: 'Api', version: '1'}, paths: {}, components: {schemas: {Pet}}},
+      address: {...object('Address', {city: {type: 'string'}}), $id: 'https://example.com/address'},
+      owner: object('Owner', {pet: {$ref: 'api.json#/components/schemas/Pet'}}),
+    })
+    const {api, owner} = loadSet(imports)
+    expect([api.Pet.is({born: 'x'}), api.Pet.is({home: {city: 1}})]).toEqual([true, false])
+    for (const {Owner} of [owner, loadValidators(oneFile)]) {
+      expect(Owner.is({pet: {born: 'x'}})).toBe(true)
+    }
   })
 
   test('name the file of a schema that would check the same value forever', () =>

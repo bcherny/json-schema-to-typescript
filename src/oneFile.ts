@@ -29,7 +29,11 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   const {bannerComment, style} = options
 
   forgetGeneratedTypes()
-  const kept = mergeSame(all, links, mentions, fileAliases, modules[0])
+  // (before the types get other names, and before their code is made, which changes the schemas)
+  const written = options.validators
+    ? new Map([...all, ...sameName].map(_ => [_, schemaOf(_, fileAliases)]))
+    : undefined
+  const kept = mergeSame(all, links, mentions, written, modules[0])
   // The files that have the type of another one under the same name, which may be about to change
   const others: Declaration[] = [...sameName, ...all.filter(_ => _.isRoot && kept.get(_.ast) !== _).map(_ => ({..._}))]
   const names = nameAll([...new Set(kept.values())], others, kept, provided, modules)
@@ -94,7 +98,10 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
       const group = same.get(declaration) ?? [declaration] // (or it is another name for one)
       return {
         name,
-        schema: schemaOfAll(group, fileAliases),
+        schema: schemaOfAll(
+          group.map(_ => (written!.has(_) ? written!.get(_) : schemaOf(_, fileAliases))),
+          module,
+        ),
         root: module.written!.root,
         exported: isRoot ? exported.get(name) : undefined,
         file: module.name,
@@ -103,7 +110,11 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
     })
     const sorted = [...entries.filter(_ => _.isRoot), ...entries.filter(_ => !_.isRoot)]
     const {linked} = modules[0].written!
-    return {code: printEntries(sorted, linked, options, [...printed, ...constants].join('\n'), [...names.values()])}
+    return {
+      code: printEntries(sorted, linked, options, [bannerComment, ...printed, ...constants].join('\n'), [
+        ...names.values(),
+      ]),
+    }
   }
   return toModule(printed, [], schemas, options, options.validators ? printValidators : undefined)
 }
@@ -116,10 +127,9 @@ function schemaOf({ast, module, isRoot}: Declaration, fileAliases: Collected['fi
 }
 
 /** The one schema that declarations with one type are for, if they allow the same values */
-function schemaOfAll(group: Declaration[], fileAliases: Collected['fileAliases']): unknown {
-  const all = group.map(_ => schemaOf(_, fileAliases))
+function schemaOfAll(all: unknown[], {written}: Module): unknown {
   const [schema, ...others] = all.filter(_ => !(_ instanceof Error))
-  const {linked} = group[0].module.written!
+  const {linked} = written!
   return schema === undefined
     ? all[0]
     : others.every(_ => isSameSchema(_, schema, linked))
@@ -486,14 +496,15 @@ function mergeSame(
   all: Declaration[],
   links: Collected['links'],
   mentions: Mentions,
-  fileAliases: Collected['fileAliases'],
+  /** Only with validators */
+  written: ReadonlyMap<Declaration, unknown> | undefined,
   {options}: Module,
 ): Map<ASTWithStandaloneName, Declaration> {
   const numberOf = new Map<AST, number>(all.map(({ast}, i) => [ast, i]))
   const members = all.map(({ast}) => membersWithin(ast, mentions).named.map(_ => numberOf.get(links.get(_) ?? _) ?? -1))
   // Those with the same text are taken for the same, until they turn out to refer to different types
   const texts = all.map(_ => textOf(_.ast, options))
-  let {classes, count} = classify(options.validators ? withSchemas(texts, all, fileAliases) : texts)
+  let {classes, count} = classify(written ? withSchemas(texts, all, written) : texts)
   for (let before = 0; count > before;) {
     before = count
     const known = classes
@@ -519,10 +530,10 @@ function mergeSame(
  * With validators, a type stands for a schema too, so those that allow different values are different: a string with a
  * `pattern`, and one without. A type that has no validator anyway is like the first of those with its text
  */
-function withSchemas(texts: string[], all: Declaration[], fileAliases: Collected['fileAliases']): string[] {
+function withSchemas(texts: string[], all: Declaration[], written: ReadonlyMap<Declaration, unknown>): string[] {
   const known = new Map<string, unknown[]>()
   return texts.map((text, i) => {
-    const schema = schemaOf(all[i], fileAliases)
+    const schema = written.get(all[i])
     const schemas = known.get(text) ?? []
     known.set(text, schemas)
     const {linked} = all[i].module.written!

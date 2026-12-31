@@ -18,7 +18,7 @@ import {
   DereferencedDocuments,
   describeValue,
   ExternalDocuments,
-  fileKey,
+  keyOfPath,
   linkSet,
   SchemaSet,
 } from './resolver'
@@ -651,7 +651,7 @@ async function findExternalNames(
   set: SchemaSet['files'] = new Map(),
 ): Promise<void> {
   const contents = new Map([
-    ...[...set].map(([file, contents]) => [fileKey(file), contents] as const),
+    ...[...set].map(([file, contents]) => [keyOfPath(file), contents] as const),
     ...[...documents].map(([key, {contents}]) => [key, contents] as const),
   ])
   const textOf = textReader(contents)
