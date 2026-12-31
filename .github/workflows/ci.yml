@@ -277,7 +277,7 @@ jobs:
   # status checks.
   ci-ok:
     if: always()
-    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, browser, playground]
+    needs: [build, newest-dependencies, bun, package, fuzz, output, speed, apis, browser, playground]
     runs-on: ubuntu-latest
     steps:
     - name: Fail if any job in `needs` did not succeed

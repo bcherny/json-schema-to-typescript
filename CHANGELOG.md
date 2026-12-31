@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.4.0
 
-- **Large schemas compile faster** if many `$ref`s have a description beside them, as in many OpenAPI documents. For Amazon EC2's API, `json2ts` takes about 3 seconds instead of 6. The types stay the same.
+- **Large schemas compile faster** if many `$ref`s have a description beside them, as in many OpenAPI documents. For Amazon EC2's API, `json2ts` takes about 3 seconds instead of 6. The types stay the same ([#1044](https://github.com/bcherny/json-schema-to-typescript/pull/1044)).
 
 ## 18.3.0
 

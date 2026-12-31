@@ -194,7 +194,8 @@ function realApis(dir) {
     const args = ['test/apis/run.js', '--all', '--report', file]
     if (l.run !== 'ours') args.push('--compiler', `${LIBRARIES}#${l.run}`)
     const {status, stdout, stderr} = spawnSync(process.execPath, args, {cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28})
-    if (status) throw new Error(`${l.run}: ${stdout}${stderr}`)
+    // For this library, run.js also exits with 1 if it finds a problem
+    if (!existsSync(file) || (status && l.run !== 'ours')) throw new Error(`${l.run}: ${stdout}${stderr}`)
     return {...l, rows: JSON.parse(readFileSync(file, 'utf8')).filter(r => r.name !== NEEDS_NETWORK)}
   })
   console.log(`### ${results[0].rows.length} real APIs\n`)

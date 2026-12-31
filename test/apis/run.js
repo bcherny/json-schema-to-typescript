@@ -185,31 +185,33 @@ function usesOf({paths, components}) {
 }
 
 function typeCheck(rows, out) {
-  const compiled = rows.filter(_ => _.state === 'ok')
-  if (!compiled.length) return
-  const byFile = new Map(compiled.map(_ => [_.file, _]))
   const compilerOptions = {strict: true, noEmit: true, types: [], lib: ['es2022', 'dom'], module: 'esnext'}
-  writeFileSync(join(out, 'tsconfig.json'), JSON.stringify({compilerOptions, files: [...byFile.keys()]}))
   const tsc = join(ROOT, 'node_modules', '@typescript', 'native', 'bin', 'tsc')
-  const {status, stdout, stderr, error} = spawnSync(process.execPath, [tsc, '-p', '.', '--pretty', 'false'], {
-    cwd: out,
-    encoding: 'utf8',
-    maxBuffer: 1 << 28,
-  })
-  if (error) throw error
-  let found = 0
-  for (const line of stdout.split('\n')) {
-    const [, file, at] = line.match(/^(\d+\.ts)\((\d+),\d+\): error /) ?? []
-    if (!file) continue
-    found++
-    const row = byFile.get(file)
-    row.usesAt ??= readFileSync(join(out, file), 'utf8').split('\n').lastIndexOf(USES) + 1
-    // (an error in the types comes first, and may be why a request has none)
-    if (Number(at) < row.usesAt) row.state = 'type errors'
-    else if (row.state === 'ok') row.state = 'incomplete'
-    ;(row.detail ??= []).push(line.slice(0, 500))
+  // If a file has a syntax error, tsc doesn't look for type errors in any. So check the others again without it
+  for (let hasSyntaxErrors = true; hasSyntaxErrors; ) {
+    const byFile = new Map(rows.filter(_ => _.state === 'ok').map(_ => [_.file, _]))
+    if (!byFile.size) return
+    writeFileSync(join(out, 'tsconfig.json'), JSON.stringify({compilerOptions, files: [...byFile.keys()]}))
+    const {status, stdout, stderr, error} = spawnSync(process.execPath, [tsc, '-p', '.', '--pretty', 'false'], {
+      cwd: out,
+      encoding: 'utf8',
+      maxBuffer: 1 << 28,
+    })
+    if (error) throw error
+    const errors = stdout.split('\n').flatMap(line => {
+      const [, file, at, code] = line.match(/^(\d+\.ts)\((\d+),\d+\): error TS(\d+)/) ?? []
+      return file ? [{line, row: byFile.get(file), at: Number(at), isSyntax: /^1\d{3}$/.test(code)}] : []
+    })
+    if (status !== 0 && !errors.length) throw new Error(`tsc failed: ${stdout}${stderr}`)
+    for (const {line, row, at} of errors) {
+      row.usesAt ??= readFileSync(join(out, row.file), 'utf8').split('\n').lastIndexOf(USES) + 1
+      // (an error in the types comes first, and may be why a request has none)
+      if (at < row.usesAt) row.state = 'type errors'
+      else if (row.state === 'ok') row.state = 'incomplete'
+      ;(row.detail ??= []).push(line.slice(0, 500))
+    }
+    hasSyntaxErrors = errors.some(_ => _.isSyntax)
   }
-  if (status !== 0 && !found) throw new Error(`tsc failed: ${stdout}${stderr}`)
 }
 
 function summarize(rows, {out, compiler}) {
