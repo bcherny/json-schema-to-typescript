@@ -482,6 +482,7 @@ suite('json2ts init', () => {
     expect(p.succeed('init')).toBe('Wrote json2ts.config.ts. To generate your types, run npx json2ts\n')
     p.succeed()
     expect(p.read('src/types/address.d.ts')).toContain('Address')
+    expect(p.read('src/types/address.d.ts')).not.toContain('[k: string]')
     expect(p.fail('init')).toContain('There is a json2ts.config.ts already')
   })
 

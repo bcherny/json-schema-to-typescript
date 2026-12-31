@@ -271,6 +271,7 @@ export function createConfig(): string {
 export default defineConfig({
   input: '${input}', // a schema, a directory, a glob, or a function that returns a schema
   output: '${output}', // a directory, or a .ts file
+  additionalProperties: false, // leave out [k: string]: unknown, so that a typo in a property's name is an error
   // More options: https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/options.md
 })
 `,

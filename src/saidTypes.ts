@@ -19,7 +19,12 @@ export interface SaidTypes {
   isImplied: boolean
 }
 
-const said = new WeakMap<LinkedJSONSchema, SaidTypes | undefined>()
+let said = new WeakMap<LinkedJSONSchema, SaidTypes | undefined>()
+
+/** For after a change to the schemas */
+export function forgetSaidTypes(): void {
+  said = new WeakMap()
+}
 
 /** The types that a value can have if `schema` holds, or `undefined` if it says nothing about that */
 export function saidTypes(schema: unknown): SaidTypes | undefined {

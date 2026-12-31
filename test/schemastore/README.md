@@ -4,7 +4,7 @@ Checks the types that we make for the schemas on [SchemaStore](https://www.schem
 
 ```sh
 bun run build:server                     # it runs the build in dist/
-bun run schemastore                      # compare with the baseline; about 25 s
+bun run schemastore                      # compare with the baseline; about 40 s
 bun run schemastore --update             # record a new baseline
 bun run schemastore --filter eslintrc --report rows.json     # a few schemas, in full detail
 ```
@@ -19,6 +19,8 @@ For each schema, the script makes the type and has TypeScript check it. Then it 
 
 No type can reject every invalid file: many are only wrong in ways that TypeScript can't express, such as a number that is too large or a string that doesn't match a `pattern`.
 
+The script does the same with the option [`additionalProperties: false`](../../docs/options.md). It makes types reject properties that the schema doesn't list, though a valid file can have some. So here, a valid file may have such properties, and only has to fit apart from them. Of the 2,649 valid files, 52 more don't. For all but two, TypeScript says that a property isn't in the type.
+
 35 more schemas are left out, because they refer to a file on another website. So are 8 example files that hold no value.
 
 For the same numbers with other libraries, see [bench/compare](../../bench/compare/README.md).
@@ -27,8 +29,8 @@ For the same numbers with other libraries, see [bench/compare](../../bench/compa
 
 The log lists every schema that got better or worse, as for the [conformance check](../conformance/README.md#when-it-fails).
 
-- **It got worse:** fix it. If a valid file can't fit, add it to [known-rejections.json](known-rejections.json) with the reason.
-- **It got better:** run `bun run schemastore --update` and commit [baseline.json](baseline.json).
+- **It got worse:** fix it. If a valid file can't fit, add it to [known-rejections.json](known-rejections.json) with the reason, or to [known-rejections-closed.json](known-rejections-closed.json) if it's only with `additionalProperties: false`.
+- **It got better:** run `bun run schemastore --update` and commit [baseline.json](baseline.json) and [baseline-closed.json](baseline-closed.json).
 
 SchemaStore can't break this check, because baseline.json says which commit of it to use.
 

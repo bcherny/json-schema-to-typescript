@@ -37,9 +37,10 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
+import {openConditionalObjects} from './conditionalKeys'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
 import {readExclusions} from './exclusive'
-import {closeMembers, collectSchemas} from './members'
+import {closeMembers, collectSchemas, emitsWhatItEvaluates, INTERSECTED_APPLICATORS} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -438,29 +439,6 @@ rules.set('Treat `prefixItems` as the tuple form of `items`', schema => {
   delete schema.prefixItems
 })
 
-// In-place applicators that evaluate keys the emitted type never reflects (`then`/`else` only
-// ever apply through an `if`; `not` contributes nothing). Not KEYWORDS rows: half of them have
-// none, and a row changes what `traverse` visits.
-const UNEMITTED_APPLICATORS = ['if', 'dependentSchemas', '$dynamicRef', '$recursiveRef'] as const
-// In-place applicators emitted as an intersection with the object's own interface: a member's
-// keys satisfy that intersection whether or not the interface is closed, as long as the member
-// itself emits what it evaluates (one made of `if`/`then` alone parses as `{}` and is dropped).
-const INTERSECTED_APPLICATORS = ['allOf', 'anyOf', 'oneOf'] as const
-
-function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set<LinkedJSONSchema>()): boolean {
-  // a boolean schema evaluates no keys; a schema met again is a dereferenced cycle or already passed
-  if (isBoolean(schema) || seen.has(schema)) {
-    return true
-  }
-  seen.add(schema)
-  return (
-    !UNEMITTED_APPLICATORS.some(key => key in schema) &&
-    INTERSECTED_APPLICATORS.every(
-      key => !Array.isArray(schema[key]) || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
-    )
-  )
-}
-
 /** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
 const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
   const bases = new Set<unknown>()
@@ -483,11 +461,12 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
 /**
  * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties:
  * false` closes an object that has one of them. A plain `{type: 'object'}` is typed as without the option: closed, it would
- * reject all values but `{}`, and with it every property that another member of an `allOf` has.
+ * reject all values but `{}`, and with it every property that another member of an `allOf` has. (See `openConditionalObjects`
+ * for `if` and the like.)
  */
 const KEY_NAMING_KEYWORDS = [
-  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'],
-  ...['dependencies', 'dependentRequired', 'dependentSchemas', '$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
+  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not'],
+  ...['$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
 ] as const
 
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
@@ -1037,7 +1016,10 @@ export function normalize(
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
-  const schemas = collectSchemas(rootSchema)
+  let schemas = collectSchemas(rootSchema)
+  if (openConditionalObjects(rootSchema, schemas, dereferencedPaths, options)) {
+    schemas = collectSchemas(rootSchema)
+  }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   const applyConditions = readConditions(rootSchema, schemas, options)
   const applyExclusions = readExclusions(schemas, options)
