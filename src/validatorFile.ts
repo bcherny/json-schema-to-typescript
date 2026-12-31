@@ -449,19 +449,59 @@ const OPEN = new Set([
 /** Keywords with a schema for each of the names that a schema chooses */
 const MAPS = new Set(['properties', 'patternProperties', 'dependencies', 'dependentRequired', 'dependentSchemas'])
 
+/** What is known of pairs of schemas in the same documents: whether they are the same */
+const comparisons = new WeakMap<Linked['links'], Map<unknown, Map<unknown, boolean>>>()
+
 /** Whether two schemas allow the same values, as far as that is plain to see */
-export function isSameSchema(
+export function isSameSchema(a: unknown, b: unknown, linked: Linked): boolean {
+  const known = comparisons.get(linked.links) ?? new Map<unknown, Map<unknown, boolean>>()
+  comparisons.set(linked.links, known)
+  const assumed: [unknown, unknown][] = []
+  const isSame = areSame(a, b, linked, known, assumed)
+  if (!isSame) {
+    // (they were the same only if this was)
+    assumed.forEach(([a, b]) => known.get(a)!.get(b) && known.get(a)!.delete(b))
+  }
+  return isSame
+}
+
+/** @param assumed gets the pairs that count as the same until a difference turns up, as schemas may lead back to themselves */
+function areSame(
   a: unknown,
   b: unknown,
   linked: Linked,
-  comparing = new Map<unknown, Set<unknown>>(),
+  known: Map<unknown, Map<unknown, boolean>>,
+  assumed: [unknown, unknown][],
 ): boolean {
   ;[a, b] = [follow(a, linked), follow(b, linked)]
-  if (a === b || comparing.get(a)?.has(b)) {
+  if (a === b) {
     return true
   }
+  const answer = known.get(a)?.get(b)
+  if (answer !== undefined) {
+    return answer
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) {
+    return haveSameParts(a, b, linked, known, assumed)
+  }
+  known.set(a, (known.get(a) ?? new Map<unknown, boolean>()).set(b, true))
+  assumed.push([a, b])
+  const isSame = haveSameParts(a, b, linked, known, assumed)
+  if (!isSame) {
+    known.get(a)!.set(b, false)
+  }
+  return isSame
+}
+
+function haveSameParts(
+  a: unknown,
+  b: unknown,
+  linked: Linked,
+  known: Map<unknown, Map<unknown, boolean>>,
+  assumed: [unknown, unknown][],
+): boolean {
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((_, i) => isSameSchema(_, b[i], linked, comparing))
+    return a.length === b.length && a.every((_, i) => areSame(_, b[i], linked, known, assumed))
   }
   if (!isPlainObject(a) || !isPlainObject(b)) {
     return isDeepEqual(a, b)
@@ -472,7 +512,6 @@ export function isSameSchema(
   if (!areReadAlike(a as object, b as object, linked)) {
     return false
   }
-  comparing.set(a, (comparing.get(a) ?? new Set()).add(b))
   const [some, others] = [a, b].map(_ => _ as Record<string, unknown>)
   const [keys, otherKeys] = [some, others].map(_ => Object.keys(_).filter(key => !isSilent(key, _, linked)))
   return (
@@ -484,18 +523,18 @@ export function isSameSchema(
       const [x, y] = [some[key], others[key]]
       if (key === '$ref') {
         const [target, other] = [x, y].map(_ => linked.links.get(_ as string)?.target)
-        return target !== undefined && other !== undefined && isSameSchema(target.node, other.node, linked, comparing)
+        return target !== undefined && other !== undefined && areSame(target.node, other.node, linked, known, assumed)
       }
       if (key === 'required' && Array.isArray(x) && Array.isArray(y)) {
         return isDeepEqual([...x].sort(), [...y].sort())
       }
       if (!MAPS.has(key) || !isPlainObject(x) || !isPlainObject(y)) {
-        return key === 'const' || key === 'enum' ? isDeepEqual(x, y) : isSameSchema(x, y, linked, comparing)
+        return key === 'const' || key === 'enum' ? isDeepEqual(x, y) : areSame(x, y, linked, known, assumed)
       }
       const [xs, ys] = [x, y] as Record<string, unknown>[]
       return (
         Object.keys(xs).length === Object.keys(ys).length &&
-        Object.keys(xs).every(_ => hasOwn(ys, _) && isSameSchema(xs[_], ys[_], linked, comparing))
+        Object.keys(xs).every(_ => hasOwn(ys, _) && areSame(xs[_], ys[_], linked, known, assumed))
       )
     })
   )

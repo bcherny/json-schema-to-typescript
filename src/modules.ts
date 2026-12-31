@@ -19,7 +19,7 @@ import {
   printEntries,
   printValidators as printAlone,
 } from './validatorFile'
-import {CHECK, findShareable} from './validators'
+import {CHECK, findMistakes, findShareable} from './validators'
 
 /** The type by which Ajv knows what a schema checks for: https://ajv.js.org/guide/typescript.html */
 const AJV_TYPE = 'JSONSchemaType'
@@ -206,19 +206,16 @@ function findValidators(
     schemas = linked ? findShareable(own, linked) : schemas
   } catch {
     // A file's main type has to have a validator, and with it all that it uses. Of the others, those with a mistake have none
-    own = own.filter(entry => {
-      try {
-        findShareable([entry], linked)
-        return true
-      } catch (e) {
-        if (entry.isRoot) {
-          throw e
-        }
-        const all = entries.get(entry.module)!
-        all[all.findIndex(_ => _.name === entry.name)].schema = NoSchema.ofUnused
-        return false
+    const mistakes = findMistakes(own, linked)
+    own.forEach(entry => {
+      if (mistakes.has(entry) && entry.isRoot) {
+        throw mistakes.get(entry)
       }
     })
+    for (const {module, name} of own.filter(_ => mistakes.has(_))) {
+      entries.get(module)!.find(_ => _.name === name)!.schema = NoSchema.ofUnused
+    }
+    own = own.filter(_ => !mistakes.has(_))
     schemas = findShareable(own, linked)
   }
   for (const {schema, root, name, module} of own) {

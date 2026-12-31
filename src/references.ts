@@ -922,12 +922,15 @@ export async function linkReferences(
     document.isMain = document === main || isDeepEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
-  if (isOpenAPI(root)) {
+  const api = [root, ...(others ?? []).map(_ => _.root)].find(isOpenAPI) as {openapi?: unknown} | undefined
+  if (api) {
     // By OpenAPI 3.0, nothing beside a `$ref` counts: https://spec.openapis.org/oas/v3.0.4.html#reference-object
     // (But references can lead to what is there, and there may be keywords of ours. A file with a `$schema` is no part)
     for (const {node, reference} of refs) {
-      const {$schema, openapi = (root as {openapi?: unknown}).openapi} = Object(reference.resource.document.root)
-      if (reference.kind === 'schema' && $schema === undefined && /^3(\.0|$)/.test(String(openapi))) {
+      const {document} = reference.resource
+      const {$schema, openapi = api.openapi} = Object(document.root)
+      const isOfApi = !others || document.isOfApi
+      if (reference.kind === 'schema' && isOfApi && $schema === undefined && /^3(\.0|$)/.test(String(openapi))) {
         const others = Object.keys(node).filter(_ => !isDescribing(_) && _ !== 'tsType' && _ !== 'tsEnumNames')
         if (others.length) {
           keep(node)

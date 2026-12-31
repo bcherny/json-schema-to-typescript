@@ -400,6 +400,12 @@ export function findShareable(roots: ValidatorRoot[], linked: Linked): Set<unkno
   return new Set(roots.filter((_, i) => !generator.recalls(checks[i]) && !generator.isScoped(_)).map(_ => _.schema))
 }
 
+/** What is wrong with the schemas of `roots`, or with those that they use, by the root */
+export function findMistakes(roots: ValidatorRoot[], linked: Linked): Map<ValidatorRoot, unknown> {
+  const generator = new ValidatorGenerator(linked, new Set(), new Map())
+  return generator.mistakesIn(roots)
+}
+
 /** Those of JavaScript's own that the code uses */
 export const GLOBALS = ['Array', 'Error', 'JSON', 'Math', 'Number', 'Object', 'RangeError', 'RegExp', 'Set', 'Map']
 
@@ -451,6 +457,9 @@ class ValidatorGenerator {
   /** The roots that lead to one of them */
   private readonly recallingRoots = new Set<string>()
 
+  /** What is wrong with the schemas of some functions, if that is to be found out. Otherwise, a mistake is thrown */
+  private failed: Map<string, {error: unknown; file?: string}> | undefined
+
   /** The function being printed, and which functions each one calls with the value that it got itself */
   private current = ''
   private readonly calls = new Map<string, Set<string>>()
@@ -489,6 +498,34 @@ class ValidatorGenerator {
     return names
   }
 
+  /** (in one go, as many schemas may use each other) */
+  mistakesIn(roots: ValidatorRoot[]): Map<ValidatorRoot, unknown> {
+    const failed = new Map<string, {error: unknown; file?: string}>()
+    this.failed = failed
+    const names = roots.map(({schema, root}) => this.functionFor(schema, this.enter(root)))
+    this.assertEnds(roots)
+    const callers = new Map<string, string[]>()
+    this.functions.forEach((_, name) =>
+      new Set(this.calledBy(name)).forEach(callee => getOrSet(callers, callee, () => [] as string[]).push(name)),
+    )
+    for (const [name, mistake] of failed) {
+      callers.get(name)?.forEach(_ => failed.has(_) || failed.set(_, mistake))
+    }
+    return new Map(
+      roots.flatMap((root, i) => {
+        const mistake = failed.get(names[i])
+        const file = mistake?.file ?? root.file
+        return mistake ? [[root, file === undefined ? mistake.error : named(mistake.error, file)] as const] : []
+      }),
+    )
+  }
+
+  /** The names of the functions that one calls */
+  private calledBy(name: string): string[] {
+    const body = withoutStrings(this.functions.get(name)!)
+    return body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+  }
+
   /** Whether a dynamic reference in a schema may depend on what leads there */
   isScoped({schema, root}: ValidatorRoot): boolean {
     return this.enter(schema, this.enter(root)) !== this.emptyScope
@@ -506,9 +543,8 @@ class ValidatorGenerator {
     const callees = new Map<string, string[]>()
     let code = ''
     for (const name of used) {
-      const body = withoutStrings(this.functions.get(name)!)
-      code += body
-      const found = body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+      code += withoutStrings(this.functions.get(name)!)
+      const found = this.calledBy(name)
       this.callCounts.set(name, found.length)
       callees.set(
         name,
@@ -592,6 +628,10 @@ class ValidatorGenerator {
         const error = new UserError(
           `The schema at "#${(pointer ?? []).map(_ => `/${_}`).join('')}" refers to itself for the same value, so checking one would never end. Remove that $ref.`,
         )
+        if (this.failed) {
+          this.failed.set(name, {error, file})
+          return
+        }
         throw file === undefined ? error : named(error, file)
       }
       if (!done.has(name)) {
@@ -626,7 +666,15 @@ class ValidatorGenerator {
     this.variables = 0
     this.size = 0
     this.current = name
-    const body = this.check(schema, 'v', [], scope, isTracked ? 'u' : undefined)
+    let body = ''
+    try {
+      body = this.check(schema, 'v', [], scope, isTracked ? 'u' : undefined)
+    } catch (error) {
+      if (!this.failed) {
+        throw error
+      }
+      this.failed.set(name, {error})
+    }
     this.current = outerFunction
     this.variables = outerVariables
     this.size = outerSize

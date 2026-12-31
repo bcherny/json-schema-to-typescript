@@ -112,6 +112,8 @@ The functions check these values of `format`: `date`, `date-time`, `time`, `emai
 
 By default, they don't check formats in [OpenAPI](openapi.md#check-requests-and-responses) files, or if `$schema` is draft 2019-09 or later, as [the specification](https://json-schema.org/draft/2020-12/json-schema-validation#section-7.2.1) asks. Pass `--validateFormats` to always check them, or `--no-validateFormats` to never do so.
 
+If your schemas refer to a file that you don't pass to `json2ts`, give that file a `$schema` too. Without one, it follows the schemas that refer to it. If one of those leaves formats unchecked, they are unchecked for all.
+
 ## Schemas that you didn't write
 
 So that a schema can't add code to the output, a [`tsType`](json-schema.md#choose-the-type-yourself) can only be a simple type, such as `Map<string, Date>` or `import('./my-types').MyType`.

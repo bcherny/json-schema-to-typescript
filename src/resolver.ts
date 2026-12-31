@@ -381,6 +381,9 @@ export async function linkSet(
     return root
   }
   const paths = [...files.keys()]
+  for (const root of paths.map(rootOf).filter(isOpenAPI)) {
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
+  }
   const draftFor = draftsOfSet(linked, new Set(paths.map(rootOf)), new Set(paths.filter(isUsed).map(rootOf)))
   const find = finder(linked, roots)
   return file => ({linked: {...linked, validateFormats, draftFor}, root: rootOf(file), find})
@@ -441,16 +444,18 @@ function baseOf({dereference}: RefOptions): string | undefined {
 
 /** Finds the schema that a `Source` is about */
 function finder(
-  {asWritten}: Pick<Awaited<ReturnType<typeof linkReferences>>, 'asWritten'>,
+  {asWritten, documents}: Pick<Awaited<ReturnType<typeof linkReferences>>, 'asWritten' | 'documents'>,
   roots: ReadonlyMap<string, unknown>,
 ): DereferencedDocuments['find'] {
+  // (a file may be here for a URL that was read for the types, if it has that as its `$id`)
+  const byId = (uri: string) => documents.map(_ => _.byUri.get(uri)).find(Boolean)?.node
   return ({file, pointer}) =>
     pointer
       .split('/')
       .slice(1)
       .reduce<any>(
         (node, _) => (asWritten.get(node) ?? node)?.[_.replace(/~1/g, '/').replace(/~0/g, '~')],
-        roots.get(file),
+        roots.has(file) ? roots.get(file) : byId(file),
       )
 }
 

@@ -630,6 +630,44 @@ suite('the validators of many schemas', () => {
     expect(imports.a).toContain('import {JSONSchemaType as JSONSchemaType1} from "./b.js"')
   })
 
+  test('take from an OpenAPI document what its own do', async () => {
+    const member = (kind: string) => object(kind, {kind: {type: 'string'}, [kind]: {type: 'boolean'}})
+    const schemas = {
+      Cat: member('Cat'),
+      Dog: member('Dog'),
+      Pet: {
+        oneOf: ['Cat', 'Dog'].map(_ => ({$ref: `#/components/schemas/${_}`})),
+        discriminator: {propertyName: 'kind'},
+      },
+      Home: object('Home', {cat: {$ref: '#/components/schemas/Cat', required: ['id']}}),
+    }
+    const {imports} = await compileSet({
+      api: {openapi: '3.0.3', info: {title: 'Api', version: '1'}, paths: {}, components: {schemas}},
+      owner: object('Owner', {
+        home: {$ref: 'api.json#/components/schemas/Home'},
+        pet: {$ref: 'api.json#/components/schemas/Pet'},
+      }),
+    })
+    const {api, owner} = loadSet(imports)
+    const [pet, home] = [{kind: 'Cat', Cat: true}, {cat: {kind: 'Cat'}}]
+    expect([api.Pet.is(pet), api.Home.is(home), owner.Owner.is({pet}), owner.Owner.is({home})]).toEqual(
+      Array(4).fill(true),
+    )
+    expect(owner.Owner.is({pet: {kind: 'zzz'}})).toBe(false)
+  })
+
+  test('take little time for large schemas that several files have a copy of, or with a mistake', async () => {
+    const names = Array.from({length: 300}, (_, i) => `D${i}`)
+    const properties = (i: number) =>
+      Object.fromEntries([1, 2, 3].map(_ => [`p${_}`, {$ref: `#/definitions/D${(3 * i + _) % names.length}`}]))
+    const definitions = Object.fromEntries(names.map((name, i) => [name, object(name, properties(i))]))
+    const schema = (title: string, others = {}) =>
+      object(title, {d: {$ref: '#/definitions/D0'}}, {definitions: {...definitions, ...others}})
+    const start = Date.now()
+    await compileSet({a: schema('A'), b: schema('B', {Unused: {type: 'string', pattern: '(?i)^a'}}), c: schema('C')})
+    expect(Date.now() - start).toBeLessThan(15_000)
+  }, 60_000)
+
   test('name the file of a schema that would check the same value forever', () =>
     expect(compileSet({...CIRCLE, loop: {title: 'Loop', allOf: [{$ref: '#'}]}})).rejects.toThrow('loop.json'))
 })
