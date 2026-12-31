@@ -2,7 +2,8 @@ import {Options} from './'
 import {keysOfPattern} from './keyPatterns'
 import {emitsWhatItEvaluates, findParts, isClosedObject, membersOf} from './members'
 import {patternsFor} from './patterns'
-import {forgetSaidTypes, saidTypes} from './saidTypes'
+import type {DereferencedPaths} from './resolver'
+import {anyOfTypes, forgetSaidTypes, saidTypes} from './saidTypes'
 import {LinkedJSONSchema, Referenced, Shared} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
 import {allowedNames, isPlainObject} from './utils'
@@ -15,6 +16,9 @@ interface Place {
   key: string
   schema: Schema
 }
+
+/** For a schema that can't be replaced */
+const NOWHERE = {}
 
 /** What some schemas say of an object */
 interface Said {
@@ -37,7 +41,12 @@ interface Said {
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2
  */
-export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], options: Options): boolean {
+export function openConditionalObjects(
+  rootSchema: Schema,
+  schemas: Schema[],
+  dereferencedPaths: DereferencedPaths,
+  options: Options,
+): boolean {
   if (options.additionalProperties !== false || !schemas.some(_ => conditionsOf(_).length)) {
     return false
   }
@@ -55,22 +64,28 @@ export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], op
     }
   }
 
+  const listedIn = memo((_: Schema) => read([_]))
+  const saidBy = memo((_: Schema) => read([_], true))
   const toOpen = new Set<Schema>()
   /** Uses of a definition that stays closed everywhere else */
   const placesToOpen: Place[] = []
-  const checked = new Map<object, Map<string, Set<Schema>>>()
-  /** Opens `schema` if one of the `conditions` names a property that it doesn't list. The same for what is in it */
-  const check = (schema: Schema, conditions: Schema[], place?: Place) => {
-    const [holder, key] = place ? [place.holder, place.key] : [schema, '']
-    const byKey = checked.get(holder) ?? checked.set(holder, new Map()).get(holder)!
-    const before = byKey.get(key) ?? byKey.set(key, new Set()).get(key)!
-    const news = conditions.filter(_ => !before.has(_))
-    news.forEach(_ => before.add(_))
-    if (!news.length) {
-      return
+  const queue: {place: Place; condition: Schema}[] = []
+  const queued = new Map<object, Map<string, Set<Schema>>>()
+  const check = (place: Place, conditions: Schema[]) => {
+    const byKey = queued.get(place.holder) ?? queued.set(place.holder, new Map()).get(place.holder)!
+    const before = byKey.get(place.key) ?? byKey.set(place.key, new Set()).get(place.key)!
+    for (const condition of conditions) {
+      if (!before.has(condition)) {
+        before.add(condition)
+        queue.push({place, condition})
+      }
     }
-    const listed = read([schema])
-    const said = read(news, true)
+  }
+  /** Opens the schema if the `condition` names a property that it doesn't list. The same for what is in it */
+  const checkNow = (place: Place, condition: Schema) => {
+    const {holder, schema} = place
+    const listed = listedIn(schema)
+    const said = saidBy(condition)
     const isListed = (name: string) =>
       listed.names.has(name) || [...listed.patterns].some(pattern => matches(pattern, name))
     if (
@@ -79,28 +94,21 @@ export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], op
         [...said.patterns].some(_ => !listed.patterns.has(_))) &&
       canOpen(schema)
     ) {
-      if (place && isObject(schema) && (schema[Shared] || schema[Referenced] !== undefined)) {
+      const isShared = schema[Shared] || schema[Referenced] !== undefined || dereferencedPaths.has(schema)
+      if (holder !== NOWHERE && isShared && saidTypes(schema)?.types.includes('object')) {
         placesToOpen.push(place)
       } else {
         toOpen.add(schema)
       }
     }
     for (const [where, all] of said.values) {
-      for (const value of listed.values.get(where) ?? []) {
-        check(
-          value.schema,
-          all.map(_ => _.schema),
-          value,
-        )
-      }
+      const conditions = all.map(_ => _.schema)
+      listed.values.get(where)?.forEach(_ => check(_, conditions))
     }
     if (!isObject(schema)) {
       // (such as `{anyOf: [{type: 'object', …}, {type: 'null'}]}`)
-      for (const one of [...placesIn(schema.anyOf), ...placesIn(schema.oneOf)]) {
-        if (isObject(one.schema)) {
-          check(one.schema, news, one)
-        }
-      }
+      const members = [...placesIn(schema.anyOf), ...placesIn(schema.oneOf)]
+      members.filter(_ => isObject(_.schema)).forEach(_ => check(_, [condition]))
     }
   }
 
@@ -113,16 +121,20 @@ export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], op
         listOf(one.allOf).forEach(_ => own.add(_))
         listOf(one.anyOf, one.oneOf).forEach(_ => isObject(_) || own.add(_))
       })
-      check(schema, [...own].flatMap(conditionsOf))
+      ;[...own].flatMap(conditionsOf).forEach(_ => checkNow({holder: NOWHERE, key: '', schema}, _))
     }
     // what only the `then` describes is an object there, of which the `if` may name more
     if (isPlainObject(schema.if)) {
-      const tested = read([schema.if as Schema], true).values
+      const tested = saidBy(schema.if as Schema).values
       for (const [where, all] of read(listOf([schema.then, schema.else]), true).values) {
         const conditions = (tested.get(where) ?? []).map(_ => _.schema)
-        all.forEach(_ => check(_.schema, conditions, _))
+        all.forEach(_ => check(_, conditions))
       }
     }
+  }
+  // (it grows as this goes through it)
+  for (const {place, condition} of queue) {
+    checkNow(place, condition)
   }
 
   const wholes = new Set<Schema>()
@@ -140,18 +152,17 @@ export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], op
       schema.additionalProperties = true
     }
   }
-  const anyObject = () => ({type: 'object', additionalProperties: true}) as Schema
   for (const schema of wholes) {
     const members = new Set(listOf(schema.allOf))
     members.forEach(one => listOf(one.allOf).forEach(_ => members.add(_)))
     // (an intersection is open if one of its members is)
     if (![...members].some(_ => _.additionalProperties === true)) {
-      schema.allOf = [...(schema.allOf ?? []), anyObject()]
+      schema.allOf = [...(schema.allOf ?? []), anyOfTypes(['object'], schema)]
     }
   }
   for (const {holder, key, schema} of placesToOpen) {
     if (!toOpen.has(schema)) {
-      holder[key] = {allOf: [schema, anyObject()]}
+      holder[key] = {allOf: [schema, anyOfTypes(saidTypes(schema)!.types, schema)]}
     }
   }
   forgetSaidTypes() // (`applyNots` can change them)
@@ -191,23 +202,33 @@ function placesIn(holder: unknown): Place[] {
 /** The schemas that hold for some objects only, and those that say for which */
 function conditionsOf(schema: Schema): Schema[] {
   const {if: test, then, else: otherwise, dependencies, dependentRequired, dependentSchemas} = schema
-  const isForbidden = (then as unknown) === false && requiresJustOne(test)
+  const isForbidden = (then as unknown) === false && requiresOne(test)
   const branches = test === undefined ? [] : [isForbidden ? undefined : test, then, otherwise]
   const dependents = [dependencies, dependentRequired, dependentSchemas].flatMap(entriesOf)
-  const names = dependents.flatMap(([key, _]) => [key, ...(Array.isArray(_) ? _ : [])])
+  const names = dependents.flatMap(([key, _]) => (_ === false ? [] : [key, ...(Array.isArray(_) ? _ : [])]))
   return [
     ...listOf([...branches, ...dependents.map(_ => _[1])]),
     ...(names.length ? [{required: names} as unknown as Schema] : []),
   ]
 }
 
-/** Whether `schema` is like `{required: ['a']}`. With `then: false`, no object can have an `a` */
-function requiresJustOne(schema: unknown): boolean {
+/** Whether `schema` is like `{required: ['a']}`, or an `anyOf` of these. With `then: false`, no object can have an `a` */
+function requiresOne(schema: unknown): boolean {
   if (!isPlainObject(schema)) {
     return false
   }
-  const {required, ...others} = schema as Schema
-  return Array.isArray(required) && required.length === 1 && isShapeless(others as Schema)
+  const {anyOf, required, ...others} = schema as Schema
+  if (!isShapeless(others as Schema)) {
+    return false
+  }
+  return anyOf === undefined
+    ? Array.isArray(required) && required.length === 1
+    : required === undefined && Array.isArray(anyOf) && anyOf.every(requiresOne)
+}
+
+function memo<T>(find: (schema: Schema) => T): (schema: Schema) => T {
+  const known = new Map<Schema, T>()
+  return schema => known.get(schema) ?? known.set(schema, find(schema)).get(schema)!
 }
 
 /** What the schemas and their members say of an object, and with `isAll` also what their own conditions and `not`s do */

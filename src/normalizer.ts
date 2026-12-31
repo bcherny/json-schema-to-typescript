@@ -1006,7 +1006,7 @@ export function normalize(
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
   let schemas = collectSchemas(rootSchema)
-  if (openConditionalObjects(rootSchema, schemas, options)) {
+  if (openConditionalObjects(rootSchema, schemas, dereferencedPaths, options)) {
     schemas = collectSchemas(rootSchema)
   }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
