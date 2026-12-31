@@ -219,11 +219,14 @@ export async function linkReferences(
     idsOfFiles,
     onFound,
     isDynamicKept = false,
+    others,
   }: {
     idsOfFiles?: () => Promise<ReadonlyMap<string, string[]>>
     onFound?: (id: string, document: Document) => void
     /** Whether to say in `dynamicLinks` what a dynamic reference can mean, instead of picking one target for a type */
     isDynamicKept?: boolean
+    /** Documents to link as well, whether or not `root` leads there */
+    others?: {root: unknown; location: string}[]
   } = {},
 ): Promise<Linked> {
   /** Where one of those had `null` for a schema */
@@ -634,7 +637,11 @@ export async function linkReferences(
   function findById(id: string): Resource | undefined {
     const own = [...new Set(documents.values())]
       .filter(_ => _ === main || isLocal(_.location))
-      .sort((a, b) => Number(b === main) - Number(a === main) || (a.location < b.location ? -1 : 1))
+      .sort((a, b) => {
+        // (none of several comes first, as each is the one being compiled for its own types)
+        const byMain = others ? 0 : Number(b === main) - Number(a === main)
+        return byMain || (a.location < b.location ? -1 : 1)
+      })
     for (const document of own) {
       const resource = resourceIn(document, id)
       if (resource) {
@@ -891,7 +898,8 @@ export async function linkReferences(
   const main = addDocument(root, location)
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) => {
-    if (locationOf('.', at) !== locationOf('.', location)) {
+    // (each document of several counts by itself)
+    if (others || locationOf('.', at) !== locationOf('.', location)) {
       return false
     }
     // (as it was written)
@@ -901,6 +909,7 @@ export async function linkReferences(
     leftEmpty.forEach(({node, key}, i) => (node[key] = schemas[i]))
     return isSame
   }
+  others?.forEach(_ => addDocument(_.root, _.location))
   await load()
   await followAll()
   if (dynamicRefs.length && set) {
@@ -913,12 +922,15 @@ export async function linkReferences(
     document.isMain = document === main || isDeepEqual(document.root, root)
   }
   refs.forEach(({node, reference}) => link(node, reference))
-  if (isOpenAPI(root)) {
+  const api = [root, ...(others ?? []).map(_ => _.root)].find(isOpenAPI) as {openapi?: unknown} | undefined
+  if (api) {
     // By OpenAPI 3.0, nothing beside a `$ref` counts: https://spec.openapis.org/oas/v3.0.4.html#reference-object
     // (But references can lead to what is there, and there may be keywords of ours. A file with a `$schema` is no part)
     for (const {node, reference} of refs) {
-      const {$schema, openapi = (root as {openapi?: unknown}).openapi} = Object(reference.resource.document.root)
-      if (reference.kind === 'schema' && $schema === undefined && /^3(\.0|$)/.test(String(openapi))) {
+      const {document} = reference.resource
+      const {$schema, openapi = api.openapi} = Object(document.root)
+      const isOfApi = !others || document.isOfApi
+      if (reference.kind === 'schema' && isOfApi && $schema === undefined && /^3(\.0|$)/.test(String(openapi))) {
         const others = Object.keys(node).filter(_ => !isDescribing(_) && _ !== 'tsType' && _ !== 'tsEnumNames')
         if (others.length) {
           keep(node)

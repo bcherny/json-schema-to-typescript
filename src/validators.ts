@@ -1,7 +1,7 @@
 import type {DynamicLink, Links, PointerOf, Resource} from './references'
 import {RECURSIVE} from './references'
 import {JSONSchema} from './types/JSONSchema'
-import {hasOwn, isPlainObject, UserError} from './utils'
+import {hasOwn, isPlainObject, throwNamed, UserError} from './utils'
 
 /** What `linkReferences` found, with `isDynamicKept` */
 export interface Linked {
@@ -11,15 +11,22 @@ export interface Linked {
   pointerOf: PointerOf
   /** Whether to check each `format`. By default, the draft of the schema says so */
   validateFormats?: boolean | null
-  /** The one of the document being compiled, which also counts for files without their own */
-  $schema?: unknown
+  /** The `$schema` that counts for a file without its own */
+  draftFor?: (document: unknown) => unknown
 }
 
 /** A schema that gets a validator of its own, with a name that is safe to use in code if its function is to have one */
 export interface ValidatorRoot {
   name?: string
   schema: unknown
+  /** The document that it is in */
+  root: unknown
+  /** Which file to name in an error, if there are several */
+  file?: string
 }
+
+/** The method by which the validators in one file run those in another */
+export const CHECK = '["~check"]'
 
 /** Which schema each dynamic anchor means, from where a function is called. The same object for the same meaning */
 type Scope = ReadonlyMap<string, unknown>
@@ -261,15 +268,15 @@ function digits(n: number): [any, number] {
   },
   // Reports the errors of the schema that the value was most likely meant for
   closest: {
-    code: `let tries = 0
-
-function closest(v: any, e: any[], p: any[], checks: any[]): void {
+    code: `function closest(v: any, e: any, p: any[], checks: any[]): void {
   let best: any
   let isTie = false
   // (unions in unions take more tries with each level, and the value may come from a stranger)
-  tries += checks.length
-  for (const check of tries > 1000 ? [] : checks) {
-    const errors: any[] = []
+  const tries = (e.tries = e.tries || {count: 0})
+  tries.count += checks.length
+  for (const check of tries.count > 1000 ? [] : checks) {
+    const errors: any = []
+    errors.tries = tries
     check(v, errors, p)
     let rank = errors.length
     for (const {path, isKind} of errors)
@@ -351,14 +358,13 @@ type Path = string[]
 export function generateValidators(
   roots: ValidatorRoot[],
   linked: Linked,
-  /** The schema that the others are in */
-  root: unknown,
   /** The names of the types in the file */
   taken: ReadonlySet<string> = new Set(),
+  /** What to call the validator that another file has for a schema, if this one is to use it */
+  importedName?: (schema: unknown) => string | undefined,
 ): {
   declarations: string[]
   checks: string[]
-  limitsTries: boolean
   skipsFormats: boolean
   withGlobals: (code: string) => string
 } {
@@ -370,25 +376,57 @@ export function generateValidators(
         name === undefined || taken.has(`check${name}`) ? [] : [[schema, `check${name}`] as const],
       ),
     ),
+    importedName,
   )
-  const checks = roots.map(({schema}) => generator.functionFor(schema, generator.enter(root)))
-  generator.assertEnds()
+  const checks = generator.functionsFor(roots)
   const declarations = generator.print(checks)
   return {
     declarations,
     checks: checks.map(_ => (generator.recalls(_) ? `/* @__PURE__ */ fresh(${_})` : _)),
-    limitsTries: generator.uses('closest'),
     skipsFormats: generator.skipsFormats,
     withGlobals: _ => generator.withGlobals(_),
   }
 }
 
+/**
+ * The schemas whose validators other files can use, out of `roots`. Not those that count their calls (see `recall`): that
+ * only works if all that call each other are in one file. Nor those with dynamic references, which mean something else in
+ * each place.
+ */
+export function findShareable(roots: ValidatorRoot[], linked: Linked): Set<unknown> {
+  const generator = new ValidatorGenerator(linked, new Set(), new Map())
+  const checks = generator.functionsFor(roots)
+  generator.print(checks)
+  return new Set(roots.filter((_, i) => !generator.recalls(checks[i]) && !generator.isScoped(_)).map(_ => _.schema))
+}
+
+/** What is wrong with the schemas of `roots`, or with those that they use, by the root */
+export function findMistakes(roots: ValidatorRoot[], linked: Linked): Map<ValidatorRoot, unknown> {
+  const generator = new ValidatorGenerator(linked, new Set(), new Map())
+  return generator.mistakesIn(roots)
+}
+
+/** Those of JavaScript's own that the code uses */
+export const GLOBALS = ['Array', 'Error', 'JSON', 'Math', 'Number', 'Object', 'RangeError', 'RegExp', 'Set', 'Map']
+
 /** Whether a name that `generateValidators` may need is this one */
 export function isInternalName(name: string): boolean {
-  return (
-    hasOwn(HELPERS, name) || /^(?:[a-z]|check\d+_*|c\d+|big|power|digits|tries|calls|answers|validator)$/.test(name)
-  )
+  return hasOwn(HELPERS, name) || /^(?:[a-z]|check\d+_*|c\d+|big|power|digits|calls|answers|validator)$/.test(name)
 }
+
+/** What `read` found, for all generators that read the same documents, since it changes those */
+interface Reading {
+  /** The schemas that it has seen */
+  schemas: Set<unknown>
+  /** Those with `required: true` as it is in draft 3 */
+  markedRequired: Set<unknown>
+  /** Those with a `format` that isn't checked, as the draft says so */
+  skipped: Set<unknown>
+  /** What is wrong with a schema, which can't be found out twice */
+  errors: Map<unknown, unknown>
+}
+
+const readings = new WeakMap<Links, Reading>()
 
 class ValidatorGenerator {
   private readonly functions = new Map<string, string>()
@@ -404,8 +442,7 @@ class ValidatorGenerator {
   private variables = 0
   /** How many schemas the function being printed has in it */
   private size = 0
-  /** The schemas that `read` has seen */
-  private readonly read_ = new Set<unknown>()
+  private readonly read_: Reading
   private readonly said = new Map<unknown, Map<Scope, Said | undefined>>()
   private readonly tagged = new Map<unknown, Map<Scope, Map<boolean, ReturnType<ValidatorGenerator['findLiterals']>>>>()
 
@@ -419,8 +456,9 @@ class ValidatorGenerator {
   private readonly inner = new Set<string>()
   /** The roots that lead to one of them */
   private readonly recallingRoots = new Set<string>()
-  /** Those with `required: true` as it is in draft 3 */
-  private readonly markedRequired = new Set<unknown>()
+
+  /** What is wrong with the schemas of some functions, if that is to be found out. Otherwise, a mistake is thrown */
+  private failed: Map<string, {error: unknown; file?: string}> | undefined
 
   /** The function being printed, and which functions each one calls with the value that it got itself */
   private current = ''
@@ -433,15 +471,64 @@ class ValidatorGenerator {
     private readonly exported: ReadonlySet<string>,
     /** What to call the functions for some schemas */
     private readonly rootNames: Map<unknown, string>,
+    private readonly importedName: (schema: unknown) => string | undefined = () => undefined,
   ) {
+    this.read_ = readings.get(linked.links) ?? {
+      schemas: new Set(),
+      markedRequired: new Set(),
+      skipped: new Set(),
+      errors: new Map(),
+    }
+    readings.set(linked.links, this.read_)
     this.isDynamic = [...linked.dynamicLinks.values()].some(_ => !(_ instanceof Error) && _.anchor !== undefined)
   }
 
   /** Whether there is a `format` that isn't checked, as the draft says so */
   skipsFormats = false
 
-  uses(helper: string): boolean {
-    return this.helpers.has(helper)
+  functionsFor(roots: ValidatorRoot[]): string[] {
+    const names = roots.map(({schema, root, file}) => {
+      try {
+        return this.functionFor(schema, this.enter(root))
+      } catch (e) {
+        throw file === undefined ? e : named(e, file)
+      }
+    })
+    this.assertEnds(roots)
+    return names
+  }
+
+  /** (in one go, as many schemas may use each other) */
+  mistakesIn(roots: ValidatorRoot[]): Map<ValidatorRoot, unknown> {
+    const failed = new Map<string, {error: unknown; file?: string}>()
+    this.failed = failed
+    const names = roots.map(({schema, root}) => this.functionFor(schema, this.enter(root)))
+    this.assertEnds(roots)
+    const callers = new Map<string, string[]>()
+    this.functions.forEach((_, name) =>
+      new Set(this.calledBy(name)).forEach(callee => getOrSet(callers, callee, () => [] as string[]).push(name)),
+    )
+    for (const [name, mistake] of failed) {
+      callers.get(name)?.forEach(_ => failed.has(_) || failed.set(_, mistake))
+    }
+    return new Map(
+      roots.flatMap((root, i) => {
+        const mistake = failed.get(names[i])
+        const file = mistake?.file ?? root.file
+        return mistake ? [[root, file === undefined ? mistake.error : named(mistake.error, file)] as const] : []
+      }),
+    )
+  }
+
+  /** The names of the functions that one calls */
+  private calledBy(name: string): string[] {
+    const body = withoutStrings(this.functions.get(name)!)
+    return body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+  }
+
+  /** Whether a dynamic reference in a schema may depend on what leads there */
+  isScoped({schema, root}: ValidatorRoot): boolean {
+    return this.enter(schema, this.enter(root)) !== this.emptyScope
   }
 
   /** Whether a root may use a function that remembers its answers */
@@ -456,9 +543,8 @@ class ValidatorGenerator {
     const callees = new Map<string, string[]>()
     let code = ''
     for (const name of used) {
-      const body = withoutStrings(this.functions.get(name)!)
-      code += body
-      const found = body.slice(body.indexOf('{')).match(/(?<![^\s([!])check[^\s(),[\]]+(?=[(,\]])/g) ?? []
+      code += withoutStrings(this.functions.get(name)!)
+      const found = this.calledBy(name)
       this.callCounts.set(name, found.length)
       callees.set(
         name,
@@ -528,20 +614,25 @@ class ValidatorGenerator {
 
   /** @param code of ours: in a schema's text the names may mean something else */
   withGlobals(code: string): string {
-    return code.replace(/(?<!\.)\b(?:Array|Error|JSON|Math|Number|Object|RangeError|Set|Map)\b(?=[.()])/g, _ =>
-      this.global(_),
-    )
+    return code.replace(new RegExp(`(?<!\\.)\\b(?:${GLOBALS.join('|')})\\b(?=[.()])`, 'g'), _ => this.global(_))
   }
 
   /** Throws if a schema leads back to itself for the same value, so that checking it would never end */
-  assertEnds(): void {
+  private assertEnds(roots: ValidatorRoot[]): void {
     const done = new Set<string>()
     const visit = (name: string, within: Set<string>): void => {
       if (within.has(name)) {
-        const pointer = this.linked.pointerOf(this.schemas.get(name) as object)
-        throw new UserError(
+        const schema = this.schemas.get(name) as object
+        const pointer = this.linked.pointerOf(schema)
+        const file = roots.find(_ => _.root === this.linked.resourceOf(schema)?.document.root)?.file
+        const error = new UserError(
           `The schema at "#${(pointer ?? []).map(_ => `/${_}`).join('')}" refers to itself for the same value, so checking one would never end. Remove that $ref.`,
         )
+        if (this.failed) {
+          this.failed.set(name, {error, file})
+          return
+        }
+        throw file === undefined ? error : named(error, file)
       }
       if (!done.has(name)) {
         const inside = new Set(within).add(name)
@@ -554,6 +645,10 @@ class ValidatorGenerator {
 
   functionFor(schema: unknown, outer: Scope = this.emptyScope, isTracked = false): string {
     const scope = this.enter(schema, outer)
+    const imported = scope === this.emptyScope && !isTracked ? this.importedName(schema) : undefined
+    if (imported !== undefined) {
+      return `${imported}${CHECK}`
+    }
     const byScope = getOrSet(this.namesBySchema, schema, () => new Map<Scope, Map<boolean, string>>())
     const names = getOrSet(byScope, scope, () => new Map<boolean, string>())
     const known = names.get(isTracked)
@@ -571,7 +666,15 @@ class ValidatorGenerator {
     this.variables = 0
     this.size = 0
     this.current = name
-    const body = this.check(schema, 'v', [], scope, isTracked ? 'u' : undefined)
+    let body = ''
+    try {
+      body = this.check(schema, 'v', [], scope, isTracked ? 'u' : undefined)
+    } catch (error) {
+      if (!this.failed) {
+        throw error
+      }
+      this.failed.set(name, {error})
+    }
     this.current = outerFunction
     this.variables = outerVariables
     this.size = outerSize
@@ -593,7 +696,7 @@ class ValidatorGenerator {
   /** The function for a schema, to call with `v` */
   private functionOn(v: string, schema: unknown, scope: Scope, isTracked = false): string {
     const name = this.functionFor(schema, scope, isTracked)
-    if (v === 'v') {
+    if (v === 'v' && this.functions.has(name)) {
       getOrSet(this.calls, this.current, () => new Set<string>()).add(name)
     }
     return name
@@ -641,12 +744,25 @@ class ValidatorGenerator {
   /** A schema in the one form that the rest of this knows, whichever of those that the drafts allow it is written in */
   private read(value: object): Schema {
     const schema = value as Schema
-    if (this.read_.has(schema)) {
+    if (this.read_.errors.has(schema)) {
+      throw this.read_.errors.get(schema)
+    }
+    if (this.read_.schemas.has(schema)) {
+      this.skipsFormats ||= this.read_.skipped.has(schema)
       return schema
     }
-    this.read_.add(schema)
+    this.read_.schemas.add(schema)
+    try {
+      return this.readNew(schema)
+    } catch (e) {
+      this.read_.errors.set(schema, e)
+      throw e
+    }
+  }
+
+  private readNew(schema: Schema): Schema {
     if (schema.required === (true as unknown)) {
-      this.markedRequired.add(schema)
+      this.read_.markedRequired.add(schema)
     }
     for (const key of [...LISTS, ...MAPS]) {
       const held = schema[key] as unknown
@@ -683,12 +799,15 @@ class ValidatorGenerator {
       delete schema.extends
     }
     if (schema.format !== undefined && !isFormatChecked(schema, this.linked)) {
-      this.skipsFormats ||= this.linked.validateFormats == null && hasOwn(FORMATS, String(schema.format))
+      if (this.linked.validateFormats == null && hasOwn(FORMATS, String(schema.format))) {
+        this.read_.skipped.add(schema)
+        this.skipsFormats = true
+      }
       delete schema.format
     }
     const $schema = this.draftOf(schema) ?? ''
     // (they mean nothing in the drafts that are known to lack them)
-    if (!/draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/.test($schema)) {
+    if (!LACKS_DRAFT_3.test($schema)) {
       if (typeof schema.divisibleBy === 'number') {
         schema.multipleOf ??= schema.divisibleBy
       }
@@ -757,7 +876,7 @@ class ValidatorGenerator {
 
   private isMarkedRequired(property: unknown): boolean {
     return [...this.steps(property)].some(
-      _ => this.markedRequired.has(_) || (isPlainObject(_) && (_ as Schema).required === (true as unknown)),
+      _ => this.read_.markedRequired.has(_) || (isPlainObject(_) && (_ as Schema).required === (true as unknown)),
     )
   }
 
@@ -1550,6 +1669,15 @@ class ValidatorGenerator {
   }
 }
 
+/** `e`, which then says which file it is about */
+function named(e: unknown, file: string): unknown {
+  try {
+    return throwNamed(e, file)
+  } catch (e) {
+    return e
+  }
+}
+
 function withoutStrings(code: string): string {
   return code.replace(/"(?:[^"\\]|\\.)*"/g, '""')
 }
@@ -1620,8 +1748,31 @@ function groupsIn(callees: Map<string, string[]>): string[][] {
 /** The `$schema` that counts for a schema */
 function draftOf(schema: Schema, linked: Linked): string | undefined {
   const resource = linked.resourceOf(schema)
-  const $schema = (resource?.node as Schema)?.$schema ?? (resource?.document.root as Schema)?.$schema ?? linked.$schema
+  const $schema =
+    (resource?.node as Schema)?.$schema ??
+    (resource?.document.root as Schema)?.$schema ??
+    linked.draftFor?.(resource?.document.root)
   return typeof $schema === 'string' ? $schema : undefined
+}
+
+/** The drafts and dialects that have no `format` checked */
+export const LEAVES_FORMATS = /draft\/20\d\d|spec\.openapis\.org/
+
+/** Those that are known to lack what draft 3 has: it means nothing in there */
+export const LACKS_DRAFT_3 = /draft-0[4-9]|draft\/20\d\d|spec\.openapis\.org/
+
+/** Whether the keywords that two schemas share mean the same in the draft of each. (`isFormatChecked` tells for `format`) */
+export function areReadAlike(a: object, b: object, linked: Linked): boolean {
+  const [$schema, other] = [a, b].map(_ => draftOf(_ as Schema, linked) ?? '')
+  const {contains, disallow, divisibleBy, type} = a as Schema
+  const isOfDraft3 = divisibleBy !== undefined || disallow !== undefined || listOf(type).some(isPlainObject)
+  return (
+    $schema === other ||
+    ((!isOfDraft3 ||
+      (LACKS_DRAFT_3.test($schema) === LACKS_DRAFT_3.test(other) &&
+        /draft-0[1-3]/.test($schema) === /draft-0[1-3]/.test(other))) &&
+      (contains === undefined || $schema.includes('2019-09') === other.includes('2019-09')))
+  )
 }
 
 /**
@@ -1637,7 +1788,7 @@ export function isFormatChecked(schema: object, linked: Linked): boolean {
     hasOwn(FORMATS, format) &&
     // (up to draft 3, a time has no time zone)
     !(format === 'time' && /draft-0[1-3]/.test($schema)) &&
-    (linked.validateFormats ?? !/draft\/20\d\d|spec\.openapis\.org/.test($schema))
+    (linked.validateFormats ?? !LEAVES_FORMATS.test($schema))
   )
 }
 

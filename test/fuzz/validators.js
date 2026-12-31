@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Makes random schemas with values, and compares the validators that we generate with Ajv on each. See README.md.
+ * Makes random schemas with values, and compares the validators that we generate with Ajv on each. Then puts each
+ * definition into a file of its own, and compares the validators of those files with that of the whole. See README.md.
  *
  *   bun run build:server
  *   node test/fuzz/validators.js [--start 1] [--seeds 1500]
@@ -8,9 +9,12 @@
 const Ajv = require('ajv')
 const Ajv2020 = require('ajv/dist/2020')
 const minimist = require('minimist')
-const {loadValidators} = require('../loadValidators')
+const {mkdtempSync, rmSync, writeFileSync} = require('fs')
+const {tmpdir} = require('os')
+const {join} = require('path')
+const {loadModules, loadValidators} = require('../loadValidators')
 const {makeRng} = require('./schemaGen')
-const {compile} = require('../../dist/src')
+const {compile, compileFiles, compileToOneFile} = require('../../dist/src')
 
 const KEYS = ['a', 'b', 'c', 'x-1', 'constructor', 'toString', 'with "q" */ </script>', '日本', '0a']
 const PATTERNS = ['^a', 'b$', '^[a-z]+$', '^x-', '\\d', '"', '^$', '.']
@@ -18,10 +22,15 @@ const VALUES = [null, true, false, 0, 1, 2, -1, 1.5, '', 'a', 'ab', '"\\\n\u2028
 const OTHER_VALUES = [0.3, 100, 'abc', '😀', '😀😀', 'x-1']
 const TYPES = ['string', 'number', 'integer', 'boolean', 'null', 'array', 'object']
 const VALUES_PER_SCHEMA = 30
+/** Random `$ref`s often lead back to themselves. fuzz.js looks for crashes of the compiler */
+const UNUSABLE = /refers to itself|Failed to resolve \$ref|Maximum call stack/
 
 const {start, seeds} = minimist(process.argv.slice(2), {default: {start: 1, seeds: 1500}})
+const directory = mkdtempSync(join(tmpdir(), 'json2ts-fuzz-'))
+process.on('exit', () => rmSync(directory, {recursive: true}))
+
 async function main() {
-  const counts = {schemas: 0, values: 0, valid: 0, wrong: 0}
+  const counts = {schemas: 0, values: 0, valid: 0, wrong: 0, importing: 0}
   for (let seed = Number(start); seed < Number(start) + Number(seeds); seed++) {
     const cases = new Cases(seed)
     const schema = cases.root()
@@ -29,11 +38,12 @@ async function main() {
     try {
       validator = Object.values(loadValidators(await compile(structuredClone(schema), 'Root', {validators: true})))[0]
     } catch (e) {
-      // (random `$ref`s often lead back to themselves. fuzz.js looks for crashes of the compiler)
-      if (/refers to itself|Failed to resolve \$ref|Maximum call stack/.test(e.message)) continue
+      if (UNUSABLE.test(e.message)) continue
       report(counts, seed, schema, `threw ${e.stack}`)
       continue
     }
+    const values = Array.from({length: VALUES_PER_SCHEMA}, () => cases.valueFor(schema, schema))
+    await compareFiles(counts, seed, schema, values, validator)
     const options = {strict: false, logger: false, ownProperties: true}
     let isValid
     try {
@@ -42,8 +52,7 @@ async function main() {
       continue // (Ajv takes a few of the schemas for a mistake)
     }
     counts.schemas++
-    for (let i = 0; i < VALUES_PER_SCHEMA; i++) {
-      const value = cases.valueFor(schema, schema)
+    for (const value of values) {
       let expected
       try {
         expected = isValid(value)
@@ -62,6 +71,42 @@ async function main() {
   }
   console.log(JSON.stringify(counts))
   process.exitCode = counts.wrong || !counts.values ? 1 : 0
+}
+
+/** With `imports`, and with one output */
+async function compareFiles(counts, seed, schema, values, whole) {
+  const {title: _, definitions, $defs, ...root} = schema
+  const {$schema} = schema
+  const schemas = {root, ...(definitions ?? $defs)}
+  const files = Object.entries(schemas).map(([name, _]) => {
+    const text = JSON.stringify(typeof _ === 'object' ? {$schema, ..._} : _)
+    const filename = join(directory, `${name}.json`)
+    writeFileSync(filename, text.replace(/"#\/(?:definitions|\$defs)\/(\w)"/g, '"$1.json"'))
+    return {filename, outputPath: join(directory, `${name}.ts`)}
+  })
+  try {
+    const codes = await compileFiles(files, {validators: true})
+    const modules = loadModules(Object.fromEntries(codes.map((code, i) => [`./${Object.keys(schemas)[i]}.js`, code])))
+    const one = loadValidators(
+      await compileToOneFile(
+        files.map(_ => _.filename),
+        {validators: true},
+      ),
+    )
+    counts.importing += codes.filter(_ => _.includes('["~check"](')).length
+    for (const [how, validator] of Object.entries({imports: modules['./root.js'].Root, 'one output': one.Root})) {
+      for (const value of values) {
+        const [errors, expected] = [validator, whole].map(_ => JSON.stringify([_.is(value), _.errors(value)]))
+        if (errors !== expected) {
+          report(counts, seed, schema, `${how}: ${errors}, not ${expected} for ${JSON.stringify(value)}`)
+          break
+        }
+      }
+    }
+  } catch (e) {
+    // (here also in a definition that nothing uses)
+    if (!UNUSABLE.test(e.message)) report(counts, seed, schema, `threw ${e.stack} for several files`)
+  }
 }
 
 function report(counts, seed, schema, what) {

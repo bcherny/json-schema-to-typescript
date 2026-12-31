@@ -3,6 +3,7 @@ import {mergeDefinitions} from './definitions'
 import {ExternalTags} from './externalTypes'
 import {
   describeApi,
+  dialectOf,
   dropSharedDefaults,
   isOpenAPI,
   markSharedDefaults,
@@ -13,8 +14,17 @@ import type {Style} from './layout'
 import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
 import {locationOf, splitRef} from './pointer'
-import type {Linked} from './validators'
-import {collectIds, Document, InlineOptions, inlineReferences, linkReferences, toLocation, isUrl} from './references'
+import {LACKS_DRAFT_3, LEAVES_FORMATS, type Linked} from './validators'
+import {
+  collectIds,
+  Document,
+  type Resource,
+  InlineOptions,
+  inlineReferences,
+  linkReferences,
+  toLocation,
+  isUrl,
+} from './references'
 import {isObjectLike} from './objects'
 import {prenormalizeDocument} from './prenormalizer'
 import {SCHEMA_HOLDING_KEYWORDS} from './keywords'
@@ -156,15 +166,8 @@ export async function dereference(
   let resolve = $refOptions.resolve
   if (set) {
     prepareSource = (document, location) => stampSource(document, fileKey(location))
-    stampSource(schema, set.externalKey ?? fileKey(set.file))
-    const files = set.externalKey === undefined ? byFileKey(set.files) : set.files
-    // Serves the files of the set from memory, ahead of every other resolver (copies, as they may be objects)
-    const inMemory: Resolver = {
-      order: Number.MIN_SAFE_INTEGER,
-      canRead: ({url}) => files.has(fileKey(url)),
-      read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
-    }
-    resolve = {...resolve, set: inMemory}
+    stampSource(schema, set.externalKey ?? keyOfPath(set.file))
+    resolve = {...resolve, set: resolverOf(set.externalKey === undefined ? byFileKey(set.files) : set.files)}
   } else if (areDocumentsKept) {
     prepareSource = (document, location) => stampSource(document, fileKey(location))
   }
@@ -190,10 +193,10 @@ export async function dereference(
     return prepareSource(cloneDeepPlain(document), location)
   }
 
-  const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
+  const {circular = true, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
   const location = toLocation(set?.file ?? address ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
   const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
-  const base = externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined
+  const base = baseOf($refOptions)
   if (written !== undefined) {
     stampSource(schema, fileKey(location))
   }
@@ -205,6 +208,7 @@ export async function dereference(
       'The option exportSchema is for a JSON Schema, and this is an OpenAPI document, which is no schema. To check requests and responses, use the option validators.',
     )
   }
+  const idsOfFiles = set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve}))
   const linked = await linkReferences(
     schema,
     location,
@@ -213,7 +217,7 @@ export async function dereference(
     base,
     set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
-      idsOfFiles: set && (async () => set.documentsById ?? idsOfSet(set.files, {...$refOptions, resolve})),
+      idsOfFiles,
       onFound(id, {root, location}) {
         documentsById.set(id, [location])
         const key = fileKey(location)
@@ -227,7 +231,7 @@ export async function dereference(
     written === undefined
       ? undefined
       : await linkWritten(written, location, contents, _ =>
-          linkReferences(written, location, _, isExternalAllowed, base, undefined, {isDynamicKept: true}),
+          linkReferences(written, location, _, isExternalAllowed, base, undefined, {idsOfFiles, isDynamicKept: true}),
         )
   const {links, documents, pointerOf, nodeAt, eachSchema, keep} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
@@ -314,6 +318,15 @@ export async function dereference(
   }
 }
 
+/** Serves the files of a set from memory, ahead of every other resolver (copies, as they may be objects) */
+function resolverOf(files: ReadonlyMap<string, unknown>): Resolver {
+  return {
+    order: Number.MIN_SAFE_INTEGER,
+    canRead: ({url}) => files.has(fileKey(url)),
+    read: ({url}) => cloneDeepPlain(files.get(fileKey(url))),
+  }
+}
+
 /** Links the documents once more, without a change to what they say */
 async function linkWritten(
   root: unknown,
@@ -332,18 +345,118 @@ async function linkWritten(
   if (isOpenAPI(root)) {
     readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
   }
-  return {
-    linked,
-    root,
-    find: ({file, pointer}) =>
-      pointer
-        .split('/')
-        .slice(1)
-        .reduce<any>(
-          (node, _) => (linked.asWritten.get(node) ?? node)?.[_.replace(/~1/g, '/').replace(/~0/g, '~')],
-          roots.get(file),
-        ),
+  return {linked, root, find: finder(linked, roots)}
+}
+
+/**
+ * Links the files that are compiled together, as they were written. A schema that several of them use is one object then
+ *
+ * @param files what is in each, by its absolute path. It is changed
+ * @param isUsed whether these documents are for the validators of a file, and not only for what others refer to in it
+ * @returns the documents, as seen from each of the files
+ */
+export async function linkSet(
+  files: SchemaSet['files'],
+  {$refOptions, validateFormats}: {$refOptions: RefOptions; validateFormats?: boolean | null},
+  isUsed: (file: string) => boolean,
+): Promise<(file: string) => DereferencedDocuments> {
+  const resolve = {...$refOptions.resolve, set: resolverOf(byFileKey(files))}
+  const downloads = {left: MAX_DOWNLOADS}
+  const [first, ...others] = [...files].map(([file, root]) => ({location: toLocation(file), root}))
+  const linked = await linkReferences(
+    first.root,
+    first.location,
+    async _ => cloneDeepPlain((await readDocument(_, {...$refOptions, resolve}, downloads)).document),
+    ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
+    baseOf($refOptions),
+    locationsOf(files),
+    {idsOfFiles: () => idsOfSet(files, {...$refOptions, resolve}), isDynamicKept: true, others},
+  )
+  const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
+  const rootOf = (file: string) => {
+    const root = roots.get(keyOfPath(file))
+    if (root === undefined) {
+      throw new Error(`${file} was not linked`) // (or its validator would allow everything)
+    }
+    return root
   }
+  const paths = [...files.keys()]
+  for (const root of paths.map(rootOf).filter(isOpenAPI)) {
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
+  }
+  const draftFor = draftsOfSet(linked, new Set(paths.map(rootOf)), new Set(paths.filter(isUsed).map(rootOf)))
+  const find = finder(linked, roots)
+  return file => ({linked: {...linked, validateFormats, draftFor}, root: rootOf(file), find})
+}
+
+/**
+ * The draft for each document that doesn't say its own. A file of the set counts as if it were alone. Another one gets
+ * the draft of the files that lead to it. If those differ, it gets one that leaves formats unchecked, or else one of those
+ * that lack what draft 3 has, if all do
+ *
+ * @param used those of the set that count for the others
+ */
+function draftsOfSet(
+  {documents, dynamicLinks, links, resourceOf}: Awaited<ReturnType<typeof linkReferences>>,
+  own: ReadonlySet<unknown>,
+  used: ReadonlySet<unknown>,
+): (root: unknown) => unknown {
+  const draftOf = (root: unknown) =>
+    isOpenAPI(root) ? dialectOf(root) : isPlainObject(root) ? (root as {$schema?: unknown}).$schema : undefined
+  const drafts = new Map<unknown, Set<string>>()
+  if (documents.length > own.size) {
+    const next = new Map<unknown, Set<unknown>>()
+    const connect = (from: Resource | undefined, to: unknown) => {
+      const [holder, target] = [from, resourceOf(to)].map(_ => _?.document.root)
+      if (target !== undefined && target !== holder) {
+        next.set(holder, (next.get(holder) ?? new Set()).add(target))
+      }
+    }
+    links.forEach(({resource, target}) => connect(resource, target?.node))
+    dynamicLinks.forEach((link, from) => link instanceof Error || connect(resourceOf(from), link.node))
+    for (const file of used) {
+      const draft = draftOf(file)
+      if (typeof draft !== 'string') {
+        continue
+      }
+      const reached = new Set([file])
+      for (const root of reached) {
+        next.get(root)?.forEach(_ => reached.add(_))
+      }
+      reached.forEach(_ => drafts.set(_, (drafts.get(_) ?? new Set()).add(draft)))
+    }
+  }
+  return root => {
+    if (own.has(root)) {
+      return draftOf(root)
+    }
+    const all = [...(drafts.get(root) ?? [])]
+    return (
+      all.find(_ => LEAVES_FORMATS.test(_)) ??
+      (all.length < 2 || all.every(_ => LACKS_DRAFT_3.test(_)) ? all[0] : undefined)
+    )
+  }
+}
+
+function baseOf({dereference}: RefOptions): string | undefined {
+  return dereference?.externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined
+}
+
+/** Finds the schema that a `Source` is about */
+function finder(
+  {asWritten, documents}: Pick<Awaited<ReturnType<typeof linkReferences>>, 'asWritten' | 'documents'>,
+  roots: ReadonlyMap<string, unknown>,
+): DereferencedDocuments['find'] {
+  // (a file may be here for a URL that was read for the types, if it has that as its `$id`)
+  const byId = (uri: string) => documents.map(_ => _.byUri.get(uri)).find(Boolean)?.node
+  return ({file, pointer}) =>
+    pointer
+      .split('/')
+      .slice(1)
+      .reduce<any>(
+        (node, _) => (asWritten.get(node) ?? node)?.[_.replace(/~1/g, '/').replace(/~0/g, '~')],
+        roots.has(file) ? roots.get(file) : byId(file),
+      )
 }
 
 /** See `endless`. `places` are those of all that a `$ref` leads to. A circle has one of these, unless a `$ref` stands in for a whole list */
@@ -388,9 +501,9 @@ function findEndless(places: ReadonlyMap<unknown, string>): string[] {
 }
 
 // (once for a set, as each of its files needs them)
-const byFileKey = memoize((files: SchemaSet['files']) => new Map([...files].map(([file, _]) => [fileKey(file), _])))
+const byFileKey = memoize((files: SchemaSet['files']) => new Map([...files].map(([file, _]) => [keyOfPath(file), _])))
 const locationsOf = memoize((files: SchemaSet['files']) => [...files.keys()].map(toLocation))
-const fileKeysOf = memoize((paths: string[]) => new Set(paths.map(fileKey)))
+const fileKeysOf = memoize((paths: string[]) => new Set(paths.map(keyOfPath)))
 
 /** Which files may have which `$id`s, by the set of files that is compiled together */
 const setIds = new WeakMap<SchemaSet['files'], Promise<Map<string, string[]>>>()
@@ -805,6 +918,11 @@ export function fileKey(urlOrPath: string): string {
   key = key.replace(/\\/g, '/')
   // Windows: '/C:/x' (from a file URL) and 'c:\x' both become 'C:/x'
   return key.replace(/^\/?([a-zA-Z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
+}
+
+/** The `fileKey` of a path, which has no encoded characters: `100%25.json` is just the name of a file */
+export function keyOfPath(path: string): string {
+  return fileKey(toLocation(path))
 }
 
 /**

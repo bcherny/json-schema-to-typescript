@@ -1672,6 +1672,34 @@ suite('CLI', () => {
     }
   })
 
+  test('--validators works for a directory with one output and with --imports, also with --check', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+    try {
+      mkdirSync(join(directory, 'schemas'))
+      const write = (name: string, title: string, properties: object) =>
+        writeFileSync(join(directory, `schemas/${name}.json`), JSON.stringify({title, type: 'object', properties}))
+      write('person', 'Person', {home: {$ref: 'address.json'}})
+      write('address', 'Address', {city: {type: 'string', minLength: 1}, owner: {$ref: 'person.json'}})
+      const read = (name: string) => readFileSync(join(directory, name), 'utf-8')
+      for (const flags of ['-o all.ts', '-o out --imports']) {
+        const generate = (more = '') => run(`node ${CLI} -i schemas ${flags} --validators ${more}`, '', directory)
+        expect((await generate('--check')).stderr).toContain('out of date')
+        expect((await generate()).stderr).toBe('')
+        expect((await generate('--check')).stderr).toBe('')
+        expect((await generate()).stderr).toBe('')
+      }
+      expect(read('all.ts')).toContain('export const Person: Validator<Person> =')
+      expect(read('out/person.ts')).toContain('import {Address} from "./address.js"')
+      expect(read('out/address.ts')).toContain('import {Person} from "./person.js"')
+
+      write('person', 'Person', {name: {type: 'string'}})
+      expect((await run(`node ${CLI} -i schemas -o out --imports --validators`, '', directory)).stderr).toBe('')
+      expect(read('out/person.ts')).not.toContain('import ')
+    } finally {
+      rmSync(directory, {recursive: true})
+    }
+  })
+
   cliErrorTest(
     '--imports with --cwd is an error',
     'node dist/src/cli.js -i "./test/resources/Imports/memo/*.json" -o ./test/resources/Imports/out --imports --cwd test/resources/Imports/memo',

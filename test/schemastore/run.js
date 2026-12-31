@@ -31,6 +31,8 @@ const CLOSED = 'additionalProperties=false'
 const CLOSED_BASELINE = join(__dirname, 'baseline-closed.json')
 const CLOSED_KNOWN_REJECTIONS = join(__dirname, 'known-rejections-closed.json')
 
+module.exports = {REPOSITORY, loadSchemas}
+
 if (require.main === module) {
   main().catch(e => {
     console.error(e)
@@ -175,13 +177,15 @@ function reportNew(rows, closed, baseline) {
 }
 
 /** Every schema that can be read without the network, with its example files */
-function loadSchemas(checkout, {filter, 'self-contained': isSelfContained}) {
+function loadSchemas(checkout, {filter, names: only, 'self-contained': isSelfContained}) {
   const folder = join(checkout, 'src', 'schemas', 'json')
   const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\ufeff/, ''))
   const unread = []
-  const names = readdirSync(folder)
-    .filter(_ => _.endsWith('.json') && _.includes(filter))
-    .map(_ => _.slice(0, -5))
+  const names =
+    only ??
+    readdirSync(folder)
+      .filter(_ => _.endsWith('.json') && _.includes(filter))
+      .map(_ => _.slice(0, -5))
   const groups = names.map(name => {
     const file = join(folder, `${name}.json`)
     return canRead(checkout, file, read, isSelfContained) && {

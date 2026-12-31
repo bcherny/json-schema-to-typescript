@@ -102,6 +102,20 @@ const fromFile = await compileFromFile('person.json')
 const fromObject = await compile({type: 'string'}, 'Name')
 ```
 
+## Check data
+
+Types don't check the data that your program reads. With `--validators`, you also get [functions that do](docs/validators.md):
+
+```sh
+npx json2ts -i person.json -o person.ts --validators
+```
+
+```ts
+import {Person} from './person.js'
+
+const person = Person.parse(JSON.parse('{"name": "Ada"}')) // a Person, or an error that says what is wrong
+```
+
 ## Options
 
 By default, the types allow properties that the schema doesn't list, as JSON Schema does. To turn that off, pass `--no-additionalProperties`, or `{additionalProperties: false}` in code. See [all options](docs/options.md).
@@ -111,7 +125,7 @@ By default, the types allow properties that the schema doesn't list, as JSON Sch
 - [Command line](docs/cli.md): every way to run it, the config file, and the Vite plugin
 - [API](docs/api.md): how to call it from code, in Node.js or a browser
 - [Options](docs/options.md): how to change what it generates
-- [Validators](docs/validators.md): how to check that data matches a type while your program runs
+- [Validators](docs/validators.md): how to check data while your program runs
 - [OpenAPI](docs/openapi.md): types for the requests and responses of a web API
 - [JSON Schema support](docs/json-schema.md): the type that each part of a schema becomes, and what json2ts ignores
 - [Upgrading](docs/upgrading.md): how to move to version 18

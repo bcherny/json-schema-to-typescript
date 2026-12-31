@@ -34,6 +34,15 @@ The log lists every schema that got better or worse, as for the [conformance che
 
 SchemaStore can't break this check, because baseline.json says which commit of it to use.
 
+## Validators
+
+```sh
+bun run schemastore:validators                       # all schemas; 2 to 3 minutes
+bun run schemastore:validators --filter eslintrc     # a few
+```
+
+[validators.js](validators.js) has our [validators](../../docs/validators.md) check the same example files, three times: with each schema alone, with 60 schemas in one output, and with 60 files that import each other. If an answer is wrong, the run fails. The few that we know of are in the script, each with the reason.
+
 ## Newer schemas
 
 Every Monday, [another workflow](../../.github/workflows/daily.yml) runs `bun run schemastore --latest`, which uses SchemaStore as it is then. It only fails if a type doesn't compile, or rejects a valid file. Fix the bug or note the reason in known-rejections.json, then move to that commit:

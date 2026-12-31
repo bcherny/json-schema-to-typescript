@@ -25,7 +25,7 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 | unknownAny | boolean | `true` | Write `unknown` instead of `any` where possible |
 | unreachableDefinitions | boolean | `false` | Also write types for the `definitions` and `$defs` that nothing in the schema uses |
 | validateFormats | boolean | depends on the schema | Whether validators check the `format` of a string, such as `date`. See [Formats](validators.md#formats) |
-| validators | boolean | `false` | Also generate functions that check data, such as `Person.parse(data)`. Experimental. See [Validators](validators.md) |
+| validators | boolean | `false` | Also generate functions that check data, such as `Person.parse(data)`. See [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read other files and URLs that a schema refers to. See [below](#refs-to-other-files) |
 
 ## Large schemas

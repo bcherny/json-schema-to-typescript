@@ -10,6 +10,7 @@ import {path} from './node'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
 import {stripExtension, UserError} from './utils'
+import {Entry, isSameSchema, NoSchema, printEntries, schemaFor} from './validatorFile'
 
 /**
  * Generates one output for all of `modules`. Each was compiled as if it were alone, with names of its own, so what is
@@ -28,7 +29,11 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   const {bannerComment, style} = options
 
   forgetGeneratedTypes()
-  const kept = mergeSame(all, links, mentions, modules[0])
+  // (before the types get other names, and before their code is made, which changes the schemas)
+  const written = options.validators
+    ? new Map([...all, ...sameName].map(_ => [_, schemaOf(_, fileAliases)]))
+    : undefined
+  const kept = mergeSame(all, links, mentions, written, modules[0])
   // The files that have the type of another one under the same name, which may be about to change
   const others: Declaration[] = [...sameName, ...all.filter(_ => _.isRoot && kept.get(_.ast) !== _).map(_ => ({..._}))]
   const names = nameAll([...new Set(kept.values())], others, kept, provided, modules)
@@ -79,7 +84,57 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
     return root.ast.standaloneName
   }
   const schemas = options.exportSchema ? schemasOf(modules, typeNameOf) : []
-  return toModule([...text, ...(enumAliases.length ? [enumAliases.join('\n')] : [])], [], schemas, options)
+  const printed = [...text, ...(enumAliases.length ? [enumAliases.join('\n')] : [])]
+  const printValidators = (constants: string[]) => {
+    const exported = new Map<string, Entry['exported']>()
+    schemas.forEach(({typeName, schema}, i) => {
+      if (!exported.has(typeName)) {
+        exported.set(typeName, {name: constants[i], schema})
+      }
+    })
+    const same = groupBy([...all, ...sameName], _ => kept.get(_.ast)!)
+    const entries = [...names].map(([declaration, name]) => {
+      const {isRoot, module} = declaration
+      const group = same.get(declaration) ?? [declaration] // (or it is another name for one)
+      return {
+        name,
+        schema: schemaOfAll(
+          group.map(_ => (written!.has(_) ? written!.get(_) : schemaOf(_, fileAliases))),
+          module,
+        ),
+        root: module.written!.root,
+        exported: isRoot ? exported.get(name) : undefined,
+        file: module.name,
+        isRoot,
+      }
+    })
+    const sorted = [...entries.filter(_ => _.isRoot), ...entries.filter(_ => !_.isRoot)]
+    const {linked} = modules[0].written!
+    return {
+      code: printEntries(sorted, linked, options, [bannerComment, ...printed, ...constants].join('\n'), [
+        ...names.values(),
+      ]),
+    }
+  }
+  return toModule(printed, [], schemas, options, options.validators ? printValidators : undefined)
+}
+
+/** The schema that a declaration is for, or why there is none */
+function schemaOf({ast, module, isRoot}: Declaration, fileAliases: Collected['fileAliases']): unknown {
+  const {written} = module
+  const type = isRoot ? (fileAliases.get(ast) ?? ast) : ast
+  return schemaFor(type as ASTWithStandaloneName, written!, isRoot)
+}
+
+/** The one schema that declarations with one type are for, if they allow the same values */
+function schemaOfAll(all: unknown[], {written}: Module): unknown {
+  const [schema, ...others] = all.filter(_ => !(_ instanceof Error))
+  const {linked} = written!
+  return schema === undefined
+    ? all[0]
+    : others.every(_ => isSameSchema(_, schema, linked))
+      ? schema
+      : NoSchema.ofSeveral
 }
 
 /**
@@ -162,7 +217,7 @@ function collect(modules: Module[], withUnused: boolean): Collected {
     }
     // A file that is only a `$ref` to a type in another one. (A title is the name of both)
     roots.get(owner.module)!.add(owner.ast)
-    if (ast.standaloneName === owner.ast.standaloneName) {
+    if (ast.standaloneName === owner.ast.standaloneName && !(options.validators && isNarrower(module, owner))) {
       sameName.push({ast: owner.ast, module, isRoot: true})
     } else {
       const alias = aliasOf(owner.ast, ast.standaloneName!)
@@ -273,6 +328,12 @@ function collect(modules: Module[], withUnused: boolean): Collected {
     }
   }
   return {declarations, all, links, mentions, fileAliases, sameName, provided}
+}
+
+/** Whether a file that is only a `$ref` for its type says more than that for a validator, such as a `maxLength` */
+function isNarrower({written}: Module, owner: Declared): boolean {
+  const schema = schemaFor(owner.ast, owner.module.written!, owner.ast === owner.module.ast)
+  return !(schema instanceof Error) && !isSameSchema(written!.root, schema, written!.linked)
 }
 
 /** Types of TypeScript's own that a `tsType` may well be made of */
@@ -441,12 +502,15 @@ function mergeSame(
   all: Declaration[],
   links: Collected['links'],
   mentions: Mentions,
+  /** Only with validators */
+  written: ReadonlyMap<Declaration, unknown> | undefined,
   {options}: Module,
 ): Map<ASTWithStandaloneName, Declaration> {
   const numberOf = new Map<AST, number>(all.map(({ast}, i) => [ast, i]))
   const members = all.map(({ast}) => membersWithin(ast, mentions).named.map(_ => numberOf.get(links.get(_) ?? _) ?? -1))
   // Those with the same text are taken for the same, until they turn out to refer to different types
-  let {classes, count} = classify(all.map(_ => textOf(_.ast, options)))
+  const texts = all.map(_ => textOf(_.ast, options))
+  let {classes, count} = classify(written ? withSchemas(texts, all, written) : texts)
   for (let before = 0; count > before;) {
     before = count
     const known = classes
@@ -466,6 +530,25 @@ function mergeSame(
   all.forEach(({ast}, i) => sameTypes.add(first.get(classes[i])!.ast, ast))
   sameTypes.leaveOutOthers()
   return new Map(all.map(({ast}, i) => [ast, first.get(classes[i])!]))
+}
+
+/**
+ * With validators, a type stands for a schema too, so those that allow different values are different: a string with a
+ * `pattern`, and one without. A type that has no validator anyway is like the first of those with its text
+ */
+function withSchemas(texts: string[], all: Declaration[], written: ReadonlyMap<Declaration, unknown>): string[] {
+  const known = new Map<string, unknown[]>()
+  return texts.map((text, i) => {
+    const schema = written.get(all[i])
+    const schemas = known.get(text) ?? []
+    known.set(text, schemas)
+    const {linked} = all[i].module.written!
+    if (schema === NoSchema.ofSeveral) {
+      return `several ${text}`
+    }
+    const same = schema instanceof Error ? 0 : schemas.findIndex(_ => isSameSchema(_, schema, linked))
+    return `${same < 0 ? schemas.push(schema) - 1 : same} ${text}`
+  })
 }
 
 /** Gives texts numbers, equal ones the same */
