@@ -14,8 +14,11 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
 - **Validators are no longer experimental.** Minor versions [don't change](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#what-stays-the-same) how you use `is`, `parse`, `errors` and Standard Schema ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
-- **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property.
-- **`additionalProperties: false` no longer makes types that reject valid objects.** If only an `if`, `then`, `else` or `dependentSchemas` names some property, the type now accepts extra properties. Before, it rejected that one: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. [OpenAPI documents](docs/openapi.md) have this option by default, so their types change too.
+- **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property ([#1045](https://github.com/bcherny/json-schema-to-typescript/pull/1045)).
+- **`additionalProperties: false` no longer makes types that reject valid objects.** If only an `if`, `then`, `else` or `dependentSchemas` names some property, the type now accepts extra properties. Before, it rejected that one: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. [OpenAPI documents](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md) have this option by default, so the same goes for them ([#1045](https://github.com/bcherny/json-schema-to-typescript/pull/1045)).
+
+  Such a type can now be a union (`A | B`) instead of an `interface`. If TypeScript says `An interface can only extend an object type`, write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`.
+
 - **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) ([#1043](https://github.com/bcherny/json-schema-to-typescript/pull/1043)).
 
   ```sh
