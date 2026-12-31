@@ -697,7 +697,19 @@ rules.set('Optionally remove maxItems and minItems', (schema, _fileName, options
     }
   }
   if ('maxItems' in schema && (options.ignoreMinAndMaxItems || options.maxItems === -1)) {
-    delete schema.maxItems
+    const {items, maxItems} = schema
+    // (nor does an upper bound within its length add anything to it: it says that there are no others)
+    const isClosed =
+      options.maxItems !== -1 &&
+      Array.isArray(items) &&
+      typeof maxItems === 'number' &&
+      maxItems >= 0 &&
+      maxItems <= items.length
+    if (isClosed) {
+      schema.items = items.slice(0, maxItems)
+    } else {
+      delete schema.maxItems
+    }
   }
 })
 

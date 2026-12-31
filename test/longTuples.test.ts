@@ -53,3 +53,26 @@ suite('a tuple whose union of lengths would be too long has optional items inste
     expect(output).toContain('...(Bar // note\n  )[]')
   })
 })
+
+// The option keeps a list from becoming a tuple, but not what the schema says about one that is a tuple anyway
+suite('`ignoreMinAndMaxItems` keeps the length of a tuple', () => {
+  const point = {prefixItems: [{type: 'number'}, {type: 'string'}]}
+  test.each([
+    ['as many items as it lists', {...point, minItems: 2, maxItems: 2}, '[number, string]'],
+    ['fewer', {...point, maxItems: 1}, '[] | [number]'],
+    ['none', {...point, maxItems: 0}, '[]'],
+    ['the older `items`', {items: point.prefixItems, minItems: 2, maxItems: 2}, '[number, string]'],
+    ['more, which would be a longer tuple', {...point, minItems: 2, maxItems: 9}, '[number, string, ...unknown[]]'],
+    ['no `maxItems`', {...point, minItems: 2}, '[number, string, ...unknown[]]'],
+    ['a list', {items: {type: 'number'}, minItems: 1, maxItems: 2}, 'number[]'],
+  ])('%s', async (_, schema, type) => {
+    const output = await compiled({type: 'array', ...schema}, {ignoreMinAndMaxItems: true})
+    expect(output).toContain(`export type Test = ${type};`)
+  })
+
+  test('`maxItems: -1` still ignores every `maxItems`', async () => {
+    const options = {ignoreMinAndMaxItems: true, maxItems: -1}
+    const output = await compiled({type: 'array', ...point, minItems: 2, maxItems: 2}, options)
+    expect(output).toContain('[number, string, ...unknown[]]')
+  })
+})
