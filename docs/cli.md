@@ -100,7 +100,7 @@ npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts --watch
 - With `--watch`, it asks the server again every few seconds. If the server restarts, it keeps the types and tries again.
 - `--check` fails if the server doesn't answer.
 - A URL can contain a password or a key, as in `https://user:password@example.com/schema.json?key=123`. Errors and types never show those parts.
-- Other URLs in a `$ref` don't get the password or the key. To send a token to those too, set [`headers`](options.md#refs-to-other-files).
+- Other URLs in a `$ref` don't get the password or the key. To send a token to those too, use your own [`read` function](options.md#refs-to-other-files).
 - A `$ref` or a redirect to localhost or a private network [needs an option](options.md#refs-to-localhost).
 - The input has to be one schema. You can't combine a URL with `--imports`, or with a directory as `--cwd`.
 

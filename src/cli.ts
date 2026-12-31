@@ -322,6 +322,9 @@ function inputCompiler(
   argOut: string | undefined,
   argv: Partial<Options> & {imports?: boolean; input?: string},
 ): () => Promise<Compiled> {
+  if (isWebAddress(argOut)) {
+    throw new UsageError(`"${toShown(argOut!)}" can't be the output, as it is a URL. Give the path of a file.`)
+  }
   assertCanHoldCode(isOneFile(argOut) ? argOut : undefined, argv)
   const ISGLOB = isGlob(argIn)
   const ISDIR = !!argIn && isDir(argIn)

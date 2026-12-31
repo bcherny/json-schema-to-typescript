@@ -18,6 +18,7 @@ import {isDeepStrictEqual} from 'util'
 import {OnlyListens, type Input} from './files'
 import type {Options} from './index'
 import {toShown} from './pointer'
+import {RefError} from './utils'
 
 /*
  * `json2ts --watch`: does what the command does without it, again and again. Each run lists and checks all schemas, so
@@ -59,6 +60,8 @@ const FATAL_CODES = ['EMFILE', 'ENFILE', 'ENOSPC', 'ENOSYS', 'ERR_FEATURE_UNAVAI
 const POLL_MS = 3000
 const POLL_FACTOR = 10
 const MAX_POLL_MS = 30_000
+/** A `$ref` that can't be downloaded is tried again less and less often, but after this many of those at least */
+const MAX_RETRY_POLLS = 10
 /** A server restarts whenever its code is saved. So it counts only once it has given the same error this many times */
 const MAX_FAILURES = 3
 
@@ -71,9 +74,13 @@ interface Page {
   error?: Error
   /** Counts up each time that it changes */
   version: number
-  /** The last error, and how often it came in a row */
-  failure?: string
+  /** How many times in a row there was an error, and how many times the last one */
   failures: number
+  sameFailures: number
+  failure?: string
+  /** How often it was compiled again because of a `$ref`, and how many downloads to wait until the next time */
+  retries: number
+  untilRetry: number
   timer?: NodeJS.Timeout
 }
 
@@ -291,7 +298,7 @@ export class Watcher {
     if (page) {
       page.read = read
     } else {
-      page = {read, first: Promise.resolve(), version: 0, failures: 0}
+      page = {read, first: Promise.resolve(), version: 0, failures: 0, sameFailures: 0, retries: 0, untilRetry: 1}
       this.pages.set(key, page)
       page.first = this.readFirst(key, page)
     }
@@ -329,24 +336,32 @@ export class Watcher {
       try {
         const input = await page.read()
         wait = Math.min(Math.max(POLL_MS, (performance.now() - start) * POLL_FACTOR), MAX_POLL_MS)
-        page.failures = 0
-        if (page.error || !isDeepStrictEqual(page.input, input)) {
+        page.failures = page.sameFailures = 0
+        if (page.error || !isSameInput(page.input!, input)) {
           page.input = input
           page.error = undefined
+          page.retries = 0
+          page.untilRetry = 1
           page.version++
         }
       } catch (error) {
         const failure = String(error)
-        page.failures = page.failure === failure ? page.failures + 1 : 1
+        page.failures++
+        page.sameFailures = page.failure === failure ? page.sameFailures + 1 : 1
         page.failure = failure
-        if (page.failures === MAX_FAILURES && String(page.error) !== failure) {
+        // (one that is told already gives way to another only if that stays the same)
+        const count = page.error ? page.sameFailures : page.failures
+        if (count >= MAX_FAILURES && String(page.error) !== failure) {
           page.error = error as Error
           page.version++
         }
       }
       // (what its `$ref`s lead to may be there by now)
-      const isRetry =
-        !page.error && [...this.compiled.values()].some(_ => _.isOnline && _.error !== undefined && _.read.has(key))
+      const isUnread = [...this.compiled.values()].some(_ => _.read.has(key) && isDownloadError(_))
+      const isRetry = !page.error && isUnread && --page.untilRetry <= 0
+      if (isRetry) {
+        page.untilRetry = Math.min(2 ** ++page.retries, MAX_RETRY_POLLS)
+      }
       if (isWanted() && (page.version !== before || isRetry)) {
         this.onChange(key)
       }
@@ -423,7 +438,9 @@ export class Watcher {
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
       compiled.isErrorTold = true // it was only tried again
     } else {
-      this.isAnyDifferent ||= !isSame
+      // (at a URL, much can change that no type depends on, such as the time)
+      const isSameResult = !!before && 'result' in before && 'result' in compiled && before.result === compiled.result
+      this.isAnyDifferent ||= !isSame && !(isSameResult && files.some(_ => this.pages.has(pageKey(_))))
     }
     this.used.set(key, compiled)
     if (compiled.error !== undefined) {
@@ -727,6 +744,15 @@ class ReadListener extends RegExp {
 /** The backups, locks and half-written copies that editors put next to a file while it is open or being saved */
 export function isEditorFile(path: string): boolean {
   return /~$|^#.*#$|^\.#|^\..*\.sw[a-z]$|^4913$|\.tmp$|\.(json\w*|ya?ml)\.tmp[.-]|___jb_\w+___$/.test(basename(path))
+}
+
+/** (a link that a storage service signs has another query each time) */
+function isSameInput(a: Input, b: Input): boolean {
+  return toShown(a.location) === toShown(b.location) && isDeepStrictEqual(a.data, b.data)
+}
+
+function isDownloadError({error, isOnline}: Compiled): boolean {
+  return isOnline && error instanceof RefError && error.cause !== undefined
 }
 
 /** (each output has its own, as it can be downloaded with other headers) */

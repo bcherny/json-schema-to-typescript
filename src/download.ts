@@ -1,7 +1,6 @@
 import type {IncomingMessage} from 'http'
 import type {Transform} from 'stream'
 import {builtin} from './node'
-import {toShown} from './pointer'
 import {hasOwn} from './utils'
 
 /*
@@ -119,7 +118,7 @@ async function get(
   signal?: AbortSignal,
 ): Promise<IncomingMessage> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`${toShown(url.href)} is not an HTTP URL`)
+    throw new Error(`an address that starts with ${url.protocol} is not an HTTP URL`)
   }
   const addresses = isSafe ? await publicAddressesOf(url) : undefined
   return new Promise((resolve, reject) => {

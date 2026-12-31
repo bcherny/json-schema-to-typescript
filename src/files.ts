@@ -101,13 +101,22 @@ const RESOLVERS: Record<string, Resolver> = {
     order: 200,
     canRead: /^https?:/i,
     read(this: DownloadOptions, {url}: FileInfo) {
-      return builtin ? download(url, this) : fetchText(url, this)
+      return downloadOrFetch(url, this)
     },
   },
 }
 
+/** @param typed see `download` */
+function downloadOrFetch(url: string, options: DownloadOptions, typed?: {location: string}): Promise<unknown> {
+  return builtin ? download(url, options, typed) : fetchText(url, options, typed)
+}
+
 /** For browsers, which don't have the modules of Node that `download` needs. They guard private networks themselves */
-async function fetchText(url: string, {headers, timeout = 60_000}: DownloadOptions): Promise<string> {
+async function fetchText(
+  url: string,
+  {headers, timeout = 60_000}: DownloadOptions,
+  typed?: {location: string},
+): Promise<string> {
   const address = new URL(url)
   const sent = new Headers(headers ?? undefined)
   if (address.username || address.password) {
@@ -122,6 +131,9 @@ async function fetchText(url: string, {headers, timeout = 60_000}: DownloadOptio
   })
   if (!response.ok) {
     throw new HTTPError(response.status)
+  }
+  if (typed && response.url) {
+    typed.location = response.url
   }
   return response.text()
 }
@@ -231,13 +243,14 @@ export async function readAddress(address: string, {resolve}: RefOptions = {}): 
   const {href} = new URL(address)
   const url = href.replace(/#.*/, '')
   const file: FileInfo = {url, extension: extensionOf(url)}
-  // (`http: false` is about what schemas lead to)
-  const options = {...resolve, http: resolve?.http || true}
-  const resolvers = inUse(RESOLVERS, options).filter(_ => !_[OnlyListens] && matches(_, _.canRead, file))
+  const resolvers = inUse(RESOLVERS, resolve || {}).filter(_ => !_[OnlyListens] && matches(_, _.canRead, file))
+  if ((resolve as unknown) === false || resolve?.http === false) {
+    resolvers.push(RESOLVERS.http) // (that is about what schemas lead to)
+  }
   const typed = {location: url}
   const found = await firstOf(resolvers, async _ => {
     const isDownload = _.read === RESOLVERS.http.read
-    const data = await (isDownload && builtin ? download(url, _ as DownloadOptions, typed) : call(_, _.read, file))
+    const data = await (isDownload ? downloadOrFetch(url, _ as DownloadOptions, typed) : call(_, _.read, file))
     if (data === undefined) {
       throw new NoSuchFile('there is nothing')
     }

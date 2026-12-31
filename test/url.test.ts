@@ -37,6 +37,7 @@ const PAGES: Record<string, unknown> = {
   '/id.json': {$id: '{origin}/there/id.json', properties: {a: {$ref: 'name-by-id'}, b: {$ref: 'name.json'}}},
   '/there/name-by-id': {title: 'ById', type: 'string'},
   '/there/name.json': {title: 'Wrong', type: 'string'},
+  '/Order%20Item.json': DEFINITION,
   '/page': '<!DOCTYPE html><p>Hello',
   '/syntax.json': '{"type": }',
   '/mistake.json': {type: 'strng'},
@@ -116,6 +117,17 @@ suite('a URL as the input', () => {
     expect(types).toContain('export interface Person {\n  a?: Q;\n  b?: Q;\n}')
     expect(types.match(/interface/g)).toHaveLength(2)
     expect(await compiled('/person.json', {declareExternallyReferenced: false})).toBe(types)
+    expect(await compiled('/Order%20Item.json')).toContain('interface OrderItem {')
+    const others = await compiled('/other/query.json', {...trusting, declareExternallyReferenced: false})
+    expect(others).toContain('  b?: Plain;')
+    expect(others).not.toContain('type Plain')
+  })
+
+  test('takes the options as they are when it is called', async () => {
+    const options = {bannerComment: '', additionalProperties: false}
+    const types = compileFromFile(at('/person.json'), options)
+    options.additionalProperties = true
+    expect(await types).not.toContain('unknown')
   })
 
   test('takes YAML without an extension', async () => {
@@ -140,6 +152,8 @@ suite('a URL as the input', () => {
     node.properties = {next: node}
     expect(await reading(() => node)).toContain('interface Node {\n  next?: Node;')
     expect(await reading(async () => new TextEncoder().encode('{"type": "string"}').buffer)).toContain('= string')
+    const mine = {canRead: /^http/, read: {title: 'Mine', type: 'string'}}
+    expect(await compiled('/person.json', {$refOptions: {resolve: {http: false, mine}}})).toContain('type Mine')
     const nothing = {mine: {order: 1, canRead: true, read: async () => undefined}}
     expect(await compiled('/person.json', {$refOptions: {resolve: nothing}})).toContain('interface Person')
   })
@@ -216,7 +230,14 @@ suite('a URL as the input', () => {
     expect(stderr).toBe(
       `error: Unable to read "http://localhost:${port}/a.json?…": nothing answers there (ECONNREFUSED). Is the server running?\n`,
     )
-    for (const more of [['--imports'], ['b', 'c'], ['-i', 'x'], ['--cwd', '.'], ['-o', 'x', '-o', 'y']]) {
+    for (const more of [
+      ['-o', at('/person.json')],
+      ['--imports'],
+      ['b', 'c'],
+      ['-i', 'x'],
+      ['--cwd', '.'],
+      ['-o', 'x', '-o', 'y'],
+    ]) {
       const {code, stderr} = await run('-i', at('/person.json'), ...more)
       expect(code).toBe(1)
       expect(stderr).not.toContain('SECRET')

@@ -22,7 +22,7 @@ import {
   SchemaSet,
 } from './resolver'
 import {isOpenAPI} from './openapi'
-import {isWebAddress, withoutSecrets} from './pointer'
+import {decodePercent, isWebAddress, withoutSecrets} from './pointer'
 import {isUrl} from './references'
 import {
   cloneDeepPlain,
@@ -217,8 +217,18 @@ export const DEFAULT_OPTIONS: Options = {
  * `http://localhost:3000/openapi.json`
  */
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
-  const input = isWebAddress(filename) ? await readAddress(filename, options.$refOptions) : readSchemaFile(filename)
-  return compileText(input, filename, options)
+  if (!isWebAddress(filename)) {
+    return compileText(readSchemaFile(filename), filename, options)
+  }
+  // (the caller may change them during the download)
+  const {$refOptions, formatTypes, style} = options
+  const copy = withoutUndefined({
+    ...withoutUndefined(options),
+    $refOptions: copyRefOptions($refOptions),
+    formatTypes: formatTypes && {...formatTypes},
+    style: style && {...style},
+  })
+  return compileText(await readAddress(filename, copy.$refOptions), filename, copy)
 }
 
 /**
@@ -251,12 +261,18 @@ export async function compileText(
   try {
     const schema = text === undefined ? (cloneDeepPlain(data) as JSONSchema4) : parseFileAsJSONSchema(filename, text)
     // (standard input has no name, so it gets the one that other schemas without one get)
-    const name = filename === null ? 'NoName' : stripExtension(filename)
+    const name = filename === null ? 'NoName' : stripExtension(location === undefined ? filename : decodeName(filename))
     const source = {file: file ?? undefined, location: options.cwd === undefined ? location : undefined}
     return await compileDocument(schema, name, allOptions, source)
   } catch (e) {
     throw text === undefined ? e : explain(e, file, text, allOptions)
   }
+}
+
+/** `/Order%20Item.json` is called like the file `Order Item.json` */
+function decodeName(address: string): string {
+  const start = address.lastIndexOf('/') + 1
+  return address.slice(0, start) + decodePercent(address.slice(start)).replace(/\//g, '-')
 }
 
 /**
@@ -437,7 +453,11 @@ export async function compileDocument(
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
-      : {paths: [isWebAddress(file) ? file : path.resolve(file)], areKnown: true, location: source?.location}
+      : {
+          paths: [source?.location ?? (isWebAddress(file) ? file : path.resolve(file))],
+          areKnown: true,
+          location: source?.location,
+        }
   return compileToAST(
     clone(),
     file === undefined ? stripSchemaExtension(name ?? '') : name,
