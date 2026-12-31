@@ -4,6 +4,23 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.4.0
+
+- **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
+- **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
+
+  ```ts
+  // {"propertyNames": {"oneOf": [{"const": "monday"}, {"const": "sunday"}]}, "additionalProperties": {"type": "number"}}
+  {[k: string]: number}               // before
+  {monday?: number; sunday?: number}  // after
+  ```
+
+- **Three more mistakes in a schema get a clear error,** with the line:
+  - A single schema where `allOf`, `anyOf` or `oneOf` needs a list. This crashed with `members.map is not a function` ([#938](https://github.com/bcherny/json-schema-to-typescript/pull/938) by @chessing234).
+  - `patternProperties` that aren't an object, such as `"patternProperties": "^a"`. This gave a wrong type ([#946](https://github.com/bcherny/json-schema-to-typescript/pull/946) by @chessing234).
+  - `additionalProperties` or `unevaluatedProperties` that aren't a schema or a boolean, such as `"false"` in quotes. This gave a wrong type too (thanks to @chessing234 for [#939](https://github.com/bcherny/json-schema-to-typescript/pull/939)).
+- **Editors no longer show the description of an array's items as part of `@maxItems`.** The comment now has it before that tag ([#1002](https://github.com/bcherny/json-schema-to-typescript/pull/1002) by @Bres777).
+
 ## 18.3.0
 
 - **Use a generated validator as a tool for an AI model.** Pass `--validators` and `--exportSchema` together, and the [AI SDK](https://ai-sdk.dev) and version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) take `Person` as it is. They tell the model what the input looks like, check it, and know its type. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#tools-for-ai-models) ([#1042](https://github.com/bcherny/json-schema-to-typescript/pull/1042)).
@@ -51,7 +68,6 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validato
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
 - **The error "Maximum call stack size exceeded" names the likely cause** if that is a schema in its own `anyOf` or `oneOf`, such as `{"definitions": {"B": {"anyOf": [{"$ref": "#/definitions/B"}, …]}}}` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
-- **`allOf`, `anyOf` and `oneOf` must be lists.** A single schema in their place, as in `{"allOf": {"type": "string"}}`, crashed with `members.map is not a function`. The error now says the keyword must be a list of schemas.
 
 ## 18.1.0
 
