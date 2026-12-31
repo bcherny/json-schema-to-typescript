@@ -293,7 +293,8 @@ class Finder {
         path,
         message: `${keyword} must be a list of schemas, but it is ${describeValue(node)}`,
         isCauseOf: e =>
-          e instanceof Error && e.message.startsWith(`${keyword} at `) && /must be a list/.test(e.message),
+          (e instanceof Error && e.message.startsWith(`${keyword} at `) && /must be a list/.test(e.message)) ||
+          (e instanceof MalformedKeywordError && e.keyword === keyword),
         isSure: true,
       })
     } else if (Array.isArray(node)) {
