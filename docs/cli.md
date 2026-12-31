@@ -166,7 +166,9 @@ error: These types are out of date:
 To update them, run the same without --check.
 ```
 
-It doesn't notice types whose schema you deleted.
+If the output is a directory, `--check` also fails if it finds types whose schema you deleted. It knows them by the comment at the top, so it can't find them if you change [`bannerComment`](options.md). Delete them yourself: only `--watch` does that for you.
+
+If two commands write to the same directory, `--check` takes the types of one for leftovers of the other. Give each its own directory, or list both in a [config file](#config-file).
 
 ## Check data while your program runs
 

@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs'
-import {basename, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
+import {basename, extname, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
 import {ConfigFile, createConfig, findConfig, withoutTags} from './config'
 import type {Config, FunctionConfig} from './defineConfig'
 import {
@@ -98,6 +98,13 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/i
 interface Compiled {
   results: (readonly [string, string | undefined])[]
   inputs: string[]
+  /** If each schema has a file of its own: the directory for those, and how their names end */
+  directory?: OutputDirectory
+}
+
+interface OutputDirectory {
+  path: string
+  extension: '.d.ts' | '.ts'
 }
 
 /** A line of the default `bannerComment` */
@@ -298,7 +305,7 @@ async function main(argv: minimist.ParsedArgs) {
     const run = async () => {
       const compiled = await compile()
       results = compiled.results
-      writeResults(results, compiled.inputs)
+      writeResults(results, compiled.inputs, compiled.directory ? [compiled.directory] : [])
     }
     if (argv.watch) {
       assertWatchable(argIn, argOut)
@@ -417,6 +424,7 @@ async function runConfig(config: ConfigFile, argv: {check?: boolean; watch?: boo
     writeResults(
       results,
       compiled.flatMap(_ => _.inputs),
+      compiled.flatMap(_ => _.directory ?? []),
     )
     await tellPlugin({outputs: results.flatMap(([, output]) => (output ? [resolve(output)] : []))})
     entries = loaded
@@ -934,6 +942,7 @@ async function processFiles(
   return {
     results: results.filter((_): _ is [string, string | undefined] => _[0] !== undefined),
     inputs: files.map(([file]) => file),
+    directory: isOneFile(argOut) ? undefined : {path: argOut!, extension: hasCode(argv) ? '.ts' : '.d.ts'},
   }
 }
 
@@ -985,8 +994,8 @@ function isUpToDate(types: string, outputPath: string): boolean {
   return normalize(readFileSync(outputPath)) === normalize(Buffer.from(types))
 }
 
-/** Throws if a file doesn't have the types that would be written to it */
-function assertUpToDate(results: (readonly [string, string | undefined])[]): void {
+/** Throws if a file doesn't have the types that would be written to it, or is left from a schema that is gone */
+function assertUpToDate(results: Compiled['results'], directories: OutputDirectory[]): void {
   const stale = new Map<string, string>()
   for (const [types, outputPath] of results) {
     if (!statSync(outputPath!, {throwIfNoEntry: false})?.isFile()) {
@@ -995,26 +1004,61 @@ function assertUpToDate(results: (readonly [string, string | undefined])[]): voi
       stale.set(outputPath!, outputPath!)
     }
   }
-  if (stale.size) {
-    const files = [...stale.values()].map(_ => `  ${_}\n`).join('')
-    throw new UsageError(`These types are out of date:\n\n${files}\nTo update them, run the same without --check.`)
+  const leftOver = findLeftOver(results, directories)
+  const list = (files: Iterable<string>) => [...files].map(_ => `  ${_}\n`).join('')
+  const mistakes = [
+    stale.size &&
+      `These types are out of date:\n\n${list(stale.values())}\nTo update them, run the same without --check.`,
+    leftOver.length &&
+      `No schema makes these files any more:\n\n${list(leftOver)}\nDelete them. If another command makes them, have it write to another directory.`,
+  ].filter(Boolean)
+  if (mistakes.length) {
+    throw new UsageError(mistakes.join('\n\n'))
   }
 }
 
+/** The files in `directories` that we made, but that are none of `results` */
+function findLeftOver(results: Compiled['results'], directories: OutputDirectory[]): string[] {
+  const outputs = new Set(results.flatMap(([, output]) => (output && existsSync(output) ? idOf(output) : [])))
+  const found = new Map<string, string>()
+  const look = (directory: string, extension: string) => {
+    for (const item of readdirSync(directory, {withFileTypes: true}).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(directory, item.name)
+      if (item.isDirectory()) {
+        if (item.name !== 'node_modules' && item.name !== '.git') {
+          look(path, extension)
+        }
+      } else if (item.isFile() && (path.endsWith('.d.ts') ? '.d.ts' : extname(path)) === extension) {
+        const id = idOf(path)
+        if (!outputs.has(id) && !found.has(id) && startsWithBanner(readFileSync(path, 'utf-8'))) {
+          found.set(id, path.split(sep).join('/'))
+        }
+      }
+    }
+  }
+  directories.filter(_ => isDir(_.path)).forEach(_ => look(_.path, _.extension))
+  return [...found.values()]
+}
+
+/** Whether we made a file, for certain: the default banner is in the comments that it starts with */
+function startsWithBanner(text: string): boolean {
+  return /^(?:\s|\/\*[^]*?\*\/|\/\/.*)*/.exec(text)![0].includes(GENERATED)
+}
+
 /** Writes nothing at all if one of them can't be written, or would replace a schema */
-function writeResults(results: (readonly [string, string | undefined])[], inputs: string[]): void {
+function writeResults(results: Compiled['results'], inputs: string[], directories: OutputDirectory[]): void {
   if (isCheck) {
-    return assertUpToDate(results)
+    return assertUpToDate(results, directories)
   }
   const schemas = new Set(inputs.filter(existsSync).map(idOf)) // (`--watch` goes on without one that is gone)
   const outputs = new Set(results.map(([, outputPath]) => outputPath && resolve(outputPath)))
-  const directories = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
+  const parents = new Set(results.map(([, outputPath]) => outputPath && realPathOf(dirname(outputPath))))
   for (const [, outputPath] of results) {
     if (!outputPath) {
       continue
     }
     try {
-      assertWritable(outputPath, schemas, directories)
+      assertWritable(outputPath, schemas, parents)
     } catch (e) {
       watcher?.watchPath(outputPath) // (what is in the way may go)
       throw e
@@ -1327,7 +1371,8 @@ Boolean values can be set to false using the 'no-' prefix.
       The comment at the top of each file, or the path of a file that has it
       (eg. --bannerComment ./banner.txt)
   --check
-      Write nothing, and fail if OUT_FILE isn't up to date. For CI
+      Write nothing, and fail if OUT_FILE isn't up to date, or if the output
+      directory has types whose schema is gone. For CI
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type
