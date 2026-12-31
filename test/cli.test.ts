@@ -593,7 +593,7 @@ suite('CLI', () => {
   )
 
   // Scripts that were written for version 17 or older pass it. It takes no value, so the input can come after it
-  for (const flag of ['--format', '--no-format', '--format=false']) {
+  for (const flag of ['--format', '--no-format', '--format=false', '--format false']) {
     cliTest(
       `${flag} does nothing`,
       `node ${CLI} ${flag} ReferencedType.json`,
@@ -605,6 +605,15 @@ suite('CLI', () => {
       STDIN_CWD,
     )
   }
+
+  cliFailTest(
+    'without the modules of Node.js, nothing is downloaded either',
+    `node -e ${quote}process.getBuiltinModule = undefined; require(\`./dist/src\`).compile({$ref: \`http://127.0.0.1:1/a.json\`}, \`A\`).catch(_ => { console.error(_.message); process.exit(1) })${quote}`,
+    ({code, stderr}) => {
+      expect(code).toBe(1)
+      expect(stderr).toContain('which a $ref leads to: this version needs Node.js 22.19 or later')
+    },
+  )
 
   cliFailTest(
     'without the modules of Node.js, the error says which version is needed',

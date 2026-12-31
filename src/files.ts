@@ -1,5 +1,5 @@
 import {download, DownloadOptions, HTTPError} from './download'
-import {builtin, fileURLToPath, fs, path, whyNoFiles} from './node'
+import {builtin, fileURLToPath, fs, nodeTooOld, path, whyNoFiles} from './node'
 import {toShown} from './pointer'
 import {hasOwn, parseYAML, RefError, UserReferenceError} from './utils'
 
@@ -108,6 +108,10 @@ const RESOLVERS: Record<string, Resolver> = {
 
 /** @param typed see `download` */
 function downloadOrFetch(url: string, options: DownloadOptions, typed?: {location: string}): Promise<unknown> {
+  if (nodeTooOld) {
+    // (`fetchText` doesn't keep a schema out of private networks)
+    return Promise.reject(new Error(nodeTooOld))
+  }
   return builtin ? download(url, options, typed) : fetchText(url, options, typed)
 }
 

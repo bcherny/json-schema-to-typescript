@@ -235,6 +235,13 @@ suite('json2ts with a config file', () => {
     expect(p.fail()).toContain('This ran')
   })
 
+  test('--no-format, from version 17 or older, does nothing', () => {
+    const p = project(SCHEMAS)
+    p.config("{input: 'schemas', output: 'types', format: false}")
+    expect(p.succeed('--no-format')).toContain('Updated 2 files')
+    p.succeed('--format', 'false', '--check')
+  })
+
   test('leaves standard input to whoever uses it', async () => {
     const p = project({...SCHEMAS, 'a.json': '{"title": "FromInput"}'})
     p.config("{input: 'schemas', output: 'types'}")

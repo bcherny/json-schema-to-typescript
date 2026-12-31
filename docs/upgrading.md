@@ -25,12 +25,16 @@ Also:
 Dependabot and Renovate only change the version. If your tests check that the generated files are up to date, they fail, because version 18 writes those files differently. Generate them again on the bot's branch:
 
 ```sh
+git fetch
 git switch the-branch-of-the-pull-request
 npm install
 npm run generate # your own command that runs json2ts
-git commit --all --message "Generate the types again"
+git add --all
+git commit --message "Generate the types again"
 git push
 ```
+
+Some files can get another path. So before you generate them again, delete the old ones.
 
 ## Errors when you generate types
 
