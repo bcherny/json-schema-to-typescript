@@ -1,5 +1,5 @@
 import {download, DownloadOptions, HTTPError} from './download'
-import {builtin, fileURLToPath, fs, path} from './node'
+import {builtin, fileURLToPath, fs, path, whyNoFiles} from './node'
 import {toShown} from './pointer'
 import {hasOwn, parseYAML, RefError, UserReferenceError} from './utils'
 
@@ -89,7 +89,7 @@ const RESOLVERS: Record<string, Resolver> = {
     canRead: ({url}) => !/^[a-z][a-z\d+.-]+:/i.test(url),
     read({url}) {
       if (!fs || !fileURLToPath) {
-        throw new NoSuchFile('there are no files in a browser')
+        throw new NoSuchFile(whyNoFiles)
       }
       const file = fileURLToPath(`file://${url.replace(/^(?!\/)/, '/')}`)
       // (much faster for hundreds of small files. But a pipe, or one of `/proc`, which has no size, may never end)

@@ -130,6 +130,7 @@ main(
       'check',
       'declareExternallyReferenced',
       'enableConstEnums',
+      'format',
       'ignoreMinAndMaxItems',
       'imports',
       'inferStringEnumKeysFromValues',
@@ -167,15 +168,13 @@ function isUnknownFlag(arg: string): boolean {
   // `--no-style.semi` is `style`; `--no-format=true` is nothing, as minimist negates no flag that has a value.
   // The short flags are all named above, so any other `-x` is unknown.
   const [, name, key] = /^--(?:no-(?![^]*=))?([^.=]*)(\.)?/.exec(arg) ?? []
-  return !(key ? DOTTED_FLAGS : FLAGS).has(name)
+  // Up to version 17, `--no-format` made it faster. It does nothing now, and scripts still pass it.
+  return !(key ? DOTTED_FLAGS : FLAGS).has(name) && (key !== undefined || name !== 'format')
 }
 
 /** ` Did you mean --no-additionalProperties?` */
 function suggestFlag(arg: string): string {
   const [, no, name, rest] = /^--?(no-)?([^.]*)(.*)$/.exec(arg)!
-  if (name === 'format') {
-    return ' Version 18 removed it, because the output is always laid out.'
-  }
   const hint = didYouMean(name, FLAGS)
   return hint.replace(/"(.*)"/, (_, flag) => `--${no ?? ''}${flag}${rest}`)
 }

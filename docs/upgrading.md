@@ -18,14 +18,27 @@ Also:
 - If you come from version 8 or older, types that were `any` are now `unknown`. To keep `any`, set the option `unknownAny: false`.
 - If you publish the generated types in a package, release a new major version of it. Your users' code can break too.
 - If you can't update Node.js yet, use version 16: `npm install json-schema-to-typescript@16`.
+- You can remove the option `format` (`--no-format`). It has no effect anymore.
+
+## If a bot's pull request fails
+
+Dependabot and Renovate only change the version. If your tests check that the generated files are up to date, they fail, because version 18 writes those files differently. Generate them again on the bot's branch:
+
+```sh
+git switch the-branch-of-the-pull-request
+npm install
+npm run generate # your own command that runs json2ts
+git commit --all --message "Generate the types again"
+git push
+```
 
 ## Errors when you generate types
 
 | Error | What to do |
 |-|-|
-| `Unknown option: --no-format` | Remove it. `json2ts` always formats the output. |
-| `Unknown option`, for another flag | That flag never did anything. Look for the right name in the [list of options](options.md). |
+| `Unknown option` | That flag never did anything. Look for the right name in the [list of options](options.md). |
 | `"strng" is not a type`, or another mistake in a schema | Fix the schema. Older versions didn't notice such mistakes. |
+| `this version needs Node.js 22.19` | Update Node.js, also in your CI. Or [stay on version 16](#upgrading-to-version-18). |
 | `localhost:8080 is in a private network` | If you trust your schemas, [allow it](options.md#refs-to-localhost) with `$refOptions: {resolve: {http: {safeUrlResolver: false}}}`. |
 | `There is no option $refOptions.…` | Remove it. These are [the options that still exist](options.md#refs-to-other-files). |
 | `Cannot find module 'prettier'` or `'lodash'`, from your own code | Install it yourself. It used to come with this package. |
@@ -52,11 +65,12 @@ Also:
 | `missing the following properties from type 'Record<Shell, …>'` | 18 | The schema lists some values for `Shell`, and also allows any other string. The type used to be `string`, and now includes the listed values. Write `Record<string, …>`. |
 | `Type 'null' is not assignable` | 16 | The schema says `nullable: true`, so the value can be `null`. Handle that in your code. |
 | `does not exist on type 'never'` | 18 | Your code checks for a type that the schema doesn't allow, such as a number where the schema says `boolean`. Remove that check, or fix the schema. |
-| `not assignable to type '{ [k: string]: never; }'`, or `to 'string' index type 'never'` | 17 | The schema allows no properties. It has `"additionalProperties": false`, or an empty `properties` together with the option `additionalProperties: false`. The type used to be `{}`, which accepts almost anything. If the object can have properties, add `"additionalProperties": true` to the schema. |
+| `not assignable to type '{ [k: string]: never; }'`, or `to 'string' index type 'never'` | 17 | The schema allows no properties. It has `"additionalProperties": false`, or an empty `properties` together with the option `additionalProperties: false`. The type used to be `{}`, which accepts almost anything. If the object can have properties, add `"additionalProperties": true` to the schema. Version 17 also did this for a plain `{"type": "object"}`. Version 18 doesn't, so you no longer need that there. |
+| `Type 'unknown' is not assignable to type 'string \| … \| { [k: string]: unknown; }'`, with the option `additionalProperties: false` | 18 | Your schema has a property that can be any JSON value, with `{"type": "object"}` as one of the types. For that, the type used to be `{}`, which together with `null` accepts almost anything. Give your value the generated type instead of `unknown`, for example `JsonValue`. |
+| `Index signature for type 'string' is missing in type 'Mine'` | 18 | A plain `{"type": "object"}` used to be `{}` with the option `additionalProperties: false`. It is now `{[k: string]: unknown}`, which doesn't accept an `interface`. Write `type Mine = {…}` instead of `interface Mine {…}`, or pass `{...mine}`. |
 | `Type 'string \| undefined' is not assignable`, after `if ('path' in source)` | 18 | In a union, each type now also lists the properties that only the others have, as `path?: never`. Write `if (source.path !== undefined)`. |
 | Many errors about `unknown`, and a type now has `[k: string]: unknown` although you set the option `additionalProperties: false` | 17 | The schema says `"unevaluatedProperties": true`, which allows any other property. Older versions ignored that. If you don't want that, remove it from the schema. |
 | No error, but a script that edits the generated types changes nothing | 17 | The comment "This interface was referenced by … via the `definition` …" no longer exists. Look for the type's name instead, which you can choose with [`customName`](options.md). |
-| `'format' does not exist in type 'Partial<Options>'` | 18 | Remove `format`. `compile` always formats the output. |
 | `may only specify known properties`, in a type that is now a union | 18 | The schema has an `if`. For your value, its `then` or `else` says `"additionalProperties": false`, and doesn't list that property. Remove the property from your value, or fix the schema. |
 | `not assignable to type 'never'` | 17, 18 | The schema doesn't allow that property, or not together with another one that you set. Remove it from your value, or fix the schema. |
 
