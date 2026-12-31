@@ -1340,6 +1340,7 @@ suite('CLI', () => {
       rmSync(join(directory, 'schemas/b.json'))
       // Copies of types, in what a build made
       write('types/dist/b.d.ts', types)
+      write('types/lib/b.d.ts', types)
       write('types/.cache/b.d.ts', types)
       expect(json2ts('schemas', 'types', '--check')).toBe(leftOver('types/b.d.ts', 'types/v1/c.d.ts'))
       expect(existsSync(join(directory, 'types/b.d.ts'))).toBe(true)
@@ -1368,6 +1369,16 @@ suite('CLI', () => {
       expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
       write('src/w.schema.css', '')
       expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
+
+      // A link that leads to itself is where the schema was
+      if (process.platform !== 'win32') {
+        write('links/a.json', '{"type": "string"}')
+        write('links/b.json', '{"type": "string"}')
+        expect(json2ts('links/*.json', 'linked')).toBe('')
+        rmSync(join(directory, 'links/b.json'))
+        symlinkSync('b.json', join(directory, 'links/b.json'))
+        expect(json2ts('links/*.json', 'linked', '--check')).toBe(leftOver('linked/b.d.ts'))
+      }
 
       // A folder has the name of the schema that is gone
       write('split/user.json', '{"type": "string"}')

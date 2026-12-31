@@ -1034,7 +1034,7 @@ function assertUpToDate(results: Compiled['results'], directories: OutputDirecto
 }
 
 /** Folders that a build or a tool fills, maybe with copies of our types */
-const BUILD_FOLDER = /^(?:\..*|node_modules|dist|build|out|coverage)$/
+const BUILD_FOLDER = /^(?:\..*|node_modules|dist|build|out|lib|esm?|cjs|coverage)$/
 
 /** The files in `directories` that we made from a schema that the input had, and that is gone */
 function findLeftOver(results: Compiled['results'], directories: OutputDirectory[]): string[] {
@@ -1042,14 +1042,19 @@ function findLeftOver(results: Compiled['results'], directories: OutputDirectory
   const outputs = new Set(written.map(idOf))
   const parents = new Set(written.map(_ => resolve(dirname(_))))
   const found = new Map<string, string>()
-  const look = (from: OutputDirectory, folder: string) => {
+  // `isBuild`: only the folders that types go to now are ours there
+  const look = (from: OutputDirectory, folder: string, isBuild: boolean) => {
     const directory = join(from.path, folder)
     for (const item of ifReadable(() => readdirSync(directory, {withFileTypes: true})) ?? []) {
       const path = join(directory, item.name)
       if (item.isDirectory()) {
-        if (!BUILD_FOLDER.test(item.name) || [...parents].some(_ => isWithin(resolve(path), _))) {
-          look(from, join(folder, item.name))
+        const isBuildFolder = isBuild || BUILD_FOLDER.test(item.name)
+        if (!isBuildFolder || [...parents].some(_ => isWithin(resolve(path), _))) {
+          look(from, join(folder, item.name), isBuildFolder)
         }
+        continue
+      }
+      if (isBuild && !parents.has(resolve(directory))) {
         continue
       }
       const [name, extension] = splitOutput(item.name)
@@ -1069,7 +1074,7 @@ function findLeftOver(results: Compiled['results'], directories: OutputDirectory
       }
     }
   }
-  directories.forEach(_ => look(_, '.'))
+  directories.forEach(_ => look(_, '.', false))
   return [...found.values()].sort()
 }
 
@@ -1099,15 +1104,15 @@ function hasSchema({path, base, isInput}: OutputDirectory, output: string): bool
 }
 
 function isFileAt(path: string): boolean {
-  return statSync(path, {throwIfNoEntry: false})?.isFile() ?? false
+  return ifReadable(() => statSync(path))?.isFile() ?? false
 }
 
-/** `undefined` if a file or directory is gone by now, or isn't ours to read */
+/** `undefined` if a file or directory is gone by now, isn't ours to read, or is a link that leads nowhere */
 function ifReadable<T>(read: () => T): T | undefined {
   try {
     return read()
   } catch (e) {
-    if (isSystemError(e) && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(e.code!)) {
+    if (isSystemError(e) && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code!)) {
       return undefined
     }
     throw e
