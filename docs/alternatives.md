@@ -13,7 +13,10 @@ The [README](../README.md#alternatives) says when to use which.
 | Runs in the browser | [yes](api.md#in-a-browser) | yes | nothing to run | yes, with some setup |
 | Install size | 3.1 MB | 12.8 MB | 0.5 MB | 15.7 MB |
 
-The authors of openapi-typescript [stopped developing it](https://github.com/openapi-ts/openapi-typescript/issues/2874) in September 2026. Here is [how to switch](openapi.md#switch-from-openapi-typescript).
+The authors of openapi-typescript [stopped developing it](https://github.com/openapi-ts/openapi-typescript/issues/2874) in September 2026. There are two ways to replace it:
+
+- [openapi-typesafe](https://github.com/openapi-typesafe/openapi-typesafe) is a fork of it. Use it if you want the same output: its [test on 1,820 API files](https://github.com/openapi-typesafe/openapi-typesafe/blob/main/docs/compatibility.md) found no different types. In December 2026, version 1.0 was still a release candidate.
+- json-schema-to-typescript also gives you functions that check data, and types for your other JSON Schema files. Some of its types differ. Here is [how to switch](openapi.md#switch-from-openapi-typescript).
 
 We [tested](https://github.com/bcherny/json-schema-to-typescript/blob/master/bench/compare/README.md) how well the types match the schemas:
 

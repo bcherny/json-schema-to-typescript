@@ -70,7 +70,7 @@ If your change affects speed, compare `node bench/bench.mjs` before and after it
 To release, merge a pull request that:
 
 1. Bumps `version` in [package.json](package.json), following [semver](https://semver.org).
-2. Adds a `## <version>` section to [CHANGELOG.md](CHANGELOG.md), which becomes the GitHub release notes. Write it for someone who has never seen the code: say what changes for them and what to do about it.
+2. Adds a `## <version>` section to [CHANGELOG.md](CHANGELOG.md), which becomes the GitHub release notes. Write it for someone who has never seen the code: say what changes for them and what to do about it. Dependabot and Renovate copy these notes into their pull requests, and Dependabot cuts them short. So start each section of version 18 with the line "Coming from version 17 or older?" from [18.4.0](CHANGELOG.md#1840).
 
 [publish.yml](.github/workflows/publish.yml) then tests the package, publishes it to npm, tags it and creates the GitHub release. Don't run `npm publish` yourself. Merges that don't change `version` publish nothing. A version lower than the latest can't be published this way.
 

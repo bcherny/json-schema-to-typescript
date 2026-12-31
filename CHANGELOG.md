@@ -6,7 +6,9 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.4.0
 
-Two changes can give you a new error after you upgrade: the fix for types with `additionalProperties: false`, and the stricter `--check`. Both are below, with what to do.
+**Coming from version 17 or older?** Your generated types will change. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) lists the type errors you may see, and how to fix each. You need Node.js 22.19.
+
+Coming from an earlier version 18? Two changes can give you a new error: the fix for types with `additionalProperties: false`, and the stricter `--check`. Both are below, with what to do.
 
 - **Generate validators for many schemas together.** `--validators` now works with [one output for all schemas](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#many-schemas-one-output) and with `--imports`, also if the files refer to each other in a circle. In code, `compileToOneFile()` and `compileFiles()` take `validators` too ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
 
