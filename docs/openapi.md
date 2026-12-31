@@ -92,7 +92,7 @@ npm uninstall openapi-typescript
 npm install --save-dev json-schema-to-typescript
 
 # instead of: npx openapi-typescript openapi.yaml -o api.ts
-npx json2ts -i openapi.yaml -o api.ts --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
+npx json2ts -i openapi.yaml -o api.ts --declarationStyle type --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
 ```
 
 The input can also be [a URL](cli.md#a-schema-at-a-url), such as `http://localhost:3000/openapi.json`.
@@ -104,14 +104,16 @@ We ran both tools on the OpenAPI files of 2,636 real APIs, from GitHub and Strip
 | The tool fails | 0 | 2 |
 | The types have errors | 0 | 27 |
 
-The two flags keep the types close to what you had. Without them, the types follow the file more closely:
+The three flags keep the types close to what you had. Without them:
 
+- Each schema is an `interface`. TypeScript doesn't let you pass one where your code expects a `Record<string, unknown>`.
 - A list with `"minItems": 1` becomes `[T, ...T[]]`, so TypeScript reports an empty list.
 - A property with a `default` is optional, unless it is `required`.
 
 These things differ even with the flags:
 
-- Response headers are optional, unless the file says that they are `required`.
+- An object without a list of properties is `{[k: string]: unknown}`, and not `Record<string, never>`.
+- A response header that is a `$ref` is optional, unless the file says that it is `required`.
 - You can import each schema by its name: `import type {Pet}`. That is the same type as `components['schemas']['Pet']`, so you don't need `--root-types`.
 - If a schema lists the values of its [`discriminator`](https://spec.openapis.org/oas/v3.2.0.html#discriminator-object) property itself, such as `"dog"`, those are the type.
 - Callbacks have types.
@@ -126,6 +128,7 @@ These things differ even with the flags:
 | `--immutable` | `--readonly` |
 | `--check` | `--check` |
 | `redocly.yaml` | a [config file](cli.md#config-file) |
+| `astToString(await openapiTS(file))` in a script | [`await compileFromFile(file)`](api.md) |
 | `transform` | [`tsType`](json-schema.md#choose-the-type-yourself) in the file, or `--formatTypes.date-time=Date` |
 
 The other options have no replacement yet.

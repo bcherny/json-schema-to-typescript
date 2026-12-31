@@ -205,9 +205,7 @@
       "options/array with maxItems": [0,2,1,1],
       "options/array with minItems": [0,2,1,1],
       "options/array with minItems and maxItems": [0,2,2,2],
-      "options/tuple with maxItems": [0,2,1,1],
       "options/tuple with maxItems above its length": [0,3,1,1],
-      "options/tuple with maxItems below its length": [0,2,1,1],
       "options/untyped array with maxItems 0": [0,1,1,1],
       "options/untyped array with minItems": [0,2,1,1]
     },
@@ -637,9 +635,7 @@
       "options/array with maxItems": [0,2,1,1],
       "options/array with minItems": [0,2,1,1],
       "options/array with minItems and maxItems": [0,2,2,2],
-      "options/tuple with maxItems": [0,2,1,1],
       "options/tuple with maxItems above its length": [0,3,1,1],
-      "options/tuple with maxItems below its length": [0,2,1,1],
       "options/untyped array with maxItems 0": [0,1,1,1],
       "options/untyped array with minItems": [0,2,1,1]
     }
