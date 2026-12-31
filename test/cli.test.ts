@@ -1689,12 +1689,56 @@ suite('CLI', () => {
         expect((await generate()).stderr).toBe('')
       }
       expect(read('all.ts')).toContain('export const Person: Validator<Person> =')
-      expect(read('out/person.ts')).toContain('import {Address} from "./address.js"')
-      expect(read('out/address.ts')).toContain('import {Person} from "./person.js"')
+      expect(read('out/person.ts')).toContain('import {Address} from "./address.ts"')
+      expect(read('out/address.ts')).toContain('import {Person} from "./person.ts"')
+      const program =
+        "import {Person} from './out/person.ts'; console.log(Person.is({home: {city: ''}}), Person.is({}))"
+      writeFileSync(join(directory, 'main.mts'), program)
+      expect((await run('node --no-warnings main.mts', '', directory)).stdout).toBe('false true\n')
 
       write('person', 'Person', {name: {type: 'string'}})
       expect((await run(`node ${CLI} -i schemas -o out --imports --validators`, '', directory)).stderr).toBe('')
       expect(read('out/person.ts')).not.toContain('import ')
+    } finally {
+      rmSync(directory, {recursive: true})
+    }
+  })
+
+  test('with --validators, files import .ts files only if TypeScript takes that', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'validators-'))
+    const write = (name: string, text: string) => {
+      mkdirSync(dirname(join(directory, name)), {recursive: true})
+      writeFileSync(join(directory, name), text)
+    }
+    try {
+      write('schemas/person.json', '{"type": "object", "properties": {"home": {"$ref": "address.json"}}}')
+      write('schemas/address.json', '{"type": "object", "properties": {"city": {"type": "string"}}}')
+      write('node_modules/@tsconfig/a/tsconfig.json', '{"compilerOptions": {"rewriteRelativeImportExtensions": true}}')
+      write('base.json', '{"extends": "@tsconfig/a/tsconfig.json"}')
+      const CASES: [string, string, string][] = [
+        ['tsconfig.json', '{}', 'js'],
+        ['tsconfig.json', '{"compilerOptions": {"allowImportingTsExtensions": true}}', 'ts'],
+        [
+          'tsconfig.json',
+          '{\n// see "docs"\n"extends": ["./base", "./none.json"], /* , */ "include": ["src/**/*",],}',
+          'ts',
+        ],
+        [
+          'tsconfig.json',
+          '{"extends": "./base.json", "compilerOptions": {"rewriteRelativeImportExtensions": false}}',
+          'js',
+        ],
+        ['tsconfig.json', '{"extends": "./tsconfig.json"}', 'js'],
+        ['src/tsconfig.build.json', '{}', 'js'],
+      ]
+      for (const [name, text, extension] of CASES) {
+        write(name, text)
+        await run(`node ${CLI} -i schemas -o src/out --imports --validators`, '', directory)
+        expect([text, readFileSync(join(directory, 'src/out/person.ts'), 'utf-8')]).toEqual([
+          text,
+          expect.stringContaining(`from "./address.${extension}"`),
+        ])
+      }
     } finally {
       rmSync(directory, {recursive: true})
     }

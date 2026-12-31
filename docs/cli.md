@@ -217,7 +217,7 @@ Pass it to Ajv:
 ```ts
 import {readFileSync} from 'node:fs'
 import {Ajv} from 'ajv'
-import {PersonSchema} from './types/person.js'
+import {PersonSchema} from './types/person.ts' // for tsc: './types/person.js'
 
 const isPerson = new Ajv().compile(PersonSchema)
 
@@ -310,6 +310,7 @@ export interface Person {
 ```
 
 - The output has to be a directory. You can't combine `--imports` with `--cwd`.
+- With `--validators`, the files import `./address.ts`, so that Node.js can run them. If your `tsconfig.json` doesn't [allow that](https://www.typescriptlang.org/tsconfig/#allowImportingTsExtensions), they import `./address.js`, for `tsc`.
 - Files import a schema's main type, its `definitions` and `$defs`, and other named types that the main type uses. They repeat anything else, and also types from URLs and from files that aren't in the input.
 
 From code, use [`compileFiles`](api.md).

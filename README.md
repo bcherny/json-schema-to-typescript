@@ -111,7 +111,7 @@ npx json2ts -i person.json -o person.ts --validators
 ```
 
 ```ts
-import {Person} from './person.js'
+import {Person} from './person.ts' // for tsc: './person.js'
 
 const person = Person.parse(JSON.parse('{"name": "Ada"}')) // a Person, or an error that says what is wrong
 ```

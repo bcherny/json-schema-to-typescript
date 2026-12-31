@@ -34,11 +34,11 @@ function examplesIn(file: string): Example[] {
 const isProgram = ({language, code}: Example) =>
   language === 'js' || (language === 'ts' && /^import (?!type )/m.test(code))
 
-// What `./types/person.js` is in the examples. (The test below checks that we generate it.)
+// What `./types/person.ts` is in the examples. (The test below checks that we generate it.)
 const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
-// And `./person.js`, with validators
+// And `./person.ts`, with validators
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
-// And `./api.js`
+// And `./api.ts`
 const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
 
 test('the docs only link to files that are in the npm package', () => {
@@ -86,6 +86,7 @@ export declare class McpServer {
     ...Object.entries(PACKAGES).map(([name, code]) => [resolve(`${name}.ts`), STANDARD + code] as const),
   ])
   const options: ts.CompilerOptions = {
+    allowImportingTsExtensions: true,
     module: ts.ModuleKind.NodeNext,
     noEmit: true,
     paths: {
