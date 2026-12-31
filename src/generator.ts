@@ -24,6 +24,7 @@ import {
   T_UNKNOWN,
   T_UNKNOWN_ADDITIONAL_PROPERTIES,
 } from './types/AST'
+import {isForApi} from './optionValidator'
 import * as syntax from './syntax'
 import {MemberText, TypeText} from './syntax'
 import {isWithin, matchesKey, mayOverlap} from './keyPatterns'
@@ -329,7 +330,7 @@ function generateSetOperation(ast: TIntersection | TUnion, options: Options): Ty
     // spurious, differently-spelled extra member.
     return ast.type === 'UNION' ? syntax.keyword('never') : generateInterface(vacuousInterface(options), options)
   }
-  const isOfOpenUnion = isOpen(ast)
+  const isOfOpenUnion = isOpen(ast, options)
   const members = ast.params.map(_ => generateMember(_, options, isOfOpenUnion))
   if (members.length === 1) {
     return members[0]
@@ -351,9 +352,17 @@ function generateMember(ast: AST, options: Options, isOfOpenUnion = false): Type
   return {...type, comment: type.comment ?? memberComment(member)}
 }
 
-/** Whether `ast` is a union of some strings and any `string` */
-function isOpen(ast: AST): boolean {
-  return ast.type === 'UNION' && ast.params.some(_ => setOperationMember(_).type === 'STRING') && listsStrings(ast)
+/**
+ * Whether `ast` is a union of some strings and any `string`, that says so with `(string & {})`. Not in the types of an
+ * API: openapi-fetch goes through all that a response holds, and would take `string & {}` for an object.
+ */
+function isOpen(ast: AST, options: Options): boolean {
+  return (
+    !isForApi(options) &&
+    ast.type === 'UNION' &&
+    ast.params.some(_ => setOperationMember(_).type === 'STRING') &&
+    listsStrings(ast)
+  )
 }
 
 /** `types` (of `asts`), with the members of each `tsType` that is a union (`Date | null`) in its place */
@@ -601,7 +610,7 @@ function generateIndexSignatureType(
     return undefined
   }
 
-  const isOfOpenUnion = isOpen(indexSignature.ast)
+  const isOfOpenUnion = isOpen(indexSignature.ast, options)
   const seen = new Set<string>()
   const members: TypeText[] = []
   const differing = findDifferingDefaults(memberASTs, options)
@@ -899,7 +908,7 @@ function findContradiction(ast: TInterface, options: Options): boolean {
   if (own.some(param => !param.isIndexSignature && inherited.some(_ => changesInherited(param, _)))) {
     return true
   }
-  if (disagreeOnEnum(ast) || disagreeOnValues(ast, options)) {
+  if (disagreeOnEnum(ast, options) || disagreeOnValues(ast, options)) {
     return true
   }
   return sources.some((members, i) =>
@@ -917,7 +926,7 @@ let contradictsBases = memoize(findContradiction)
  * Whether two bases of `ast` each have their own type for a property that `ast` doesn't have itself, and one of these is
  * printed with `(string & {})`: TypeScript finds that different from `string`, though they accept the same.
  */
-function disagreeOnEnum(ast: TInterface): boolean {
+function disagreeOnEnum(ast: TInterface, options: Options): boolean {
   if (ast.superTypes.length < 2) {
     return false
   }
@@ -927,7 +936,7 @@ function disagreeOnEnum(ast: TInterface): boolean {
     [...propertiesOf(base)].some(([key, {ast: type}]) => {
       const other = found.get(key) ?? type
       found.set(key, other)
-      return !own.has(key) && !isSameNode(type, other) && (hasOpenUnion(other) || hasOpenUnion(type))
+      return !own.has(key) && !isSameNode(type, other) && (hasOpenUnion(other, options) || hasOpenUnion(type, options))
     }),
   )
 }
@@ -1097,10 +1106,10 @@ function isProperty(param: TInterfaceParam): boolean {
 }
 
 /** Whether a union that `isOpen` is a part of `ast` */
-function hasOpenUnion(ast: AST): boolean {
+function hasOpenUnion(ast: AST, options: Options): boolean {
   const parts = new Set([ast])
   for (const part of parts) {
-    if (isOpen(part)) {
+    if (isOpen(part, options)) {
       return true
     }
     membersOf(part).forEach(_ => parts.add(_))

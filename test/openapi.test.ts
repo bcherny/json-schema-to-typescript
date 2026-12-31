@@ -640,6 +640,15 @@ suite('components', () => {
     expect(declarationOf(output, 'Pet')).toContain('part?: number;')
   })
 
+  // What springdoc writes for `@Schema(nullable = true)`
+  test('null beside a reference', async () => {
+    const properties = {a: {type: 'null', ...REF('Kind')}, b: {type: ['null'], ...REF('Kind')}, c: {type: 'null'}}
+    const output = await generate({components: {schemas: {Kind: {type: 'string', enum: ['a']}, Pet: {properties}}}})
+    expect(declarationOf(output, 'Pet')).toContain('a?: Kind | null;')
+    expect(declarationOf(output, 'Pet')).toContain('b?: Kind | null;')
+    expect(declarationOf(output, 'Pet')).toContain('c?: null;')
+  })
+
   test('a path that refers to an extension', async () => {
     const text = await generate({
       paths: {'x-health': {get: {responses: OK}}, '/health': {$ref: '#/paths/x-health'}},
@@ -938,6 +947,19 @@ suite('clients', () => {
         const schema: components['schemas']['Pet'] = {name: 'a'}
         const status: keyof operations['getPet']['responses'] = 200`),
     ).toEqual([])
+  })
+
+  // openapi-fetch goes through all that a response holds, and takes `string & {}` for an object
+  test('openapi-fetch gives a string for any string of which the document lists some', async () => {
+    const open = {anyOf: [{type: 'string', enum: ['a', 'b']}, {type: 'string'}]}
+    const schema = {type: 'object', required: ['open'], properties: {open}, additionalProperties: open}
+    const responses = {200: {description: 'OK', content: {'application/json': {schema}}}}
+    const code = `
+      import createClient from 'openapi-fetch'
+      import type {paths} from './api'
+      const {data} = await createClient<paths>().GET('/a')
+      export const all: string[] = data ? [data.open, data.other] : []`
+    expect(errorsIn(await generate({paths: {'/a': {get: {responses}}}}), code)).toEqual([])
   })
 
   test.each([
