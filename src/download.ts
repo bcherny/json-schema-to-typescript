@@ -21,14 +21,26 @@ export interface DownloadOptions {
   timeout?: number
 }
 
-/** The contents of a URL */
+/**
+ * The contents of a URL
+ *
+ * @param typed given if it is what the user asked for, and not what a schema leads to. It can then be in a private
+ * network, though what it redirects to can't. Gets the URL that it redirected to
+ */
 export async function download(
   url: string,
   {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
+  typed?: {location: string},
 ): Promise<Uint8Array> {
   const signal = timeout ? AbortSignal.timeout(timeout) : undefined
   try {
-    return await follow(url, new Headers(headers ?? undefined), {maxContentLength, redirects, safeUrlResolver, signal})
+    return await follow(url, new Headers(headers ?? undefined), {
+      typed,
+      maxContentLength,
+      redirects,
+      safeUrlResolver,
+      signal,
+    })
   } catch (error) {
     throw signal?.aborted
       ? new Error(`it took longer than ${timeout} ms (see $refOptions.resolve.http.timeout)`)
@@ -36,31 +48,53 @@ export async function download(
   }
 }
 
+export class HTTPError extends Error {
+  readonly code?: string
+  constructor(status: number) {
+    super(`HTTP status ${status}`)
+    this.code = status === 404 || status === 410 ? 'ENOENT' : undefined
+  }
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
 const PUBLIC_HEADERS = new Set(['accept', 'accept-language', 'user-agent'])
 
 async function follow(
   url: string,
   headers: Headers,
   {
+    typed,
     maxContentLength,
     redirects,
     safeUrlResolver,
     signal,
-  }: {maxContentLength: number; redirects: number; safeUrlResolver: boolean; signal?: AbortSignal},
+  }: {
+    typed?: {location: string}
+    maxContentLength: number
+    redirects: number
+    safeUrlResolver: boolean
+    signal?: AbortSignal
+  },
 ): Promise<Buffer> {
   let from = new URL(url)
   let sent: Record<string, string> = Object.fromEntries(headers)
   for (let hops = 0; ; hops++) {
-    const response = await get(from, sent, safeUrlResolver, signal)
+    const response = await get(from, sent, safeUrlResolver && !(typed && hops === 0), signal).catch(error => {
+      throw hops ? new Error(`it redirects, and ${messageOf(error)}`) : error
+    })
     const {statusCode: status = 0} = response
     if (status >= 200 && status < 300) {
+      if (typed) {
+        typed.location = from.href
+      }
       return unpack(response, maxContentLength, signal)
     }
     // (read, not destroyed at once: Bun can crash on Windows if a response that has arrived is destroyed)
     unpack(response, maxContentLength, AbortSignal.timeout(1000)).catch(() => undefined)
     const {location} = response.headers
     if (status < 300 || status >= 400 || !location) {
-      throw new Error(`HTTP status ${status}`)
+      throw new HTTPError(status)
     }
     if (hops >= redirects) {
       throw new Error(`more than ${redirects} redirects`)
@@ -69,6 +103,9 @@ async function follow(
     if (to.origin !== from.origin) {
       // the others may hold a token
       sent = Object.fromEntries(Object.entries(sent).filter(([name]) => PUBLIC_HEADERS.has(name)))
+    } else if (!to.username && !to.password) {
+      to.username = from.username
+      to.password = from.password
     }
     from = to
   }
@@ -81,7 +118,7 @@ async function get(
   signal?: AbortSignal,
 ): Promise<IncomingMessage> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`${url.href} is not an HTTP URL`)
+    throw new Error(`an address that starts with ${url.protocol} is not an HTTP URL`)
   }
   const addresses = isSafe ? await publicAddressesOf(url) : undefined
   return new Promise((resolve, reject) => {
@@ -100,7 +137,10 @@ async function get(
       },
       resolve,
     )
-      .on('error', reject)
+      .on('error', (error: NodeJS.ErrnoException) => {
+        error.message ||= error.code ?? 'the connection failed' // (Node says nothing if a name has several addresses)
+        reject(error)
+      })
       .on('close', () => reject(new Error('the connection was closed'))) // (no matter if there was a response)
       .end()
   })

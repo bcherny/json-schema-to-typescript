@@ -66,7 +66,7 @@ The Vite plugin, [src/vite.ts](src/vite.ts), runs the command line in another pr
 
 ## Watching for changes
 
-With `--watch`, [src/watch.ts](src/watch.ts) runs the whole command again after each change, so that new, moved and deleted schemas need no special cases. What makes it fast is that it keeps the types of each schema, with a hash of every file that was read for it, and only compiles those with a file that changed.
+With `--watch`, [src/watch.ts](src/watch.ts) runs the whole command again after each change, so that new, moved and deleted schemas need no special cases. What makes it fast is that it keeps the types of each schema, with a hash of every file that was read for it, and only compiles those with a file that changed. It downloads an input that is a URL again and again, and runs the command if there is something new.
 
 ## How the output is laid out
 

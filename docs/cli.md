@@ -18,6 +18,9 @@ npx json2ts -i schemas/ -o types.d.ts
 
 # an OpenAPI file
 npx json2ts -i openapi.yaml -o api.ts
+
+# a URL, in quotes
+npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
 ```
 
 It prints the names of the types, to import:
@@ -38,13 +41,18 @@ A config file saves your inputs, outputs and options. `npx json2ts init` creates
 import {defineConfig} from 'json-schema-to-typescript'
 
 export default defineConfig([
-  // a file, a directory or a pattern
+  // a file, a directory, a pattern or a URL
   {input: 'schemas', output: 'src/types', additionalProperties: false},
+
+  {input: 'https://json.schemastore.org/prettierrc.json', output: 'src/prettier.d.ts'},
 
   // or a function that returns a schema
   {
-    input: async () => (await fetch('https://json.schemastore.org/prettierrc.json')).json(),
-    output: 'src/prettier.d.ts',
+    input: async () => {
+      const headers = {authorization: `Bearer ${process.env.API_TOKEN}`}
+      return (await fetch('https://example.com/user.json', {headers})).json()
+    },
+    output: 'src/user.d.ts',
   },
 ])
 ```
@@ -80,6 +88,21 @@ Put the config file in Vite's `root`, or in the directory where you run Vite.
 ### Without the config file
 
 If you pass an input or any other flag, `json2ts` ignores the config file. For standard input, pass a dash: `cat foo.json | npx json2ts - > foo.d.ts`.
+
+## A schema at a URL
+
+`json2ts` can read the schema from a server, also one on your own machine:
+
+```sh
+npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts --watch
+```
+
+- With `--watch`, it asks the server again every few seconds. If the server restarts, it keeps the types and tries again.
+- `--check` fails if the server doesn't answer.
+- A URL can contain a password or a key, as in `https://user:password@example.com/schema.json?key=123`. Errors and types never show those parts.
+- Other URLs in a `$ref` don't get the password or the key. To send a token to those too, use your own [`read` function](options.md#refs-to-other-files).
+- A `$ref` or a redirect to localhost or a private network [needs an option](options.md#refs-to-localhost).
+- The input has to be one schema. You can't combine a URL with `--imports`, or with a directory as `--cwd`.
 
 ## Mistakes in a schema
 
@@ -129,7 +152,7 @@ $ npm run types:watch
 14:02:35 Updated types/person.d.ts (34 ms)
 ```
 
-When you delete a schema, it deletes the types too. Restart it when your Prettier config or a schema at a URL changes.
+When you delete a schema, it deletes the types too. Restart it when your Prettier config changes, or a URL in a `$ref`.
 
 For the second, `--check` writes nothing, and fails if a file is missing or out of date:
 

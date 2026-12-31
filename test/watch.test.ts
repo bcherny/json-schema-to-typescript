@@ -414,7 +414,7 @@ suite('--watch', () => {
       expect(status).toBe(1)
       return stderr
     }
-    expect(fail()).toContain('--watch needs a file, a directory or a quoted glob')
+    expect(fail()).toContain('--watch needs a file, a directory, a quoted glob or a URL')
     expect(fail('-i', 'a.json')).toContain('--watch needs an output path')
     expect(fail('-i', 'none', '-o', 'types')).toContain('There is no "none" to watch')
     expect(fail('-i', 'none/*.json', '-o', 'types')).toContain('There is no "none" to watch')
