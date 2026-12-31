@@ -5,7 +5,7 @@ import {findJSONError, Range, SourceText} from './locate'
 import {fs, path as paths} from './node'
 import {isPlainObject} from './objects'
 import {type ApiKind, isOpenAPI, kindIn} from './openapi'
-import {decodeSegment, splitRef} from './pointer'
+import {decodeSegment, isWebAddress, splitRef} from './pointer'
 import {describeValue} from './resolver'
 import {JSONSchema, LinkedJSONSchema} from './types/JSONSchema'
 import {
@@ -121,7 +121,7 @@ function rangeOf({file, path, range}: Mistake): Range | undefined {
 }
 
 function toFile(path: string, text: string, directory = paths.dirname(path)): File {
-  const name = paths.relative('', path)
+  const name = isWebAddress(path) ? path : paths.relative('', path)
   return {
     path,
     name: path === '' ? '<stdin>' : name.startsWith('..') ? path : name,

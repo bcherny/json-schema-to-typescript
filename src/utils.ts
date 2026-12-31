@@ -9,7 +9,7 @@ import {
 import {isPlainObject} from './objects'
 import {patternsFor} from './patterns'
 import {jsYaml, jsYaml4Schema} from './yaml'
-import {decodePercent, decodeSegment} from './pointer'
+import {decodePercent, decodeSegment, isWebAddress} from './pointer'
 import {isVerbose, path, stderr, stdout, styleText} from './node'
 import {JSONSchema4} from 'json-schema'
 import type {Options} from './'
@@ -685,12 +685,13 @@ const YAML_KEY = new RegExp(
 
 export function parseFileAsJSONSchema(filename: string | null, contents: string): JSONSchema4 {
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
-  // (standard input has no name to go by. An error in what starts like JSON is best explained as one in JSON)
+  // (standard input has no name to go by, and a URL often has no extension. An error in what starts like JSON is best explained as one in JSON)
   const isYAML =
-    filename == null
+    filename == null || isWebAddress(filename)
       ? !/^\s*[{[<]/.test(contents) && YAML_KEY.test(contents)
       : filename.endsWith('.yaml') || filename.endsWith('.yml')
-  const source = filename == null ? 'from standard input' : `in file "${filename}"`
+  const source =
+    filename == null ? 'from standard input' : isWebAddress(filename) ? `at "${filename}"` : `in file "${filename}"`
   if (isYAML) {
     const yaml = jsYaml()
     const load = (text: string) => yaml.load(text, {schema: jsYaml4Schema(yaml)}) as JSONSchema4

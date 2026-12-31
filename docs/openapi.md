@@ -93,6 +93,8 @@ npm install --save-dev json-schema-to-typescript
 npx json2ts -i openapi.yaml -o api.ts --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
 ```
 
+The input can also be [a URL](cli.md#a-schema-at-a-url), such as `http://localhost:3000/openapi.json`.
+
 The two flags keep the types close to what you had. Without them, the types follow the file more closely:
 
 - A list with `"minItems": 1` becomes `[T, ...T[]]`, so TypeScript reports an empty list.

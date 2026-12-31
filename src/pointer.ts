@@ -72,3 +72,23 @@ export function locationOf(reference: string, from?: string): string {
 function toUrl(path: string): string {
   return /^[a-z][a-z\d+.-]+:/i.test(path) ? path : `file://${path.replace(/^(?!\/)/, '/')}`
 }
+
+/** Whether an input is to be downloaded */
+export function isWebAddress(path: string | null | undefined): boolean {
+  return !!path && /^https?:\/\//i.test(path)
+}
+
+/** The address without what can hold a key: the name and password, and all that is after the path */
+export function withoutSecrets(address: string): string {
+  if (isWebAddress(address) && URL.canParse(address)) {
+    const {origin, pathname} = new URL(address)
+    return origin + pathname
+  }
+  return address
+}
+
+/** A path or an address as errors show it */
+export function toShown(location: string): string {
+  const shown = withoutSecrets(location)
+  return isWebAddress(location) && location.includes('?') ? `${shown}?…` : shown
+}

@@ -16,6 +16,7 @@ import {glob} from 'tinyglobby'
 import {fileURLToPath} from 'url'
 import {OnlyListens} from './files'
 import type {Options} from './index'
+import {toShown} from './pointer'
 
 /*
  * `json2ts --watch`: does what the command does without it, again and again. Each run lists and checks all schemas, so
@@ -53,6 +54,25 @@ const RECHECK_MS = process.platform === 'darwin' ? 200 : undefined
 /** Limits of the system. After any other error there is just nothing to watch, and reading the file says why */
 const FATAL_CODES = ['EMFILE', 'ENFILE', 'ENOSPC', 'ENOSYS', 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM']
 
+/** How long to wait between two downloads of a URL. Longer for one that takes long, to be no burden */
+const POLL_MS = 3000
+const POLL_FACTOR = 10
+/** A server restarts whenever its code is saved. So it counts only once it has given the same error this many times */
+const MAX_FAILURES = 3
+
+/** What is at a URL: `text`, or else `error` */
+interface Page {
+  read: () => Promise<string>
+  text?: string
+  error?: Error
+  /** Counts up each time that it changes */
+  version: number
+  /** The last error, and how often it came in a row */
+  failure?: string
+  failures: number
+  timer?: NodeJS.Timeout
+}
+
 /** The schemas that are compiled together (one, without `--imports`), and the paths for their types */
 type Files = readonly (readonly [schema: string, output: string])[]
 
@@ -61,7 +81,7 @@ interface Compiled {
   files: Files
   result?: unknown
   error?: unknown
-  /** What was in the files that it read, or tried to: `fingerprint`, by absolute path */
+  /** What was in the files that it read, or tried to: `fingerprint`, by absolute path or URL */
   read: Map<string, string>
   /** Whether it also needed a URL. Then the same files can give something else the next time */
   isOnline: boolean
@@ -86,6 +106,10 @@ export class Watcher {
   private wantedBefore = new Map<string, Names>()
   /** Why watching isn't possible, such as a limit of the system */
   private fatal: Error | undefined
+
+  /** By URL. The system can't watch those, so they are downloaded again and again */
+  private readonly pages = new Map<string, Page>()
+  private readonly wantedPages = new Set<string>()
 
   /** When the first and the last change came that no run has seen */
   private firstChange: number | undefined
@@ -155,6 +179,7 @@ export class Watcher {
       this.current = new Set()
       this.wantedBefore = this.wanted
       this.wanted = new Map()
+      this.wantedPages.clear()
       let thrown: {error: unknown} | undefined
       try {
         await run()
@@ -162,6 +187,12 @@ export class Watcher {
         this.isAnyDifferent ||= [...this.compiled.keys()].some(_ => !this.used.has(_))
         this.compiled = this.used
         this.removeOldOutputs()
+        for (const [url, page] of this.pages) {
+          if (!this.wantedPages.has(url)) {
+            clearTimeout(page.timer)
+            this.pages.delete(url)
+          }
+        }
       } catch (error) {
         if (!this.isStarted && !this.goesOn) {
           throw error
@@ -181,7 +212,7 @@ export class Watcher {
       if (thrown || [...this.used.values()].some(_ => _.error !== undefined && !_.isErrorTold)) {
         await sleep(ERROR_WAIT_MS)
       }
-      if (!this.watchers.size) {
+      if (!this.watchers.size && !this.pages.size) {
         this.fatal ??= new Error('The system does not let json2ts watch any of the folders that the schemas are in.')
       }
       if (this.fatal) {
@@ -246,6 +277,69 @@ export class Watcher {
     } catch {
       return undefined
     }
+  }
+
+  /** Has the next runs follow what is at a URL. Until it changes, they get the same from `textAt` */
+  async watchUrl(url: string, read: () => Promise<string>): Promise<void> {
+    this.wantedPages.add(url)
+    const known = this.pages.get(url)
+    if (known) {
+      known.read = read
+      return
+    }
+    const page: Page = {read, version: 0, failures: 0}
+    this.pages.set(url, page)
+    const start = performance.now()
+    try {
+      page.text = await read()
+    } catch (error) {
+      page.error = error as Error
+    }
+    this.poll(url, page, performance.now() - start)
+  }
+
+  /** What was at a URL when it was last downloaded. Throws if it couldn't be */
+  textAt(url: string): string {
+    const {text, error} = this.pages.get(url)!
+    if (error) {
+      throw error
+    }
+    return text!
+  }
+
+  /** @param duration how long the last download took */
+  private poll(url: string, page: Page, duration: number): void {
+    if (this.pages.get(url) !== page) {
+      return // (no longer wanted)
+    }
+    page.timer = setTimeout(
+      async () => {
+        const start = performance.now()
+        const before = page.version
+        try {
+          const text = await page.read()
+          page.failures = 0
+          if (page.error || page.text !== text) {
+            page.text = text
+            page.error = undefined
+            page.version++
+          }
+        } catch (error) {
+          const failure = String(error)
+          page.failures = page.failure === failure ? page.failures + 1 : 1
+          page.failure = failure
+          if (page.failures === MAX_FAILURES && String(page.error) !== failure) {
+            page.error = error as Error
+            page.version++
+          }
+        }
+        if (page.version !== before && this.pages.get(url) === page) {
+          this.onChange(url)
+        }
+        this.poll(url, page, performance.now() - start)
+      },
+      Math.max(POLL_MS, duration * POLL_FACTOR),
+    )
   }
 
   /** Watches each directory that files matching a glob can be in. `base` is where the glob starts from */
@@ -329,7 +423,10 @@ export class Watcher {
 
   /** Whether a file that was read for it was saved, even if that made no difference */
   private hasChanged({read}: Compiled): boolean {
-    return this.changedBefore.has(undefined) || [...read.keys()].some(_ => this.changedBefore.has(this.watchPath(_)))
+    return (
+      this.changedBefore.has(undefined) ||
+      [...read.keys()].some(_ => this.changedBefore.has(this.pages.has(_) ? _ : this.watchPath(_)))
+    )
   }
 
   private async compileAgain(
@@ -344,7 +441,7 @@ export class Watcher {
         compiled.read.set(file, this.fingerprint(file))
       }
     }
-    files.forEach(([schema]) => onRead(resolve(schema)))
+    files.forEach(([schema]) => onRead(this.pages.has(schema) ? schema : resolve(schema)))
     const listener = new ReadListener(onRead, () => (compiled.isOnline = true))
     const {$refOptions} = options
     const resolvers = $refOptions?.resolve ?? {}
@@ -434,7 +531,7 @@ export class Watcher {
         failed.length &&
         (failed[0].files.length > 1
           ? 'because of the error above'
-          : `errors in ${nameOrCount(new Set(failed.map(_ => _.files[0][0])), 'schemas')}`)
+          : `errors in ${nameOrCount(new Set(failed.map(_ => toShown(_.files[0][0]))), 'schemas')}`)
       const line = [done, because].filter(Boolean).join(', ')
       console.log(
         `${new Date().toTimeString().slice(0, 8)} ${line[0].toUpperCase()}${line.slice(1)} (${Math.round(duration)} ms)` +
@@ -568,6 +665,10 @@ export class Watcher {
 
   /** Tells whether a file has changed. (By its contents: times are too coarse for two changes in a row) */
   private fingerprint(file: string): string {
+    const page = this.pages.get(file)
+    if (page) {
+      return String(page.version)
+    }
     const real = this.watchPath(file)
     if (real !== undefined) {
       this.warnIfUnwatchable(dirname(real))

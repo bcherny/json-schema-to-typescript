@@ -11,7 +11,15 @@ import {
 import {type ApiKind, isApiKind, isDescribing, isOpenAPI, kindIn, mergeMarks} from './openapi'
 import {carryDefaults} from './defaults'
 import {isDeepEqual} from './objects'
-import {decodePercent, decodeSegment, encodeSegment, inDocumentPointerValue, locationOf, splitRef} from './pointer'
+import {
+  decodePercent,
+  decodeSegment,
+  encodeSegment,
+  inDocumentPointerValue,
+  locationOf,
+  splitRef,
+  toShown,
+} from './pointer'
 import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
@@ -482,7 +490,7 @@ export async function linkReferences(
     }
     // Whoever serves a schema should not get to read the files of who compiles it
     return !isLocal(document.location) && isLocal(location)
-      ? `to a local file, as it is in ${document.location}`
+      ? `to a local file, as it is in ${toShown(document.location)}`
       : undefined
   }
 

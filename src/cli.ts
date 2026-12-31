@@ -30,10 +30,12 @@ import {
   readSchemaFile,
   ValidationError,
 } from './index'
+import {readAddress} from './files'
 import {allOrMistakes, didYouMean, hasNoKeywords, isUntypedOpenAPI, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {assertCanHoldCode, hasCode, validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
+import {isWebAddress, toShown} from './pointer'
 import {styleFor} from './prettierConfig'
 import {
   error,
@@ -233,7 +235,7 @@ async function main(argv: minimist.ParsedArgs) {
       }
       if (values.length > 1) {
         throw new UsageError(
-          `--${flag} (-${flag[0]}) was given more than once (${values.join(', ')}); it takes one path (a directory${flag === 'input' ? ' or quoted glob' : ''} for several schemas)`,
+          `--${flag} (-${flag[0]}) was given more than once (${values.map(_ => toShown(String(_))).join(', ')}); it takes one path (a directory${flag === 'input' ? ' or quoted glob' : ''} for several schemas)`,
         )
       }
     }
@@ -268,7 +270,7 @@ async function main(argv: minimist.ParsedArgs) {
       (argv.output !== undefined && argv._.length > 1)
     ) {
       throw new UsageError(
-        `Unexpected extra argument(s): ${argv._.join(', ')}. json-schema-to-typescript accepts at most one input path and one output path. If you passed a glob to --input, quote it (e.g. -i "schemas/**/*.json") so your shell doesn't expand it first.`,
+        `Unexpected extra argument(s): ${argv._.map(toShown).join(', ')}. json-schema-to-typescript accepts at most one input path and one output path. If you passed a glob to --input, quote it (e.g. -i "schemas/**/*.json") so your shell doesn't expand it first.`,
       )
     }
 
@@ -326,7 +328,7 @@ function inputCompiler(
   if (argv.imports) {
     if (!ISGLOB && !ISDIR) {
       throw new UsageError(
-        `--imports compiles a directory or glob of schemas together, importing shared types between the output files; ${argIn ? `"${argIn}" is not a directory, and ` : ''}a single input file has no other file to import from.`,
+        `--imports compiles a directory or glob of schemas together, importing shared types between the output files; ${argIn ? `"${toShown(argIn)}" is not a directory, and ` : ''}a single input file has no other file to import from.`,
       )
     }
     if (!argOut || isOneFile(argOut)) {
@@ -546,7 +548,7 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
     if (typeof input === 'function') {
       return () => processFunction(entry as FunctionConfig, configName)
     }
-    if (watcher) {
+    if (watcher && !isWebAddress(input)) {
       watcher.watchPath(input) // (it may not be there yet)
       const path = isGlob(input) ? globBase(input) : input
       if (mayBeEmpty() && !existsSync(path)) {
@@ -641,18 +643,25 @@ function printError(e: unknown): void {
 
 /** (`(group)` and `[id]` are also the names of folders. And isDynamicPattern misses the star of `\{a,b\}/*`) */
 function isGlob(path: string | undefined): path is string {
-  return !!path && !existsSync(path) && (loadGlob().isDynamicPattern(path) || /(?<!\\)[*?]/.test(path))
+  return (
+    !!path &&
+    !isWebAddress(path) &&
+    !existsSync(path) &&
+    (loadGlob().isDynamicPattern(path) || /(?<!\\)[*?]/.test(path))
+  )
 }
 
 function assertWatchable(argIn: string | undefined, argOut: string | undefined): void {
   const path = isGlob(argIn) ? globBase(argIn) : argIn
-  if (path && !existsSync(path)) {
-    throw new UsageError(`There is no "${path}" to watch.`)
-  }
-  if (!path || !(isDir(path) || statSync(path).isFile())) {
-    throw new UsageError(
-      '--watch needs a file, a directory or a quoted glob to watch: standard input is read only once.',
-    )
+  if (!isWebAddress(path)) {
+    if (path && !existsSync(path)) {
+      throw new UsageError(`There is no "${path}" to watch.`)
+    }
+    if (!path || !(isDir(path) || statSync(path).isFile())) {
+      throw new UsageError(
+        '--watch needs a file, a directory, a quoted glob or a URL to watch: standard input is read only once.',
+      )
+    }
   }
   if (!argOut) {
     throw new UsageError('--watch needs an output path (--output) to keep up to date.')
@@ -711,6 +720,9 @@ function isWithin(directory: string, path: string): boolean {
 }
 
 async function processSingleFile(argIn: string, argOut: string | undefined, argv: Partial<Options>): Promise<Compiled> {
+  if (watcher && isWebAddress(argIn)) {
+    await watcher.watchUrl(argIn, () => readAddress(argIn, argv.$refOptions))
+  }
   const result = await compileOne(argIn, argOut, argv)
   return {results: result === undefined ? [] : [[result, argOut] as const], inputs: argIn ? [argIn] : []}
 }
@@ -1156,18 +1168,35 @@ function compileOne(
   return watcher ? watcher.compile([[file, outputPath!]], argv, compile) : compile(argv)
 }
 
+async function readInput(argIn: string, argv: Partial<Options>): Promise<string> {
+  if (!isWebAddress(argIn)) {
+    return argIn ? readSchemaFile(argIn) : readStream(process.stdin)
+  }
+  if (watcher) {
+    return watcher.textAt(argIn)
+  }
+  try {
+    return await readAddress(argIn, argv.$refOptions)
+  } catch (e) {
+    if (isCheck && isUserError(e)) {
+      e.message += ' Without it, --check has nothing to compare your types with.'
+    }
+    throw e
+  }
+}
+
 async function processFile(argIn: string, outputPath: string | undefined, argv: Partial<Options>): Promise<string> {
   // When writing to stdout, the Prettier config is the one for the .d.ts next to
   // the input (stdin: <cwd>/stdin.d.ts).
   const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
   const options = {...argv, style: await styleFor(configPath, argv)}
-  const text = argIn ? readSchemaFile(argIn) : await readStream(process.stdin)
+  const text = await readInput(argIn, argv)
   const result = await compileText(text, argIn || null, options).catch(e =>
-    argIn && isStackOverflow(e) ? throwNamed(e, argIn) : Promise.reject(e),
+    argIn && isStackOverflow(e) ? throwNamed(e, toShown(argIn)) : Promise.reject(e),
   )
   // (parsing a large file again takes a while. After a long name, the type is on the next line)
   if (/=\s+(any|unknown);?$/m.test(result)) {
-    warnIfNoSchema(argIn ? `"${argIn}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
+    warnIfNoSchema(argIn ? `"${toShown(argIn)}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
   }
   return result
 }
@@ -1252,7 +1281,8 @@ Usage: json2ts [--input, -i] [IN_FILE] [--output, -o] [OUT_FILE] [OPTIONS]
 
 With no IN_FILE and no json2ts.config.ts, or with -, read standard input.
 With no OUT_FILE, write to standard output.
-IN_FILE is a JSON Schema or an OpenAPI document, in JSON or YAML.
+IN_FILE is a JSON Schema or an OpenAPI document, in JSON or YAML. It can be a
+URL, also of your own machine, such as http://localhost:3000/openapi.json.
 When IN_FILE is a directory or a quoted glob, every matching schema is compiled:
 with --output DIR, one .d.ts file per schema is written under DIR, in the same
 folders as the schemas (below the part of the glob before its first wildcard);
@@ -1324,7 +1354,7 @@ Boolean values can be set to false using the 'no-' prefix.
       (--no-validateFormats: never)
   --watch
       Keep running, and update OUT_FILE when a schema or a file that it refers to
-      changes
+      changes. If IN_FILE is a URL, ask for it again every few seconds
 `,
   )
 }

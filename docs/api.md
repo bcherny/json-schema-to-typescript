@@ -7,6 +7,9 @@ import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
 // a file
 writeFileSync('foo.d.ts', await compileFromFile('foo.json'))
 
+// a URL, also on your own machine
+writeFileSync('api.ts', await compileFromFile('http://localhost:3000/openapi.json'))
+
 // a schema. The name of the type is Person, unless the schema has a `title`
 const schema = {type: 'object', properties: {age: {type: 'integer'}}}
 const ts = await compile(schema, 'Person', {additionalProperties: false})
@@ -46,6 +49,6 @@ const ts = await compile({type: 'object', properties: {pet: {$ref: 'pet.json'}}}
 })
 ```
 
-- `compileFromFile` and `compileFiles` read files, so they only work in Node.js.
+- `compileFiles` only works in Node.js, because it reads files. `compileFromFile` only takes a URL.
 - If a schema refers to another site, that site has to [allow it](https://developer.mozilla.org/docs/Web/HTTP/Guides/CORS). Of the [options for downloads](options.md#refs-to-other-files), only `headers` and `timeout` work.
 - A large schema can freeze the page for a moment, unless you compile in a [web worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API), as the [playground](https://github.com/bcherny/json-schema-to-typescript/tree/master/playground) does.

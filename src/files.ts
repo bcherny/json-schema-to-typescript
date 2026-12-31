@@ -1,6 +1,7 @@
 import {download, DownloadOptions} from './download'
 import {builtin, fileURLToPath, fs, path} from './node'
-import {hasOwn, parseYAML, RefError} from './utils'
+import {toShown} from './pointer'
+import {hasOwn, parseYAML, RefError, UserReferenceError} from './utils'
 
 /*
  * Reads and parses the files and URLs that `$ref`s lead to. Users can add their own ways to do either, or change
@@ -159,8 +160,8 @@ export async function readDocument(
 ): Promise<{url: string; data: unknown; document: unknown}> {
   // (on Windows, `C:/x` or `//server/x`)
   const url = location.replace(/^file:(?:\/\/\/(?=[a-z]:)|\/\/(?=\/))?/i, '')
-  const file: FileInfo = {url, extension: /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''}
-  const path = toPath(location)
+  const file: FileInfo = {url, extension: extensionOf(url)}
+  const path = toShown(toPath(location))
 
   const resolvers = inUse(RESOLVERS, resolve).filter(_ => matches(_, _.canRead, file))
   if (!resolvers.length) {
@@ -195,6 +196,54 @@ export async function readDocument(
     },
   )
   return {url, data, document}
+}
+
+function extensionOf(url: string): string {
+  return /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''
+}
+
+/**
+ * The text at an address that the user gave as the input, and that can be on their own machine. Read in the same way
+ * as what a `$ref` leads to, or else a token for one would have to be passed in another way.
+ */
+export async function readAddress(address: string, {resolve}: RefOptions = {}): Promise<string> {
+  const fail = (reason: string): never => {
+    throw new UserReferenceError(`Unable to read "${toShown(address)}": ${reason}`)
+  }
+  if (!URL.canParse(address)) {
+    throw new UserReferenceError('Unable to read the input: it starts like a URL, but it is not a valid one.')
+  }
+  const {href} = new URL(address)
+  const url = href.replace(/#.*/, '')
+  const file: FileInfo = {url, extension: extensionOf(url)}
+  // (`http: false` is about what schemas lead to)
+  const options = {...resolve, http: resolve?.http || true}
+  const resolvers = inUse(RESOLVERS, options).filter(_ => !_[OnlyListens] && matches(_, _.canRead, file))
+  const data = await firstOf(resolvers, async _ => {
+    const isDownload = _.read === RESOLVERS.http.read
+    return (
+      (isDownload && builtin ? download(url, _ as DownloadOptions, true) : call(_, _.read, file)) ??
+      Promise.reject(new Error('there is nothing'))
+    )
+  }).catch(error => fail(whyUnread(error)))
+  const text = textOf(data)
+  if (typeof text !== 'string') {
+    return JSON.stringify(text)
+  }
+  return /^\uFEFF?\s*</.test(text) ? fail('it is a web page or XML, and not a schema.') : text
+}
+
+/** (without the error itself, which can have the whole address in it) */
+function whyUnread(error: unknown): string {
+  const {code} = error as NodeJS.ErrnoException
+  switch (code) {
+    case 'ECONNREFUSED':
+      return 'nothing answers there (ECONNREFUSED). Is the server running?'
+    case 'ENOTFOUND':
+      return 'there is no site with that name (ENOTFOUND).'
+    default:
+      return messageOf(error)
+  }
 }
 
 /** The built-in plugins as the options have them, and the user's own */

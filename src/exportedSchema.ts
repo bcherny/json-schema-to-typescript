@@ -1,6 +1,6 @@
 import {JSON_DATA_KEYWORDS, KEYWORDS} from './keywords'
 import {isPlainObject} from './objects'
-import {decodePercent, decodeSegment, splitRef} from './pointer'
+import {decodePercent, decodeSegment, splitRef, toShown} from './pointer'
 import {canStandAlone, Document, HOLDS, Kind, Linked, looksLikeSchema, Reference, Target} from './references'
 import {hasOwn, isOpaque, setOwn, stripSchemaExtension, UserError} from './utils'
 
@@ -290,7 +290,7 @@ class Bundler {
     const key = from !== undefined && to !== undefined && Object.keys(node).find(_ => isMistake(_, node[_], from, to))
     if (key) {
       throw new UserError(
-        `Unable to export the schema: "${this.document.location}", which a $ref leads to, is written for another draft of JSON Schema, where "${key}" is something else. Use the same "$schema" in both files.`,
+        `Unable to export the schema: "${toShown(this.document.location)}", which a $ref leads to, is written for another draft of JSON Schema, where "${key}" is something else. Use the same "$schema" in both files.`,
       )
     }
   }

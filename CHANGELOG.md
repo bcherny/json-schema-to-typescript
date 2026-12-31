@@ -4,6 +4,14 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.4.0
+
+- **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) (#PR).
+
+  ```sh
+  npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
+  ```
+
 ## 18.3.0
 
 - **Use a generated validator as a tool for an AI model.** Pass `--validators` and `--exportSchema` together, and the [AI SDK](https://ai-sdk.dev) and version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) take `Person` as it is. They tell the model what the input looks like, check it, and know its type. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#tools-for-ai-models) ([#1042](https://github.com/bcherny/json-schema-to-typescript/pull/1042)).

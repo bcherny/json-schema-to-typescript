@@ -9,7 +9,7 @@ import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
-import type {RefOptions} from './files'
+import {readAddress, type RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {
@@ -22,6 +22,7 @@ import {
   SchemaSet,
 } from './resolver'
 import {isOpenAPI} from './openapi'
+import {isWebAddress, withoutSecrets} from './pointer'
 import {isUrl} from './references'
 import {
   cloneDeepPlain,
@@ -211,27 +212,56 @@ export const DEFAULT_OPTIONS: Options = {
   validateFormats: undefined,
 }
 
+/**
+ * @param filename the path of a schema, or its URL. That can be on your own machine, such as
+ * `http://localhost:3000/openapi.json`
+ */
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
-  return compileText(readSchemaFile(filename), filename, options)
+  const text = isWebAddress(filename) ? await readAddress(filename, options.$refOptions) : readSchemaFile(filename)
+  return compileText(text, filename, options)
 }
 
 /**
- * Compiles what was read from a file, or from standard input if `filename` is null
+ * Compiles what was read from a file or URL, or from standard input if `filename` is null
  *
  * @internal
  */
 export async function compileText(text: string, filename: string | null, options: Partial<Options>): Promise<string> {
   // $refs are relative to the directory of the file, unless the user passed a `cwd` (see #324)
-  const cwd = filename === null ? DEFAULT_OPTIONS.cwd : path.dirname(path.resolve(filename))
+  let cwd = filename === null ? DEFAULT_OPTIONS.cwd : path.dirname(path.resolve(filename))
+  let file = filename && path.resolve(filename)
+  if (filename !== null && isWebAddress(filename)) {
+    if (options.cwd !== undefined && !isWebAddress(options.cwd)) {
+      // (it could then read the files in there)
+      throw new UserError(
+        "The option cwd can't be a directory if the schema is at a URL: its $refs lead to other URLs.",
+      )
+    }
+    // From here on, the address has nothing secret in it that could get into an error or the output
+    filename = file = withoutSecrets(filename)
+    cwd = new URL('.', file).href
+    options = withInput(options, file, text)
+  }
   const allOptions = {cwd, ...options}
   try {
     const schema = parseFileAsJSONSchema(filename, text)
     // (standard input has no name, so it gets the one that other schemas without one get)
     const name = filename === null ? 'NoName' : stripExtension(filename)
-    return await compileDocument(schema, name, allOptions, {file: filename ?? undefined})
+    return await compileDocument(schema, name, allOptions, {file: file ?? undefined})
   } catch (e) {
-    throw explain(e, filename && path.resolve(filename), text, allOptions)
+    throw explain(e, file, text, allOptions)
   }
+}
+
+/**
+ * Has `$ref`s that lead back to the input (`person.json#/definitions/a` in `person.json`) read it from memory. It may
+ * be in a private network, or need a key. (No functions, as options with one switch off the reuse of work)
+ */
+function withInput(options: Partial<Options>, address: string, text: string): Partial<Options> {
+  const {$refOptions} = options
+  const canRead = new RegExp(`^${address.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`)
+  const input = {order: Number.MIN_SAFE_INTEGER, canRead, read: text}
+  return {...options, $refOptions: {...$refOptions, resolve: {...$refOptions?.resolve, [' input']: input}}}
 }
 
 /**
@@ -294,6 +324,9 @@ function compileSet(
   options: Partial<Options>,
   isOneFile = false,
 ): Promise<Module[]> {
+  if (members.some(_ => isWebAddress(_.name))) {
+    throw new UserError('Only files can be compiled together. Compile a schema that is at a URL by itself.')
+  }
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
   return allOrMistakes(
@@ -409,7 +442,7 @@ export async function compileDocument(
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
-      : {paths: [path.resolve(file)], areKnown: true}
+      : {paths: [isWebAddress(file) ? file : path.resolve(file)], areKnown: true}
   return compileToAST(
     clone(),
     file === undefined ? stripSchemaExtension(name ?? '') : name,
