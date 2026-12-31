@@ -516,6 +516,27 @@ suite('components', () => {
     expect(declarationOf(await schemasOf(schemas, {additionalProperties: true}), 'A')).toContain('[k: string]: unknown')
   })
 
+  test('an empty list of properties is none', async () => {
+    const schemas = {
+      Any: {type: 'object', properties: {}},
+      Untyped: {properties: {}},
+      None: {type: 'object', properties: {}, additionalProperties: false},
+      Part: {
+        allOf: [
+          {type: 'object', properties: {}},
+          {type: 'object', properties: {a: {type: 'string'}}},
+        ],
+      },
+      Either: {properties: {}, oneOf: [{type: 'string'}, {type: 'number'}]},
+    }
+    const output = await schemasOf(schemas)
+    expect(declarationOf(output, 'Any')).toBe('export interface Any {\n  [k: string]: unknown;\n}')
+    expect(declarationOf(output, 'Untyped')).toBe('export interface Untyped {\n  [k: string]: unknown;\n}')
+    expect(declarationOf(output, 'None')).toBe('export interface None {\n  [k: string]: never;\n}')
+    expect(declarationOf(output, 'Part')).toContain('a?: string;')
+    expect(declarationOf(output, 'Either')).toBe('export type Either = string | number;')
+  })
+
   // https://spec.openapis.org/oas/v3.0.4.html#fixed-fields-20 and https://spec.openapis.org/oas/v3.1.1.html#schema-object
   test('null in 3.0 and in 3.1', async () => {
     const old = {A: {type: 'string', nullable: true}, B: {type: 'object', properties: {a: REF('A')}}}
@@ -702,6 +723,50 @@ suite('discriminators', () => {
       ),
     ).toEqual([])
     expect(errorsIn(output, `import type {Lion} from './api'\nexport const l: Lion['kind'] = 'cat'`)).toHaveLength(1)
+  })
+
+  // https://github.com/Azure/autorest/blob/main/docs/extensions/readme.md#x-ms-discriminator-value
+  test('the value that a schema says is its own, as in the documents of Azure', async () => {
+    const value = (_: string) => ({'x-ms-discriminator-value': _})
+    const schemas = {
+      Event: {...kind(), discriminator: {propertyName: 'kind'}},
+      Started: {allOf: [REF('Event')], ...value('App/Started')},
+      Failed: {allOf: [REF('Started')], ...value('App/Failed')},
+      Other: {allOf: [REF('Event')]},
+      Cat: {...kind(), ...value('#cat')},
+      Dog: {...kind(), ...value('#dog')},
+      Pet: {
+        oneOf: [REF('Cat'), REF('Dog')],
+        discriminator: {propertyName: 'kind', mapping: {dog: '#/components/schemas/Dog'}},
+      },
+    }
+    const output = await typesOf(schemas)
+    const code = `import type {Cat, Dog, Failed, Other, Started} from './api'
+      type Same<A, B> = [A, B] extends [B, A] ? true : false
+      export const all: [
+        Same<Started['kind'], 'App/Started' | 'App/Failed'>,
+        Same<Failed['kind'], 'App/Failed'>,
+        Same<Other['kind'], 'Other'>,
+        Same<Cat['kind'], '#cat'>,
+        Same<Dog['kind'], 'dog'>,
+      ] = [true, true, true, true, true]`
+    expect(errorsIn(output, code)).toEqual([])
+    const {Failed} = loadValidators(await generate({components: {schemas}}, {validators: true}))
+    expect(['App/Failed', 'Failed'].map(kind => Failed.is({kind}))).toEqual([true, false])
+  })
+
+  test('one for a property that is no string has no values', async () => {
+    const output = await typesOf({
+      Page: {
+        type: 'object',
+        required: ['content'],
+        properties: {content: {type: 'array', items: {}}},
+        discriminator: {propertyName: 'content'},
+      },
+      Pets: {allOf: [REF('Page'), {type: 'object', properties: {content: {type: 'array', items: {type: 'number'}}}}]},
+    })
+    expect(errorsIn(output, `import type {Pets} from './api'\nexport const _: Pets = {content: [1]}`)).toEqual([])
+    expect(output).not.toContain('"Pets"')
   })
 
   test('what a schema says itself comes first', async () => {
