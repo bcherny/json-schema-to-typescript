@@ -10,6 +10,11 @@ const CLI = resolve('dist/src/cli.js')
 const suite = hasOnly() ? describe.skip : describe
 const schema = (type: string, title = 'Foo') => JSON.stringify({title, type})
 
+/** Whether Windows refused something because another process has the file open, or is removing it */
+const isWindowsBusy = (error: unknown) =>
+  process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM'
+const isGone = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT' || isWindowsBusy(error)
+
 /** `json2ts --watch` in a folder of its own */
 class Project {
   readonly top = mkdtempSync(join(tmpdir(), 'json2ts-watch-'))
@@ -27,7 +32,27 @@ class Project {
     writeFileSync(this.path(path), text)
   }
   read(path: string): string {
-    return existsSync(this.path(path)) ? readFileSync(this.path(path), 'utf-8') : ''
+    try {
+      return readFileSync(this.path(path), 'utf-8')
+    } catch (error) {
+      // (`--watch` may be removing it at this moment, also right after a look at whether it exists)
+      if (isGone(error)) {
+        return ''
+      }
+      throw error
+    }
+  }
+  /** Windows refuses this for as long as `--watch` reads one of the files, so try again for a while, as editors do */
+  rename(from: string, to: string): void {
+    for (const start = Date.now(); ; Bun.sleepSync(5)) {
+      try {
+        return renameSync(this.path(from), this.path(to))
+      } catch (error) {
+        if (!isWindowsBusy(error) || Date.now() - start > 2_000) {
+          throw error
+        }
+      }
+    }
   }
   async start(...args: string[]): Promise<void> {
     this.child = spawn('node', [CLI, ...args, '--watch'], {cwd: this.top})
@@ -86,7 +111,7 @@ suite('--watch', () => {
     await p.types('types/v1/deep/c.d.ts', 'number')
 
     // What was in the folder has moved with it, and is still watched
-    renameSync(p.path('schemas/v1'), p.path('schemas/v2'))
+    p.rename('schemas/v1', 'schemas/v2')
     await p.types('types/v2/deep/c.d.ts', 'number')
     await p.until(() => !existsSync(p.path('types/v1/deep/c.d.ts')))
     p.write('schemas/v2/deep/c.json', schema('boolean'))
@@ -188,7 +213,7 @@ suite('--watch', () => {
       p.write('schemas/a.json~', 'a backup')
       p.write('schemas/.a.json.swp', 'a lock')
       p.write('schemas/new', schema(type))
-      renameSync(p.path('schemas/new'), p.path('schemas/a.json'))
+      p.rename('schemas/new', 'schemas/a.json')
       await p.types('a.d.ts', type)
     }
     expect(p.output).not.toContain('error')
@@ -215,7 +240,7 @@ suite('--watch', () => {
     // The types move with their schemas, and are still ours
     p.write('schemas/v1/b.json', schema('string'))
     await p.types('schemas/v1/b.d.ts', 'string')
-    renameSync(p.path('schemas/v1'), p.path('schemas/v2'))
+    p.rename('schemas/v1', 'schemas/v2')
     p.write('schemas/a.json', schema('number'))
     await p.types('schemas/a.d.ts', 'number')
     p.write('schemas/v2/b.json', schema('number'))
@@ -260,7 +285,7 @@ suite('--watch', () => {
   test('survives the whole folder being replaced', async () => {
     const p = project({'schemas/a.json': schema('string')})
     await p.start('-i', 'schemas', '-o', 'types')
-    await p.prints('error', () => renameSync(p.path('schemas'), p.path('old')))
+    await p.prints('error', () => p.rename('schemas', 'old'))
     p.write('schemas/a.json', schema('number'))
     await p.types('types/a.d.ts', 'number')
     p.write('schemas/a.json', schema('boolean'))
@@ -278,9 +303,9 @@ suite('--watch', () => {
     if (process.platform === 'win32') {
       rmSync(p.path('shared'), {recursive: true})
     } else {
-      renameSync(p.path('shared'), p.path('old'))
+      p.rename('shared', 'old')
     }
-    renameSync(p.path('next'), p.path('shared'))
+    p.rename('next', 'shared')
     await p.types('types/a.d.ts', 'b?: 2')
     p.write('shared/more/b.json', '{"enum": [3]}')
     await p.types('types/a.d.ts', 'b?: 3')
@@ -315,7 +340,7 @@ suite('--watch', () => {
       symlinkSync('v1', p.path('current'))
       await p.start('-i', 'schemas', '-o', 'types')
       symlinkSync('v2', p.path('new'))
-      renameSync(p.path('new'), p.path('current'))
+      p.rename('new', 'current')
       await p.types('types/a.d.ts', 'b?: 2')
       p.write('v2/b.json', '{"enum": [3]}')
       await p.types('types/a.d.ts', 'b?: 3')
@@ -333,7 +358,7 @@ suite('--watch', () => {
       // (macOS lost some of those, depending on how many milliseconds were in between)
       for (let i = 1; i <= 24; i++) {
         symlinkSync(`v${i % 2}`, p.path('new'))
-        renameSync(p.path('new'), p.path('current'))
+        p.rename('new', 'current')
         await Bun.sleep(i * 2)
         p.write('schemas/c.json', `{"title": "C", "enum": [${i}]}`)
         await p.types('types/c.d.ts', `C = ${i};`)
