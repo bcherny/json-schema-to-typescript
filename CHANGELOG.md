@@ -51,6 +51,7 @@ It reads OpenAPI 3.0, 3.1 and 3.2, and works with TypeScript 7. With `--validato
 - **The docs are in the package.** Read the ones for your version, in `node_modules/json-schema-to-typescript/docs`.
 - **`json-schema-to-typescript` is a second name for the `json2ts` command,** also in a script of your `package.json`. Before, only `npx` knew it.
 - **The error "Maximum call stack size exceeded" names the likely cause** if that is a schema in its own `anyOf` or `oneOf`, such as `{"definitions": {"B": {"anyOf": [{"$ref": "#/definitions/B"}, …]}}}` ([#1030](https://github.com/bcherny/json-schema-to-typescript/pull/1030)).
+- **`allOf`, `anyOf` and `oneOf` must be lists.** A single schema in their place, as in `{"allOf": {"type": "string"}}`, crashed with `members.map is not a function`. The error now says the keyword must be a list of schemas.
 
 ## 18.1.0
 
