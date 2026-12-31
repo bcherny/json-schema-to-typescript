@@ -687,9 +687,9 @@ export function parseFileAsJSONSchema(filename: string | null, contents: string)
   contents = contents.replace(/^\uFEFF/, '') // (the byte order mark that some editors on Windows add)
   // (standard input has no name to go by, and a URL often has no extension. An error in what starts like JSON is best explained as one in JSON)
   const isYAML =
-    filename == null || isWebAddress(filename)
-      ? !/^\s*[{[<]/.test(contents) && YAML_KEY.test(contents)
-      : filename.endsWith('.yaml') || filename.endsWith('.yml')
+    filename?.endsWith('.yaml') ||
+    filename?.endsWith('.yml') ||
+    ((filename == null || isWebAddress(filename)) && !/^\s*[{[<]/.test(contents) && YAML_KEY.test(contents))
   const source =
     filename == null ? 'from standard input' : isWebAddress(filename) ? `at "${filename}"` : `in file "${filename}"`
   if (isYAML) {

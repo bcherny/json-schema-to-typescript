@@ -1,4 +1,4 @@
-import {download, DownloadOptions} from './download'
+import {download, DownloadOptions, HTTPError} from './download'
 import {builtin, fileURLToPath, fs, path} from './node'
 import {toShown} from './pointer'
 import {hasOwn, parseYAML, RefError, UserReferenceError} from './utils'
@@ -108,12 +108,20 @@ const RESOLVERS: Record<string, Resolver> = {
 
 /** For browsers, which don't have the modules of Node that `download` needs. They guard private networks themselves */
 async function fetchText(url: string, {headers, timeout = 60_000}: DownloadOptions): Promise<string> {
-  const response = await fetch(url, {
-    headers: headers ?? undefined,
+  const address = new URL(url)
+  const sent = new Headers(headers ?? undefined)
+  if (address.username || address.password) {
+    // (`fetch` takes no address with a password)
+    const login = new TextEncoder().encode(decodeURIComponent(`${address.username}:${address.password}`))
+    sent.set('authorization', `Basic ${btoa(String.fromCharCode(...login))}`)
+    address.username = address.password = ''
+  }
+  const response = await fetch(address, {
+    headers: sent,
     signal: timeout ? AbortSignal.timeout(timeout) : undefined,
   })
   if (!response.ok) {
-    throw new Error(`HTTP status ${response.status}`)
+    throw new HTTPError(response.status)
   }
   return response.text()
 }
@@ -137,7 +145,7 @@ const PARSERS: Record<string, Parser> = {
 }
 
 function textOf(data: unknown): unknown {
-  return ArrayBuffer.isView(data) ? new TextDecoder().decode(data) : data
+  return ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data
 }
 
 /** An empty file is `undefined`; data that isn't text is what a resolver parsed itself */
@@ -202,11 +210,18 @@ function extensionOf(url: string): string {
   return /\.[^./\\]*$/.exec(url.replace(/[?#].*/, ''))?.[0].toLowerCase() ?? ''
 }
 
+/** What is at an address: its text, or an object that a user's own resolver gave */
+export interface Input {
+  data: unknown
+  /** The address, or what it redirected to, without a password */
+  location: string
+}
+
 /**
- * The text at an address that the user gave as the input, and that can be on their own machine. Read in the same way
- * as what a `$ref` leads to, or else a token for one would have to be passed in another way.
+ * Reads an address that the user gave as the input, and that can be on their own machine. In the same way as what a
+ * `$ref` leads to, or else a token for one would have to be passed in another way.
  */
-export async function readAddress(address: string, {resolve}: RefOptions = {}): Promise<string> {
+export async function readAddress(address: string, {resolve}: RefOptions = {}): Promise<Input> {
   const fail = (reason: string): never => {
     throw new UserReferenceError(`Unable to read "${toShown(address)}": ${reason}`)
   }
@@ -219,31 +234,40 @@ export async function readAddress(address: string, {resolve}: RefOptions = {}): 
   // (`http: false` is about what schemas lead to)
   const options = {...resolve, http: resolve?.http || true}
   const resolvers = inUse(RESOLVERS, options).filter(_ => !_[OnlyListens] && matches(_, _.canRead, file))
-  const data = await firstOf(resolvers, async _ => {
+  const typed = {location: url}
+  const found = await firstOf(resolvers, async _ => {
     const isDownload = _.read === RESOLVERS.http.read
-    return (
-      (isDownload && builtin ? download(url, _ as DownloadOptions, true) : call(_, _.read, file)) ??
-      Promise.reject(new Error('there is nothing'))
-    )
-  }).catch(error => fail(whyUnread(error)))
-  const text = textOf(data)
-  if (typeof text !== 'string') {
-    return JSON.stringify(text)
+    const data = await (isDownload && builtin ? download(url, _ as DownloadOptions, typed) : call(_, _.read, file))
+    if (data === undefined) {
+      throw new NoSuchFile('there is nothing')
+    }
+    return data
+  }).catch(error => fail(whyUnread(error, new URL(url))))
+  const data = textOf(found)
+  if (typeof data === 'string' && /^\uFEFF?\s*</.test(data)) {
+    fail('it is a web page or XML, and not a schema.')
   }
-  return /^\uFEFF?\s*</.test(text) ? fail('it is a web page or XML, and not a schema.') : text
+  const location = new URL(typed.location)
+  location.username = location.password = ''
+  return {data, location: location.href}
 }
 
 /** (without the error itself, which can have the whole address in it) */
-function whyUnread(error: unknown): string {
-  const {code} = error as NodeJS.ErrnoException
-  switch (code) {
-    case 'ECONNREFUSED':
-      return 'nothing answers there (ECONNREFUSED). Is the server running?'
-    case 'ENOTFOUND':
-      return 'there is no site with that name (ENOTFOUND).'
-    default:
-      return messageOf(error)
+function whyUnread(error: unknown, {href, username, password, search}: URL): string {
+  const {code} = (error ?? {}) as NodeJS.ErrnoException
+  if (code === 'ECONNREFUSED') {
+    return 'nothing answers there (ECONNREFUSED). Is the server running?'
   }
+  if (code === 'ENOTFOUND') {
+    return 'there is no site with that name (ENOTFOUND).'
+  }
+  // (`fetch` says which address it was)
+  const secrets = [
+    [href, toShown(href)],
+    [username || password ? `${username}:${password}@` : '', ''],
+    [search, '?…'],
+  ]
+  return secrets.reduce((text, [secret, shown]) => (secret ? text.split(secret).join(shown) : text), messageOf(error))
 }
 
 /** The built-in plugins as the options have them, and the user's own */

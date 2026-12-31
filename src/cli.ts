@@ -30,12 +30,12 @@ import {
   readSchemaFile,
   ValidationError,
 } from './index'
-import {readAddress} from './files'
+import {type Input, readAddress} from './files'
 import {allOrMistakes, didYouMean, hasNoKeywords, isUntypedOpenAPI, mistakesOf, throwInFile} from './mistakes'
 import {isPlainObject} from './objects'
 import {assertCanHoldCode, hasCode, validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
-import {isWebAddress, toShown} from './pointer'
+import {isWebAddress, toShown, withoutSecrets} from './pointer'
 import {styleFor} from './prettierConfig'
 import {
   error,
@@ -721,7 +721,7 @@ function isWithin(directory: string, path: string): boolean {
 
 async function processSingleFile(argIn: string, argOut: string | undefined, argv: Partial<Options>): Promise<Compiled> {
   if (watcher && isWebAddress(argIn)) {
-    await watcher.watchUrl(argIn, () => readAddress(argIn, argv.$refOptions))
+    await watcher.watchUrl([argIn, argOut!], () => readAddress(argIn, argv.$refOptions))
   }
   const result = await compileOne(argIn, argOut, argv)
   return {results: result === undefined ? [] : [[result, argOut] as const], inputs: argIn ? [argIn] : []}
@@ -1168,12 +1168,16 @@ function compileOne(
   return watcher ? watcher.compile([[file, outputPath!]], argv, compile) : compile(argv)
 }
 
-async function readInput(argIn: string, argv: Partial<Options>): Promise<string> {
+async function readInput(
+  argIn: string,
+  outputPath: string | undefined,
+  argv: Partial<Options>,
+): Promise<string | Input> {
   if (!isWebAddress(argIn)) {
     return argIn ? readSchemaFile(argIn) : readStream(process.stdin)
   }
   if (watcher) {
-    return watcher.textAt(argIn)
+    return watcher.inputAt([argIn, outputPath!])
   }
   try {
     return await readAddress(argIn, argv.$refOptions)
@@ -1190,13 +1194,15 @@ async function processFile(argIn: string, outputPath: string | undefined, argv: 
   // the input (stdin: <cwd>/stdin.d.ts).
   const configPath = outputPath || `${argIn ? stripExtension(argIn) : 'stdin'}.d.ts`
   const options = {...argv, style: await styleFor(configPath, argv)}
-  const text = await readInput(argIn, argv)
-  const result = await compileText(text, argIn || null, options).catch(e =>
+  const input = await readInput(argIn, outputPath, argv)
+  const result = await compileText(input, argIn || null, options).catch(e =>
     argIn && isStackOverflow(e) ? throwNamed(e, toShown(argIn)) : Promise.reject(e),
   )
   // (parsing a large file again takes a while. After a long name, the type is on the next line)
   if (/=\s+(any|unknown);?$/m.test(result)) {
-    warnIfNoSchema(argIn ? `"${toShown(argIn)}"` : 'the input', parseFileAsJSONSchema(argIn || null, text), options)
+    const data = typeof input === 'string' ? input : input.data
+    const schema = typeof data === 'string' ? parseFileAsJSONSchema(withoutSecrets(argIn) || null, data) : data
+    warnIfNoSchema(argIn ? `"${toShown(argIn)}"` : 'the input', schema, options)
   }
   return result
 }

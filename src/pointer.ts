@@ -84,11 +84,11 @@ export function withoutSecrets(address: string): string {
     const {origin, pathname} = new URL(address)
     return origin + pathname
   }
-  return address
+  return isWebAddress(address) ? address.replace(/\/\/[^]*/, '//…') : address
 }
 
 /** A path or an address as errors show it */
 export function toShown(location: string): string {
   const shown = withoutSecrets(location)
-  return isWebAddress(location) && location.includes('?') ? `${shown}?…` : shown
+  return URL.canParse(location) && isWebAddress(location) && location.includes('?') ? `${shown}?…` : shown
 }

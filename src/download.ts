@@ -25,18 +25,18 @@ export interface DownloadOptions {
 /**
  * The contents of a URL
  *
- * @param isTyped whether it is what the user asked for, and not what a schema leads to. It can then be in a private
- * network, though what it redirects to can't
+ * @param typed given if it is what the user asked for, and not what a schema leads to. It can then be in a private
+ * network, though what it redirects to can't. Gets the URL that it redirected to
  */
 export async function download(
   url: string,
   {headers, maxContentLength = 50 * 2 ** 20, redirects = 5, safeUrlResolver = true, timeout = 60_000}: DownloadOptions,
-  isTyped = false,
+  typed?: {location: string},
 ): Promise<Uint8Array> {
   const signal = timeout ? AbortSignal.timeout(timeout) : undefined
   try {
     return await follow(url, new Headers(headers ?? undefined), {
-      isTyped,
+      typed,
       maxContentLength,
       redirects,
       safeUrlResolver,
@@ -49,6 +49,14 @@ export async function download(
   }
 }
 
+export class HTTPError extends Error {
+  readonly code?: string
+  constructor(status: number) {
+    super(`HTTP status ${status}`)
+    this.code = status === 404 || status === 410 ? 'ENOENT' : undefined
+  }
+}
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const PUBLIC_HEADERS = new Set(['accept', 'accept-language', 'user-agent'])
@@ -57,13 +65,13 @@ async function follow(
   url: string,
   headers: Headers,
   {
-    isTyped,
+    typed,
     maxContentLength,
     redirects,
     safeUrlResolver,
     signal,
   }: {
-    isTyped: boolean
+    typed?: {location: string}
     maxContentLength: number
     redirects: number
     safeUrlResolver: boolean
@@ -73,18 +81,21 @@ async function follow(
   let from = new URL(url)
   let sent: Record<string, string> = Object.fromEntries(headers)
   for (let hops = 0; ; hops++) {
-    const response = await get(from, sent, safeUrlResolver && !(isTyped && hops === 0), signal).catch(error => {
+    const response = await get(from, sent, safeUrlResolver && !(typed && hops === 0), signal).catch(error => {
       throw hops ? new Error(`it redirects, and ${messageOf(error)}`) : error
     })
     const {statusCode: status = 0} = response
     if (status >= 200 && status < 300) {
+      if (typed) {
+        typed.location = from.href
+      }
       return unpack(response, maxContentLength, signal)
     }
     // (read, not destroyed at once: Bun can crash on Windows if a response that has arrived is destroyed)
     unpack(response, maxContentLength, AbortSignal.timeout(1000)).catch(() => undefined)
     const {location} = response.headers
     if (status < 300 || status >= 400 || !location) {
-      throw new Error(`HTTP status ${status}`)
+      throw new HTTPError(status)
     }
     if (hops >= redirects) {
       throw new Error(`more than ${redirects} redirects`)
@@ -93,6 +104,9 @@ async function follow(
     if (to.origin !== from.origin) {
       // the others may hold a token
       sent = Object.fromEntries(Object.entries(sent).filter(([name]) => PUBLIC_HEADERS.has(name)))
+    } else if (!to.username && !to.password) {
+      to.username = from.username
+      to.password = from.password
     }
     from = to
   }

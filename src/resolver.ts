@@ -69,6 +69,8 @@ export type ExternalDocuments = ReadonlyMap<string, {path: string; contents: unk
 export interface CompiledFiles {
   paths: string[]
   areKnown: boolean
+  /** Where the schema is, if that is a URL. It can have a key in it, so it is not to be printed */
+  location?: string
 }
 
 /** The documents as they were written, for what needs more than their types: see `validators.ts` */
@@ -86,12 +88,14 @@ export async function dereference(
     cwd,
     exportSchema: isExported = false,
     $refOptions,
+    location: address,
     removeOptionalIfDefaultExists = false,
     style,
   }: {
     cwd: string
     exportSchema?: boolean | string
     $refOptions: RefOptions
+    location?: string
     removeOptionalIfDefaultExists?: boolean
     style?: Partial<Style>
   },
@@ -187,7 +191,7 @@ export async function dereference(
   }
 
   const {circular = true, externalReferenceResolution, maxDepth = DEFAULT_MAX_DEPTH} = $refOptions.dereference ?? {}
-  const location = toLocation(set?.file ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
+  const location = toLocation(set?.file ?? address ?? (isUrl(cwd) ? cwd : path.resolve(cwd) + '/'))
   const isExternalAllowed = ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false
   const base = externalReferenceResolution === 'root' ? toLocation(`${workingDirectory()}/`) : undefined
   if (written !== undefined) {

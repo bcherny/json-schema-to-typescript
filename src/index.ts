@@ -9,7 +9,7 @@ import {assignNames, nameAfterFile} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path} from './node'
 import {optimize} from './optimizer'
-import {readAddress, type RefOptions} from './files'
+import {type Input, readAddress, type RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {
@@ -217,8 +217,8 @@ export const DEFAULT_OPTIONS: Options = {
  * `http://localhost:3000/openapi.json`
  */
 export async function compileFromFile(filename: string, options: Partial<Options> = {}): Promise<string> {
-  const text = isWebAddress(filename) ? await readAddress(filename, options.$refOptions) : readSchemaFile(filename)
-  return compileText(text, filename, options)
+  const input = isWebAddress(filename) ? await readAddress(filename, options.$refOptions) : readSchemaFile(filename)
+  return compileText(input, filename, options)
 }
 
 /**
@@ -226,42 +226,37 @@ export async function compileFromFile(filename: string, options: Partial<Options
  *
  * @internal
  */
-export async function compileText(text: string, filename: string | null, options: Partial<Options>): Promise<string> {
+export async function compileText(
+  input: string | Input,
+  filename: string | null,
+  options: Partial<Options>,
+): Promise<string> {
+  const {data, location} = typeof input === 'string' ? {data: input, location: undefined} : input
   // $refs are relative to the directory of the file, unless the user passed a `cwd` (see #324)
-  let cwd = filename === null ? DEFAULT_OPTIONS.cwd : path.dirname(path.resolve(filename))
+  let allOptions = {cwd: filename === null ? DEFAULT_OPTIONS.cwd : path.dirname(path.resolve(filename)), ...options}
   let file = filename && path.resolve(filename)
-  if (filename !== null && isWebAddress(filename)) {
+  if (filename !== null && location !== undefined) {
     if (options.cwd !== undefined && !isWebAddress(options.cwd)) {
       // (it could then read the files in there)
       throw new UserError(
         "The option cwd can't be a directory if the schema is at a URL: its $refs lead to other URLs.",
       )
     }
-    // From here on, the address has nothing secret in it that could get into an error or the output
+    // (from here on, nothing gets to know the password)
     filename = file = withoutSecrets(filename)
-    cwd = new URL('.', file).href
-    options = withInput(options, file, text)
+    allOptions = {...options, cwd: options.cwd ?? new URL('.', location).href}
   }
-  const allOptions = {cwd, ...options}
+  // (one that a user's own resolver gave as an object has no text)
+  const text = typeof data === 'string' ? data : undefined
   try {
-    const schema = parseFileAsJSONSchema(filename, text)
+    const schema = text === undefined ? (cloneDeepPlain(data) as JSONSchema4) : parseFileAsJSONSchema(filename, text)
     // (standard input has no name, so it gets the one that other schemas without one get)
     const name = filename === null ? 'NoName' : stripExtension(filename)
-    return await compileDocument(schema, name, allOptions, {file: file ?? undefined})
+    const source = {file: file ?? undefined, location: options.cwd === undefined ? location : undefined}
+    return await compileDocument(schema, name, allOptions, source)
   } catch (e) {
-    throw explain(e, file, text, allOptions)
+    throw text === undefined ? e : explain(e, file, text, allOptions)
   }
-}
-
-/**
- * Has `$ref`s that lead back to the input (`person.json#/definitions/a` in `person.json`) read it from memory. It may
- * be in a private network, or need a key. (No functions, as options with one switch off the reuse of work)
- */
-function withInput(options: Partial<Options>, address: string, text: string): Partial<Options> {
-  const {$refOptions} = options
-  const canRead = new RegExp(`^${address.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`)
-  const input = {order: Number.MIN_SAFE_INTEGER, canRead, read: text}
-  return {...options, $refOptions: {...$refOptions, resolve: {...$refOptions?.resolve, [' input']: input}}}
 }
 
 /**
@@ -286,6 +281,9 @@ export async function compileFiles(
   validateOptions(options)
   rejectValidators(options)
   files.forEach(_ => assertCanHoldCode(_.outputPath, options))
+  if (files.some(_ => isWebAddress(_.filename))) {
+    throw new UserError('Only files can be compiled together. Compile a schema that is at a URL by itself.')
+  }
   const cwd = options.cwd ?? DEFAULT_OPTIONS.cwd
   const members = files.map(_ => ({
     name: _.filename,
@@ -324,9 +322,6 @@ function compileSet(
   options: Partial<Options>,
   isOneFile = false,
 ): Promise<Module[]> {
-  if (members.some(_ => isWebAddress(_.name))) {
-    throw new UserError('Only files can be compiled together. Compile a schema that is at a URL by itself.')
-  }
   const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
   return allOrMistakes(
@@ -428,7 +423,7 @@ export async function compileDocument(
   schema: JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean,
   name: string,
   options: Partial<Options>,
-  source?: {file: string | undefined},
+  source?: {file: string | undefined; location?: string},
 ): Promise<string> {
   validateOptions(options)
 
@@ -442,7 +437,7 @@ export async function compileDocument(
   const compiledFiles =
     file === undefined
       ? {paths: pathsFor(name, options.cwd), areKnown: false}
-      : {paths: [isWebAddress(file) ? file : path.resolve(file)], areKnown: true}
+      : {paths: [isWebAddress(file) ? file : path.resolve(file)], areKnown: true, location: source?.location}
   return compileToAST(
     clone(),
     file === undefined ? stripSchemaExtension(name ?? '') : name,
@@ -579,7 +574,7 @@ async function parseDocument(
   const {dereferencedPaths, dereferencedSchema, documentsById, exportedSchema, endless, externalDocuments, written} =
     await dereference(
       schema,
-      _options,
+      {..._options, location: compiledFiles.location},
       set,
       _options.declareExternallyReferenced ? undefined : compiledFiles,
       _options.validators && set === undefined,

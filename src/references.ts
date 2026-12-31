@@ -232,7 +232,7 @@ export async function linkReferences(
   const documents = new Map<string, Document>()
   const roots = new Set<unknown>()
   const reading = new Map<string, Promise<void>>()
-  /** The files that references lead to by their path, and that don't exist */
+  /** The files and URLs that references lead to by their path, and that don't exist */
   const missingFiles = new Map<string, RefError>()
   /** What isn't a file here, and waits until all of those are read */
   const elsewhere: Found[] = []
@@ -560,7 +560,8 @@ export async function linkReferences(
     }
   }
 
-  async function loadUrl({$ref, resource, node}: Found): Promise<void> {
+  async function loadUrl(found: Found): Promise<void> {
+    const {$ref, resource, node} = found
     const where = whereIs($ref, resource, node)
     if (!where) {
       return
@@ -569,12 +570,21 @@ export async function linkReferences(
     if (missingFile && isWithin(node, byId.get(where.location)?.node)) {
       throw missingFile // (`{$id: "https://example.com/address", $ref: "address"}` is not itself)
     }
-    if (!resourceAt(where, node)) {
-      await readOnce(where.location, kindOfFile($ref, node), resource.document).catch(error => {
-        throw missingFile
-          ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
-          : error
-      })
+    if (resourceAt(where, node)) {
+      return
+    }
+    try {
+      await readOnce(where.location, kindOfFile($ref, node), resource.document)
+      if (missingFiles.has(where.location)) {
+        if (whereIs($ref, resource, node)?.location === where.location) {
+          throw missingFiles.get(where.location)
+        }
+        elsewhere.push(found) // (it may be what it is by the `$id`)
+      }
+    } catch (error) {
+      throw missingFile && missingFile !== error
+        ? new RefError(`${missingFile.message}. Nor by its $id: ${messageOf(error)}`, missingFile.file, error)
+        : error
     }
   }
 
@@ -600,7 +610,7 @@ export async function linkReferences(
         addDocument(root, location, kind, from)
       }
     } catch (error) {
-      if (!(error instanceof RefError && error.isMissing && isLocal(location))) {
+      if (!(error instanceof RefError && error.isMissing)) {
         throw error
       }
       missingFiles.set(location, error)
@@ -869,7 +879,7 @@ export async function linkReferences(
           : resource.document === main && !set
             ? undefined
             : location
-        const path = source === undefined ? undefined : toPath(source)
+        const path = source === undefined ? undefined : toShown(toPath(source))
         reference.isLazy = refusal !== undefined || isName(splitRef($ref)[1])
         reference.error = refusal
           ? new RefError(`Unable to follow $ref "${$ref}" ${refusal}`)

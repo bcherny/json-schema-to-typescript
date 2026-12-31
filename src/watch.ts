@@ -14,7 +14,8 @@ import {
 import {basename, dirname, join, relative, resolve, sep} from 'path'
 import {glob} from 'tinyglobby'
 import {fileURLToPath} from 'url'
-import {OnlyListens} from './files'
+import {isDeepStrictEqual} from 'util'
+import {OnlyListens, type Input} from './files'
 import type {Options} from './index'
 import {toShown} from './pointer'
 
@@ -57,13 +58,16 @@ const FATAL_CODES = ['EMFILE', 'ENFILE', 'ENOSPC', 'ENOSYS', 'ERR_FEATURE_UNAVAI
 /** How long to wait between two downloads of a URL. Longer for one that takes long, to be no burden */
 const POLL_MS = 3000
 const POLL_FACTOR = 10
+const MAX_POLL_MS = 30_000
 /** A server restarts whenever its code is saved. So it counts only once it has given the same error this many times */
 const MAX_FAILURES = 3
 
-/** What is at a URL: `text`, or else `error` */
+/** What is at a URL that is the input for one output: `input`, or else `error` */
 interface Page {
-  read: () => Promise<string>
-  text?: string
+  read: () => Promise<Input>
+  /** Whether there was an answer yet */
+  first: Promise<void>
+  input?: Input
   error?: Error
   /** Counts up each time that it changes */
   version: number
@@ -107,7 +111,7 @@ export class Watcher {
   /** Why watching isn't possible, such as a limit of the system */
   private fatal: Error | undefined
 
-  /** By URL. The system can't watch those, so they are downloaded again and again */
+  /** By `pageKey`. The system can't watch those, so they are downloaded again and again */
   private readonly pages = new Map<string, Page>()
   private readonly wantedPages = new Set<string>()
 
@@ -187,10 +191,10 @@ export class Watcher {
         this.isAnyDifferent ||= [...this.compiled.keys()].some(_ => !this.used.has(_))
         this.compiled = this.used
         this.removeOldOutputs()
-        for (const [url, page] of this.pages) {
-          if (!this.wantedPages.has(url)) {
+        for (const [key, page] of this.pages) {
+          if (!this.wantedPages.has(key)) {
             clearTimeout(page.timer)
-            this.pages.delete(url)
+            this.pages.delete(key)
           }
         }
       } catch (error) {
@@ -279,67 +283,75 @@ export class Watcher {
     }
   }
 
-  /** Has the next runs follow what is at a URL. Until it changes, they get the same from `textAt` */
-  async watchUrl(url: string, read: () => Promise<string>): Promise<void> {
-    this.wantedPages.add(url)
-    const known = this.pages.get(url)
-    if (known) {
-      known.read = read
-      return
+  /** Has the next runs follow what is at a URL. Until it changes, they get the same from `inputAt` */
+  async watchUrl(file: Files[number], read: () => Promise<Input>): Promise<void> {
+    const key = pageKey(file)
+    this.wantedPages.add(key)
+    let page = this.pages.get(key)
+    if (page) {
+      page.read = read
+    } else {
+      page = {read, first: Promise.resolve(), version: 0, failures: 0}
+      this.pages.set(key, page)
+      page.first = this.readFirst(key, page)
     }
-    const page: Page = {read, version: 0, failures: 0}
-    this.pages.set(url, page)
-    const start = performance.now()
+    await page.first
+  }
+
+  private async readFirst(key: string, page: Page): Promise<void> {
     try {
-      page.text = await read()
+      page.input = await page.read()
     } catch (error) {
       page.error = error as Error
     }
-    this.poll(url, page, performance.now() - start)
+    this.poll(key, page, POLL_MS)
   }
 
   /** What was at a URL when it was last downloaded. Throws if it couldn't be */
-  textAt(url: string): string {
-    const {text, error} = this.pages.get(url)!
+  inputAt(file: Files[number]): Input {
+    const {input, error} = this.pages.get(pageKey(file))!
     if (error) {
       throw error
     }
-    return text!
+    return input!
   }
 
-  /** @param duration how long the last download took */
-  private poll(url: string, page: Page, duration: number): void {
-    if (this.pages.get(url) !== page) {
-      return // (no longer wanted)
+  /** Downloads it again after `wait` milliseconds, and so on */
+  private poll(key: string, page: Page, wait: number): void {
+    const isWanted = () => this.pages.get(key) === page
+    if (!isWanted()) {
+      return
     }
-    page.timer = setTimeout(
-      async () => {
-        const start = performance.now()
-        const before = page.version
-        try {
-          const text = await page.read()
-          page.failures = 0
-          if (page.error || page.text !== text) {
-            page.text = text
-            page.error = undefined
-            page.version++
-          }
-        } catch (error) {
-          const failure = String(error)
-          page.failures = page.failure === failure ? page.failures + 1 : 1
-          page.failure = failure
-          if (page.failures === MAX_FAILURES && String(page.error) !== failure) {
-            page.error = error as Error
-            page.version++
-          }
+    page.timer = setTimeout(async () => {
+      const start = performance.now()
+      const before = page.version
+      let wait = POLL_MS
+      try {
+        const input = await page.read()
+        wait = Math.min(Math.max(POLL_MS, (performance.now() - start) * POLL_FACTOR), MAX_POLL_MS)
+        page.failures = 0
+        if (page.error || !isDeepStrictEqual(page.input, input)) {
+          page.input = input
+          page.error = undefined
+          page.version++
         }
-        if (page.version !== before && this.pages.get(url) === page) {
-          this.onChange(url)
+      } catch (error) {
+        const failure = String(error)
+        page.failures = page.failure === failure ? page.failures + 1 : 1
+        page.failure = failure
+        if (page.failures === MAX_FAILURES && String(page.error) !== failure) {
+          page.error = error as Error
+          page.version++
         }
-        this.poll(url, page, performance.now() - start)
-      },
-      Math.max(POLL_MS, duration * POLL_FACTOR),
-    )
+      }
+      // (what its `$ref`s lead to may be there by now)
+      const isRetry =
+        !page.error && [...this.compiled.values()].some(_ => _.isOnline && _.error !== undefined && _.read.has(key))
+      if (isWanted() && (page.version !== before || isRetry)) {
+        this.onChange(key)
+      }
+      this.poll(key, page, wait)
+    }, wait)
   }
 
   /** Watches each directory that files matching a glob can be in. `base` is where the glob starts from */
@@ -441,7 +453,7 @@ export class Watcher {
         compiled.read.set(file, this.fingerprint(file))
       }
     }
-    files.forEach(([schema]) => onRead(this.pages.has(schema) ? schema : resolve(schema)))
+    files.forEach(_ => onRead(this.pages.has(pageKey(_)) ? pageKey(_) : resolve(_[0])))
     const listener = new ReadListener(onRead, () => (compiled.isOnline = true))
     const {$refOptions} = options
     const resolvers = $refOptions?.resolve ?? {}
@@ -715,6 +727,11 @@ class ReadListener extends RegExp {
 /** The backups, locks and half-written copies that editors put next to a file while it is open or being saved */
 export function isEditorFile(path: string): boolean {
   return /~$|^#.*#$|^\.#|^\..*\.sw[a-z]$|^4913$|\.tmp$|\.(json\w*|ya?ml)\.tmp[.-]|___jb_\w+___$/.test(basename(path))
+}
+
+/** (each output has its own, as it can be downloaded with other headers) */
+function pageKey([schema, output]: Files[number]): string {
+  return JSON.stringify([schema, output])
 }
 
 /** Systems differ on whether case counts in the name of a file, and on how they write accents */
