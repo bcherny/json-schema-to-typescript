@@ -767,6 +767,98 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{foo: 1, other: 2}, {baz: 1}],
   ],
   [
+    `dependentSchemas: ${CORE}#section-10.2.2.4`,
+    {
+      type: 'object',
+      properties: numbers,
+      dependentSchemas: {bar: {properties: {baz: false}, required: ['foo']}, baz: true},
+    },
+    [{}, {foo: 1}, {foo: 1, bar: 2}, {baz: 3, other: 'x'}],
+    [{bar: 2}, {foo: 1, bar: 2, baz: 3}],
+  ],
+  [
+    'dependentSchemas with a property that only they have',
+    {
+      type: 'object',
+      properties: {card: text},
+      dependentSchemas: {card: {properties: {code: text}, required: ['code']}},
+    },
+    [{}, {card: 'x', code: 'y'}, {code: 1}],
+    [{card: 'x'}, {card: 'x', code: 1}],
+  ],
+  [
+    'dependencies that are schemas, next to a list, in a closed object',
+    {
+      type: 'object',
+      properties: numbers,
+      dependencies: {foo: {required: ['bar']}, bar: ['baz']},
+      additionalProperties: false,
+    },
+    [{}, {baz: 1}, {bar: 1, baz: 2}, {foo: 1, bar: 2, baz: 3}],
+    [{foo: 1}, {bar: 1}, {foo: 1, bar: 2}, {baz: 1, other: 2}],
+  ],
+  [
+    'dependentSchemas that are closed',
+    {
+      type: 'object',
+      properties: {card: text, name: text},
+      dependentSchemas: {card: {properties: {card: text, code: text}, required: ['code'], additionalProperties: false}},
+    },
+    [{}, {name: 'x'}, {card: 'x', code: 'y'}],
+    [{card: 'x'}, {card: 'x', code: 'y', name: 'z'}],
+  ],
+  [
+    `an empty list of properties, with the option for closed objects: ${CORE}#section-10.3.2.1`,
+    {
+      type: 'object',
+      properties: {
+        any: {type: 'object', properties: {}},
+        none: {type: 'object', properties: {}, additionalProperties: false},
+        both: {type: 'object', allOf: [{type: 'object', properties: {}}, numbered('a')]},
+      },
+    },
+    [{}, {any: {}, none: {}, both: {a: 1}}, {any: {x: 1}}],
+    [{any: 1}, {none: {x: 1}}, {both: {}}, {other: 1}],
+    CLOSED,
+  ],
+  [
+    'dependentSchemas of a property that is required',
+    {type: 'object', properties: numbers, required: ['foo'], dependentSchemas: {foo: {required: ['bar']}}},
+    [{foo: 1, bar: 2}],
+    [{}, {foo: 1}, {bar: 1}],
+  ],
+  [
+    'dependentSchemas in an allOf and next to a $ref',
+    {
+      $ref: '#/definitions/Base',
+      dependentSchemas: {card: {$ref: '#/definitions/WithAddress'}},
+      allOf: [{dependentSchemas: {address: {required: ['zip']}}}],
+      definitions: {...address.definitions, WithAddress: {type: 'object', required: ['address']}},
+    },
+    [{}, {zip: 1}, {address: 'x', zip: 1}, {card: 'x', address: 'y', zip: 1}],
+    [{card: 'x'}, {address: 'x'}, {card: 'x', address: 'y'}, {card: 'x', zip: 1}],
+  ],
+  [
+    'dependentSchemas of the property that an if tests',
+    ifA({required: ['foo']}, numbers, {dependentSchemas: {kind: {required: ['bar']}}}),
+    [
+      {kind: 'a', foo: 1, bar: 2},
+      {kind: 'b', bar: 1},
+    ],
+    [{kind: 'a', foo: 1}, {kind: 'a', bar: 1}, {kind: 'b'}],
+  ],
+  [
+    'dependentSchemas of a property that its default makes required',
+    {
+      type: 'object',
+      properties: {card: {...text, default: 'x'}, address: text},
+      dependentSchemas: {card: {required: ['address']}},
+    },
+    [{card: 'x'}, {card: 'x', address: 'y'}],
+    [{address: 'y'}],
+    {removeOptionalIfDefaultExists: true},
+  ],
+  [
     `if, then and else, for one property: ${CORE}#section-10.2.2`,
     {
       type: 'object',

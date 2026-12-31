@@ -109,17 +109,18 @@ JSON Schema calls its versions drafts. These keywords are newer than draft 4. Th
 | `$ref` next to other keywords | 2019-09 | Both apply. Keywords that add something, such as `properties` or `required`, give `Foo & {…}`. Keywords that change something, such as `type`, `enum` or `additionalProperties`, give a changed copy of `Foo`, which may have its own name |
 | `unevaluatedProperties`, `unevaluatedItems` | 2019-09 | Like `additionalProperties` and `additionalItems`. If another keyword may allow more properties or items, the type allows any |
 | `dependentRequired` | 2019-09 | If there is a `card`, there must be an `address`: `{card?: never} \| {address: string}`. `json2ts` ignores them if a schema has more than five. Lists of names in `dependencies`, from draft 4, work the same way |
+| `dependentSchemas` | 2019-09 | `{"card": {…}}` means the same as `if` there is a `card`, `then` `{…}`, and `json2ts` uses the same parts of it. The `card` has to be in `properties`. Schemas in `dependencies`, from draft 4, work the same way |
 | `if`, `then`, `else` | draft 7 | One type for each value of the property that the `if` tests: `{by: 'email'; to: string} \| {by: 'post'}`. The schema has to list those values, for example in an `enum`. Otherwise, only whether the property is there counts. From `then` and `else`, `json2ts` uses which properties they require or forbid, `additionalProperties: false` (not with the option `unknownAny: false`), and types for properties that have none elsewhere |
 | `$dynamicRef`, `$recursiveRef` | 2020-12, 2019-09 | The matching `$dynamicAnchor` or `$recursiveAnchor` in the schema that you compile, or else the only one there is. `unknown` if there are several |
 
 ## Not supported
 
-`json2ts` ignores these keywords for now: `dependentSchemas`, [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
+`json2ts` ignores these keywords for now: [`examples`](https://github.com/bcherny/json-schema-to-typescript/issues/237) and `$vocabulary`.
 
 It ignores these because a TypeScript type can't express them. To check most of them while your program runs, use [validators](validators.md) or [Ajv](cli.md#check-data-while-your-program-runs):
 
 - Numbers: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `divisibleBy`
 - Strings: `pattern`, `minLength`, `maxLength`, `contentMediaType`, `contentEncoding`, `contentSchema`, and `format` (unless you set the option [`formatTypes`](options.md))
 - Arrays: `uniqueItems`, `contains`, `minContains`, `maxContains`
-- Objects: `maxProperties`, `writeOnly`, `dependencies` that are schemas, and `minProperties` (unless it makes every property required)
+- Objects: `maxProperties`, `writeOnly`, and `minProperties` (unless it makes every property required)
 - Combinations: `disallow`, and most uses of `not`. For `oneOf`, exactly one of the schemas has to match. The type only says so if they have different properties

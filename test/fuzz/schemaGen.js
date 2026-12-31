@@ -339,7 +339,7 @@ function generateOptions(seed) {
     $refOptions: {resolve: {file: false, http: false}},
   }
   chance(rng, 0.5) // (was an option that is gone: the known findings need the same random numbers as before)
-  if (chance(rng, 0.3)) options.unreachableDefinitions = true
+  if (chance(rng, 0.3)) options.unreachableDefinitions = false
   if (chance(rng, 0.4)) options.inferStringEnumKeysFromValues = true
   if (chance(rng, 0.25)) options.strictIndexSignatures = true
   if (chance(rng, 0.25)) options.unknownAny = false

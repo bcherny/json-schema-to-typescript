@@ -30,8 +30,11 @@ export const input = {
     base: {extends: [{type: 'object'}, {properties: {a: {type: 'string'}}}], properties: {b: {type: 'string'}}},
     alternative: {anyOf: [{type: 'object'}, {type: 'string'}]},
 
-    // these say which keys they have
+    // (the same as without: https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1)
     noProperties: {type: 'object', properties: {}},
+
+    // these say which keys they have
+    noPropertiesClosed: {type: 'object', properties: {}, additionalProperties: false},
     closed: {type: 'object', additionalProperties: false},
     noKeys: {type: 'object', maxProperties: 0},
     empty: {type: 'object', const: {}},

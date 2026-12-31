@@ -27,7 +27,7 @@ export const input = {
     undeclared: {type: 'object', properties, dependentRequired: {name: ['nickname']}},
     // says nothing
     empty: {type: 'object', properties, dependentRequired: {card: [], name: ['name']}},
-    // a schema isn't a list of properties, and is ignored
+    // (see dependentSchemas.ts)
     schema: {type: 'object', properties, dependencies: {card: {required: ['address']}}},
     // `null` has no properties
     nullable: {type: ['object', 'null'], properties, dependentRequired: {card: ['address']}},
