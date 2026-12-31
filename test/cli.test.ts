@@ -392,15 +392,10 @@ suite('CLI', () => {
     ({stdout}) => expect(stdout).toStartWith('// not a file'),
   )
 
-  cliTest(
+  cliErrorTest(
     '--bannerComment with the path of a file that is not there is an error',
     'node dist/src/cli.js -i ./test/resources/Enum.json --bannerComment ./test/resources/BannerComment/baner.txt',
-    ({code, stderr}) => {
-      expect(code).toBe(1)
-      expect(stderr).toContain(
-        'There is no file "./test/resources/BannerComment/baner.txt" to read the --bannerComment from.',
-      )
-    },
+    'There is no file "./test/resources/BannerComment/baner.txt" to read the --bannerComment from.',
   )
 
   cliTest(
