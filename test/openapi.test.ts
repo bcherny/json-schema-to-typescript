@@ -642,11 +642,18 @@ suite('components', () => {
 
   // What springdoc writes for `@Schema(nullable = true)`
   test('null beside a reference', async () => {
-    const properties = {a: {type: 'null', ...REF('Kind')}, b: {type: ['null'], ...REF('Kind')}, c: {type: 'null'}}
+    const properties = {
+      a: {type: 'null', ...REF('Kind')},
+      b: {type: ['null'], ...REF('Kind')},
+      c: {type: 'null'},
+      // (null has to fit only one of these)
+      d: {oneOf: [{type: 'null', ...REF('Kind')}, {type: 'null'}]},
+    }
     const output = await generate({components: {schemas: {Kind: {type: 'string', enum: ['a']}, Pet: {properties}}}})
     expect(declarationOf(output, 'Pet')).toContain('a?: Kind | null;')
     expect(declarationOf(output, 'Pet')).toContain('b?: Kind | null;')
     expect(declarationOf(output, 'Pet')).toContain('c?: null;')
+    expect(declarationOf(output, 'Pet')).toContain('d?: null;')
   })
 
   test('a path that refers to an extension', async () => {
@@ -1311,6 +1318,22 @@ suite('validators', () => {
     expect(await isChecked('3.1.1', {}, {})).toBe(false)
     expect(await isChecked('3.1.1', {}, {validateFormats: true})).toBe(true)
     expect(await isChecked('3.1.1', {jsonSchemaDialect}, {})).toBe(true)
+  })
+
+  test('null beside a reference, which only says that it can be null in an API', async () => {
+    const Tag = {type: 'object', $dynamicAnchor: 'tag', required: ['a'], properties: {a: {type: 'string'}}}
+    const x = () => ({type: 'null', ...REF('Tag')})
+    const Pet = {
+      type: 'object',
+      properties: {x: x(), y: {type: 'null', $dynamicRef: '#tag'}, z: {oneOf: [x(), {type: 'null'}]}},
+    }
+    const {Pet: pet} = loadValidators(await generate({components: {schemas: {Pet, Tag}}}, {validators: true})) as any
+    const areValid = (value: unknown) => ['x', 'y', 'z'].map(_ => pet.is({[_]: value}))
+    expect([areValid(null), areValid({a: 'a'}), areValid({})]).toEqual([
+      [true, true, true],
+      [true, true, false],
+      [false, false, false],
+    ])
   })
 
   test('a schema that adds to another, and one that others give a type again', async () => {

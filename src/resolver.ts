@@ -233,12 +233,12 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {idsOfFiles, isDynamicKept: true}),
         )
-  const {links, documents, pointerOf, eachSchema} = linked
+  const {links, documents, pointerOf, nodeAt, eachSchema, keep} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
-    readDiscriminators(api, linked)
+    readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
     if (removeOptionalIfDefaultExists) {
       eachSchema(markSharedDefaults)
@@ -343,7 +343,7 @@ async function linkWritten(
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   roots.set(fileKey(location), root)
   if (isOpenAPI(root)) {
-    readDiscriminators(root, linked)
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
   }
   return {linked, root, find: finder(linked, roots)}
 }
@@ -382,7 +382,7 @@ export async function linkSet(
   }
   const paths = [...files.keys()]
   for (const root of paths.map(rootOf).filter(isOpenAPI)) {
-    readDiscriminators(root, linked)
+    readDiscriminators(root, linked.links, linked.nodeAt, linked.keep)
   }
   const draftFor = draftsOfSet(linked, new Set(paths.map(rootOf)), new Set(paths.filter(isUsed).map(rootOf)))
   const find = finder(linked, roots)

@@ -358,6 +358,10 @@ export async function linkReferences(
       node.$ref = $dynamicRef // (there is nothing dynamic about a path)
       delete node.$dynamicRef
     }
+    if (kind === 'schema' && String(node.type) === 'null' && isNullReference(node, resource)) {
+      delete node.type
+      node.nullable = true
+    }
     const known = referenceAt.get(node)
     if (known) {
       known.kind = kind
@@ -407,6 +411,16 @@ export async function linkReferences(
         addReference(value, resource, 'data') // in place of the list
       }
     }
+  }
+
+  /**
+   * `{type: 'null', $ref: X}` allows null at most, whatever `X` is. In OpenAPI documents, that stands for an `X` that can
+   * be null: Java's springdoc writes it for `@Schema(nullable = true)`. (Of a `oneOf`, only one may allow null)
+   */
+  function isNullReference(node: JSONSchema, resource: Resource): boolean {
+    const isReference = [node.$ref, node.$dynamicRef, node.$recursiveRef].some(_ => typeof _ === 'string')
+    const list = places.get(places.get(node)?.holder ?? node)
+    return isReference && isOpenAPI(resource.document.root) && list?.key !== 'oneOf'
   }
 
   function addReference(node: JSONSchema, resource: Resource, kind: Kind): Reference {

@@ -125,7 +125,7 @@ These things differ even with the flags:
 | `--additional-properties` | `--additionalProperties` |
 | `--array-length` | leave out `--ignoreMinAndMaxItems` |
 | `--default-non-nullable=false` | leave out `--removeOptionalIfDefaultExists` |
-| `--enum` | `--inferStringEnumKeysFromValues` |
+| `--enum` | `--inferStringEnumKeysFromValues --no-enableConstEnums`, for enums of strings |
 | `--export-type` | `--declarationStyle type` |
 | `--immutable` | `--readonly` |
 | `--check` | `--check` |

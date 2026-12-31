@@ -1,6 +1,6 @@
 import {ANNOTATION_KEYWORDS, JSON_DATA_KEYWORDS, NAME_MAPS} from './keywords'
 import {decodeSegment} from './pointer'
-import type {Linked, Links, PointerOf} from './references'
+import type {Links, PointerOf} from './references'
 import {quote} from './syntax'
 import type {Style} from './layout'
 import {Api, ApiMark, JSONSchema} from './types/JSONSchema'
@@ -131,9 +131,15 @@ export function useTitlesAsComments(schema: JSONSchema, key: string | undefined)
  * in each of those schemas, which lets TypeScript narrow their union:
  * https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
  *
- * This also has each reference that can be null say so, see `readNullReference`.
+ * @param nodeAt what a reference would lead to, if it were in `from`
+ * @param keep is called with each schema before it is changed
  */
-export function readDiscriminators(document: unknown, {links, nodeAt, keep, kindOf}: Linked): void {
+export function readDiscriminators(
+  document: unknown,
+  links: Links,
+  nodeAt: ($ref: string, from: object) => unknown,
+  keep: (schema: object) => void,
+): void {
   const schemas = resolvedIn(componentsOf(document as Node, links), 'schemas', links)
   const names = new Map<unknown, string>()
   const linkOf = (node: unknown) => (isPlainObject(node) ? links.get((node as Node).$ref as string) : undefined)
@@ -165,9 +171,6 @@ export function readDiscriminators(document: unknown, {links, nodeAt, keep, kind
       return
     }
     seen.add(node)
-    if (kindOf(node) === 'schema') {
-      readNullReference(node as Node, keep)
-    }
     const {allOf, discriminator} = node as Node
     if (Array.isArray(allOf)) {
       for (const member of allOf) {
@@ -377,18 +380,6 @@ export function markSharedDefaults(schema: JSONSchema): void {
 export function dialectOf(document: unknown): string {
   const {jsonSchemaDialect} = document as Node
   return typeof jsonSchemaDialect === 'string' ? jsonSchemaDialect : 'https://spec.openapis.org/oas/3.1/dialect/base'
-}
-
-/**
- * `{type: 'null', $ref: X}` allows null at most, whatever `X` is. Java's springdoc writes that for an `X` that can be
- * null (`@Schema(nullable = true)`), so that is how to read it
- */
-function readNullReference(schema: Node, keep: (schema: object) => void): void {
-  if (typeof schema.$ref === 'string' && String(schema.type) === 'null') {
-    keep(schema)
-    delete schema.type
-    schema.nullable = true
-  }
 }
 
 /** Whether a schema with this and a `$ref` is still another name for what that leads to */
