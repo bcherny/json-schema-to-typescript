@@ -951,6 +951,17 @@ rules.set(
 // in which the rule above reaches a schema used in two places, and so the `key` it names it by.
 startNewPass()
 
+/** The (first) key of each of the root's definitions. Only for the last pass, as rules before it replace definitions */
+const definitionKeys = memoize((rootSchema: LinkedJSONSchema): ReadonlyMap<unknown, string> => {
+  const keys = new Map<unknown, string>()
+  for (const [key, definition] of Object.entries(rootSchema.$defs ?? {})) {
+    if (!keys.has(definition)) {
+      keys.set(definition, key)
+    }
+  }
+  return keys
+})
+
 rules.set(
   'Drop `allOf` members that say nothing about the type',
   (schema, _, options, _key, _p, _paths, rootSchema) => {
@@ -969,11 +980,11 @@ rules.set(
     if (!Array.isArray(members)) {
       return
     }
-    const $defs = rootSchema.$defs ?? {}
-    const definitionKeyOf = (member: LinkedJSONSchema) =>
-      Object.keys($defs).find(key => $defs[key] === member) ?? member[DefinitionKey]
     const kept = members.filter(
-      member => isPrimitive(member) || !isShapeless(member) || nameOf(member, definitionKeyOf(member), options),
+      member =>
+        isPrimitive(member) ||
+        !isShapeless(member) ||
+        nameOf(member, definitionKeys(rootSchema).get(member) ?? member[DefinitionKey], options),
     )
     if (kept.length === members.length) {
       return

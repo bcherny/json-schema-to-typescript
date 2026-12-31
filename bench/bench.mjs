@@ -40,7 +40,20 @@ const CASES = [
   {name: 'k8s', file: 'fixtures/kubernetes-definitions-v1.30.0.json', options: {unreachableDefinitions: true}},
   {name: 'tsconfig', file: 'fixtures/tsconfig.json'},
   {name: 'githubWorkflow', file: 'fixtures/github-workflow.json'},
+  {name: 'manyDefinitions', make: manyDefinitions},
 ]
+
+/** Like the API of Amazon EC2, where most properties are a `$ref` with a description beside it, in an `allOf` */
+function manyDefinitions() {
+  const names = Array.from({length: 2000}, (_, i) => `Definition${i}`)
+  const refTo = name => ({allOf: [{$ref: `#/definitions/${name}`}, {description: `The ${name}`}]})
+  const definitions = names.map((name, i) => {
+    // (a tree, as a long chain of `$ref`s is an error. The leaves share the last four)
+    const others = [1, 2, 3, 4].map(n => names[Math.min(4 * i + n, names.length - n)])
+    return [name, {type: 'object', properties: Object.fromEntries(others.map(_ => [_, refTo(_)]))}]
+  })
+  return {type: 'object', properties: {first: refTo(names[0])}, definitions: Object.fromEntries(definitions)}
+}
 
 /** @param root the folder of the checkout whose build to measure */
 function libraryPath(src, root = ROOT) {
@@ -250,6 +263,9 @@ async function child(opts) {
 
 /** A case as `{name, schema, options}`, JSON-serializable */
 function loadCase(c) {
+  if (c.make) {
+    return {name: c.name, schema: c.make(), options: {unreachableDefinitions: true}}
+  }
   if (c.file) {
     return {name: c.name, schema: JSON.parse(readFileSync(join(HERE, c.file), 'utf8')), options: c.options ?? {}}
   }

@@ -67,6 +67,7 @@ npx json2ts -i person.json -o person.d.ts   # one file
 npx json2ts -i schemas/ -o types/           # a directory
 npx json2ts -i schemas/ -o types.d.ts       # a directory, into one file
 npx json2ts -i openapi.yaml -o api.ts       # an OpenAPI file
+npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts   # a URL
 ```
 
 To save these settings, run `npx json2ts init`. It creates a [config file](docs/cli.md#config-file):
