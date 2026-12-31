@@ -388,11 +388,13 @@ export function assignNames(root: AST, definitions: AST[], reserved: ReservedNam
   const places = findPlaces(root, graph)
   const named = graph.types.filter(hasStandaloneName).map(ast => ({ast, place: places[graph.numberOf(ast)]!}))
   const taken = new Set<string>()
+  const givenToNone = new Set<string>()
   for (const areUsed of [true, false]) {
     settleClaims(
       root,
       named.filter(_ => graph.isUsed[graph.numberOf(_.ast)] === areUsed),
       taken,
+      givenToNone,
       reserved,
     )
   }
@@ -1150,11 +1152,16 @@ function rankByOwnKey({naming}: AST, name: string): number | undefined {
   return origin && typeName(origin.key) === name ? (origin.file !== undefined ? 4 : 2) : undefined
 }
 
-/** @param taken names that others have; those given here are added */
+/**
+ * @param taken names that others have; those given here are added
+ * @param givenToNone names that others had the same claim to, so that none of them has it: only a definition with that
+ * key does. Those that are given to none here are added
+ */
 function settleClaims(
   root: AST,
   types: Pick<Claim, 'ast' | 'place'>[],
   taken: Set<string>,
+  givenToNone: Set<string>,
   reserved: ReservedNames,
 ): void {
   const claims = types.map(({ast, place}): Claim => ({
@@ -1178,10 +1185,11 @@ function settleClaims(
       const isTaken = taken.has(name)
       // A definition may yet come to use, or be declared
       const isAllowed = ({ast, at, rank}: Claim) =>
-        (at === 0 && rank !== BY_KEY) ||
-        !reserved.has(name) ||
         typeName(ast.naming?.definitionKey) === name ||
-        (at === 0 && ast.type === 'ENUM' && reserved.get(name)!.has(membersOfEnum(ast)))
+        (!givenToNone.has(name) &&
+          ((at === 0 && rank !== BY_KEY) ||
+            !reserved.has(name) ||
+            (at === 0 && ast.type === 'ENUM' && reserved.get(name)!.has(membersOfEnum(ast)))))
       if (claimants.length > 1 || contested.has(name) || isTaken || !claimants.every(isAllowed)) {
         claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
       }
@@ -1222,6 +1230,7 @@ function settleClaims(
       taken.add(name)
     }
   })
+  contested.forEach(_ => taken.has(_) || givenToNone.add(_))
   numbered.sort((a, b) => comparePlaces(a.place, b.place))
   const lastNumbers = new Map<string, number>()
   for (const {ast, names, at} of numbered) {

@@ -51,7 +51,7 @@ suite('$ref targets that are arrays', () => {
       additionalProperties: false,
     }
     expect(await compile(schema, 'Lists', options)).toBe(
-      'export interface Lists {\n  pair?: [] | [string] | [string, number, ...unknown[]];\n  a: string;\n  b?: string;\n}\n',
+      'export type Pair = [] | [string] | [string, number, ...unknown[]];\n\nexport interface Lists {\n  pair?: [] | [string] | [string, number, ...unknown[]];\n  a: string;\n  b?: string;\n}\n',
     )
   })
 
@@ -70,6 +70,8 @@ suite('$ref targets that are arrays', () => {
       },
       additionalProperties: false,
     }
-    expect(await compile(schema, 'Units', options)).toBe('export interface Units {\n  y?: "metres" | "feet";\n}\n')
+    expect(await compile(schema, 'Units', options)).toBe(
+      'export type Unit = "metres" | "feet";\n\nexport interface Units {\n  y?: "metres" | "feet";\n}\n',
+    )
   })
 })

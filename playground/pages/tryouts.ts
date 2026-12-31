@@ -78,7 +78,7 @@ export const OPTIONS: Record<string, Tryout & {value: unknown}> = {
   },
   unknownAny: {value: false, options: closed, schema: {title: 'Message', properties: {body: {}}}},
   unreachableDefinitions: {
-    value: true,
+    value: false,
     schema: {title: 'Name', type: 'string', $defs: {Age: {type: 'integer'}}},
   },
 }

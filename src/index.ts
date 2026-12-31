@@ -41,7 +41,7 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {assertCanHoldCode, ForApi, validateOptions} from './optionValidator'
+import {assertCanHoldCode, ForApi, LeftOut, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
@@ -206,7 +206,7 @@ export const DEFAULT_OPTIONS: Options = {
     trailingComma: 'none',
     useTabs: false,
   },
-  unreachableDefinitions: false,
+  unreachableDefinitions: true,
   undefinedOptionalProperties: false,
   unknownAny: true,
   validators: false,
@@ -323,7 +323,7 @@ export async function compileFiles(
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
-  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
+  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions !== false)
 }
 
 /**
@@ -358,7 +358,7 @@ async function compileSet(
         }
       }
       const compiled =
-        isOneFile && !options.unreachableDefinitions
+        isOneFile && options.unreachableDefinitions === false
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
       const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames, written} = await compiled
@@ -579,9 +579,13 @@ async function parseDocument(
   if (isApi) {
     // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
     _options.additionalProperties = options.additionalProperties ?? false
+    // Such an object fits a `Record<string, unknown>` only if it is a type, and not an interface
+    _options.declarationStyle = options.declarationStyle ?? 'type'
     _options.unreachableDefinitions = true
     Object.assign(_options, {[ForApi]: true})
   }
+  const leftOut = options.unreachableDefinitions === undefined && !isApi ? new Set<unknown>() : undefined
+  Object.assign(_options, {[LeftOut]: leftOut})
 
   readVerbose()
   const start = Date.now()
@@ -620,18 +624,23 @@ async function parseDocument(
   }
   log('green', 'validator', time(), '✅ No change')
 
-  const processed: Processed = new Map()
+  let processed: Processed
   let normalized: ReturnType<typeof normalize>
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
     normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
     log('yellow', 'normalizer', time(), '✅ Result:', normalized)
-    parsed = parseRoot(normalized, name, _options, processed)
-    // Definitions that aren't referenced anywhere in the schema still need to be
-    // declared. An object root declares them while its interface is parsed; for
-    // any other kind of root they are parsed here and handed to the generator.
-    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+    let countLeftOut: number | undefined
+    do {
+      countLeftOut = leftOut?.size
+      processed = new Map()
+      parsed = parseRoot(normalized, name, _options, processed)
+      // Definitions that aren't referenced anywhere in the schema still need to be
+      // declared. An object root declares them while its interface is parsed; for
+      // any other kind of root they are parsed here and handed to the generator.
+      parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+    } while (leftOut?.size !== countLeftOut)
   } catch (e) {
     if (isStackOverflow(e) && endless.length) {
       // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1

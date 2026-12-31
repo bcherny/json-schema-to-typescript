@@ -38,7 +38,7 @@ import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
-import {whyOnlySimpleTypes} from './optionValidator'
+import {LeftOut, whyOnlySimpleTypes} from './optionValidator'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -251,9 +251,49 @@ export function parseUnreachableDefinitions(
     return []
   }
 
-  return Object.entries(rootSchema.$defs ?? {}).map(([key, value]) =>
-    parseUnreachableDefinition(value, key, options, processed),
-  )
+  return parseUnused(rootSchema, options, processed).map(_ => _.ast)
+}
+
+/** The definitions of `schema`, for the `unreachableDefinitions` option */
+function parseUnused(
+  schema: NormalizedJSONSchema,
+  options: Options & {[LeftOut]?: Set<unknown>},
+  processed: Processed,
+): {key: string; ast: AST}[] {
+  const leftOut = options[LeftOut]
+  return Object.entries(schema.$defs ?? {}).flatMap(([key, value]) => {
+    // (what nothing refers to can be anything)
+    if (leftOut?.has(value) || !(isBoolean(value) || isPlainObject(value))) {
+      return []
+    }
+    try {
+      const ast = parseUnreachableDefinition(value, key, options, processed)
+      if (!leftOut || !isEndless(ast)) {
+        return [{key, ast}]
+      }
+    } catch (e) {
+      if (!leftOut) {
+        throw e
+      }
+    }
+    // (what is parsed by now may refer to a part of it, so the caller starts again without it)
+    leftOut.add(value)
+    return []
+  })
+}
+
+/** Whether a type is a member of itself, such as `type A = string | A`, which TypeScript refuses */
+function isEndless(ast: AST): boolean {
+  const members = new Set([ast])
+  for (const member of members) {
+    if (member.type === 'UNION' || member.type === 'INTERSECTION') {
+      if (member.params.includes(ast)) {
+        return true
+      }
+      member.params.forEach(_ => members.add(_))
+    }
+  }
+  return false
 }
 
 /**
@@ -1580,11 +1620,11 @@ function parseSchema(
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
-    : Object.entries(schema.$defs ?? {}).map(([key, value]) => ({
-        ast: parseUnreachableDefinition(value, key, options, processed),
+    : parseUnused(schema, options, processed).map(({key, ast}) => ({
+        ast,
         isIndexSignature: false,
         isPatternProperty: false,
-        isRequired: isRequired(schema, key, value),
+        isRequired: isRequired(schema, key, schema.$defs![key]),
         isUnreachableDefinition: true,
         keyName: key,
       }))

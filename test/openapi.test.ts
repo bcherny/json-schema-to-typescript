@@ -133,6 +133,17 @@ suite('OpenAPI documents', () => {
     expect(await generate(PETS)).toMatchSnapshot()
   })
 
+  test('objects fit a `Record`, unless they are to be interfaces', async () => {
+    const parts = {components: {schemas: {Pet: {type: 'object', properties: {name: {type: 'string'}}}}}}
+    const use = `import type {Pet} from './api'\nexport const use = (_: Pet): Record<string, unknown> => _`
+    const output = await generate(parts)
+    expect(declarationOf(output, 'Pet')).toBe('export type Pet = {\n  name?: string;\n};')
+    expect(errorsIn(output, use)).toEqual([])
+    const asInterface = await generate(parts, {declarationStyle: 'interface'})
+    expect(declarationOf(asInterface, 'Pet')).toBe('export interface Pet {\n  name?: string;\n}')
+    expect(errorsIn(asInterface, use).join()).toContain('Index signature')
+  })
+
   // https://spec.openapis.org/oas/v3.2.0.html#openapi-object
   test.each(['3.0.0', '3.0.4', '3.1.0', '3.1.1', '3.2.0', 3, 3.1])('version %p', async version => {
     expect(await generate(PETS, {}, version)).toBe(await generate(PETS))
@@ -144,7 +155,7 @@ suite('OpenAPI documents', () => {
     expect(declarationOf(await generate({components: {schemas}}), 'Pet')).toBe('export type Pet = string;')
     const output = await generate({webhooks: {added: {post: {responses: OK}}}})
     expect(declarationOf(output, 'webhooks')).toContain('added: {')
-    expect(declarationOf(output, 'paths')).toBe('export interface paths {\n  [k: string]: never;\n}')
+    expect(declarationOf(output, 'paths')).toBe('export type paths = {\n  [k: string]: never;\n};')
   })
 
   test('other documents and schemas are what they were', async () => {
@@ -475,14 +486,14 @@ suite('components', () => {
     )
     // (a title is no name here: many tools write one for every property)
     expect(output).toContain('/**\n * Name of a user\n */\nexport type UserName = string;')
-    expect(declarationOf(output, 'Tree')).toBe('export interface Tree {\n  next?: Tree;\n  who?: UserName;\n}')
+    expect(declarationOf(output, 'Tree')).toBe('export type Tree = {\n  next?: Tree;\n  who?: UserName;\n};')
     expect(output).toContain('export type Paths = number;')
     expect(output).toContain('export type Error = boolean;')
   })
 
   test('its name is its key, also if it has an `id`', async () => {
     const text = await generate({components: {schemas: {Pet: {id: 'pet-model', type: 'object', properties: {}}}}})
-    expect(text).toContain('export interface Pet {')
+    expect(text).toContain('export type Pet = {')
   })
 
   // Such documents often come from somebody else
@@ -1281,7 +1292,7 @@ suite('files', () => {
       const files = names.map(_ => ({filename: join(dir, _), outputPath: join(dir, 'out', `${_}.ts`)}))
       const [api] = await compileFiles(files, {additionalProperties: false, bannerComment: ''})
       expect(api).toMatch(/import type \{.*\bPet\b.*\} from ".\/schemas\/Pet.yaml.js"/)
-      expect(api).toContain('export interface paths {')
+      expect(api).toContain('export type paths = {')
     }))
 })
 

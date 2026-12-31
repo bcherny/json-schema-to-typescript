@@ -59,7 +59,9 @@ const loadWatch = () => require('./watch') as typeof import('./watch')
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
 // flags are applied afterwards, so they still take precedence.
-const {cwd, style, additionalProperties, ...defaultOptions} = DEFAULT_OPTIONS
+const {cwd, style, additionalProperties, declarationStyle, unreachableDefinitions, ...defaultOptions} = DEFAULT_OPTIONS
+/** What these are without the flag is up to the document: see `parseDocument` */
+const UP_TO_DOCUMENT = ['additionalProperties', 'declarationStyle', 'unreachableDefinitions']
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
@@ -144,9 +146,12 @@ main(
       'validators',
       'watch',
     ],
-    // (minimist takes a boolean without a default for `false`. What these are without the flag is up to the document:
-    // `additionalProperties` is off for an OpenAPI one)
-    default: {...defaultOptions, additionalProperties: null, validateFormats: null},
+    // (minimist takes a boolean without a default for `false`)
+    default: {
+      ...defaultOptions,
+      ...Object.fromEntries(UP_TO_DOCUMENT.map(_ => [_, null])),
+      validateFormats: null,
+    },
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
     // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
@@ -211,9 +216,7 @@ function joinValues(args: string[]): string[] {
 }
 
 async function main(argv: minimist.ParsedArgs) {
-  if (argv.additionalProperties === null) {
-    delete argv.additionalProperties
-  }
+  UP_TO_DOCUMENT.filter(_ => argv[_] === null).forEach(_ => delete argv[_])
   if (argv.help) {
     printHelp()
     process.exit(0)
@@ -1362,12 +1365,19 @@ function warnIfNoSchema(input: string, schema: unknown, options: Partial<Options
     }
     return
   }
-  if (isUntypedOpenAPI(schema, options.unreachableDefinitions)) {
-    const help = hasOwn(schema as object, 'swagger')
-      ? 'is an OpenAPI 2 (Swagger) document, so its type is "unknown". For the schemas in it, pass --unreachableDefinitions'
+  // (whoever asks for the definitions knows what else is in the input)
+  if (options.unreachableDefinitions) {
+    return
+  }
+  if (isUntypedOpenAPI(schema)) {
+    const isSwagger = hasOwn(schema as object, 'swagger')
+    const hasSchemas =
+      options.unreachableDefinitions === undefined && isPlainObject((schema as {definitions?: unknown}).definitions)
+    const help = isSwagger
+      ? `is an OpenAPI 2 (Swagger) document, so there are no types for its endpoints${hasSchemas ? ', only for its schemas' : ''}`
       : 'is an OpenAPI document that has no paths or schemas, or is of a version that json2ts doesn\'t know, so its type is "unknown"'
     console.error(`warning: ${input} ${help}. See ${OPENAPI_HELP}`)
-  } else if (!options.unreachableDefinitions && hasNoKeywords(schema)) {
+  } else if (hasNoKeywords(schema)) {
     console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
 }
@@ -1455,7 +1465,8 @@ Boolean values can be set to false using the 'no-' prefix.
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type
-      Declare object types as interfaces (default) or as type aliases
+      Declare object types as interfaces (default) or as type aliases (default for
+      OpenAPI documents)
   --declareExternallyReferenced
       Declare types that come from other files, through a '$ref'?
   --enableConstEnums
@@ -1499,7 +1510,8 @@ Boolean values can be set to false using the 'no-' prefix.
   --unknownAny
       Output unknown type instead of any type
   --unreachableDefinitions
-      Generates code for definitions that aren't referenced by the schema
+      Also declare the definitions that nothing in the schema refers to (default).
+      --no-unreachableDefinitions leaves them out
   --validators
       Also generate code that checks data against each type, as in
       Person.parse(data). The output is then a .ts file.
