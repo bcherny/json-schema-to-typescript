@@ -37,7 +37,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
-import {listConditionalKeys} from './conditionalKeys'
+import {openConditionalObjects} from './conditionalKeys'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
 import {readExclusions} from './exclusive'
 import {closeMembers, collectSchemas} from './members'
@@ -481,11 +481,12 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
 /**
  * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties:
  * false` closes an object that has one of them. A plain `{type: 'object'}` is typed as without the option: closed, it would
- * reject all values but `{}`, and with it every property that another member of an `allOf` has.
+ * reject all values but `{}`, and with it every property that another member of an `allOf` has. (See `openConditionalObjects`
+ * for `if` and the like.)
  */
 const KEY_NAMING_KEYWORDS = [
-  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'],
-  ...['dependencies', 'dependentRequired', 'dependentSchemas', '$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
+  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not'],
+  ...['$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
 ] as const
 
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
@@ -1025,7 +1026,7 @@ export function normalize(
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
   let schemas = collectSchemas(rootSchema)
-  if (listConditionalKeys(rootSchema, schemas, options)) {
+  if (openConditionalObjects(rootSchema, schemas, options)) {
     schemas = collectSchemas(rootSchema)
   }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)

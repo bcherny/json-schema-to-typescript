@@ -7,7 +7,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 ## 18.4.0
 
 - **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property.
-- **`additionalProperties: false` no longer drops properties that only an `if`, `then`, `else` or `dependentSchemas` names.** Before, the types rejected valid files: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. Types for [OpenAPI documents](docs/openapi.md) get the fix too, since they have this option by default.
+- **`additionalProperties: false` no longer makes types that reject valid objects.** If only an `if`, `then`, `else` or `dependentSchemas` names some property, the type now accepts extra properties. Before, it rejected that one: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. [OpenAPI documents](docs/openapi.md) have this option by default, so their types change too.
 
 ## 18.3.0
 

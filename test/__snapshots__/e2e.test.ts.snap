@@ -289431,6 +289431,7 @@ export interface OtherChild extends Optional {
 "
 `;
 
+
 exports[`ifThenElse.optionClosed.ts 1`] = `
 "/* eslint-disable */
 /**
@@ -289457,7 +289458,13 @@ export type Site = (
   limits?: Limits;
   list?: List;
   closed?: Closed;
-  theme?: unknown;
+  nullable?: Nullable;
+  listed?: Listed;
+  nested?: Nested;
+  tested?: Tested;
+  forbidden?: Forbidden;
+  copies?: Copies;
+  [k: string]: unknown;
 };
 export type Route = (
   | {
@@ -289471,27 +289478,12 @@ export type Route = (
 ) & {
   route: string;
   type: "text" | "uri";
-  content?: unknown;
-  source?: unknown;
+  [k: string]: unknown;
 };
 export type Server = {
   tls: boolean;
 } & {
-  certificate?: unknown;
-} & (
-    | {
-        tls: true;
-        certificate?: string;
-      }
-    | {
-        tls: false;
-      }
-  );
-export type Labels = {
-  color?: unknown;
-  [k: \`x-\${string}\`]: unknown;
-} & {
-  name?: string;
+  [k: string]: unknown;
 };
 export type Payment = (
   | {
@@ -289501,13 +289493,53 @@ export type Payment = (
       address: unknown;
     }
 ) & {
-  card?: unknown;
-  address?: unknown;
+  [k: string]: unknown;
+};
+export type Nullable = {
+  type: "a" | "b";
+  [k: string]: unknown;
+} | null;
+export type Listed = (
+  | {
+      type: "a";
+      size: number;
+    }
+  | {
+      type: "b";
+    }
+) & {
+  type: "a" | "b";
+  size?: number;
+};
+export type OneBase = (
+  | {
+      a?: never;
+    }
+  | {
+      b: unknown;
+    }
+) & {
+  name?: string;
+  [k: string]: unknown;
+};
+export type TwoBase = (
+  | {
+      c?: never;
+    }
+  | {
+      d: unknown;
+    }
+) & {
+  name?: string;
+  [k: string]: unknown;
 };
 
 export interface Shortcut {
-  global?: boolean;
-  key?: string;
+  [k: string]: unknown;
+}
+export interface Labels {
+  name?: string;
+  [k: string]: unknown;
 }
 export interface Limits {
   [k: string]: unknown;
@@ -289517,6 +289549,28 @@ export interface List {
   [k: string]: unknown;
 }
 export interface Closed {
+  name?: string;
+}
+export interface Nested {
+  type: "a" | "b";
+  inner?: {
+    x?: string;
+    [k: string]: unknown;
+  };
+}
+export interface Tested {
+  type: "a" | "b";
+  [k: string]: unknown;
+}
+export interface Forbidden {
+  name?: string;
+}
+export interface Copies {
+  base?: Base;
+  one?: OneBase;
+  two?: TwoBase;
+}
+export interface Base {
   name?: string;
 }
 "

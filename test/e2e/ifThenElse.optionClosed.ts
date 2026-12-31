@@ -1,4 +1,4 @@
-/** The option closes objects, but not to properties that only a `then`, `else` or `if` names */
+/** The option closes objects, but not one where only a `then`, `else` or `if` names some property */
 const when = (type: string, then: object) => ({if: {properties: {type: {const: type}}, required: ['type']}, then})
 
 export const input = {
@@ -14,6 +14,12 @@ export const input = {
     limits: {$ref: '#/definitions/limits'},
     list: {$ref: '#/definitions/list'},
     closed: {$ref: '#/definitions/closed'},
+    nullable: {$ref: '#/definitions/nullable'},
+    listed: {$ref: '#/definitions/listed'},
+    nested: {$ref: '#/definitions/nested'},
+    tested: {$ref: '#/definitions/tested'},
+    forbidden: {$ref: '#/definitions/forbidden'},
+    copies: {$ref: '#/definitions/copies'},
   },
   required: ['version'],
   if: {properties: {version: {const: 2}}},
@@ -45,13 +51,13 @@ export const input = {
         {if: {properties: {tls: {const: true}}}, then: {properties: {certificate: {type: 'string'}}}},
       ],
     },
-    // a pattern has to be allowed too
+    // so do patterns count
     labels: {
       type: 'object',
       properties: {name: {type: 'string'}},
       dependentSchemas: {name: {properties: {color: {type: 'string'}}, patternProperties: {'^x-': {type: 'number'}}}},
     },
-    // so are the names here
+    // and the names here
     payment: {type: 'object', dependentRequired: {card: ['address']}},
     // these say nothing of certain properties, or something of all: they stay open
     limits: {type: 'object', if: {minProperties: 2}, then: {maxProperties: 4}},
@@ -69,6 +75,46 @@ export const input = {
       if: {required: ['name']},
       then: {properties: {color: {type: 'string'}}},
     },
+    nullable: {
+      type: ['object', 'null'],
+      properties: {type: {enum: ['a', 'b']}},
+      required: ['type'],
+      ...when('a', {properties: {size: {type: 'number'}}}),
+    },
+    // the schema lists all that the conditions name: closed
+    listed: {
+      type: 'object',
+      properties: {type: {enum: ['a', 'b']}, size: {type: 'number'}},
+      required: ['type'],
+      allOf: [when('a', {required: ['size']})],
+    },
+    // only the inner object stays open
+    nested: {
+      type: 'object',
+      properties: {type: {enum: ['a', 'b']}, inner: {type: 'object', properties: {x: {type: 'string'}}}},
+      required: ['type'],
+      ...when('a', {properties: {inner: {properties: {y: {type: 'string'}}}}}),
+    },
+    // the `if` names more of what the `then` describes
+    tested: {
+      type: 'object',
+      properties: {type: {enum: ['a', 'b']}},
+      required: ['type'],
+      if: {properties: {type: {const: 'a'}, item: {required: ['mode']}}},
+      then: {properties: {item: {type: 'object', properties: {x: {type: 'string'}}}}},
+    },
+    // no object can have it
+    forbidden: {type: 'object', properties: {name: {type: 'string'}}, if: {required: ['old']}, then: false},
+    // each adds to the same definition, which stays closed
+    copies: {
+      type: 'object',
+      properties: {
+        base: {$ref: '#/definitions/base'},
+        one: {$ref: '#/definitions/base', dependentRequired: {a: ['b']}},
+        two: {$ref: '#/definitions/base', dependentRequired: {c: ['d']}},
+      },
+    },
+    base: {type: 'object', properties: {name: {type: 'string'}}},
   },
 }
 

@@ -7,7 +7,7 @@
     "timeout": 0,
     "valid instances rejected": 57,
     "valid instances": 2649,
-    "invalid instances accepted": 527,
+    "invalid instances accepted": 528,
     "invalid instances": 1890
   },
   "groups": {
@@ -19,7 +19,6 @@
     "schemastore/cloud-sdk-pipeline-config-schema": [1,2,0,0],
     "schemastore/codecov": [2,10,1,7],
     "schemastore/dofigen": [1,3,0,0],
-    "schemastore/drupal-info": [0,2,0,1],
     "schemastore/drupal-recipe": [1,1,0,0],
     "schemastore/eslintrc": [2,7,0,0],
     "schemastore/feed": [1,3,0,0],

@@ -1,184 +1,177 @@
 import {Options} from './'
 import {findParts, isClosedObject, membersOf} from './members'
-import {saidTypes} from './saidTypes'
-import {isBoolean, LinkedJSONSchema} from './types/JSONSchema'
+import {forgetSaidTypes, saidTypes} from './saidTypes'
+import {LinkedJSONSchema} from './types/JSONSchema'
 import {isShapeless} from './typesOfSchema'
-import {hasOwn, isPlainObject} from './utils'
+import {isPlainObject} from './utils'
 
 type Schema = LinkedJSONSchema
 
-/** Which properties some objects can have, though the type may not say so */
-interface Found {
+/** What some schemas say of the properties of an object */
+interface Said {
   names: Set<string>
   patterns: Set<string>
-  /** Whether a condition says something of all other properties too */
+  /** What they say of each one, if that is a schema */
+  properties: Map<string, Schema[]>
+  /** Whether one says something of all other properties too */
   isOpen: boolean
 }
 
 /**
- * With the option `additionalProperties: false`, an object can only have the properties that its type lists. So this lists
- * the ones that only a condition names:
+ * The option `additionalProperties: false` closes objects to properties that their schema doesn't list. But one that only
+ * a condition names is allowed too, and the type can't always say what it is. So such an object stays open, as without
+ * the option:
  *
- *     {properties: {version: {enum: [1, 2]}}, if: {properties: {version: {const: 2}}}, then: {properties: {lint: …}}}
- *     {properties: {version: {enum: [1, 2]}, lint: {}}, if: …}
+ *     {properties: {type: {enum: ['a', 'b']}}, if: {properties: {type: {const: 'a'}}}, then: {properties: {size: …}}}
  *
- * `readConditions` then says what they are, where it can. Returns whether it changed anything.
+ * Returns whether it changed anything.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2
  */
-export function listConditionalKeys(rootSchema: Schema, schemas: Schema[], options: Options): boolean {
-  if (options.additionalProperties !== false || !schemas.some(isConditional)) {
+export function openConditionalObjects(rootSchema: Schema, schemas: Schema[], options: Options): boolean {
+  if (options.additionalProperties !== false || !schemas.some(_ => conditionsOf(_).length)) {
     return false
   }
   const known = new Map<Schema, boolean>()
   // (one that says so itself has no others)
   const isClosed = (_: Schema) => isClosedObject(_, {...options, additionalProperties: true}, known)
   const parts = findParts(rootSchema, schemas, isClosed)
+  const canOpen = (_: Schema) => !isClosed(_) && !parts.has(_)
   const isObject = (_: Schema) => saidTypes(_)?.types.every(_ => _ === 'object') ?? false
-  const listed = new Map<object, Record<string, Schema>>()
-  let hasChanged = false
+
+  const toOpen = new Set<Schema>()
+  const checked = new Map<Schema, Set<Schema>>()
+  /** Opens `schema` if one of the `conditions` names a property that it doesn't list. The same for what is in it */
+  const check = (schema: Schema, conditions: Schema[]) => {
+    const before = checked.get(schema) ?? checked.set(schema, new Set()).get(schema)!
+    const news = conditions.filter(_ => !before.has(_))
+    news.forEach(_ => before.add(_))
+    if (!news.length) {
+      return
+    }
+    const listed = read([schema])
+    const said = read(news, true)
+    if (
+      canOpen(schema) &&
+      (said.isOpen ||
+        [...said.names].some(_ => !listed.names.has(_)) ||
+        [...said.patterns].some(_ => !listed.patterns.has(_)))
+    ) {
+      toOpen.add(schema)
+    }
+    for (const [name, all] of said.properties) {
+      listed.properties.get(name)?.forEach(_ => check(_, all))
+    }
+    for (const {items} of news) {
+      if (isPlainObject(items) && isPlainObject(schema.items)) {
+        check(schema.items as Schema, [items as Schema])
+      }
+    }
+  }
+
+  const inWhole = findInWhole(rootSchema, schemas)
   for (const schema of schemas) {
-    if (!isObject(schema) || isClosed(schema) || parts.has(schema)) {
-      continue
+    if (!inWhole.has(schema)) {
+      // (a member of an `anyOf` that is an object itself has its own conditions)
+      const own = new Set([schema])
+      own.forEach(one => {
+        listOf(one.allOf).forEach(_ => own.add(_))
+        listOf(one.anyOf, one.oneOf).forEach(_ => isObject(_) || own.add(_))
+      })
+      check(schema, [...own].flatMap(conditionsOf))
     }
-    const members = new Set([schema])
-    members.forEach(one => membersOf(one).forEach(_ => members.add(_)))
-    // (a member that is an object itself lists its own)
-    const own = new Set([schema])
-    own.forEach(one => membersOf(one).forEach(_ => isObject(_) || own.add(_)))
-    if (![...own].some(isConditional)) {
-      continue
-    }
-    const found = findKeys(own)
-    const names = [...found.names].filter(name => ![...members].some(_ => hasKey(_.properties, name)))
-    const patterns = [...found.patterns].filter(name => ![...members].some(_ => hasKey(_.patternProperties, name)))
-    if (found.isOpen || (!names.length && !patterns.length && ![...members].some(namesKeys))) {
-      if (schema.additionalProperties === undefined) {
-        schema.additionalProperties = true
-        hasChanged = true
+    // what only the `then` types is an object there, of which the `if` may name more
+    if (isPlainObject(schema.if)) {
+      const tested = read([schema.if as Schema], true).properties
+      for (const [name, all] of read(listOf([schema.then, schema.else]), true).properties) {
+        all.forEach(_ => check(_, tested.get(name) ?? []))
       }
-      continue
-    }
-    if (!names.length && !patterns.length) {
-      continue
-    }
-    hasChanged = true
-    // (what a pattern says of the same property may not go with its type in TypeScript)
-    const canType = !patterns.length && ![...members].some(_ => _.patternProperties !== undefined || typesOthers(_))
-    const wholes = new Set([schema])
-    wholes.forEach(one => (Array.isArray(one.allOf) ? one.allOf : []).forEach(_ => isPlainObject(_) && wholes.add(_)))
-    const describe = (name: string) =>
-      (canType && [...wholes].map(_ => alwaysSaid(_, name)).find(_ => _ !== undefined)) || ({} as Schema)
-    const add = (to: Record<string, Schema> | undefined, keys: string[], describe: (key: string) => Schema) => ({
-      ...to,
-      ...Object.fromEntries(keys.map(_ => [_, describe(_)])),
-    })
-    const hasInterface =
-      schema.additionalProperties === undefined &&
-      schema.patternProperties === undefined &&
-      (schema.type === 'object' || schema.properties !== undefined)
-    if (hasInterface && !patterns.length) {
-      // (a `$ref` with something beside it is a copy of its target, and `readConditions` knows it by its `properties`)
-      const {properties} = schema
-      const all = (properties && listed.get(properties)) ?? add(properties, names, describe)
-      if (properties) {
-        listed.set(properties, all)
-      }
-      schema.properties = all
-    } else {
-      const member = {type: 'object', properties: add(undefined, names, describe)} as Schema
-      if (patterns.length) {
-        member.patternProperties = add(undefined, patterns, () => ({}) as Schema)
-      }
-      schema.allOf = [...(schema.allOf ?? []), member]
     }
   }
-  return hasChanged
-}
 
-function isConditional(schema: Schema): boolean {
-  return branchesOf(schema).length > 0 || dependentKeys(schema).length > 0
-}
-
-/** The names in `{dependentRequired: {card: ['address']}}`. Up to draft 7, the keyword is `dependencies` */
-function dependentKeys({dependencies, dependentRequired}: Schema): string[] {
-  return [dependencies, dependentRequired].flatMap(_ =>
-    Object.entries(isPlainObject(_) ? _! : {}).flatMap(([key, others]) =>
-      Array.isArray(others) ? [key, ...others] : [],
-    ),
-  )
-}
-
-/** What the `then` and the `else` of `schema` say of a property, if both say something: then one of them always holds */
-function alwaysSaid(schema: Schema, name: string, seen: readonly Schema[] = []): Schema | undefined {
-  if (schema.if === undefined || seen.includes(schema)) {
-    return undefined
-  }
-  const [one, other] = [schema.then, schema.else].map(branch => {
-    if (!isPlainObject(branch)) {
-      return undefined
+  const isOpen = (_: Schema) => toOpen.has(_) || _.additionalProperties === true
+  const wholes: Schema[] = []
+  for (const schema of toOpen) {
+    if (schema.additionalProperties !== undefined) {
+      continue
     }
-    const {properties} = branch as Schema
-    const own = hasKey(properties, name) ? properties![name] : undefined
-    return own && !isBoolean(own) && !isShapeless(own) ? own : alwaysSaid(branch as Schema, name, [...seen, schema])
-  })
-  return one && other && ({description: one.description ?? other.description, anyOf: [one, other]} as Schema)
+    const {type} = schema
+    if (type === undefined ? schema.properties || schema.patternProperties : [type].flat().includes('object')) {
+      schema.additionalProperties = true
+    } else if (type === undefined && isObject(schema)) {
+      wholes.push(schema)
+    }
+  }
+  for (const schema of wholes) {
+    const members = new Set(listOf(schema.allOf))
+    members.forEach(one => listOf(one.allOf).forEach(_ => members.add(_)))
+    if (![...members].some(isOpen)) {
+      // (an intersection is as open as its members are)
+      schema.allOf = [...listOf(schema.allOf), {type: 'object', additionalProperties: true} as Schema]
+    }
+  }
+  forgetSaidTypes() // (`applyNots` can change them)
+  return toOpen.size > 0
 }
 
-/** Whether `schema` has a type for the properties that it doesn't list */
-function typesOthers({additionalProperties, unevaluatedProperties}: Schema): boolean {
-  return [additionalProperties, unevaluatedProperties].some(_ => isPlainObject(_) && !isShapeless(_ as Schema))
+function listOf(...lists: unknown[]): Schema[] {
+  return lists.flatMap(_ => (Array.isArray(_) ? _.filter(isPlainObject) : []))
+}
+
+function entriesOf(map: unknown): [string, unknown][] {
+  return isPlainObject(map) ? Object.entries(map as object) : []
 }
 
 /** The schemas that hold for some objects only, and those that say for which */
-function branchesOf({if: test, then, else: otherwise, dependencies, dependentSchemas}: Schema): Schema[] {
-  const branches = test === undefined ? [] : [test, then, otherwise]
-  const dependents = [dependencies, dependentSchemas].flatMap(_ => Object.values(isPlainObject(_) ? _! : {}))
-  return [...branches, ...dependents].filter(isPlainObject) as Schema[]
+function conditionsOf(schema: Schema): Schema[] {
+  const {if: test, then, else: otherwise, dependencies, dependentRequired, dependentSchemas} = schema
+  // (what `{if: {required: ['a']}, then: false}` names isn't allowed)
+  const branches = test === undefined ? [] : [(then as unknown) === false ? undefined : test, then, otherwise]
+  const dependents = [dependencies, dependentRequired, dependentSchemas].flatMap(entriesOf)
+  const names = dependents.flatMap(([key, _]) => [key, ...(Array.isArray(_) ? _ : [])])
+  return [
+    ...listOf([...branches, ...dependents.map(_ => _[1])]),
+    ...(names.length ? [{required: names} as unknown as Schema] : []),
+  ]
 }
 
-/** What the conditions in `schemas` say of properties, at any depth */
-function findKeys(schemas: Iterable<Schema>): Found {
-  const found: Found = {names: new Set(), patterns: new Set(), isOpen: false}
-  const branches = new Set([...schemas].flatMap(branchesOf))
-  const addDependent = (_: Schema) => dependentKeys(_).forEach(_ => found.names.add(_))
-  for (const schema of schemas) {
-    addDependent(schema)
-  }
-  for (const branch of branches) {
-    const {additionalProperties, not, patternProperties, properties, required, unevaluatedProperties} = branch
-    addDependent(branch)
-    Object.keys(isPlainObject(properties) ? properties! : {}).forEach(_ => found.names.add(_))
-    Object.keys(isPlainObject(patternProperties) ? patternProperties! : {}).forEach(_ => found.patterns.add(_))
-    ;(Array.isArray(required) ? required : []).forEach(_ => found.names.add(_))
-    if (additionalProperties === true || unevaluatedProperties === true || typesOthers(branch)) {
-      found.isOpen = true
+/** What the schemas and their members say of properties, and with `isAll` also what their own conditions and `not`s do */
+function read(schemas: Schema[], isAll = false): Said {
+  const said: Said = {names: new Set(), patterns: new Set(), properties: new Map(), isOpen: false}
+  const all = new Set(schemas)
+  for (const one of all) {
+    const {additionalProperties, not, patternProperties, properties, required, unevaluatedProperties} = one
+    for (const [name, schema] of entriesOf(properties)) {
+      said.names.add(name)
+      if (isPlainObject(schema)) {
+        said.properties.set(name, [...(said.properties.get(name) ?? []), schema as Schema])
+      }
     }
-    for (const one of [...membersOf(branch), ...branchesOf(branch), not]) {
-      if (isPlainObject(one)) {
-        branches.add(one as Schema)
+    entriesOf(patternProperties).forEach(([pattern]) => said.patterns.add(pattern))
+    said.isOpen ||= [additionalProperties, unevaluatedProperties].some(
+      _ => _ === true || (isPlainObject(_) && !isShapeless(_ as Schema)),
+    )
+    ;[...membersOf(one), ...listOf([one.extends].flat())].forEach(_ => all.add(_))
+    if (isAll) {
+      ;(Array.isArray(required) ? required : []).forEach(_ => said.names.add(_))
+      ;[...conditionsOf(one), ...listOf([not])].forEach(_ => all.add(_))
+    }
+  }
+  return said
+}
+
+/** The schemas that are only used in an `allOf`, so that what the others in it list counts for them too */
+function findInWhole(rootSchema: Schema, schemas: Schema[]): Set<unknown> {
+  const inWhole = new Set<unknown>(schemas.flatMap(_ => listOf(_.allOf)))
+  inWhole.delete(rootSchema)
+  for (const schema of schemas) {
+    for (const key of Object.keys(schema)) {
+      const held = schema[key]
+      if (key !== 'allOf' && typeof held === 'object' && held !== null) {
+        inWhole.delete(held)
+        Object.values(held).forEach(_ => inWhole.delete(_))
       }
     }
   }
-  return found
-}
-
-function hasKey(map: unknown, key: string): boolean {
-  return isPlainObject(map) && hasOwn(map as object, key)
-}
-
-const NAMING_KEYWORDS = [
-  'properties',
-  'patternProperties',
-  'required',
-  'const',
-  'enum',
-  'not',
-  'extends',
-  '$ref',
-] as const
-
-/** Whether `schema` says itself which properties there are */
-function namesKeys(schema: Schema): boolean {
-  return NAMING_KEYWORDS.some(_ => schema[_] !== undefined)
+  return inWhole
 }
