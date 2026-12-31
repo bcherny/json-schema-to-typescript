@@ -55,7 +55,7 @@ With [openapi-fetch](https://openapi-ts.dev/openapi-fetch/), TypeScript checks t
 
 ```ts
 import createClient from 'openapi-fetch'
-import type {paths} from './api.ts'
+import type {paths} from './api.js'
 
 const client = createClient<paths>({baseUrl: 'https://example.com'})
 const {data, error} = await client.GET('/pets/{id}', {params: {path: {id: '1'}}})

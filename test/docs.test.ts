@@ -38,7 +38,7 @@ const isProgram = ({language, code}: Example) =>
 const PERSON = examples.get('docs/cli.md')!.find(_ => _.code.startsWith('// types/person.ts\n'))!.code
 // And `./person.ts`, with validators
 const PERSON_SCHEMA = JSON.parse(examples.get('README.md')!.find(_ => _.language === 'json')!.code)
-// And `./api.ts`
+// And `./api.js` or `./api.ts`
 const API = JSON.parse(examples.get('docs/openapi.md')!.find(_ => _.language === 'json')!.code)
 
 test('the docs only link to files that are in the npm package', () => {

@@ -310,7 +310,7 @@ export interface Person {
 ```
 
 - The output has to be a directory. You can't combine `--imports` with `--cwd`.
-- With `--validators`, the files import `./address.ts`, so that Node.js can run them. If your `tsconfig.json` doesn't [allow that](https://www.typescriptlang.org/tsconfig/#allowImportingTsExtensions), they import `./address.js`, for `tsc`.
+- With `--validators`, the files import `./address.js`, as `tsc` needs it. Bun and bundlers take that too, but Node.js can't run it without compiling. For Node.js, generate [one output](#many-schemas-one-output).
 - Files import a schema's main type, its `definitions` and `$defs`, and other named types that the main type uses. They repeat anything else, and also types from URLs and from files that aren't in the input.
 
 From code, use [`compileFiles`](api.md).
