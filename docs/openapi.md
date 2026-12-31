@@ -85,6 +85,8 @@ if (Pet.is(pet)) {
 
 ## Switch from openapi-typescript
 
+If you want the same output as before, use [openapi-typesafe](https://github.com/openapi-typesafe/openapi-typesafe), a fork of openapi-typescript. json2ts gives you slightly different types, and can also [check requests and responses](#check-requests-and-responses).
+
 ```sh
 npm uninstall openapi-typescript
 npm install --save-dev json-schema-to-typescript

@@ -47,16 +47,16 @@
     "url": "git+https://github.com/bcherny/json-schema-to-typescript.git"
   },
   "keywords": [
-    "json",
-    "schema",
+    "json-schema",
+    "jsonschema",
     "typescript",
-    "compile",
-    "transpile",
-    "api",
-    "interface",
-    "typing",
-    "share",
-    "openapi"
+    "types",
+    "codegen",
+    "openapi",
+    "validator",
+    "validation",
+    "standard-schema",
+    "vite-plugin"
   ],
   "author": "Boris Cherny <boris@borischerny.com> (https://borischerny.com)",
   "license": "MIT",
