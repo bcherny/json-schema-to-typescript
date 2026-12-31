@@ -9,7 +9,6 @@ import {isPlainObject} from './objects'
 import {namesIn} from './items'
 import {AST, ASTWithStandaloneName} from './types/AST'
 import {importNames, schemaConstant} from './syntax'
-import {canImportTypeScript} from './tsconfig'
 import type {SchemaSource} from './types/JSONSchema'
 import {
   entriesOf,
@@ -33,8 +32,6 @@ export interface Module {
   file: string
   /** Absolute path the module will be written to; used only to compute import specifiers */
   outputPath: string
-  /** Whether it imports `./person.ts` and not `./person.js` */
-  importsTypeScript?: boolean
   ast: AST
   unreachableDefinitions: AST[]
   /** Only with the `exportSchema` option */
@@ -133,15 +130,6 @@ export function generateModules(modules: Module[]): string[] {
   links.forEach((owner, ast) => sameTypes.add(ast, owner))
   sameTypes.leaveOutOthers()
   const {entries, shareable} = findValidators(modules, findOwner)
-  // (types alone run in Node with either extension, as it leaves out their imports)
-  const directories = new Map<string, boolean>()
-  for (const module of modules.filter(_ => _.options.validators)) {
-    const directory = path.dirname(module.outputPath)
-    if (!directories.has(directory)) {
-      directories.set(directory, canImportTypeScript(directory))
-    }
-    module.importsTypeScript = directories.get(directory)
-  }
   return modules.map(module => {
     const imports: Imports = new Map()
     const linker: ModuleLinker = {
@@ -388,12 +376,10 @@ function exportKey(source: SchemaSource, ast: AST): string {
 /** @param values what is also used as a value, or only as one */
 function renderImports(module: Module, types: Imports, values: Imports = new Map()): string[] {
   const style = module.options.style as Style
-  const {outputPath, importsTypeScript} = module
   const render = (imports: Imports, areTypes: boolean) =>
-    [...imports].map(([owner, names]) => {
-      const specifier = moduleSpecifier(outputPath, owner.outputPath, path, importsTypeScript)
-      return [specifier, names, areTypes] as const
-    })
+    [...imports].map(
+      ([owner, names]) => [moduleSpecifier(module.outputPath, owner.outputPath), names, areTypes] as const,
+    )
   const onlyTypes: Imports = new Map(
     [...types].map(([owner, names]) => [owner, new Map([...names].filter(([_]) => !values.get(owner)?.has(_)))]),
   )
@@ -421,21 +407,9 @@ const TS_EXTENSION = /(?:\.d)?\.([cm]?)tsx?$/
  * extension Node would load (`.js` for a `.d.ts`/`.ts`, `.mjs` for a `.d.mts`/`.mts`, `.cjs`
  * for a `.d.cts`/`.cts`; `.js` appended to anything else), which TypeScript resolves to the
  * declaration file under every `moduleResolution` setting.
- *
- * @param isTypeScript whether to import `./b.ts` as that, for Node to run it without compiling it
  */
-export function moduleSpecifier(
-  from: string,
-  to: string,
-  {relative, dirname, sep}: PathModule = path,
-  isTypeScript = false,
-): string {
+export function moduleSpecifier(from: string, to: string, {relative, dirname, sep}: PathModule = path): string {
   const relativePath = relative(dirname(from), to).split(sep).join('/')
-  const specifier =
-    isTypeScript && /(?<!\.d)\.[cm]?ts$/.test(relativePath)
-      ? relativePath
-      : TS_EXTENSION.test(relativePath)
-        ? relativePath.replace(TS_EXTENSION, '.$1js')
-        : `${relativePath}.js`
+  const specifier = TS_EXTENSION.test(relativePath) ? relativePath.replace(TS_EXTENSION, '.$1js') : `${relativePath}.js`
   return specifier.startsWith('../') ? specifier : `./${specifier}`
 }
