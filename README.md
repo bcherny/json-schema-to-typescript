@@ -76,7 +76,11 @@ To save these settings, run `npx json2ts init`. It creates a [config file](docs/
 // json2ts.config.ts
 import {defineConfig} from 'json-schema-to-typescript'
 
-export default defineConfig({input: 'schemas', output: 'types'})
+export default defineConfig({
+  input: 'schemas',
+  output: 'types',
+  additionalProperties: false, // a typo in a property's name is an error
+})
 ```
 
 Then you can leave out the paths:

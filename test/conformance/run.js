@@ -658,10 +658,16 @@ function worker(suite, compiler) {
       firstWith.set(key, n)
       sources.set(`${n}/out.ts`, output)
       const type = /^export (const )?enum /m.test(output) ? 'EnumValues<Root>' : 'Root'
-      const instances = g.tests.map((t, i) => `export const v${i}: ${type} = ${literal(t.data)}`)
+      // A valid file can have properties that the schema doesn't list. The option forbids them on purpose, so let them
+      // pass, to see what else is wrong: TypeScript doesn't look for them in an argument that a type parameter is for.
+      const mayHaveOthers = g.otherKeys && VARIANTS[g.variant].additionalProperties === false
+      const instances = g.tests.map((t, i) =>
+        mayHaveOthers && t.valid ? `fits(${literal(t.data)})` : `export const v${i}: ${type} = ${literal(t.data)}`,
+      )
+      const fits = `declare function fits<T extends ${type}>(value: T): void`
       sources.set(
         `${n}/instances.ts`,
-        [`import type {Root} from './out'; ${ENUM_VALUES}`, ...instances].join('\n'),
+        [`import type {Root} from './out'; ${ENUM_VALUES}; ${mayHaveOthers ? fits : ''}`, ...instances].join('\n'),
       )
     }
     process.send({type: 'check'})
@@ -681,13 +687,17 @@ function worker(suite, compiler) {
         }
         continue
       }
-      const rejected = new Map() // instance index -> first message
+      const rejected = new Map() // instance index -> first diagnostic
       for (const d of diagnostics.get(`${n}/instances.ts`))
-        if (d.line > 0 && !rejected.has(d.line - 1)) rejected.set(d.line - 1, d.message)
+        if (d.line > 0 && !rejected.has(d.line - 1)) rejected.set(d.line - 1, d)
       const {tests} = m.groups[n]
       row.detail = {rejectsValid: [], acceptsInvalid: []}
       tests.forEach((t, i) => {
-        if (t.valid && rejected.has(i)) row.detail.rejectsValid.push({description: t.description, data: t.data, message: rejected.get(i)})
+        if (t.valid && rejected.has(i)) {
+          const {message, isExtraProperty, hasOnlyExtraProperties} = rejected.get(i)
+          const isForOthers = isExtraProperty || hasOnlyExtraProperties
+          row.detail.rejectsValid.push({description: t.description, data: t.data, message, isForOthers})
+        }
         if (!t.valid && !rejected.has(i)) row.detail.acceptsInvalid.push({description: t.description, data: t.data})
       })
       const valid = tests.filter(t => t.valid).length
@@ -756,6 +766,7 @@ function typeChecker(ts) {
           message: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ').slice(0, 240)}`,
           // (the message can be too long to get to this)
           isExtraProperty: ts.flattenDiagnosticMessageText(d.messageText, ' ').includes('known properties'),
+          hasOnlyExtraProperties: ts.flattenDiagnosticMessageText(d.messageText, ' ').includes('no properties in common'),
         })),
       )
     }

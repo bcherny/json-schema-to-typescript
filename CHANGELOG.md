@@ -14,12 +14,15 @@ This lists the changes that matter to users. For everything, see the [commit log
   ```
 
 - **Validators are no longer experimental.** Minor versions [don't change](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#what-stays-the-same) how you use `is`, `parse`, `errors` and Standard Schema ([#1047](https://github.com/bcherny/json-schema-to-typescript/pull/1047)).
+- **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property.
+- **`additionalProperties: false` no longer makes types that reject valid objects.** If only an `if`, `then`, `else` or `dependentSchemas` names some property, the type now accepts extra properties. Before, it rejected that one: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. [OpenAPI documents](docs/openapi.md) have this option by default, so their types change too.
 - **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) ([#1043](https://github.com/bcherny/json-schema-to-typescript/pull/1043)).
 
   ```sh
   npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
   ```
 
+- **`--check` also fails if a schema is gone and its types are still there.** It lists those files, for you to delete. If another command writes to the same directory, or to a folder in it, have it write somewhere else, or list both in a [config file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file) ([#1048](https://github.com/bcherny/json-schema-to-typescript/pull/1048)).
 - **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
 - **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
 

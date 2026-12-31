@@ -123,8 +123,9 @@ jobs:
   # baselines (test/conformance/README.md): the job fails on any
   # difference, and the log says whether it is a regression to fix or an improvement
   # to record with `node test/conformance/run.js --update`. Last, do the same for the
-  # schemas and files on SchemaStore (test/schemastore/README.md). About 5 minutes of checks;
-  # Linux only, since neither depends on the platform.
+  # schemas and files on SchemaStore, also with `additionalProperties: false`
+  # (test/schemastore/README.md). About 5 minutes of checks; Linux only, since neither
+  # depends on the platform.
   output:
     runs-on: ubuntu-latest
     timeout-minutes: 15
