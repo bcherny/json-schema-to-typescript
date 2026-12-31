@@ -65,9 +65,9 @@ export function validate(schema: LinkedJSONSchema, filename: string): string[] {
 
 /**
  * What a keyword's value has to be, for the keywords that would otherwise be read as something
- * they are not. Let through on purpose: `null` for `description`, `properties` and `type` (which
- * reads it as `"null"`), as that is what a key with nothing after it holds in YAML, and an empty
- * list for `properties`, which is how PHP writes an empty map.
+ * they are not. Let through on purpose: `null` for `description`, `type` (which reads it as `"null"`)
+ * and those for properties, as that is what a key with nothing after it holds in YAML, and an empty
+ * list for `properties` and `patternProperties`, which is how PHP writes an empty map.
  */
 const EXPECTED: ReadonlyArray<{
   keyword: string
@@ -93,11 +93,19 @@ const EXPECTED: ReadonlyArray<{
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2
   {keyword: 'enum', expected: 'an array', isValid: () => false, isValidItem: () => true},
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1
-  {
-    keyword: 'properties',
-    expected: 'an object',
-    isValid: _ => _ === undefined || (typeof _ === 'object' && !(Array.isArray(_) && _.length)),
-  },
+  {keyword: 'properties', expected: 'an object', isValid: isMap},
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.2
+  {keyword: 'patternProperties', expected: 'an object', isValid: isMap},
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.3
+  {keyword: 'additionalProperties', expected: 'a schema or a boolean', isValid: isSchemaOrNothing},
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-11.3
+  {keyword: 'unevaluatedProperties', expected: 'a schema or a boolean', isValid: isSchemaOrNothing},
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1
+  ...['allOf', 'anyOf', 'oneOf'].map(keyword => ({
+    keyword,
+    expected: 'a list of schemas',
+    isValid: (_: unknown) => _ === undefined || Array.isArray(_),
+  })),
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.1
   {
     keyword: 'type',
@@ -114,6 +122,14 @@ const EXPECTED: ReadonlyArray<{
     isValidItem: _ => typeof _ === 'string',
   },
 ]
+
+function isMap(value: unknown): boolean {
+  return value === undefined || (typeof value === 'object' && !(Array.isArray(value) && value.length))
+}
+
+function isSchemaOrNothing(value: unknown): boolean {
+  return value == null || typeof value === 'boolean' || isPlainObject(value)
+}
 
 /** Says where the mistake is as far as that is known where it is found: callers add the rest */
 export class MalformedKeywordError extends UserError {

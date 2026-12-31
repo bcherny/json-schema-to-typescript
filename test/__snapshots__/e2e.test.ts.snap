@@ -278836,6 +278836,7 @@ export interface CustomType {
    * Comparator function
    */
   bar?: (a: number, b: number) => number;
+  schema?: import("json-schema").JSONSchema7;
   foobar?: Foobar;
 }
 "
@@ -284223,6 +284224,20 @@ export interface Trip {
    */
   atLeastOne?: [string, ...string[]];
   /**
+   * Goes before the tags
+   *
+   * Items: Item desc
+   *
+   * @maxItems 300
+   */
+  limited?: [string, ...string[]];
+  /**
+   * Items: Item desc only
+   *
+   * @maxItems 300
+   */
+  limitedUndescribed?: string[];
+  /**
    * Items: First line
    * Second line
    */
@@ -287408,6 +287423,16 @@ export interface PropertyNames {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287421,6 +287446,9 @@ export interface PropertyNames {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
   [k: string]: unknown;
@@ -287511,6 +287539,16 @@ export interface PropertyNamesClosed {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287524,6 +287562,9 @@ export interface PropertyNamesClosed {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
 }
