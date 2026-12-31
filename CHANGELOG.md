@@ -6,7 +6,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 ## 18.4.0
 
-- **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) (#PR).
+- **Read a schema from a URL,** also from a server on your own machine. With `--watch`, `json2ts` asks the server again every few seconds, so your types follow your API while you work on it. It also works in a config file and with `compileFromFile`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#a-schema-at-a-url) ([#1043](https://github.com/bcherny/json-schema-to-typescript/pull/1043)).
 
   ```sh
   npx json2ts -i 'http://localhost:3000/openapi.json' -o api.ts
