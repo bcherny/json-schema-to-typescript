@@ -37,6 +37,7 @@ import {
 import {SCHEMA_HOLDING_KEYWORDS, STRUCTURAL_KEYWORDS, VALUE_BOUND_KEYWORDS} from './keywords'
 import {memoize} from './memoize'
 import {normalizeNullable} from './prenormalizer'
+import {listConditionalKeys} from './conditionalKeys'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
 import {readExclusions} from './exclusive'
 import {closeMembers, collectSchemas} from './members'
@@ -1023,7 +1024,10 @@ export function normalize(
   if (options.additionalProperties === false && !isBoolean(rootSchema)) {
     onlyBases(rootSchema) // (before any rule drops or moves a schema)
   }
-  const schemas = collectSchemas(rootSchema)
+  let schemas = collectSchemas(rootSchema)
+  if (listConditionalKeys(rootSchema, schemas, options)) {
+    schemas = collectSchemas(rootSchema)
+  }
   const close = closeMembers(rootSchema, schemas, dereferencedPaths, options)
   const applyConditions = readConditions(rootSchema, schemas, options)
   const applyExclusions = readExclusions(schemas, options)

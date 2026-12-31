@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Compiles every schema of SchemaStore, and checks the types against the valid and invalid example files that it keeps for
- * them. Compares with baseline.json, which also says which commit of SchemaStore to use. See README.md.
+ * them, with the default options and with `additionalProperties: false`. Compares with baseline.json, which also says which
+ * commit of SchemaStore to use, and baseline-closed.json. See README.md.
  *
  *   bun run build:server
  *   node test/schemastore/run.js               # check against the baseline (exit 1 on any difference)
@@ -25,6 +26,10 @@ const REPOSITORY = 'https://github.com/SchemaStore/schemastore'
 const BASE = 'https://www.schemastore.org/'
 const BASELINE = join(__dirname, 'baseline.json')
 const KNOWN_REJECTIONS = join(__dirname, 'known-rejections.json')
+/** The same with `additionalProperties: false`: only the schemas for which that makes a difference */
+const CLOSED = 'additionalProperties=false'
+const CLOSED_BASELINE = join(__dirname, 'baseline-closed.json')
+const CLOSED_KNOWN_REJECTIONS = join(__dirname, 'known-rejections-closed.json')
 
 if (require.main === module) {
   main().catch(e => {
@@ -43,18 +48,29 @@ async function main() {
   console.log(`Example files that can't be read: ${unread.join(', ') || 'none'}`)
 
   const started = Date.now()
-  const rows = await conformance.runAll(groups, ['default'], {...args, suite: checkout})
-  rows.sort((a, b) => (a.id < b.id ? -1 : 1))
-  console.log(`${rows.length} results in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+  const isForComparison = Boolean(args.compiler || args['self-contained'])
+  const all = await conformance.runAll(groups, ['default', ...(isForComparison ? [] : [CLOSED])], {...args, suite: checkout})
+  all.sort((a, b) => (a.id < b.id ? -1 : 1))
+  console.log(`${all.length} results in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+  const rows = all.filter(_ => _.variant === 'default')
+  const closed = all.filter(_ => _.variant === CLOSED)
   const totals = conformance.totals(rows)
   conformance.printTotals(totals)
-  if (args.report) writeFileSync(args.report, JSON.stringify(rows, null, 1))
-  if (args.compiler || args['self-contained']) return
+  if (args.report) writeFileSync(args.report, JSON.stringify(all, null, 1))
+  if (isForComparison) return
+  const closedTotals = conformance.totals(closed)
+  console.log('\nWith `additionalProperties: false`, and other properties than the schema lists in the valid files:')
+  conformance.printTotals(closedTotals)
 
-  if (args.latest && !args.update) return reportNew(rows, baseline)
+  if (args.latest && !args.update) return reportNew(rows, closed, baseline)
 
-  const problems = args.filter ? [] : conformance.checkRejections(rows, groups, KNOWN_REJECTIONS)
-  if (args.update && rows.every(_ => _.state === 'ok')) {
+  const problems = args.filter
+    ? []
+    : [
+        ...conformance.checkRejections(rows, groups, KNOWN_REJECTIONS),
+        ...conformance.checkRejections(withoutExpected(closed), groups, CLOSED_KNOWN_REJECTIONS),
+      ]
+  if (args.update && all.every(_ => _.state === 'ok')) {
     const current = {
       '//': 'Written by `node test/schemastore/run.js --update`; compared row by row in CI. See test/schemastore/README.md.',
       commit,
@@ -63,14 +79,26 @@ async function main() {
       groups: conformance.summaries(rows),
     }
     writeFileSync(BASELINE, conformance.stringify(current))
-    console.log('\nwrote test/schemastore/baseline.json')
+    const isChanged = ([id, counts]) => JSON.stringify(counts) !== JSON.stringify(current.groups[id])
+    const changed = Object.fromEntries(Object.entries(conformance.summaries(closed)).filter(isChanged))
+    writeFileSync(
+      CLOSED_BASELINE,
+      conformance.stringify({
+        '//': 'As baseline.json, with `additionalProperties: false`: the schemas for which that makes a difference.',
+        totals: closedTotals,
+        groups: changed,
+      }),
+    )
+    console.log('\nwrote test/schemastore/baseline.json and baseline-closed.json')
   }
+  const closedBaseline = existsSync(CLOSED_BASELINE) ? JSON.parse(readFileSync(CLOSED_BASELINE, 'utf8')) : {}
+  const areSame = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const matches =
     args.update ||
     conformance.compare(
-      () => baseline.groups,
-      rows,
-      Boolean(args.filter) || JSON.stringify(baseline.totals) === JSON.stringify(totals),
+      variant => (variant === CLOSED ? {...baseline.groups, ...closedBaseline.groups} : baseline.groups),
+      all,
+      Boolean(args.filter) || (areSame(baseline.totals, totals) && areSame(closedBaseline.totals, closedTotals)),
       {...args, script: 'test/schemastore/run.js', baseline: BASELINE},
     )
   if (problems.length) {
@@ -105,18 +133,43 @@ function latestCommit() {
   return execFileSync('git', ['ls-remote', REPOSITORY, 'HEAD'], {encoding: 'utf8'}).split('\t')[0]
 }
 
+/**
+ * The rows without the valid files that the type rejects only for a property that the schema doesn't list, as the option
+ * is meant to, and those that the default type rejects too
+ */
+function withoutExpected(rows) {
+  const known = JSON.parse(readFileSync(KNOWN_REJECTIONS, 'utf8'))
+  return rows.map(row =>
+    row.state === 'ok'
+      ? {
+          ...row,
+          detail: {
+            ...row.detail,
+            rejectsValid: row.detail.rejectsValid.filter(_ => !_.isForOthers && !known[_.description]),
+          },
+        }
+      : row,
+  )
+}
+
 /** Schemas that broke since the baseline was recorded, or came with a problem. SchemaStore's other changes don't matter */
-function reportNew(rows, baseline) {
-  const problems = rows.flatMap(({id, state, detail}) => {
-    const was = baseline.groups[id]
-    if (state !== 'ok') {
-      return was === state ? [] : [`${id}: ${state}, ${JSON.stringify(detail)}`]
-    }
-    const known = JSON.parse(readFileSync(KNOWN_REJECTIONS, 'utf8'))
-    return detail.rejectsValid
-      .filter(_ => !known[_.description])
-      .map(_ => `${id}: the type rejects a valid file, ${_.description}\n    ${_.message}`)
-  })
+function reportNew(rows, closed, baseline) {
+  const find = (rows, knownFile, suffix) => {
+    const known = JSON.parse(readFileSync(knownFile, 'utf8'))
+    return rows.flatMap(({id, state, detail}) =>
+      state !== 'ok'
+        ? baseline.groups[id] === state
+          ? []
+          : [`${id}${suffix}: ${state}, ${JSON.stringify(detail)}`]
+        : detail.rejectsValid
+            .filter(_ => !known[_.description])
+            .map(_ => `${id}${suffix}: the type rejects a valid file, ${_.description}\n    ${_.message}`),
+    )
+  }
+  const problems = [
+    ...find(rows, KNOWN_REJECTIONS, ''),
+    ...find(withoutExpected(closed), CLOSED_KNOWN_REJECTIONS, ` with ${CLOSED}`),
+  ]
   console.log(problems.length ? `\nFAIL: new problems on the latest schemas:\n\n${problems.join('\n\n')}` : '\nOK: nothing new')
   process.exit(problems.length ? 1 : 0)
 }
@@ -134,6 +187,7 @@ function loadSchemas(checkout, {filter, 'self-contained': isSelfContained}) {
     return canRead(checkout, file, read, isSelfContained) && {
       id: `schemastore/${name}`,
       description: `${name}.json`,
+      otherKeys: true, // (in valid files, for `additionalProperties: false`)
       schema: absolute(read(file)),
       tests: [
         ...loadFiles(checkout, 'test', name, true, unread),

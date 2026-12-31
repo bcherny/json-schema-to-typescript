@@ -1,0 +1,4 @@
+{
+  "test/appsettings/nlog.json": "`Logging.NLog` has only `IncludeScopes`, which the schema doesn't list for a logging provider. TypeScript reports it as a wrong value.",
+  "test/grunt-copy-task/with-options.json": "The task has `dest` and `src`. They only fit the schema as properties that `fileFormat` doesn't list, as `src` isn't a list. TypeScript reports it as a wrong value."
+}

@@ -4,6 +4,11 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.4.0
+
+- **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property.
+- **`additionalProperties: false` no longer drops properties that only an `if`, `then`, `else` or `dependentSchemas` names.** Before, the types rejected valid files: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. Types for [OpenAPI documents](docs/openapi.md) get the fix too, since they have this option by default.
+
 ## 18.3.0
 
 - **Use a generated validator as a tool for an AI model.** Pass `--validators` and `--exportSchema` together, and the [AI SDK](https://ai-sdk.dev) and version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) take `Person` as it is. They tell the model what the input looks like, check it, and know its type. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/validators.md#tools-for-ai-models) ([#1042](https://github.com/bcherny/json-schema-to-typescript/pull/1042)).
