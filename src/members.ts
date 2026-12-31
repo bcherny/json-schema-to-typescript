@@ -1,7 +1,7 @@
 import {Options} from './'
 import {typeName} from './names'
 import type {DereferencedPaths} from './resolver'
-import {LinkedJSONSchema, Shared} from './types/JSONSchema'
+import {isBoolean, LinkedJSONSchema, Shared} from './types/JSONSchema'
 import {isPlainObject, isSchemaLike, traverse} from './utils'
 
 /** All schemas in the document, each once */
@@ -182,4 +182,27 @@ export function isClosedObject(
     )
   }
   return known.get(schema)!
+}
+
+// In-place applicators that evaluate keys the emitted type never reflects (`then`/`else` only
+// ever apply through an `if`; `not` contributes nothing). Not KEYWORDS rows: half of them have
+// none, and a row changes what `traverse` visits.
+const UNEMITTED_APPLICATORS = ['if', 'dependentSchemas', '$dynamicRef', '$recursiveRef'] as const
+// In-place applicators emitted as an intersection with the object's own interface: a member's
+// keys satisfy that intersection whether or not the interface is closed, as long as the member
+// itself emits what it evaluates (one made of `if`/`then` alone parses as `{}` and is dropped).
+export const INTERSECTED_APPLICATORS = ['allOf', 'anyOf', 'oneOf'] as const
+
+export function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set<LinkedJSONSchema>()): boolean {
+  // a boolean schema evaluates no keys; a schema met again is a dereferenced cycle or already passed
+  if (isBoolean(schema) || seen.has(schema)) {
+    return true
+  }
+  seen.add(schema)
+  return (
+    !UNEMITTED_APPLICATORS.some(key => key in schema) &&
+    INTERSECTED_APPLICATORS.every(
+      key => !Array.isArray(schema[key]) || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
+    )
+  )
 }

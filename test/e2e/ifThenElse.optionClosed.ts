@@ -20,6 +20,10 @@ export const input = {
     tested: {$ref: '#/definitions/tested'},
     forbidden: {$ref: '#/definitions/forbidden'},
     copies: {$ref: '#/definitions/copies'},
+    uses: {$ref: '#/definitions/uses'},
+    shared: {$ref: '#/definitions/shared'},
+    values: {$ref: '#/definitions/values'},
+    evaluated: {$ref: '#/definitions/evaluated'},
   },
   required: ['version'],
   if: {properties: {version: {const: 2}}},
@@ -113,6 +117,40 @@ export const input = {
         one: {$ref: '#/definitions/base', dependentRequired: {a: ['b']}},
         two: {$ref: '#/definitions/base', dependentRequired: {c: ['d']}},
       },
+    },
+    // only the first use of the definition stays open
+    uses: {
+      type: 'object',
+      properties: {first: {$ref: '#/definitions/base'}, second: {$ref: '#/definitions/base'}},
+      if: {required: ['second']},
+      then: {properties: {first: {required: ['size']}}},
+    },
+    // the condition is a definition
+    shared: {type: 'object', allOf: [{$ref: '#/definitions/base'}, {$ref: '#/definitions/condition'}]},
+    condition: {if: {required: ['name']}, then: {properties: {color: {type: 'string'}}}},
+    // in a union, a map and a list
+    values: {
+      type: 'object',
+      properties: {
+        type: {enum: ['a', 'b']},
+        union: {anyOf: [{type: 'object', properties: {x: {type: 'string'}}}, {type: 'null'}]},
+        map: {type: 'object', additionalProperties: {type: 'object', properties: {x: {type: 'string'}}}},
+        list: {type: 'array', items: {type: 'object', properties: {x: {type: 'string'}}}},
+      },
+      ...when('a', {
+        properties: {
+          union: {properties: {y: {type: 'string'}}},
+          map: {additionalProperties: {properties: {y: {type: 'string'}}}},
+          list: {items: {properties: {y: {type: 'string'}}}},
+        },
+      }),
+    },
+    // the schema closes this one itself too
+    evaluated: {
+      type: 'object',
+      properties: {name: {type: 'string'}},
+      dependentRequired: {name: ['size']},
+      unevaluatedProperties: false,
     },
     base: {type: 'object', properties: {name: {type: 'string'}}},
   },

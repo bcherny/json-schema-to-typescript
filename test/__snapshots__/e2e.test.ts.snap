@@ -278836,6 +278836,7 @@ export interface CustomType {
    * Comparator function
    */
   bar?: (a: number, b: number) => number;
+  schema?: import("json-schema").JSONSchema7;
   foobar?: Foobar;
 }
 "
@@ -284223,6 +284224,20 @@ export interface Trip {
    */
   atLeastOne?: [string, ...string[]];
   /**
+   * Goes before the tags
+   *
+   * Items: Item desc
+   *
+   * @maxItems 300
+   */
+  limited?: [string, ...string[]];
+  /**
+   * Items: Item desc only
+   *
+   * @maxItems 300
+   */
+  limitedUndescribed?: string[];
+  /**
    * Items: First line
    * Second line
    */
@@ -287408,6 +287423,16 @@ export interface PropertyNames {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287421,6 +287446,9 @@ export interface PropertyNames {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
   [k: string]: unknown;
@@ -287511,6 +287539,16 @@ export interface PropertyNamesClosed {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287524,6 +287562,9 @@ export interface PropertyNamesClosed {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
 }
@@ -289431,7 +289472,6 @@ export interface OtherChild extends Optional {
 "
 `;
 
-
 exports[`ifThenElse.optionClosed.ts 1`] = `
 "/* eslint-disable */
 /**
@@ -289464,6 +289504,10 @@ export type Site = (
   tested?: Tested;
   forbidden?: Forbidden;
   copies?: Copies;
+  uses?: Uses;
+  shared?: Shared;
+  values?: Values;
+  evaluated?: Evaluated;
   [k: string]: unknown;
 };
 export type Route = (
@@ -289533,6 +289577,19 @@ export type TwoBase = (
   name?: string;
   [k: string]: unknown;
 };
+export type Shared = Base & {
+  [k: string]: unknown;
+};
+export type Evaluated = (
+  | {
+      name?: never;
+    }
+  | {
+      size: unknown;
+    }
+) & {
+  name?: string;
+};
 
 export interface Shortcut {
   [k: string]: unknown;
@@ -289572,6 +289629,29 @@ export interface Copies {
 }
 export interface Base {
   name?: string;
+}
+export interface Uses {
+  first?: Base & {
+    [k: string]: unknown;
+  };
+  second?: Base;
+}
+export interface Values {
+  type?: "a" | "b";
+  union?: {
+    x?: string;
+    [k: string]: unknown;
+  } | null;
+  map?: {
+    [k: string]: {
+      x?: string;
+      [k: string]: unknown;
+    };
+  };
+  list?: {
+    x?: string;
+    [k: string]: unknown;
+  }[];
 }
 "
 `;

@@ -430,6 +430,16 @@ const CASES: [name: string, schema: object, valid: unknown[], invalid: unknown[]
     [{baz: 1}, {foo: 1, baz: 1}, {foo: 'x'}],
   ],
   [
+    'propertyNames with a oneOf',
+    {
+      type: 'object',
+      propertyNames: {oneOf: [{const: 'foo'}, {enum: ['bar']}]},
+      additionalProperties: {type: 'number'},
+    },
+    [{}, {foo: 1}, {foo: 1, bar: 2}],
+    [{baz: 1}, {foo: 1, baz: 1}, {foo: 'x'}],
+  ],
+  [
     `unevaluatedItems: ${CORE}#section-11.2`,
     {type: 'array', prefixItems: [{type: 'string'}], unevaluatedItems: false},
     [[], ['foo']],

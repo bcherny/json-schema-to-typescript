@@ -8,6 +8,20 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **`json2ts init` turns on `additionalProperties: false` in new config files.** With this option, a typo in a property's name is a type error. The default hasn't changed: without the option, types still accept any extra property.
 - **`additionalProperties: false` no longer makes types that reject valid objects.** If only an `if`, `then`, `else` or `dependentSchemas` names some property, the type now accepts extra properties. Before, it rejected that one: in a Chrome extension's manifest, a keyboard shortcut's type was `never`. [OpenAPI documents](docs/openapi.md) have this option by default, so their types change too.
+- **`--bannerComment` can be the path of a file:** `json2ts -i person.json -o person.d.ts --bannerComment ./banner.txt`. `json2ts` writes the content of `banner.txt` at the top of `person.d.ts` ([#255](https://github.com/bcherny/json-schema-to-typescript/issues/255), thanks to @Gaoshou101 for [#980](https://github.com/bcherny/json-schema-to-typescript/pull/980)).
+- **`propertyNames` with a `oneOf` lists the keys,** as it does with an `enum` ([#1001](https://github.com/bcherny/json-schema-to-typescript/pull/1001) by @Bres777):
+
+  ```ts
+  // {"propertyNames": {"oneOf": [{"const": "monday"}, {"const": "sunday"}]}, "additionalProperties": {"type": "number"}}
+  {[k: string]: number}               // before
+  {monday?: number; sunday?: number}  // after
+  ```
+
+- **Three more mistakes in a schema get a clear error,** with the line:
+  - A single schema where `allOf`, `anyOf` or `oneOf` needs a list. This crashed with `members.map is not a function` ([#938](https://github.com/bcherny/json-schema-to-typescript/pull/938) by @chessing234).
+  - `patternProperties` that aren't an object, such as `"patternProperties": "^a"`. This gave a wrong type ([#946](https://github.com/bcherny/json-schema-to-typescript/pull/946) by @chessing234).
+  - `additionalProperties` or `unevaluatedProperties` that aren't a schema or a boolean, such as `"false"` in quotes. This gave a wrong type too (thanks to @chessing234 for [#939](https://github.com/bcherny/json-schema-to-typescript/pull/939)).
+- **Editors no longer show the description of an array's items as part of `@maxItems`.** The comment now has it before that tag ([#1002](https://github.com/bcherny/json-schema-to-typescript/pull/1002) by @Bres777).
 
 ## 18.3.0
 

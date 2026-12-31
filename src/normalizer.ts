@@ -40,7 +40,7 @@ import {normalizeNullable} from './prenormalizer'
 import {openConditionalObjects} from './conditionalKeys'
 import {MAX_DEPENDENCIES, readConditions} from './conditions'
 import {readExclusions} from './exclusive'
-import {closeMembers, collectSchemas} from './members'
+import {closeMembers, collectSchemas, emitsWhatItEvaluates, INTERSECTED_APPLICATORS} from './members'
 import {applyNots} from './not'
 import {Options} from './'
 import {applySchemaTyping, hasOwnType, isShapeless} from './typesOfSchema'
@@ -280,8 +280,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   // other holder keeps the one it had. `seen` stops a member that contains itself.
   const constrain = (owner: LinkedJSONSchema, key: 'anyOf' | 'oneOf', seen: Set<LinkedJSONSchema>) => {
     const members: SharedMembers | undefined = owner[key]
-    if (!members) {
-      return false
+    if (!Array.isArray(members)) {
+      return false // (`checkKeywords` reports what isn't a list)
     }
     const owned = !made.has(owner) && !members[Shared]
     let changed = false
@@ -406,6 +406,9 @@ rules.set('Treat `unevaluatedProperties` as `additionalProperties`', schema => {
   if (typeof schema !== 'object' || schema === null || schema.unevaluatedProperties === undefined) {
     return
   }
+  if (!isBoolean(schema.unevaluatedProperties) && !isPlainObject(schema.unevaluatedProperties ?? {})) {
+    return // `checkKeywords` reports it
+  }
   // A schema (rather than a boolean) becomes a typed index signature on the object's own
   // interface, and an intersection holds the `allOf`/`anyOf`/`oneOf` members' keys to it too
   // (`{[k: string]: string} & {x: number}` rejects {"x": 1}), so that form folds only where
@@ -435,29 +438,6 @@ rules.set('Treat `prefixItems` as the tuple form of `items`', schema => {
   schema.items = schema.prefixItems
   delete schema.prefixItems
 })
-
-// In-place applicators that evaluate keys the emitted type never reflects (`then`/`else` only
-// ever apply through an `if`; `not` contributes nothing). Not KEYWORDS rows: half of them have
-// none, and a row changes what `traverse` visits.
-const UNEMITTED_APPLICATORS = ['if', 'dependentSchemas', '$dynamicRef', '$recursiveRef'] as const
-// In-place applicators emitted as an intersection with the object's own interface: a member's
-// keys satisfy that intersection whether or not the interface is closed, as long as the member
-// itself emits what it evaluates (one made of `if`/`then` alone parses as `{}` and is dropped).
-const INTERSECTED_APPLICATORS = ['allOf', 'anyOf', 'oneOf'] as const
-
-function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set<LinkedJSONSchema>()): boolean {
-  // a boolean schema evaluates no keys; a schema met again is a dereferenced cycle or already passed
-  if (isBoolean(schema) || seen.has(schema)) {
-    return true
-  }
-  seen.add(schema)
-  return (
-    !UNEMITTED_APPLICATORS.some(key => key in schema) &&
-    INTERSECTED_APPLICATORS.every(
-      key => !schema[key] || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
-    )
-  )
-}
 
 /** The schemas that are in use only as the one that another `extends` (not as one in a list of them) */
 const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> => {
