@@ -42,7 +42,7 @@ Some files can get another path. So before you generate them again, delete the o
 |-|-|
 | `Unknown option` | That flag never did anything. Look for the right name in the [list of options](options.md). |
 | `"strng" is not a type`, or another mistake in a schema | Fix the schema. Older versions didn't notice such mistakes. |
-| `this version needs Node.js 22.19` | Update Node.js, also in your CI. Or [stay on version 16](#upgrading-to-version-18). |
+| `this version needs Node.js 22.19` | Update Node.js, also in your CI. Or use version 16: `npm install json-schema-to-typescript@16`. |
 | `localhost:8080 is in a private network` | If you trust your schemas, [allow it](options.md#refs-to-localhost) with `$refOptions: {resolve: {http: {safeUrlResolver: false}}}`. |
 | `There is no option $refOptions.…` | Remove it. These are [the options that still exist](options.md#refs-to-other-files). |
 | `Cannot find module 'prettier'` or `'lodash'`, from your own code | Install it yourself. It used to come with this package. |
