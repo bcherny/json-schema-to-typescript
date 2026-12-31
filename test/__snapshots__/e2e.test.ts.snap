@@ -287422,6 +287422,16 @@ export interface PropertyNames {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287435,6 +287445,9 @@ export interface PropertyNames {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
   [k: string]: unknown;
@@ -287525,6 +287538,16 @@ export interface PropertyNamesClosed {
   const?: {
     monday?: number;
   };
+  anyOf?: {
+    monday?: number;
+    tuesday?: number;
+    wednesday?: number;
+    sunday?: number;
+  };
+  oneOf?: {
+    monday?: number;
+    sunday?: number;
+  };
   none?: {
     [k: string]: never;
   };
@@ -287538,6 +287561,9 @@ export interface PropertyNamesClosed {
   } & {};
   recursive?: RecursivePlan;
   pattern?: {
+    [k: string]: number;
+  };
+  oneOfWithPattern?: {
     [k: string]: number;
   };
 }
