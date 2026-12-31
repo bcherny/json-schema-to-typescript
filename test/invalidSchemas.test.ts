@@ -293,6 +293,7 @@ suite('invalid schemas', () => {
     }
   })
 
+<<<<<<< HEAD
   // "The value of this keyword MUST be an array."
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1.1
   describe.each(['allOf', 'anyOf', 'oneOf'] as const)('%s must be a list of schemas', keyword => {
@@ -303,5 +304,16 @@ suite('invalid schemas', () => {
         `${keyword} must be a list of schemas, but it is an object (at key "a" in file "Test")`,
       )
     })
+=======
+  test.each([
+    ['^a', 'the string "^a"'],
+    [[{type: 'string'}], 'a list'],
+  ])('patternProperties: %j is an error, not a TypeError', async (patternProperties, found) => {
+    const error = compileInvalid({title: 'Test', type: 'object', patternProperties})
+    await expect(error).rejects.toBeInstanceOf(UserError)
+    await expect(error).rejects.toThrow(
+      `patternProperties must be an object, but it is ${found} (at key "Test" in file "Test")`,
+    )
+>>>>>>> refs/pr/946
   })
 })

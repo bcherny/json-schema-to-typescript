@@ -98,6 +98,13 @@ const EXPECTED: ReadonlyArray<{
     expected: 'an object',
     isValid: _ => _ === undefined || (typeof _ === 'object' && !(Array.isArray(_) && _.length)),
   },
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.2
+  // `null` and `[]` stand for an empty map, as they do for `properties`.
+  {
+    keyword: 'patternProperties',
+    expected: 'an object',
+    isValid: _ => typeof _ !== 'string' && !(Array.isArray(_) && _.length),
+  },
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.1
   {
     keyword: 'type',
