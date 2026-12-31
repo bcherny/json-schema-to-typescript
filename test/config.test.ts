@@ -37,7 +37,9 @@ class Project {
       return readFileSync(join(this.top, path), 'utf-8')
     } catch (error) {
       // (`--watch` may remove it at any time, also right after a look at whether it exists)
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      // (on Windows, a file that is being removed can't be opened, which is an EPERM)
+      const {code} = error as NodeJS.ErrnoException
+      if (code === 'ENOENT' || (code === 'EPERM' && process.platform === 'win32')) {
         return undefined
       }
       throw error
