@@ -528,6 +528,8 @@ suite('components', () => {
         ],
       },
       Either: {properties: {}, oneOf: [{type: 'string'}, {type: 'number'}]},
+      List: {properties: {}, prefixItems: [{type: 'string'}]},
+      Text: {properties: {}, default: 'x'},
     }
     const output = await schemasOf(schemas)
     expect(declarationOf(output, 'Any')).toBe('export interface Any {\n  [k: string]: unknown;\n}')
@@ -535,6 +537,9 @@ suite('components', () => {
     expect(declarationOf(output, 'None')).toBe('export interface None {\n  [k: string]: never;\n}')
     expect(declarationOf(output, 'Part')).toContain('a?: string;')
     expect(declarationOf(output, 'Either')).toBe('export type Either = string | number;')
+    const code = `import type {components} from './api'\ntype Schemas = components['schemas']
+      export const list: Schemas['List'] = ['a'], text: Schemas['Text'] = 'x'`
+    expect(errorsIn(output, code)).toEqual([])
   })
 
   // https://spec.openapis.org/oas/v3.0.4.html#fixed-fields-20 and https://spec.openapis.org/oas/v3.1.1.html#schema-object

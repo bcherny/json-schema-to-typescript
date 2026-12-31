@@ -134,13 +134,15 @@ export function dropEmptyProperties(schema: JSONSchema): void {
   if (!isPlainObject(schema.properties) || Object.keys(schema.properties!).length) {
     return
   }
-  delete schema.properties
-  // (we read one with `properties` as an object)
-  if (schema.type === undefined && SAY_WHAT_IT_IS.every(_ => !hasOwn(schema, _))) {
+  if (schema.type === undefined && !['$ref', 'allOf', 'anyOf', 'oneOf'].some(_ => hasOwn(schema, _))) {
+    // (we read one with `properties` as an object, but something else in it can say more, such as `prefixItems`)
+    if (!Object.keys(schema).every(_ => _ === 'properties' || (_ !== 'default' && isDescribing(_)))) {
+      return
+    }
     schema.type = 'object'
   }
+  delete schema.properties
 }
-const SAY_WHAT_IT_IS = ['$ref', 'allOf', 'anyOf', 'const', 'enum', 'items', 'not', 'oneOf', 'tsType']
 
 /**
  * A `discriminator` names a property whose value says which of several schemas applies. So the property gets that value
