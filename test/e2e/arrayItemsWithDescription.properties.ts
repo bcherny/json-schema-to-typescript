@@ -23,6 +23,19 @@ export const input = {
       minItems: 1,
       items: {type: 'string', description: 'Item desc'},
     },
+    // what follows a tag would be the text of that tag
+    limited: {
+      type: 'array',
+      description: 'Goes before the tags',
+      minItems: 1,
+      maxItems: 300,
+      items: {type: 'string', description: 'Item desc'},
+    },
+    limitedUndescribed: {
+      type: 'array',
+      maxItems: 300,
+      items: {type: 'string', description: 'Item desc only'},
+    },
     multiLine: {
       type: 'array',
       items: {type: 'string', description: 'First line\nSecond line'},

@@ -37,6 +37,22 @@ export const input = {
       additionalProperties: false,
     },
     const: {type: 'object', propertyNames: {const: 'monday'}, additionalProperties: {type: 'number'}},
+    anyOf: {
+      type: 'object',
+      propertyNames: {anyOf: [{$ref: '#/$defs/day'}, {const: 'sunday'}]},
+      additionalProperties: {type: 'number'},
+    },
+    // (an `enum` with a description for each value)
+    oneOf: {
+      type: 'object',
+      propertyNames: {
+        oneOf: [
+          {const: 'monday', description: 'The first day'},
+          {const: 'sunday', description: 'The last day'},
+        ],
+      },
+      additionalProperties: {type: 'number'},
+    },
     none: {type: 'object', propertyNames: false},
     documented: {
       type: 'object',
@@ -55,5 +71,10 @@ export const input = {
     recursive: {$ref: '#/$defs/plan', propertyNames: {enum: ['monday']}},
     // not names that can be listed
     pattern: {type: 'object', propertyNames: {pattern: '^m'}, additionalProperties: {type: 'number'}},
+    oneOfWithPattern: {
+      type: 'object',
+      propertyNames: {oneOf: [{const: 'monday'}, {pattern: '^s'}]},
+      additionalProperties: {type: 'number'},
+    },
   },
 }
