@@ -20,6 +20,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   - `patternProperties` that aren't an object, such as `"patternProperties": "^a"`. This gave a wrong type ([#946](https://github.com/bcherny/json-schema-to-typescript/pull/946) by @chessing234).
   - `additionalProperties` or `unevaluatedProperties` that aren't a schema or a boolean, such as `"false"` in quotes. This gave a wrong type too (thanks to @chessing234 for [#939](https://github.com/bcherny/json-schema-to-typescript/pull/939)).
 - **Editors no longer show the description of an array's items as part of `@maxItems`.** The comment now has it before that tag ([#1002](https://github.com/bcherny/json-schema-to-typescript/pull/1002) by @Bres777).
+- **Large schemas compile faster** if many `$ref`s have a description beside them, as in many OpenAPI documents. For Amazon EC2's API, `json2ts` takes about 3 seconds instead of 6. The types stay the same ([#1044](https://github.com/bcherny/json-schema-to-typescript/pull/1044)).
 
 ## 18.3.0
 

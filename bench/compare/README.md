@@ -44,6 +44,14 @@ The public schemas on [SchemaStore](https://www.schemastore.org), each with the 
 - **openapi-typescript** makes a property with a `default` required, because a server fills it in. These are files that people write, so one row turns that off (`defaultNonNullable`). It isn't made for these drafts of JSON Schema either.
 - **json-schema-to-ts** is left out: TypeScript takes too long to work out its types for the larger schemas.
 
+## Real APIs
+
+The OpenAPI 3 documents in [openapi-directory](https://github.com/APIs-guru/openapi-directory), from GitHub, Stripe, Amazon and many others, with the same [script](../../test/apis/README.md) that tests this library. We fix what they break here, so expect this library to do well on them.
+
+- **A library fails** on a document if it stops with an error and writes no types.
+- **Types with errors** don't compile, or leave out a request or a schema of the document.
+- **Three documents** don't count. Two are very large (Microsoft Graph). In the third (PeerTube), openapi-typescript downloads the examples, so its result depends on that server.
+
 ## Real schemas and speed
 
 The 14 published schemas that this repo tests with, such as Docker Compose, GitLab CI, tsconfig.json and a Kubernetes Deployment: [test/corpus](../../test/corpus/README.md) and [bench/fixtures](../fixtures/README.md). We chose them and fix what they break here, so expect this library to do well on them.
