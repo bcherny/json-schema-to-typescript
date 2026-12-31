@@ -36,7 +36,7 @@ import {
 } from './types/JSONSchema'
 import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
-import {DereferencedPaths, describeValue} from './resolver'
+import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
 import {whyOnlySimpleTypes} from './optionValidator'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
@@ -364,28 +364,6 @@ function checkSchema(schema: NormalizedJSONSchema, keyName: string | undefined):
   checkKeywords(schema, nameInError(schema, keyName), perTypeCopies.has(schema) || isUnused)
 }
 
-/**
- * The `allOf`/`anyOf`/`oneOf` list. A single schema in its place is a mistake the prenormalizer
- * leaves for the parser (see `ListsToJudge`): a property named `allOf` looks the same from the
- * `properties` map, so only the parser knows this value sits where a list belongs.
- */
-function schemaList(
-  schema: NormalizedJSONSchema,
-  keyword: 'allOf' | 'anyOf' | 'oneOf',
-  keyName: string | undefined,
-): NonNullable<NormalizedJSONSchema['allOf']> {
-  const members: unknown = schema[keyword]
-  if (!Array.isArray(members)) {
-    throw new MalformedKeywordError(
-      `${keyword} must be a list of schemas, but it is ${describeValue(members)}`,
-      keyword,
-      undefined,
-      nameInError(schema, keyName),
-    )
-  }
-  return members
-}
-
 function nameInError(schema: NormalizedJSONSchema, keyName: string | undefined): string | undefined {
   const {title, $id} = schema[Intersection] ?? schema
   return keyName ?? title ?? $id ?? schema[DefinitionKey]
@@ -428,7 +406,7 @@ function parseNonLiteral(
 
   switch (type) {
     case 'ALL_OF': {
-      const members = schemaList(schema, 'allOf', keyName)
+      const members = schema.allOf!
       return {
         comment: schema.description,
         deprecated: schema.deprecated,
@@ -794,7 +772,7 @@ function parseBranches(
   key?: string,
 ): AST[] {
   const keys = undeclaredRequired(schema)
-  return schemaList(schema, keyword, key).map(member => {
+  return schema[keyword]!.map(member => {
     // (nothing holds for what isn't an object)
     const excluded = excludedKeysOf(schema, keyword, member)
     const ast = withoutKeys(

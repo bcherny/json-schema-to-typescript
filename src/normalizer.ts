@@ -279,8 +279,8 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   // other holder keeps the one it had. `seen` stops a member that contains itself.
   const constrain = (owner: LinkedJSONSchema, key: 'anyOf' | 'oneOf', seen: Set<LinkedJSONSchema>) => {
     const members: SharedMembers | undefined = owner[key]
-    if (!members) {
-      return false
+    if (!Array.isArray(members)) {
+      return false // (`checkKeywords` reports what isn't a list)
     }
     const owned = !made.has(owner) && !members[Shared]
     let changed = false
@@ -456,7 +456,7 @@ function emitsWhatItEvaluates(schema: LinkedJSONSchema | boolean, seen = new Set
   return (
     !UNEMITTED_APPLICATORS.some(key => key in schema) &&
     INTERSECTED_APPLICATORS.every(
-      key => !schema[key] || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
+      key => !Array.isArray(schema[key]) || schema[key].every(member => emitsWhatItEvaluates(member, seen)),
     )
   )
 }

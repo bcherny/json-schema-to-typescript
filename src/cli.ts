@@ -694,7 +694,11 @@ function isDir(path: string): boolean {
 }
 
 /** `--bannerComment` is the banner, or the path of a file that has it: one of several lines is hard to quote in a shell */
-function readBanner(banner: string): string {
+function readBanner(banner: string | false): string | false {
+  // (`--no-bannerComment`)
+  if (!banner) {
+    return banner
+  }
   if (existsSync(banner) && statSync(banner).isFile()) {
     return readFileSync(banner, 'utf-8')
       .replace(/^\uFEFF/, '')

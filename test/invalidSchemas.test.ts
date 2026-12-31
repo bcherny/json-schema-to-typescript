@@ -303,6 +303,24 @@ suite('invalid schemas', () => {
         `${keyword} must be a list of schemas, but it is an object (at key "a" in file "Test")`,
       )
     })
+
+    // (these are read before the parser gets to see the list)
+    test.each([
+      {type: 'object'},
+      {type: ['object', 'null']},
+      {type: 'object', properties: {b: {type: 'string'}}, required: ['b'], additionalProperties: false},
+      {type: 'object', unevaluatedProperties: false},
+      {type: 'string', nullable: true},
+      {type: 'object', not: {required: ['b']}},
+      {type: 'object', if: {required: ['b']}, then: {required: ['c']}},
+      {allOf: [{type: 'object'}], anyOf: [{type: 'object'}], oneOf: [{type: 'object'}]},
+      {$ref: '#/definitions/B'},
+    ])('next to %j', async others => {
+      const definitions = {B: {type: 'object', properties: {b: {type: 'string'}}}}
+      const error = compileInvalid({...property({...others, [keyword]: {type: 'object'}}), definitions})
+      await expect(error).rejects.toBeInstanceOf(UserError)
+      await expect(error).rejects.toThrow(`${keyword} must be a list of schemas, but it is an object`)
+    })
   })
 
   // https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2

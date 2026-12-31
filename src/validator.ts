@@ -100,6 +100,12 @@ const EXPECTED: ReadonlyArray<{
   {keyword: 'additionalProperties', expected: 'a schema or a boolean', isValid: isSchemaOrNothing},
   // https://json-schema.org/draft/2020-12/json-schema-core#section-11.3
   {keyword: 'unevaluatedProperties', expected: 'a schema or a boolean', isValid: isSchemaOrNothing},
+  // https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1
+  ...['allOf', 'anyOf', 'oneOf'].map(keyword => ({
+    keyword,
+    expected: 'a list of schemas',
+    isValid: (_: unknown) => _ === undefined || Array.isArray(_),
+  })),
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.1
   {
     keyword: 'type',
