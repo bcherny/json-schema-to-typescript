@@ -1314,7 +1314,7 @@ suite('CLI', () => {
       writeFileSync(join(directory, path), text)
     }
     const leftOver = (...files: string[]) =>
-      `error: No schema makes these files any more:\n\n${files.map(_ => `  ${_}\n`).join('')}\nDelete them. If another command makes them, have it write to another directory.\n`
+      `error: No schema makes these files any more:\n\n${files.map(_ => `  ${_}\n`).join('')}\nDelete them. If another command makes them, have it write to a directory outside this one.\n`
     try {
       for (const path of ['a.json', 'b.json', 'v1/c.json']) {
         write(`schemas/${path}`, '{"type": "string"}')
@@ -1358,6 +1358,25 @@ suite('CLI', () => {
       expect(json2ts('src/*.json', 'src', '--exportSchema', '--check')).toBe('')
       rmSync(join(directory, 'src/y.json'))
       expect(json2ts('src/*.json', 'src', '--exportSchema', '--check')).toBe(leftOver('src/y.ts'))
+
+      // This glob can't have made these
+      write('src/api.d.ts', types)
+      write('src/w.schema.d.ts', types)
+      expect(json2ts('src/*.schema.json', 'src')).toContain('there are no files that match')
+      write('src/v.schema.json', '{"type": "string"}')
+      expect(json2ts('src/*.schema.json', 'src')).toBe('')
+      expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
+      write('src/w.schema.css', '')
+      expect(json2ts('src/*.schema.json', 'src', '--check')).toBe(leftOver('src/w.schema.d.ts'))
+
+      // A folder has the name of the schema that is gone
+      write('split/user.json', '{"type": "string"}')
+      expect(json2ts('split', 'users')).toBe('')
+      rmSync(join(directory, 'split/user.json'))
+      write('split/user/address.json', '{"type": "string"}')
+      // And the options have changed, so its types have another extension
+      expect(json2ts('split', 'users', '--exportSchema')).toBe('')
+      expect(json2ts('split', 'users', '--exportSchema', '--check')).toBe(leftOver('users/user.d.ts'))
 
       // A schema that has moved, and types with code
       expect(json2ts('schemas', 'code', '--validators', '--bannerComment=')).toBe('')
