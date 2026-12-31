@@ -1,0 +1,33 @@
+{
+  "azure.com/servicefabric": {
+    "components/examples/Property_batch_operation/value": "The response for a success has the same example as the one for a failure, and it only fits the second."
+  },
+  "cdcgov.local/prime-data-hub": {
+    "components/schemas/CustomConfiguration/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "components/schemas/StandardHL7Configuration/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+  },
+  "exavault.com": {
+    "components/schemas/Notification/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "components/schemas/User/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "paths//resources/delete/responses/207/content/application/json/example": "A discriminator says that `responseStatus` holds the name of a schema. The example has a status, such as 200.",
+    "paths//resources/copy/post/responses/207/content/application/json/example": "A discriminator says that `responseStatus` holds the name of a schema. The example has a status, such as 200.",
+    "paths//resources/move/post/responses/207/content/application/json/example": "A discriminator says that `responseStatus` holds the name of a schema. The example has a status, such as 200."
+  },
+  "ix-api.net": {
+    "components/schemas/VLanConfigQinQPartial/properties/vlan_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+  },
+  "linode.com": {
+    "components/schemas/Linode/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+  },
+  "microsoft.com/cognitiveservices-NewsSearch": {
+    "components/examples/Successful_query/value": "An example of `TrendingTopics`, where the document says that the response is `News`."
+  },
+  "sendgrid.com": {
+    "paths//messages/{msg_id}/get/responses/200/content/application/json/schema/properties/events/items/example": "No value fits the whole schema: two parts of it list different values for `bounce_type`."
+  },
+  "telnyx.com": {
+    "components/schemas/ConferenceDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "components/schemas/ConferenceParticipantDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "components/schemas/MessageDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+  }
+}
