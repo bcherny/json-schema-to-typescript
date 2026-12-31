@@ -117,7 +117,7 @@ These things differ even with the flags:
 - You can import each schema by its name: `import type {Pet}`. That is the same type as `components['schemas']['Pet']`, so you don't need `--root-types`.
 - If a schema lists the values of its [`discriminator`](https://spec.openapis.org/oas/v3.2.0.html#discriminator-object) property itself, such as `"dog"`, those are the type.
 - `components['schemas']` doesn't have the schemas of other files that yours refers to. Import them by name.
-- `{type: 'null', $ref: X}`, as [springdoc](https://springdoc.org) writes it, is `X | null`, and not `X`.
+- A `$ref` next to `type: "null"`, as [springdoc](https://springdoc.org) can write it, only allows `null`. For `Pet | null`, write `oneOf: [{$ref: …}, {type: "null"}]`.
 - Callbacks have types.
 
 | openapi-typescript | json2ts |
