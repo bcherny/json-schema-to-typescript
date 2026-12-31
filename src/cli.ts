@@ -105,6 +105,10 @@ interface Compiled {
 interface OutputDirectory {
   path: string
   extension: '.d.ts' | '.ts'
+  /** The schemas are below this directory, and their types have the same folders */
+  base: string
+  /** How many folders deep they can be */
+  depth: number
 }
 
 /** A line of the default `bannerComment` */
@@ -777,7 +781,19 @@ async function processGlob(argIn: string, argOut: string | undefined, argv: Part
     base,
     argOut,
     argv,
+    globDepth(argIn),
   )
+}
+
+/** How many folders below its `globBase` a glob can find files in */
+function globDepth(pattern: string): number {
+  const normalized = posix.normalize(pattern)
+  if (/\*\*|[{(][^})]*\//.test(normalized)) {
+    return Infinity // (`{a,b/c}` can be one folder or two)
+  }
+  const base = globBase(pattern)
+  const depthOf = (path: string) => path.split('/').filter(_ => _ && _ !== '.').length
+  return depthOf(normalized) - 1 - depthOf(base)
 }
 
 /**
@@ -801,7 +817,7 @@ async function processDir(argIn: string, argOut: string | undefined, argv: Parti
     file,
     isOneFile(argOut) ? argOut : `${pathTransform(argOut!, argIn, file)}/${outputName(file, argv)}`,
   ])
-  return processFiles(files, argIn, argOut, argv, schemas => assertInside(argOut, argIn, schemas))
+  return processFiles(files, argIn, argOut, argv, Infinity, schemas => assertInside(argOut, argIn, schemas))
 }
 
 /** What the output for a schema is called in a directory */
@@ -830,13 +846,15 @@ function assertInside(argOut: string | undefined, argIn: string, files: [string,
 /**
  * Compiles each file to its output path -- one file at a time, or, with
  * `--imports`, as one set of modules that import shared types from each other. All go into one
- * output if `argOut` is a file, or if there is none and they go to stdout. All are below the directory `base`. `assertAllowed` gets those that are schemas.
+ * output if `argOut` is a file, or if there is none and they go to stdout. All are below the directory `base`,
+ * at most `depth` folders deep. `assertAllowed` gets those that are schemas.
  */
 async function processFiles(
   files: [string, string | undefined][],
   base: string,
   argOut: string | undefined,
   argv: Partial<Options> & {imports?: boolean; input?: string; _?: string[]},
+  depth = Infinity,
   assertAllowed?: (files: [string, string | undefined][]) => void,
 ): Promise<Compiled> {
   if (watcher) {
@@ -942,7 +960,7 @@ async function processFiles(
   return {
     results: results.filter((_): _ is [string, string | undefined] => _[0] !== undefined),
     inputs: files.map(([file]) => file),
-    directory: isOneFile(argOut) ? undefined : {path: argOut!, extension: hasCode(argv) ? '.ts' : '.d.ts'},
+    directory: isOneFile(argOut) ? undefined : {path: argOut!, extension: hasCode(argv) ? '.ts' : '.d.ts', base, depth},
   }
 }
 
@@ -1017,27 +1035,65 @@ function assertUpToDate(results: Compiled['results'], directories: OutputDirecto
   }
 }
 
-/** The files in `directories` that we made, but that are none of `results` */
+/** Folders that a build or a tool fills, maybe with copies of our types */
+const BUILD_FOLDER = /^(?:\..*|node_modules|dist|build|out|coverage)$/
+
+/**
+ * The files in `directories` that we made, but that are none of `results`, and that have no schema. (It may be there
+ * and not in `results`, as with `-i 'schemas/user*.json'`.)
+ */
 function findLeftOver(results: Compiled['results'], directories: OutputDirectory[]): string[] {
-  const outputs = new Set(results.flatMap(([, output]) => (output && existsSync(output) ? idOf(output) : [])))
+  const written = results.flatMap(([, output]) => (output && existsSync(output) ? [output] : []))
+  const outputs = new Set(written.map(idOf))
+  const parents = new Set(written.map(_ => resolve(dirname(_))))
   const found = new Map<string, string>()
-  const look = (directory: string, extension: string) => {
-    for (const item of readdirSync(directory, {withFileTypes: true}).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  const look = (from: OutputDirectory, folder: string, depth: number) => {
+    const directory = join(from.path, folder)
+    for (const item of ifReadable(() => readdirSync(directory, {withFileTypes: true})) ?? []) {
       const path = join(directory, item.name)
       if (item.isDirectory()) {
-        if (item.name !== 'node_modules' && item.name !== '.git') {
-          look(path, extension)
+        const isOurs = !BUILD_FOLDER.test(item.name) || [...parents].some(_ => isWithin(resolve(path), _))
+        if (isOurs && depth > 0) {
+          look(from, join(folder, item.name), depth - 1)
         }
-      } else if (item.isFile() && (path.endsWith('.d.ts') ? '.d.ts' : extname(path)) === extension) {
-        const id = idOf(path)
-        if (!outputs.has(id) && !found.has(id) && startsWithBanner(readFileSync(path, 'utf-8'))) {
-          found.set(id, path.split(sep).join('/'))
+      } else if (item.isFile() && (path.endsWith('.d.ts') ? '.d.ts' : extname(path)) === from.extension) {
+        const text = ifReadable(() => readFileSync(path, 'utf-8'))
+        if (
+          text !== undefined &&
+          startsWithBanner(text) &&
+          !outputs.has(idOf(path)) &&
+          !directories.some(_ => hasSchema(_, path))
+        ) {
+          found.set(idOf(path), path.split(sep).join('/'))
         }
       }
     }
   }
-  directories.filter(_ => isDir(_.path)).forEach(_ => look(_.path, _.extension))
-  return [...found.values()]
+  directories.forEach(_ => look(_, '.', _.depth))
+  return [...found.values()].sort()
+}
+
+/** Whether there is a schema that `output` can be the types of */
+function hasSchema({path, base, extension}: OutputDirectory, output: string): boolean {
+  if (!isWithin(resolve(path), resolve(output))) {
+    return false
+  }
+  const files = ifReadable(() => readdirSync(join(base, relative(path, dirname(output))))) ?? []
+  // (code can be next to the types, such as what `tsc` makes of them)
+  const schemas = files.filter(_ => !/\.[cm]?[jt]sx?$/i.test(_))
+  return schemas.some(_ => outputName(_, {validators: extension === '.ts'}) === basename(output))
+}
+
+/** `undefined` if a file or directory is gone by now, or isn't ours to read */
+function ifReadable<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch (e) {
+    if (isSystemError(e) && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(e.code!)) {
+      return undefined
+    }
+    throw e
+  }
 }
 
 /** Whether we made a file, for certain: the default banner is in the comments that it starts with */
