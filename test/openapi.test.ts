@@ -815,6 +815,60 @@ suite('discriminators', () => {
     expect(output).not.toContain('"Pets"')
   })
 
+  test.each([
+    ['in an `allOf`', {description: 'The brand', allOf: [REF('Brand')]}],
+    ['in a `oneOf`', {oneOf: [REF('Brand'), {type: 'number'}]}],
+    ['in an `anyOf` of an `allOf`', {anyOf: [{allOf: [REF('Brand')]}]}],
+    ['without a `type`', {properties: {name: {type: 'string'}}}],
+    ['with a type for all properties', {additionalProperties: {type: 'string'}}],
+    ['that has more beside a reference', {...REF('Brand'), minProperties: 1}],
+  ])('nor has one for an object %s', async (_, brand) => {
+    const Brand = {type: 'object', properties: {name: {type: 'string'}}}
+    const discriminator = {propertyName: 'brand'}
+    const output = await typesOf({
+      Brand,
+      Base: {type: 'object', properties: {brand}, discriminator},
+      Car: {allOf: [REF('Base'), {type: 'object', properties: {wheels: {type: 'number'}}}]},
+      Bike: {type: 'object', required: ['brand'], properties: {brand}},
+      Any: {oneOf: [REF('Bike')], discriminator},
+    })
+    const code = `import type {Bike, Car} from './api'
+      export const all: [Car, Bike] = [{brand: {name: 'x'}}, {brand: {name: 'x'}}]`
+    expect(errorsIn(output, code)).toEqual([])
+    expect(output).not.toMatch(/"(Car|Bike)";/)
+    // (the type of both requires it all the same, as for any other discriminator)
+    expect(errorsIn(output, `import type {Car} from './api'\nexport const car: Car = {wheels: 4}`)).toHaveLength(1)
+  })
+
+  test.each([
+    {allOf: [REF('Kind')], properties: {}},
+    {...REF('Kind'), additionalProperties: {}},
+    {enum: ['Car', 'Bike'], properties: {}},
+    {allOf: [REF('Kind')], properties: {name: {type: 'string'}}},
+    {anyOf: [REF('Kind'), {type: 'object'}], additionalProperties: {type: 'string'}},
+  ])('a list of properties beside what allows a string makes it no object: %j', async kind => {
+    const output = await typesOf({
+      Kind: {type: 'string'},
+      Base: {type: 'object', properties: {kind}, discriminator: {propertyName: 'kind'}},
+      Car: {allOf: [REF('Base'), {type: 'object', properties: {wheels: {type: 'number'}}}]},
+      Bike: {allOf: [REF('Base')]},
+    })
+    expect(declarationOf(output, 'Car')).toContain('kind: "Car";')
+  })
+
+  test('one that can be a string among others has values', async () => {
+    const output = await typesOf({
+      Kind: {type: 'string'},
+      Base: {
+        type: 'object',
+        properties: {kind: {oneOf: [{type: 'number'}, {description: 'Its kind', allOf: [REF('Kind')]}]}},
+        discriminator: {propertyName: 'kind'},
+      },
+      Car: {allOf: [REF('Base'), {type: 'object', properties: {wheels: {type: 'number'}}}]},
+    })
+    expect(declarationOf(output, 'Car')).toContain('kind: "Car";')
+  })
+
   test('what a schema says itself comes first', async () => {
     const output = await typesOf({
       Const: kind({const: 'c'}),
