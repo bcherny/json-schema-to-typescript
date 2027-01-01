@@ -2,11 +2,10 @@ import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
 import {declareRepeatedItems, namesIn} from './items'
 import {declarationFinder, Declared, Module, SchemaOfType, toModule} from './modules'
-import {groupBy, rootNameFromFile, typeName} from './names'
+import {groupBy, rootNameFor, typeName} from './names'
 import {Options} from './index'
 import {print, Style} from './layout'
 import {isDeepEqual} from './objects'
-import {path} from './node'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
 import {UserError} from './utils'
@@ -155,8 +154,8 @@ function schemasOf(modules: Module[], typeNameOf: (module: Module) => string): S
 }
 
 /** @param label what `labelFiles` calls the file */
-function nameInFile(name: string, {stem}: Module, label: string): string {
-  return name === rootNameFromFile(stem) ? label : typeName(`${label} ${name}`)
+function nameInFile(name: string, {place}: Module, label: string): string {
+  return name === rootNameFor(place[place.length - 1]) ? label : typeName(`${label} ${name}`)
 }
 
 interface Declaration extends Declared {
@@ -610,8 +609,8 @@ function nameAll(
  * takes to tell apart the files that are called the same, so that a file elsewhere makes no difference. Never a folder
  * that all are in: where a project is should not matter.
  */
-function labelFiles(files: Pick<Module, 'file' | 'stem'>[]): string[] {
-  const parts = files.map(_ => _.stem.split(path.sep))
+function labelFiles(files: Pick<Module, 'extension' | 'place'>[]): string[] {
+  const parts = files.map(_ => _.place)
   const common = parts[0].findIndex((folder, i) => parts.some(_ => i >= _.length - 1 || _[i] !== folder))
   const inside = parts.map(_ => _.slice(common))
   const labels: string[] = []
@@ -628,11 +627,7 @@ function labelFiles(files: Pick<Module, 'file' | 'stem'>[]): string[] {
     for (const same of byPath.values()) {
       // (`a.json` and `a.yaml`)
       same.forEach(
-        _ =>
-          (labels[group[_]] =
-            same.length > 1
-              ? typeName(`${names[_]}${files[group[_]].file.slice(files[group[_]].stem.length)}`)
-              : names[_]),
+        _ => (labels[group[_]] = same.length > 1 ? typeName(`${names[_]}${files[group[_]].extension}`) : names[_]),
       )
     }
   }

@@ -5,11 +5,11 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import type {Style} from './layout'
-import {assignNames, nameAfterFile, rootNameFromFile} from './names'
+import {assignNames, nameAfterFile, rootNameFor} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path, whyNoFiles} from './node'
 import {optimize} from './optimizer'
-import {type Input, readAddress, type RefOptions} from './files'
+import {type Input, ParsedContent, readAddress, type RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {
@@ -20,11 +20,12 @@ import {
   ExternalDocuments,
   keyOfPath,
   linkSet,
+  NamedSchemas,
   SchemaSet,
 } from './resolver'
 import {isOpenAPI} from './openapi'
-import {decodePercent, isWebAddress, withoutSecrets} from './pointer'
-import {isUrl} from './references'
+import {decodePercent, isWebAddress, splitRef, withoutSecrets} from './pointer'
+import {isUrl, toLocation} from './references'
 import {
   cloneDeepPlain,
   error,
@@ -349,7 +350,13 @@ export async function compileAll(
     if (isOpenAPI(schema)) {
       throw new UserError(`"${name}" is an OpenAPI document. Compile it by itself, with compile().`)
     }
-    return {name, file: locationIn(cwd, name), outputPath: '', schema: cloneDeepPlain(schema) as JSONSchema4}
+    return {
+      name,
+      file: locationIn(cwd, name),
+      outputPath: '',
+      schema: new ParsedContent(cloneDeepPlain(schema)),
+      place: placeOfName(name),
+    }
   })
   assertDistinct(members, 'file', 'are the same name')
   if (!members.length) {
@@ -358,11 +365,46 @@ export async function compileAll(
   return generateOneFile(await compileSet(members, copy, true), copy.unreachableDefinitions === true)
 }
 
-/** Where a schema called `name` would be if it was a file in `cwd`, which can be a URL */
+/** Where a schema called `name` would be if it was a file in `cwd`, which can be a URL. `name` can be one too */
 function locationIn(cwd: string, name: string): string {
+  if (isWebAddress(name)) {
+    try {
+      return new URL(name.replace(/#.*/, '')).href
+    } catch {} // (it only looks like one)
+  }
   return isUrl(cwd)
-    ? new URL(name.split('/').map(encodeURIComponent).join('/'), cwd.replace(/\/?$/, '/')).href
+    ? new URL(`./${name.replace(/[%?#\\]/g, encodeURIComponent)}`, cwd.replace(/\/?$/, '/')).href
     : path.resolve(cwd, name)
+}
+
+/** See `Module`. The same on every system, so without `path` */
+function placeOfName(name: string): string[] {
+  const written = isWebAddress(name) ? decodePercent(name.replace(/#.*/, '')) : name
+  const parts = stripSchemaExtension(written).split('/').filter(Boolean)
+  return parts.length ? parts : ['']
+}
+
+/** What a `$ref` can call the schemas: their names, and their `$id`s if those are URLs that no two have */
+function nameSchemas(members: Member[]): NamedSchemas {
+  const locations = new Map<string, string>()
+  const ids = new Map<string, Set<string>>()
+  for (const {name, file, schema} of members) {
+    const location = toLocation(file)
+    locations.set(isWebAddress(name) ? name.replace(/#.*/, '') : name, location)
+    const {$id, id} = Object(schema!.document) as JSONSchema6 & JSONSchema4
+    const ownId = $id ?? id
+    if (typeof ownId === 'string' && isUrl(ownId)) {
+      const [url] = splitRef(ownId)
+      ids.set(url, (ids.get(url) ?? new Set()).add(location))
+    }
+  }
+  for (const [id, [location, other]] of ids) {
+    if (other === undefined && !locations.has(id)) {
+      locations.set(id, location)
+    }
+  }
+  const typeNames = new Map(members.map(_ => [keyOfPath(_.file), rootNameFor(_.place![_.place!.length - 1])]))
+  return {locations, typeNames}
 }
 
 /**
@@ -372,21 +414,21 @@ function locationIn(cwd: string, name: string): string {
  * use, so all of those are looked at then, but one that nothing refers to may be malformed.
  */
 async function compileSet(members: Member[], options: Partial<Options>, isOneFile = false): Promise<Module[]> {
-  const contents = new Map<string, unknown>(
-    members.map(_ => [_.file, 'schema' in _ ? _.schema : readSchemaFile(_.file)]),
-  )
+  const contents = new Map<string, unknown>(members.map(_ => [_.file, _.schema ?? readSchemaFile(_.file)]))
   const parse = (file: string) => {
     const content = contents.get(file)
-    return typeof content === 'string' ? parseFileAsJSONSchema(file, content) : (cloneDeepPlain(content) as JSONSchema4)
+    return content instanceof ParsedContent
+      ? (cloneDeepPlain(content.document) as JSONSchema4)
+      : parseFileAsJSONSchema(file, content as string)
   }
+  const named = members.some(_ => _.schema) ? nameSchemas(members) : undefined
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
   const modules = await allOrMistakes(
     members.map(async (member): Promise<Module> => {
       const {name, file, outputPath} = member
-      const isFile = !('schema' in member)
+      const isFile = !member.schema
       const withoutExtension = isFile ? stripExtension : stripSchemaExtension // (`user.created` is all name)
-      const rootName = isFile ? undefined : rootNameFromFile(withoutExtension(name))
-      const set: SchemaSet = {file, files: contents, isOneFile, rootName}
+      const set: SchemaSet = {file, files: contents, isOneFile, named}
       const compileWith = async (options: Partial<Options>) => {
         const allOptions = {...options, cwd: path.dirname(file)}
         try {
@@ -406,7 +448,8 @@ async function compileSet(members: Member[], options: Partial<Options>, isOneFil
       return {
         name,
         file,
-        stem: withoutExtension(file),
+        place: member.place ?? stripExtension(file).split(path.sep),
+        extension: name.slice(withoutExtension(name).length),
         outputPath,
         ast,
         unreachableDefinitions,
@@ -424,7 +467,12 @@ async function compileSet(members: Member[], options: Partial<Options>, isOneFil
     const isApi = ([, document]: (typeof documents)[number]) => isOpenAPI(document)
     // (what the first one is decides how the others are read)
     const sorted = [...documents.filter(_ => !isApi(_)), ...documents.filter(isApi)]
-    const linked = await linkSet(new Map(sorted), others[0].options, file => others.some(_ => _.file === file))
+    const linked = await linkSet(
+      new Map(sorted),
+      others[0].options,
+      file => others.some(_ => _.file === file),
+      named?.locations,
+    )
     others.forEach(_ => (_.written = {...linked(_.file), isAlone: false}))
   }
   return modules
@@ -446,7 +494,9 @@ interface Member {
   file: string
   outputPath: string
   /** If it isn't to be read from `file`. That only says then what `$ref`s are relative to, and what leads to it */
-  schema?: JSONSchema4
+  schema?: ParsedContent
+  /** What to name its types after then, as in `Module` */
+  place?: string[]
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -728,9 +778,10 @@ async function nameTypes(
   set?: SchemaSet,
 ): Promise<Compiled> {
   const {externalDocuments, options, time} = rest
-  if (set?.rootName !== undefined && parsed.naming?.source !== 'customName') {
-    parsed.standaloneName = set.rootName
-    parsed.naming = {...parsed.naming, source: 'customName', fullName: undefined}
+  const given = set?.named?.typeNames.get(keyOfPath(set.file))
+  if (given !== undefined && parsed.naming?.source !== 'customName') {
+    parsed.standaloneName = given // (a schema that is only a `$ref` has the name of the other)
+    parsed.naming = {...parsed.naming, source: 'given', fullName: undefined}
   }
   const unreachableDefinitions = assignNames(
     parsed,

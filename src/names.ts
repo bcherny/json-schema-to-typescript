@@ -1,6 +1,6 @@
 import {Options} from '.'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, TEnum, TInterface, TInterfaceParam} from './types/AST'
-import {Api, NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
+import {Api, GivenName, NameForId, LinkedJSONSchema, NamedByKey, Referenced, SchemaOrigin} from './types/JSONSchema'
 import {SameTypes} from './defaults'
 import {hasTag, isPlainObject, justName, stripSchemaExtension, toSafeString} from './utils'
 import {path} from './node'
@@ -30,7 +30,7 @@ import {decodePercent, splitRef} from './pointer'
  */
 
 /** What a name was made from */
-export type NameSource = 'customName' | 'title' | '$id' | 'definition' | '$ref' | 'key'
+export type NameSource = 'customName' | 'given' | 'title' | '$id' | 'definition' | '$ref' | 'key'
 
 /** What the parser notes on a type for `assignNames` */
 export interface Naming {
@@ -72,7 +72,12 @@ export function typeName(text: unknown): string {
  * or a placeholder when nothing of it can be one (stdin, a file called `2024.json`).
  */
 export function rootNameFromFile(fileName: string): string {
-  return typeName(path.basename(fileName)) || NO_NAME
+  return rootNameFor(path.basename(fileName))
+}
+
+/** The same for a name that isn't the path of a file */
+export function rootNameFor(name: string): string {
+  return typeName(name) || NO_NAME
 }
 
 const SCHEMA_FILE = /\.(json|ya?ml)#?$/i
@@ -153,12 +158,16 @@ export function nameOf(
   const byId = nameFromId($id)
   // It may well return one of the others, which then is no more than that
   // (but a title that it returns is to be a name, also for a `string`)
-  if (custom === $id && byId.name) {
+  const given = schema[GivenName]
+  if (custom === $id && byId.name && given === undefined) {
     return {...byId, source: sourceOfId}
   }
   let name = typeName(custom)
   if (name) {
     return {name, source: custom === definitionKey ? 'definition' : 'customName'}
+  }
+  if (given !== undefined) {
+    return {name: given, source: 'given'}
   }
   if ((name = typeName(title))) {
     return {name, source: 'title'}

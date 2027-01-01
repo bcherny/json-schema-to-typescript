@@ -96,10 +96,71 @@ export interface Address {
     expect(namesIn(types)).toEqual(['Address', 'MyPerson', 'Pet'])
   })
 
+  test('keeps schemas with the same title and shape apart', async () => {
+    const Id = {type: 'string', title: 'Id'} as const
+    const types = await compile({
+      Order: object({user: {$ref: 'UserId'}, id: {$ref: 'OrderId'}, a: {$ref: 'E1'}, b: {$ref: 'E2'}}),
+      UserId: Id,
+      OrderId: Id,
+      E1: {title: 'E', enum: ['a'], tsEnumNames: ['A']} as object,
+      E2: {title: 'E', enum: ['a'], tsEnumNames: ['A']} as object,
+    })
+    expect(types).toContain('  user?: UserId;\n  id?: OrderId;\n  a?: E1;\n  b?: E2;\n')
+    expect([...types.matchAll(/enum (\w+)/g)].map(_ => _[1])).toEqual(['E1', 'E2'])
+  })
+
+  test.each([undefined, '/tmp/x', 'https://example.com/v1'])('finds any name, with %p as cwd', async cwd => {
+    const names = ['github/address', 'https://example.com/b.json', 'user:created', 'a@b+c,d', 'é x', 'x%y', 'App\\User']
+    for (const external of [true, false]) {
+      for (const from of ['Main', 'github/create', 'https://example.com/a.json']) {
+        const properties = Object.fromEntries(names.map((_, i) => [`p${i}`, {$ref: _}]))
+        const schemas = {...Object.fromEntries(names.map(_ => [_, CITY])), [from]: object(properties)}
+        const $refOptions = {resolve: {external, http: false as const}}
+        const types = await compile(schemas, {cwd, $refOptions, validators: true, exportSchema: true})
+        const found = [...types.matchAll(/^  p\d\?: (\w+);$/gm)].map(_ => _[1])
+        expect(found).toEqual(['Address', 'B', 'UserCreated', 'ABCD', 'EX', 'XY', 'AppUser'])
+      }
+    }
+  })
+
+  test('names types after their schemas in the same way with any cwd', async () => {
+    const schemas = Object.fromEntries(
+      ['my person', 'user:created', 'App\\User'].map((name, i) => [
+        name,
+        object({kind: {$ref: '#/$defs/Kind'}}, {$defs: {Kind: {enum: [i]}}}),
+      ]),
+    )
+    for (const cwd of [undefined, 'https://example.com/v1']) {
+      const types = await compile(schemas, {cwd})
+      expect(namesIn(types).filter(_ => /Kind/.test(_))).toEqual(['AppUserKind', 'MyPersonKind', 'UserCreatedKind'])
+    }
+  })
+
+  test('finds schemas without the options for files', async () => {
+    const schemas = {
+      Main: object({a: {$ref: 'B'}, c: {$ref: 'urn:example:c'}}),
+      B: CITY,
+      C: object({}, {$id: 'urn:example:c'}),
+    }
+    const ini = {order: 1, canParse: true, parse: () => ({})}
+    for (const $refOptions of [
+      {parse: {ini}},
+      {resolve: {external: false}},
+      {dereference: {externalReferenceResolution: 'root' as const}},
+    ]) {
+      const types = await compile(schemas, {cwd: '/tmp/x', $refOptions, validators: true})
+      expect(types).toContain('  a?: B;\n  c?: C;\n')
+    }
+    const outside = compile({Main: object({a: {$ref: 'other.json'}})}, {$refOptions: {resolve: {external: false}}})
+    await expect(outside).rejects.toThrow('resolve.external is off')
+  })
+
   test('prefers what customName returns', async () => {
     const customName: Options['customName'] = _ => (_.title ? `My${_.title}` : undefined)
     const types = await compile({a: object({}, {title: 'Title'}), b: CITY}, {customName})
     expect(namesIn(types)).toEqual(['B', 'MyTitle'])
+    const byId = await compile({Person: object({}, {$id: 'Human'})}, {customName: _ => _.$id})
+    expect(namesIn(byId)).toEqual(['Human'])
   })
 
   test('works with validators and exportSchema, which keep the title', async () => {
