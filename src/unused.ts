@@ -84,9 +84,15 @@ export function leaveOutInvalid(
   }
   const addReferrers = (types: Set<AST>) => types.forEach(ast => referrers.get(ast)?.forEach(_ => types.add(_)))
   addReferrers(bad)
-  const reported = new Set<AST>(invalid)
+  const isImported = (ast: AST) => hasStandaloneName(ast) && imported.has(ast.standaloneName)
+  const reported = new Set<AST>([...invalid, ...named.filter(isImported)])
   addReferrers(reported)
-  leftOut.invalid.push(...[...reported].filter(hasStandaloneName).map(_ => _.standaloneName))
+  leftOut.invalid.push(
+    ...[...reported]
+      .filter(_ => !isImported(_))
+      .filter(hasStandaloneName)
+      .map(_ => _.standaloneName),
+  )
   if (!bad.size) {
     return definitions
   }
@@ -172,11 +178,11 @@ function neededFirst(ast: AST): AST[] {
 /** The names that the output has for something else than one of its types */
 function takenNames(root: AST, used: Iterable<AST>, unused: AST[], options: Options): Set<string> {
   const taken = new Set<string>()
-  const addNamesIn = (types: Iterable<AST>, isTaken: (name: string) => boolean) => {
+  const addNamesIn = (types: Iterable<AST>) => {
     for (const ast of types) {
       if (ast.type === 'CUSTOM_TYPE') {
         replaceNames(ast.params, name => {
-          if (isTaken(name)) {
+          if (BUILT_IN_TYPES.has(name)) {
             taken.add(name)
           }
           return name
@@ -184,9 +190,8 @@ function takenNames(root: AST, used: Iterable<AST>, unused: AST[], options: Opti
       }
     }
   }
-  // (a `tsType` in use did without the definition, so it means another type, such as the `Response` of `fetch`)
-  addNamesIn(used, () => true)
-  addNamesIn(unused, _ => BUILT_IN_TYPES.has(_))
+  // (any other name in a `tsType` may well be that of the definition)
+  addNamesIn([...used, ...unused])
   if (options.exportSchema && hasStandaloneName(root)) {
     taken.add(`${root.standaloneName}Schema`)
   }

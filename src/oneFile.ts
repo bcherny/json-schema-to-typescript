@@ -38,10 +38,11 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   const others: Declaration[] = [...sameName, ...all.filter(_ => _.isRoot && kept.get(_.ast) !== _).map(_ => ({..._}))]
   // (the schema of another file had its name before unused definitions got types)
   const constants = new Set(options.exportSchema ? modules.map(_ => `${_.ast.standaloneName}Schema`) : [])
-  const used = constants.size ? usedBy([...modules.map(_ => _.ast), ...[...links.values()]]) : undefined
-  const givesWay = ({ast, module}: Declaration) =>
-    constants.has(ast.standaloneName) && leftOutIn(module.options) !== undefined && !used!.has(ast)
-  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules, givesWay)
+  // (the same type may be used in one file, and unused in the one that it is kept from)
+  const used = new Set([...usedBy([...modules.map(_ => _.ast), ...links.values()])].map(_ => kept.get(_ as never)))
+  const reservedFor = (declaration: Declaration) =>
+    leftOutIn(declaration.module.options) && !used.has(declaration) ? constants : new Set<string>()
+  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules, reservedFor)
   for (const [ast, first] of kept) {
     ast.standaloneName = names.get(first)!
   }
@@ -344,9 +345,10 @@ function isNarrower({written}: Module, owner: Declared): boolean {
 /** Types of TypeScript's own that a `tsType` may well be made of */
 export const BUILT_IN_TYPES = new Set(
   (
-    'Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error Exclude Extract ' +
-    'File Function Iterable Iterator Lowercase Map NonNullable Number Object Omit Partial Pick Promise Readonly ' +
-    'ReadonlyArray ReadonlyMap ReadonlySet Record RegExp Required Set String Symbol URL Uint8Array Uncapitalize Uppercase'
+    'AbortSignal Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error ' +
+    'Exclude Extract File FormData Function Headers Iterable Iterator Lowercase Map NonNullable Number Object Omit ' +
+    'Partial Pick Promise ReadableStream Readonly ReadonlyArray ReadonlyMap ReadonlySet Record RegExp Request Required ' +
+    'Response Set String Symbol URL URLSearchParams Uint8Array Uncapitalize Uppercase'
   ).split(' '),
 )
 
@@ -574,21 +576,22 @@ function nameAll(
   kept: ReadonlyMap<ASTWithStandaloneName, Declaration>,
   provided: Set<string>,
   modules: Module[],
-  givesWay: (declaration: Declaration) => boolean,
+  reservedFor: (declaration: Declaration) => Set<string>,
 ): Map<Declaration, string> {
   const byName = groupBy(all, _ => _.ast.standaloneName)
   const names = new Map<Declaration, string>()
   const rivals: Declaration[] = []
-  for (const [name, group] of byName) {
+  for (const [name, all] of byName) {
+    const group = all.filter(_ => !reservedFor(_).has(name))
+    rivals.push(...all.filter(_ => !group.includes(_)))
     const roots = group.filter(_ => _.isRoot)
-    const winner =
-      provided.has(name) || group.some(givesWay)
-        ? undefined
-        : group.length === 1
-          ? group[0]
-          : roots.length === 1
-            ? roots[0]
-            : undefined
+    const winner = provided.has(name)
+      ? undefined
+      : group.length === 1
+        ? group[0]
+        : roots.length === 1
+          ? roots[0]
+          : undefined
     group.forEach(_ => (_ === winner ? names.set(_, name) : rivals.push(_)))
   }
   const renamed = new Set(rivals)
@@ -603,7 +606,7 @@ function nameAll(
     const label = labelOf.get(module)!
     const wanted = isRoot ? nameInFile(ast.standaloneName, module, label) : typeName(`${label} ${ast.standaloneName}`)
     let name = wanted
-    for (let i = 1; taken.has(name); i++) {
+    for (let i = 1; taken.has(name) || reservedFor(rival).has(name); i++) {
       name = `${wanted}${i}`
     }
     taken.add(name)

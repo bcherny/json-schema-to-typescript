@@ -821,6 +821,7 @@ async function nameTypes(
     parsedDefinitions,
     reservedNames,
     set !== undefined && set.externalKey === undefined && !set.isOneFile,
+    set !== undefined,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
@@ -926,7 +927,9 @@ async function declaredTypes(
   textOf: (key: string) => string | undefined,
 ): Promise<Declared> {
   const key = file.externalKey!
-  const cacheKey = [key, forOptions, ...(file.documentsById ?? [])].join('\0')
+  // The file gets all of its definitions if this one was asked for all, unless one of them has a mistake
+  const isStrict = options.unreachableDefinitions === true && !leftOutIn(options)
+  const cacheKey = [key, forOptions, isStrict, ...(file.documentsById ?? [])].join('\0')
   const cached = declaredCache.get(cacheKey)
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared
@@ -943,8 +946,6 @@ async function declaredTypes(
         {paths: [], areKnown: true},
         file,
       )
-    // The file gets all of its definitions if this one was asked for all, unless one of them has a mistake
-    const isStrict = options.unreachableDefinitions === true && !leftOutIn(options)
     const compiled = await (isStrict
       ? compileAlone(true).catch(() => compileAlone(undefined))
       : compileAlone(undefined))

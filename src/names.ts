@@ -383,14 +383,21 @@ function isUse(param: TInterfaceParam | undefined): boolean {
  * @param reserved the names of all definitions of the document, used or not: no type is named after its place, or
  * after the key of a property, by one. (Except an `enum` that is the same as the definition: see `definitionNames`)
  * @param isSet whether several files are compiled together, so that each has an `enum` of its own for others to import
+ * @param hasOthers whether other files may refer to a definition that this one doesn't use
  * @returns `definitions`, those that turned out to be the same type as another replaced by it
  */
-export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames, isSet: boolean): AST[] {
+export function assignNames(
+  root: AST,
+  definitions: AST[],
+  reserved: ReservedNames,
+  isSet: boolean,
+  hasOthers = isSet,
+): AST[] {
   const roots = [root, ...definitions]
   let graph = new Graph(roots)
   nameDefinitions(graph.types)
   labelPlainTypes(root, graph)
-  const merged = mergeSameTypes(root, roots, graph, isSet)
+  const merged = mergeSameTypes(root, roots, graph, isSet, hasOthers)
   if (merged !== roots) {
     graph = new Graph(merged)
   }
@@ -593,7 +600,7 @@ function isConstant(ast: AST): boolean {
 ////////////////////////////////////////////     types that are the same
 
 /** Replaces types that ask for the same name and are the same by one of them. Returns what `roots` became. */
-function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): AST[] {
+function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean, hasOthers: boolean): AST[] {
   const {types} = graph
   const namesakes = groupBy(types.filter(hasStandaloneName), _ => _.standaloneName)
   const groups = [...namesakes.values()].filter(_ => _.length > 1)
@@ -665,7 +672,9 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): 
       }
       kept.mergedSources = sources
       kept.usedSources =
-        areUsed && same.every(_ => _.source && !_.isSourceUnknown) ? same.flatMap(_ => _.source!) : undefined
+        !hasOthers && areUsed && same.every(_ => _.source && !_.isSourceUnknown)
+          ? same.flatMap(_ => _.source!)
+          : undefined
       kept.isSourceUnknown = all.some(_ => !_.source || _.isSourceUnknown)
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       for (const ast of all.filter(_ => _ !== kept)) {

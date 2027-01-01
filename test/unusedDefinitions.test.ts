@@ -2,7 +2,7 @@ import {expect, test, describe} from 'bun:test'
 import {mkdtempSync, rmSync, writeFileSync} from 'fs'
 import {tmpdir} from 'os'
 import {join} from 'path'
-import {compile, compileToOneFile, DEFAULT_OPTIONS, JSONSchema, Options} from '../src'
+import {compile, compileAll, compileToOneFile, DEFAULT_OPTIONS, JSONSchema, Options} from '../src'
 import {reports} from '../src/unused'
 
 const compiled = (schema: object, options: Partial<Options> = {}) =>
@@ -75,8 +75,8 @@ describe('definitions that nothing refers to', () => {
     const withFoo = {...own, definitions: {Foo: object}}
     const imports = {bannerComment: "import type {Foo} from './foo'"}
     expect(await compiled(withFoo, imports)).toBe(await compiled(own, imports))
-    // (without the import, it is a global type)
-    expect(await compiled(withFoo)).toBe(await compiled(own))
+    // (without the import, it means the definition)
+    expect(await compiled(withFoo)).toContain('export interface Foo {')
     // (a comment, a path or the name before an `as` is no name)
     const unusedFoo = {...used, definitions: {...good, Foo: object}}
     for (const bannerComment of ['// Foo', "import type {Bar} from './Foo'", "import {Foo as Bar} from './bar'"]) {
@@ -103,6 +103,26 @@ describe('definitions that nothing refers to', () => {
     rmSync(cwd, {recursive: true})
     expect(output).toContain('export const UserSchema:')
     expect(output).toContain('export interface CommonUserSchema {')
+
+    const text = {type: 'string', enum: ['a']}
+    const all = (schemas: object) => compileAll(schemas as never, {exportSchema: true})
+    // (a name that it gets here is no better)
+    const schemas = {User: {...object, definitions: {Schema: text}}, Order: {...object, definitions: {Schema: {}}}}
+    expect(await all(schemas)).toContain('export const UserSchema:')
+    // (what is in use somewhere keeps its name)
+    const both = {
+      A: {...object, definitions: {UserSchema: text}},
+      B: {properties: {x: {$ref: '#/definitions/UserSchema'}}, definitions: {UserSchema: text}},
+      User: object,
+    }
+    expect(await all(both)).toContain('export type UserSchema = "a"')
+  })
+
+  test('take no name from a `tsType` in another file, in one output', async () => {
+    const Response = {type: 'object', properties: {x: {type: 'string'}}}
+    const output = await compileAll({A: {properties: {r: {tsType: 'Response'}}}, B: {definitions: {Response}}} as never)
+    expect(output).toContain('r?: Response;')
+    expect(output).toContain('export interface BResponse {')
   })
 
   test('are kept if only TypeScript could think that they have no end', async () => {
@@ -146,6 +166,20 @@ describe('definitions that nothing refers to', () => {
     } finally {
       reports.listener = before
     }
+  })
+
+  test('are reported if a type of theirs is one that the banner imports', async () => {
+    const found: unknown[] = []
+    const before = reports.listener
+    reports.listener = (_, names) => found.push(names)
+    const Foo = {type: 'object', properties: {x: {type: 'string'}}}
+    const definitions = {...good, Foo, Wrapper: {properties: {foo: {$ref: '#/definitions/Foo'}}}}
+    try {
+      await compiled({...used, definitions}, {bannerComment: "import type {Foo} from './foo'"})
+    } finally {
+      reports.listener = before
+    }
+    expect(found).toEqual([['Wrapper']])
   })
 
   test('are left out if they need a type of another file, which has to be imported by hand', async () => {
