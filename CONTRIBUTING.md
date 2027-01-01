@@ -54,7 +54,7 @@ CI also runs these. Run `bun run build:server` first.
 | `bun run corpus` | Large real-world schemas compile to valid TypeScript ([more](test/corpus/README.md)) |
 | `bun run conformance` | Generated types match the JSON Schema spec as well as before, and accept real files ([more](test/conformance/README.md)). If your change improves the score, run `bun run conformance --update` and commit the new baseline |
 | `bun run schemastore` | Over 1,000 public schemas compile, and real files fit their types ([more](test/schemastore/README.md)). Record improvements with `bun run schemastore --update` |
-| `bun run apis` | The types for 800 real OpenAPI files compile, and cover every request ([more](test/apis/README.md)) |
+| `bun run apis` | The types for 800 real OpenAPI files compile, cover every request, and fit the examples in the files ([more](test/apis/README.md)) |
 | `bun run browser` | The package runs in Chrome, bundled without any setup. Set `CHROME` to its path if it isn't found |
 | `bun run conformance:validators` | [Validators](docs/validators.md) give the right answers in the official JSON Schema tests |
 | `bun run schemastore:validators` | Validators give the right answers for the example files of public schemas ([more](test/schemastore/README.md#validators)) |

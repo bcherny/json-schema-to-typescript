@@ -31,7 +31,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   An `interface` can become a union this way. Then write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`.
 
-- **With `additionalProperties: false`, an object with an empty `properties` allows any property.** `{"type": "object", "properties": {}}` now has the same type as `{"type": "object"}`, because they [mean the same](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1). OpenAPI files have this option by default. For an object without properties, add `"additionalProperties": false` to the schema.
+- **With `additionalProperties: false`, an object with an empty `properties` allows any property.** `{"type": "object", "properties": {}}` now has the same type as `{"type": "object"}`, because they [mean the same](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1). For an object without properties, add `"additionalProperties": false` to the schema.
 - **A `tsType` that isn't a string gets a clear error.** Before, `json2ts` failed with `text.replace is not a function`.
 
 ## 18.4.0

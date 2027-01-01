@@ -44,7 +44,7 @@ Version 19 changes three defaults, and reads one more keyword:
 |-|-|
 | You also get types for `definitions` and `$defs` that nothing in the schema uses. | `--no-unreachableDefinitions` |
 | In the types for an [OpenAPI](openapi.md) file, each object is a `type` and not an `interface`. | `--declarationStyle interface` |
-| With the option `additionalProperties: false`, which OpenAPI files have by default, `{"type": "object", "properties": {}}` allows any property. That is what the [specification](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1) says. The type used to allow none. | Add `"additionalProperties": false` to that schema. |
+| With the option `additionalProperties: false`, `{"type": "object", "properties": {}}` allows any property. That is what the [specification](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1) says. The type used to allow none. | Add `"additionalProperties": false` to that schema. |
 | [`dependentSchemas`](json-schema.md), and `dependencies` that are schemas, are part of the type. An `interface` can become a union. | None. The old type accepted invalid data. |
 
 ## Errors when you generate types
