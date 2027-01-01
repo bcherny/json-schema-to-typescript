@@ -168,7 +168,7 @@ jobs:
         if-no-files-found: ignore
 
   # Types for the OpenAPI documents of about 800 real APIs, from a pinned npm package (test/apis/README.md).
-  # Under a minute of checks. daily.yml runs all 2,637 documents.
+  # About a minute of checks. daily.yml runs all 2,637 documents.
   apis:
     runs-on: ubuntu-latest
     timeout-minutes: 10
