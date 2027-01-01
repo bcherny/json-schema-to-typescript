@@ -29,7 +29,7 @@ makes `Person` both a type and an object with functions:
 
 ```ts
 import {readFileSync} from 'node:fs'
-import {Person} from './person.js'
+import {Person} from './person.ts'
 
 const data: unknown = JSON.parse(readFileSync('ada.json', 'utf8'))
 
@@ -41,6 +41,8 @@ for (const {path, message} of Person.errors(data)) {
   console.log(path, message) // ['age'] 'must be an integer'
 }
 ```
+
+Node.js, Bun and bundlers run this as it is. If you compile with `tsc`, import `./person.js` instead, or turn on [`rewriteRelativeImportExtensions`](https://www.typescriptlang.org/tsconfig/#rewriteRelativeImportExtensions) in your `tsconfig.json`.
 
 The output has to be a `.ts` file, not `.d.ts`. It needs no other packages. You can also pass a directory of schemas, and put all functions [in one file](cli.md#many-schemas-one-output) or in files that [import each other](cli.md#share-types-between-files).
 
@@ -72,7 +74,7 @@ The [AI SDK](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) then ta
 
 ```ts
 import {tool} from 'ai'
-import {Person} from './person.js'
+import {Person} from './person.ts'
 
 export const addPerson = tool({
   description: 'Add a person to the address book',
@@ -85,7 +87,7 @@ So does version 2 of the [MCP TypeScript SDK](https://github.com/modelcontextpro
 
 ```ts
 import {McpServer} from '@modelcontextprotocol/server'
-import {Person} from './person.js'
+import {Person} from './person.ts'
 
 const server = new McpServer({name: 'address-book', version: '1.0.0'})
 server.registerTool('add-person', {inputSchema: Person}, async person => ({
