@@ -151,6 +151,7 @@ export class Watcher {
   private used = new Map<string, Compiled>()
   private claimed = new Set<string>()
   private current = new Set<string>()
+  private anyChanged: boolean | undefined
 
   // Of all runs since a line was last printed
   private isAnyDifferent = false
@@ -188,6 +189,7 @@ export class Watcher {
       this.used = new Map()
       this.claimed = new Set()
       this.current = new Set()
+      this.anyChanged = undefined
       this.wantedBefore = this.wanted
       this.wanted = new Map()
       this.wantedPages.clear()
@@ -492,14 +494,12 @@ export class Watcher {
     return compiled
   }
 
-  /**
-   * Writes types, unless they are there already, so that what watches those sees no change. If somebody changed what this
-   * wrote, such as a formatter, that stays until there are other types to write. (A run says nothing about these types:
-   * another schema may have been saved, and macOS can tell twice about one change)
-   */
+  /** Writes types, unless they are there already, so that what watches those sees no change */
   write(path: string, types: string): void {
     const before = realPath(path)
-    const isDone = before !== undefined && this.outputs.get(before) === types
+    // (a formatter, say, may have changed them since. That stays if no schema changed: macOS can tell about a change late,
+    // when its types are written already. Any other run puts ours back)
+    const isDone = before !== undefined && this.outputs.get(before) === types && !this.isAnyChanged()
     if (!isDone && textOf(path) !== types) {
       writeFileSync(path, types)
       this.updated.add(path)
@@ -507,6 +507,13 @@ export class Watcher {
     const real = before ?? realPath(path) ?? resolve(path)
     this.outputs.set(real, types)
     this.current.add(real)
+  }
+
+  /** Whether any file that the run before read, or tried to, has something else in it now */
+  private isAnyChanged(): boolean {
+    return (this.anyChanged ??= [...this.compiled.values()].some(({read}) =>
+      [...read].some(([file, fingerprint]) => this.fingerprint(file) !== fingerprint),
+    ))
   }
 
   /** Whether this process wrote the types at `path`. (Not by their path, as they may have been moved with a folder) */
