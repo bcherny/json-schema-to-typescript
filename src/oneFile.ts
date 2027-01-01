@@ -2,14 +2,13 @@ import {SameTypes} from './defaults'
 import {Declarations, findDeclarations, forgetGeneratedTypes, generateDeclarations, generateType} from './generator'
 import {declareRepeatedItems, namesIn} from './items'
 import {declarationFinder, Declared, Module, SchemaOfType, toModule} from './modules'
-import {groupBy, rootNameFromFile, typeName} from './names'
+import {groupBy, rootNameFor, typeName} from './names'
 import {Options} from './index'
 import {print, Style} from './layout'
 import {isDeepEqual} from './objects'
-import {path} from './node'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
-import {stripExtension, UserError} from './utils'
+import {UserError} from './utils'
 import {Entry, isSameSchema, NoSchema, printEntries, schemaFor} from './validatorFile'
 
 /**
@@ -142,7 +141,7 @@ function schemaOfAll(all: unknown[], {written}: Module): unknown {
  * then named after their files, as types are: with a number, an import could mean another one once a file is added
  */
 function schemasOf(modules: Module[], typeNameOf: (module: Module) => string): SchemaOfType[] {
-  const labels = labelFiles(modules.map(_ => _.file))
+  const labels = labelFiles(modules)
   const all = modules.map((module, i) => ({schema: module.exportedSchema, typeName: typeNameOf(module), module, i}))
   return [...groupBy(all, _ => _.typeName)].flatMap(([type, group]) => {
     const different = group.filter((_, i) => group.findIndex(other => isDeepEqual(other.schema, _.schema)) === i)
@@ -155,8 +154,8 @@ function schemasOf(modules: Module[], typeNameOf: (module: Module) => string): S
 }
 
 /** @param label what `labelFiles` calls the file */
-function nameInFile(name: string, {file}: Module, label: string): string {
-  return name === rootNameFromFile(stripExtension(file)) ? label : typeName(`${label} ${name}`)
+function nameInFile(name: string, {place}: Module, label: string): string {
+  return name === rootNameFor(place[place.length - 1]) ? label : typeName(`${label} ${name}`)
 }
 
 interface Declaration extends Declared {
@@ -587,7 +586,7 @@ function nameAll(
   const renamed = new Set(rivals)
   rivals.push(...others.filter(_ => renamed.has(kept.get(_.ast)!)))
   const taken = new Set([...names.values(), ...provided])
-  const labels = rivals.length ? labelFiles(modules.map(_ => _.file)) : []
+  const labels = rivals.length ? labelFiles(modules) : []
   const labelOf = new Map(modules.map((_, i) => [_, labels[i]]))
   const compareFiles = (a: Declared, b: Declared) =>
     a.module.file < b.module.file ? -1 : a.module.file > b.module.file ? 1 : 0
@@ -610,8 +609,8 @@ function nameAll(
  * takes to tell apart the files that are called the same, so that a file elsewhere makes no difference. Never a folder
  * that all are in: where a project is should not matter.
  */
-function labelFiles(files: string[]): string[] {
-  const parts = files.map(_ => stripExtension(_).split(path.sep))
+function labelFiles(files: Pick<Module, 'extension' | 'place'>[]): string[] {
+  const parts = files.map(_ => _.place)
   const common = parts[0].findIndex((folder, i) => parts.some(_ => i >= _.length - 1 || _[i] !== folder))
   const inside = parts.map(_ => _.slice(common))
   const labels: string[] = []
@@ -628,7 +627,7 @@ function labelFiles(files: string[]): string[] {
     for (const same of byPath.values()) {
       // (`a.json` and `a.yaml`)
       same.forEach(
-        _ => (labels[group[_]] = same.length > 1 ? typeName(`${names[_]}${path.extname(files[group[_]])}`) : names[_]),
+        _ => (labels[group[_]] = same.length > 1 ? typeName(`${names[_]}${files[group[_]].extension}`) : names[_]),
       )
     }
   }

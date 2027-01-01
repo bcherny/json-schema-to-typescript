@@ -20,7 +20,7 @@ import {
   splitRef,
   toShown,
 } from './pointer'
-import {copyNameForId, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
+import {copyNameForId, GivenName, giveName, JSONSchema, LinkedJSONSchema, Source, Unresolved} from './types/JSONSchema'
 import {allInOrder, hasOwn, isOpaque, isPlainObject, leadsToDefinition, RefError, toSafeString} from './utils'
 
 /*
@@ -219,12 +219,15 @@ export async function linkReferences(
     idsOfFiles,
     onFound,
     isDynamicKept = false,
+    members,
     others,
   }: {
     idsOfFiles?: () => Promise<ReadonlyMap<string, string[]>>
     onFound?: (id: string, document: Document) => void
     /** Whether to say in `dynamicLinks` what a dynamic reference can mean, instead of picking one target for a type */
     isDynamicKept?: boolean
+    /** Where the schemas are that the caller named, by what else a reference in one of them can call another */
+    members?: ReadonlyMap<string, string>
     /** Documents to link as well, whether or not `root` leads there */
     others?: {root: unknown; location: string}[]
   } = {},
@@ -249,6 +252,7 @@ export async function linkReferences(
   /** What has an `$id` under an unknown keyword: the resource that it is if a reference leads there, and the one around it */
   const candidates = new Map<object, {resource: Resource; outer: Resource}>()
   const dynamicRefs: Array<{node: JSONSchema; resource: Resource}> = []
+  const memberLocations = new Set(members?.values())
 
   /**
    * @param kind what the reference expects that leads to it, if that isn't a schema
@@ -470,11 +474,26 @@ export async function linkReferences(
     return locationOf(file, base !== undefined && isLocal(document.location) ? base : document.location)
   }
 
+  /** Where the member is that a reference in another one leads to */
+  function memberAt(file: string, {document, uri}: Resource): string | undefined {
+    if (!memberLocations.has(document.location)) {
+      return undefined
+    }
+    const location = pathOfFile(file, document)
+    return memberLocations.has(location)
+      ? location
+      : (members!.get(file) ?? members!.get(decodePercent(file)) ?? members!.get(resolveUri(file, uri) ?? file))
+  }
+
   /** Where the document is that a reference leads to, unless that is the one it is in */
   function whereIs($ref: string, resource: Resource, from: unknown): Whereabouts | undefined {
     const [file] = splitRef($ref)
     if (!file || embeddedIn(resource, $ref, from)) {
       return undefined
+    }
+    const member = memberAt(file, resource)
+    if (member !== undefined) {
+      return {location: member, isById: false}
     }
     const location = pathOfFile(file, resource.document)
     const url = missingFiles.has(location) ? resolveUri(file, resource.uri) : undefined
@@ -488,6 +507,9 @@ export async function linkReferences(
 
   /** Why a reference may not lead to a file, if so */
   function refusalOf(location: string, {document}: Resource): string | undefined {
+    if (memberLocations.has(location) && memberLocations.has(document.location)) {
+      return undefined
+    }
     if (!isExternalAllowed) {
       return 'to another file: $refOptions.resolve.external is off'
     }
@@ -899,7 +921,7 @@ export async function linkReferences(
   // The document being compiled may lead back to itself by its path, or another one may
   const isMain = (other: unknown, at: string) => {
     // (each document of several counts by itself)
-    if (others || locationOf('.', at) !== locationOf('.', location)) {
+    if (others || members || locationOf('.', at) !== locationOf('.', location)) {
       return false
     }
     // (as it was written)
@@ -1137,7 +1159,10 @@ export function inlineReferences(
     copySource(node, result)
     mergeMarks(result, node, base)
     // (a name that stands for an `$id` goes with that)
-    copyNameForId((node.$id ?? node.id) === undefined ? base : node, result)
+    const hasId = (node.$id ?? node.id) !== undefined
+    copyNameForId(hasId ? node : base, result)
+    const given = (node as LinkedJSONSchema)[GivenName]
+    giveName(result, given ?? (hasId || node.title !== undefined ? undefined : (base as LinkedJSONSchema)[GivenName]))
     results.set(node, result)
     merged.set(result, {node, base})
     return result
@@ -1273,11 +1298,12 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
   if (!isObject(target)) {
     return false
   }
-  const {title, $id, id} = target as JSONSchema
-  const name = title ?? $id ?? id
+  const {title, $id, id, [GivenName]: given} = target as LinkedJSONSchema
+  const name = given ?? title ?? $id ?? id
+  const ownName = (root as LinkedJSONSchema)[GivenName] ?? root.title ?? title ?? root.$id ?? root.id ?? name
   return (
     typeof name === 'string' &&
-    toSafeString(name) === toSafeString(String(root.title ?? title ?? root.$id ?? root.id ?? name)) &&
+    toSafeString(name) === toSafeString(String(ownName)) &&
     Object.keys(root).every(
       _ => !TYPE_RELEVANT_KEYWORDS.has(_) || _ === '$id' || _ === 'id' || repeats(root[_], (target as JSONSchema)[_]),
     )

@@ -2,7 +2,7 @@
 
 ```js
 import {writeFileSync} from 'node:fs'
-import {compile, compileFiles, compileFromFile} from 'json-schema-to-typescript'
+import {compile, compileAll, compileFiles, compileFromFile} from 'json-schema-to-typescript'
 
 // a file
 writeFileSync('foo.d.ts', await compileFromFile('foo.json'))
@@ -14,6 +14,12 @@ writeFileSync('api.ts', await compileFromFile('http://localhost:3000/openapi.jso
 const schema = {type: 'object', properties: {age: {type: 'integer'}}}
 const ts = await compile(schema, 'Person', {additionalProperties: false})
 
+// several schemas, into one text. Each type gets the name that you give it here
+const types = await compileAll({
+  Person: {type: 'object', properties: {home: {$ref: 'Address'}}},
+  Address: {type: 'object', properties: {city: {type: 'string'}}},
+})
+
 // several files, whose types import each other
 const [address, person] = await compileFiles([
   {filename: 'schemas/address.json', outputPath: 'types/address.d.ts'},
@@ -22,6 +28,8 @@ const [address, person] = await compileFiles([
 ```
 
 - Each returns TypeScript code as a string, or for `compileFiles` one string per file.
+- Use `compileAll` instead of calling `compile` for each schema and joining the texts. If two schemas contain the same type, you get it once. If they contain different types with the same name, you get one named after each schema, such as `PersonKind` and `OrderKind`.
+- In `compileAll`, a `$ref` can lead to another schema by its name. The names win over a `title`.
 - None of them writes files. `outputPath` only decides the paths in the imports.
 - The last argument is for [options](options.md).
 
@@ -39,7 +47,7 @@ const ts = await compileFromFile('openapi.yaml')
 
 ## In a browser
 
-`compile` also works in a browser, without settings for your bundler:
+`compile` and `compileAll` also work in a browser, without settings for your bundler:
 
 ```js
 import {compile} from 'json-schema-to-typescript'

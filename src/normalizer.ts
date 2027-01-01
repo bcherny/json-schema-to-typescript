@@ -4,6 +4,7 @@ import {
   copyExternalOrigin,
   copyMember,
   copyNameForId,
+  copyNames,
   DefinitionKey,
   NamedByKey,
   Origin,
@@ -256,7 +257,7 @@ rules.set('Constrain `anyOf`/`oneOf` members to the parent `type`', (schema, _, 
   const made = new Set<object>()
   const copyOf = (member: LinkedJSONSchema, change?: Partial<LinkedJSONSchema>): LinkedJSONSchema => {
     const copy = copyMember(member, {...member, ...change})
-    copyNameForId(member, copy)
+    copyNames(member, copy)
     if (schema[ExternalOrigin] !== undefined) {
       copyExternalOrigin(member, copy) // (narrowed by its own file, not by this one)
     }

@@ -56,6 +56,8 @@ Schemas may come from strangers. `literal()` is the only way for a text from one
 
 `compileToOneFile()` (several schemas and one output in the CLI) starts the same way. Then [src/oneFile.ts](src/oneFile.ts) drops what is there twice, and renames different types that have the same name.
 
+`compileAll()` does the same with schemas that are in memory. It treats each as if it was a file in `cwd` with the schema's name. A `$ref` between them can say that name as it is (but with `%23` for a `#`), and doesn't go through the user's resolvers and parsers.
+
 ## Exporting the schema
 
 With `exportSchema`, [src/exportedSchema.ts](src/exportedSchema.ts) makes the schema that the output exports, between steps 1 and 2 [above](#how-refs-are-replaced): it is then still as it was written, and we know where each `$ref` leads. If they all lead somewhere in the same file, the schema stays as it is. If not, what they lead to is copied into its definitions.

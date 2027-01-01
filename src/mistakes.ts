@@ -82,6 +82,14 @@ export function throwInFile(e: unknown, file: string): never {
   throwNamed(e, file)
 }
 
+/** Adds the same to each mistake */
+export function addToMistakes(e: Error, text: string): Error {
+  return withMistakes(
+    e,
+    mistakesOf(e).map(_ => _ + text),
+  )
+}
+
 function withMistakes(e: Error, messages: string[]): Error {
   const distinct = [...new Set(messages)]
   mistakes.set(e, distinct)

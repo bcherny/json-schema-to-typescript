@@ -19,7 +19,7 @@ import {UserError} from './utils'
 
 const HELP = 'https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file'
 
-const KEYS = new Set([...Object.keys(DEFAULT_OPTIONS), 'customName', 'imports', 'input', 'name', 'output'])
+const KEYS = new Set([...Object.keys(DEFAULT_OPTIONS), 'customName', 'imports', 'input', 'name', 'output', 'schemas'])
 
 /** The config file of the working directory, if it has one */
 export function findConfig(): string | undefined {
@@ -235,13 +235,27 @@ function validateConfig(config: unknown, name: string): Config[] {
         fail(`there is no option "${key}".${didYouMean(key, KEYS)}`)
       }
     }
-    const {input, output, imports, name: typeName} = given
+    const {input, output, imports, name: typeName, schemas} = given
     const isFunction = typeof input === 'function'
-    if (!isFunction && !(typeof input === 'string' && input)) {
+    if (schemas !== undefined) {
+      const other = ['input', 'imports', 'name'].find(_ => given[_] !== undefined)
+      if (other) {
+        fail(`"${other}" can't be combined with "schemas".`)
+      }
+      if (typeof schemas !== 'function' && !isPlainObject(schemas)) {
+        fail('"schemas" has to be an object with a schema for each name, or a function that returns one.')
+      }
+    } else if (isPlainObject(input)) {
+      fail(
+        '"input" can\'t be an object. For a schema, use a function that returns it. For several by name, use "schemas".',
+      )
+    } else if (!isFunction && !(typeof input === 'string' && input)) {
       fail('"input" has to be the path of a schema, a directory, a glob or a URL, or a function that returns a schema.')
     }
     if (!(typeof output === 'string' && output)) {
-      fail(`"output" has to be the path of a ${isFunction ? 'file' : 'file or directory'} for the types.`)
+      fail(
+        `"output" has to be the path of a ${isFunction || schemas !== undefined ? 'file' : 'file or directory'} for the types.`,
+      )
     }
     if (isFunction && imports !== undefined) {
       fail('"imports" is for a directory or a glob: the schema of a function has no other file to import from.')
