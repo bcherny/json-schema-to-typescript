@@ -492,11 +492,14 @@ export class Watcher {
     return compiled
   }
 
-  /** Writes types, unless they are there already, so that what watches those sees no change */
+  /**
+   * Writes types, unless they are there already, so that what watches those sees no change. If somebody changed what this
+   * wrote, such as a formatter, that stays until there are other types to write. (A run says nothing about these types:
+   * another schema may have been saved, and macOS can tell twice about one change)
+   */
   write(path: string, types: string): void {
     const before = realPath(path)
-    // (a formatter, say, may have changed them since, and no schema did)
-    const isDone = this.isRecheck && before !== undefined && this.outputs.get(before) === types
+    const isDone = before !== undefined && this.outputs.get(before) === types
     if (!isDone && textOf(path) !== types) {
       writeFileSync(path, types)
       this.updated.add(path)

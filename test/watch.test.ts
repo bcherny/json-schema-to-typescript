@@ -131,12 +131,23 @@ suite('--watch', () => {
     await p.types('types/new.d.ts', 'string')
   })
 
-  test('leaves types that somebody formats alone, until their schema changes', async () => {
-    const p = project({'schemas/a.json': schema('string')})
+  test('leaves types that somebody formats alone, until they change', async () => {
+    const p = project({'schemas/a.json': schema('string'), 'schemas/b.json': schema('string')})
     await p.start('-i', 'schemas', '-o', 'types')
     p.write('types/a.d.ts', 'formatted')
     await Bun.sleep(400)
     expect(p.read('types/a.d.ts')).toBe('formatted')
+    // Nor does it matter if another schema changes, or the same one is saved as it was
+    await p.prints('Updated types/b.d.ts (', () => p.write('schemas/b.json', schema('number')))
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    p.write('schemas/a.json', schema('string'))
+    await p.prints('Updated types/b.d.ts (', () => p.write('schemas/b.json', schema('boolean')))
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    // Types that are gone are written again
+    rmSync(p.path('types/a.d.ts'))
+    p.write('schemas/b.json', schema('string'))
+    await p.types('types/a.d.ts', 'string')
+    p.write('types/a.d.ts', 'formatted')
     p.write('schemas/a.json', schema('number'))
     await p.types('types/a.d.ts', 'number')
   })
