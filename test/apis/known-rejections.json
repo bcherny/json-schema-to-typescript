@@ -13,14 +13,41 @@
     "paths//resources/copy/post/responses/207/content/application/json/example": "A discriminator says that `responseStatus` holds the name of a schema. The example has a status, such as 200.",
     "paths//resources/move/post/responses/207/content/application/json/example": "A discriminator says that `responseStatus` holds the name of a schema. The example has a status, such as 200."
   },
+  "gerermesaffaires.com": {
+    "components/responses/Section/content/application/json/schema/items/allOf/1/properties/Type/example": "One part of the `allOf` has this example, and another part doesn't allow it."
+  },
+  "github.com/ghes-3.6": {
+    "components/schemas/scim-enterprise-group-response/allOf/1/properties/members/example": "One part of the `allOf` has this example. Another part requires `$ref`, which the example doesn't have."
+  },
+  "github.com/ghes-3.7": {
+    "components/schemas/scim-enterprise-group-response/allOf/1/properties/members/example": "One part of the `allOf` has this example. Another part requires `$ref`, which the example doesn't have."
+  },
+  "github.com/ghes-3.8": {
+    "components/schemas/scim-enterprise-group-response/allOf/1/properties/members/example": "One part of the `allOf` has this example. Another part requires `$ref`, which the example doesn't have."
+  },
+  "here.com/tracking": {
+    "paths//shadows/v2/{trackingId}/{state}/get/responses/200/content/application/json/example": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some."
+  },
   "ix-api.net": {
     "components/schemas/VLanConfigQinQPartial/properties/vlan_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
   },
   "linode.com": {
-    "components/schemas/Linode/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+    "components/schemas/Linode/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
+    "paths//linode/instances/{linodeId}/backups/get/responses/200/content/application/json/schema/properties/automatic/items/allOf/1/properties/type/example": "One part of the `allOf` has this example, and another part doesn't allow it."
   },
   "microsoft.com/cognitiveservices-NewsSearch": {
     "components/examples/Successful_query/value": "An example of `TrendingTopics`, where the document says that the response is `News`."
+  },
+  "mist.com": {
+    "components/responses/Device/content/application/json/examples/gateway/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some.",
+    "components/responses/Device/content/application/json/examples/switch/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some.",
+    "paths//api/v1/sites/{site_id}/devices/{device_id}/put/requestBody/content/application/json/examples/gateway/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some.",
+    "paths//api/v1/sites/{site_id}/devices/{device_id}/put/requestBody/content/application/json/examples/switch/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some."
+  },
+  "nexmo.com/messages-olympus": {
+    "components/schemas/messageStatusMessenger/allOf/1/properties/status/example": "One part of the `allOf` has this example, and another part doesn't allow it.",
+    "components/schemas/messageStatusViber/allOf/1/properties/status/example": "One part of the `allOf` has this example, and another part doesn't allow it.",
+    "components/schemas/messageStatusWhatsApp/allOf/1/properties/status/example": "One part of the `allOf` has this example, and another part doesn't allow it."
   },
   "sendgrid.com": {
     "paths//messages/{msg_id}/get/responses/200/content/application/json/schema/properties/events/items/example": "No value fits the whole schema: two parts of it list different values for `bounce_type`."
@@ -29,5 +56,8 @@
     "components/schemas/ConferenceDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
     "components/schemas/ConferenceParticipantDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
     "components/schemas/MessageDetailRecord/properties/record_type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value."
+  },
+  "zoom.us": {
+    "paths//groups/{groupId}/lock_settings/get/responses/200/content/application/json/examples/response/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some."
   }
 }

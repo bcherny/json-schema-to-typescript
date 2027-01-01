@@ -16,7 +16,7 @@ const {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync
 const minimist = require('minimist')
 const {availableParallelism, tmpdir} = require('os')
 const {basename, dirname, join, resolve} = require('path')
-const {codeOf, examplesOf, FIRST_LINE, validatorFor} = require('./examples')
+const {codeOf, examplesOf, FIRST_LINE, validatorFor, withoutUnlisted} = require('./examples')
 
 const VERSION = '1.3.17'
 const INTEGRITY = 'sha512-KNwaKEo+m5ahl0MdlfKOC6+e3oTpI0v5y4EX9uadfBsrUyXSTGg/k3XSRw5rlGhDlWUOItBPDutBDiHxgRS6vg=='
@@ -130,20 +130,20 @@ async function compileAll(names, folder, out, args) {
 /**
  * An example that doesn't fit its type is a bug, unless
  * - it doesn't fit its schema either, which Ajv says: that is the author's mistake;
- * - it only has properties that the schema doesn't list. Our types for an API leave these out on purpose, so such an
- *   example has to fit the types that we make with `additionalProperties: true`.
+ * - it only fails for properties that the schema doesn't list. Our types for an API leave these out on purpose, so such an
+ *   example has to fit without them.
  */
 async function explainRejections(rows, folder, out, args) {
-  const open = rows.filter(_ => _.rejected).map(row => ({...row, row, file: row.file.replace('.ts', '.open.ts')}))
-  await askAll(open, args, ({name, file, rejected}) => ({
+  const again = rows.filter(_ => _.rejected).map(row => ({row, name: row.name, file: row.file}))
+  await askAll(again, args, ({name, file, row}) => ({
     from: join(folder, `${name}.json`),
     to: join(out, file),
-    rejected: Object.keys(rejected).map(Number),
+    rejected: Object.keys(row.rejected).map(Number),
   }))
-  typeCheck(open, out)
-  for (const {row, state, detail, rejected, valid} of open) {
+  typeCheck(again, out)
+  for (const {row, state, detail, rejected, places} of again) {
+    row.rejected = Object.entries(rejected ?? {}).map(([i, message]) => ({at: places[i], message}))
     if (state !== 'ok') Object.assign(row, {state, detail})
-    else row.rejected = valid.filter(_ => rejected?.[_.index]).map(({index, at}) => ({at, message: rejected[index]}))
   }
 }
 
@@ -185,7 +185,7 @@ function worker(compiler) {
   const compile = compiler ? require(resolve(module))[name] : ours
   process.on('message', async ({from, to, rejected}) => {
     const document = JSON.parse(readFileSync(from, 'utf8'))
-    if (rejected) return process.send(await recheck(document, to, rejected))
+    if (rejected) return process.send(recheck(document, to, rejected))
     const uses = usesOf(document)
     const started = performance.now()
     try {
@@ -201,18 +201,17 @@ function worker(compiler) {
   })
 }
 
-/** Which of the examples fit their schemas, with a file to check those against types that allow other properties */
-async function recheck(document, to, rejected) {
+/** Writes those of the examples that fit their schemas once more, without the properties that these don't list */
+function recheck(document, to, rejected) {
   try {
-    const examples = examplesOf(document)
+    const all = examplesOf(document)
     const isValid = validatorFor(document)
-    const valid = rejected.filter(_ => isValid(examples[_]))
-    if (valid.length) {
-      writeFileSync(to, await ours(document, {additionalProperties: true}))
-      writeExamples(to, valid.map(_ => examples[_]))
-    }
-    const places = valid.map((_, index) => ({index, at: examples[_].at}))
-    return {state: 'ok', rejected: null, examples: valid.length, valid: places}
+    const examples = rejected
+      .map(_ => all[_])
+      .filter(isValid)
+      .map(_ => ({..._, value: withoutUnlisted(document, _)}))
+    writeExamples(to, examples)
+    return {state: 'ok', examples: examples.length, places: examples.map(_ => _.at)}
   } catch (e) {
     return {state: 'failed', detail: [String(e?.stack ?? e).slice(0, 500)]}
   }
@@ -224,10 +223,10 @@ function writeExamples(to, examples) {
   writeFileSync(examplesFile(to), codeOf(examples, basename(to, '.ts')))
 }
 
-function ours(document, options) {
+function ours(document) {
   const {compile} = require('../../dist/src')
   const offline = {read: ({url}) => Promise.reject(new Error(`this check must not fetch ${url}`))}
-  return compile(document, 'Api', {bannerComment: '', ...options, $refOptions: {resolve: {http: offline}}})
+  return compile(document, 'Api', {bannerComment: '', $refOptions: {resolve: {http: offline}}})
 }
 
 const USES = 'export type Uses = ['
@@ -250,7 +249,7 @@ function typeCheck(rows, out) {
   const tsc = join(ROOT, 'node_modules', '@typescript', 'native', 'bin', 'tsc')
   // If a file has a syntax error, tsc doesn't look for type errors in any. So check the others again without it
   for (let hasSyntaxErrors = true; hasSyntaxErrors; ) {
-    const byFile = new Map(rows.filter(_ => _.state === 'ok' && existsSync(join(out, _.file))).map(_ => [_.file, _]))
+    const byFile = new Map(rows.filter(_ => _.state === 'ok').map(_ => [_.file, _]))
     if (!byFile.size) return
     const withExamples = [...byFile.values()].filter(_ => _.examples)
     const files = [...byFile.keys(), ...withExamples.map(_ => examplesFile(_.file))]
@@ -262,7 +261,7 @@ function typeCheck(rows, out) {
     })
     if (error) throw error
     const errors = stdout.split('\n').flatMap(line => {
-      const [, name, kind, at, code] = line.match(/^(\d+(?:\.open)?)\.(examples\.)?ts\((\d+),\d+\): error TS(\d+)/) ?? []
+      const [, name, kind, at, code] = line.match(/^(\d+)\.(examples\.)?ts\((\d+),\d+\): error TS(\d+)/) ?? []
       if (!name) return []
       const found = {line, row: byFile.get(`${name}.ts`), at: Number(at), isSyntax: /^1\d{3}$/.test(code)}
       return [{...found, isExample: Boolean(kind) && !found.isSyntax}]

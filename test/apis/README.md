@@ -26,13 +26,15 @@ Every day, [another workflow](../../.github/workflows/daily.yml) runs all the do
 
 ## Examples
 
-Many authors write an example next to a schema. All documents together have about 763,000. For each, [examples.js](examples.js) writes a line of code that only compiles if the example fits our type.
+Many authors write an example next to a schema. All documents together have about 783,000. For each, [examples.js](examples.js) writes a line of code that only compiles if the example fits our type.
 
 About 13,000 don't fit. Most are the author's mistake, such as text for a number. So the script asks [Ajv](https://ajv.js.org), another validator, whether the example fits its schema. If not, it doesn't count.
 
-An example may also have properties that the schema doesn't list. [Our types for APIs leave them out](../../docs/openapi.md#good-to-know) on purpose. So such an example has to fit the types that we make with `additionalProperties: true`.
+An example may also have properties that the schema doesn't list. [Our types for APIs leave them out](../../docs/openapi.md#good-to-know) on purpose. So the script removes these properties from the example, and checks it again.
 
 That leaves the few in [known-rejections.json](known-rejections.json), each with the reason.
+
+The script skips examples inside an `anyOf` or a `oneOf`, because our types have no name for one of its schemas.
 
 ## When it fails
 
