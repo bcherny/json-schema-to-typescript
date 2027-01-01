@@ -212,12 +212,27 @@ export const NamedByKey = Symbol('NamedByKey')
 /** On a schema whose `$id` is not what to name it after: the name to use instead, such as that of its file (see `nameOf`) */
 export const NameForId = Symbol('NameForId')
 
+/** On a schema that the caller named, whatever `title` or `$id` it has */
+export const GivenName = Symbol('GivenName')
+
+export function giveName(schema: JSONSchema, value: string | undefined): void {
+  if (value !== undefined) {
+    Object.defineProperty(schema, GivenName, {configurable: true, enumerable: false, value})
+  }
+}
+
 /** For a copy that has the `$id` of the original */
 export function copyNameForId(from: LinkedJSONSchema, to: JSONSchema): void {
   const value = from[NameForId]
   if (value !== undefined) {
     Object.defineProperty(to, NameForId, {configurable: true, enumerable: false, value})
   }
+}
+
+/** For a copy that has all names of the original */
+export function copyNames(from: LinkedJSONSchema, to: JSONSchema): void {
+  copyNameForId(from, to)
+  giveName(to, from[GivenName])
 }
 
 /**
@@ -247,6 +262,7 @@ export interface LinkedJSONSchema extends JSONSchema {
   [WrittenIn]?: {properties: object; key: string}
   [NamedByKey]?: true
   [NameForId]?: string
+  [GivenName]?: string
   [Origin]?: SchemaOrigin
 
   additionalItems?: boolean | LinkedJSONSchema

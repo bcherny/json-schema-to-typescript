@@ -12,9 +12,9 @@ import {
   useTitlesAsComments,
 } from './openapi'
 import type {Style} from './layout'
-import {MAX_DOWNLOADS, readDocument, RefOptions, Resolver} from './files'
+import {MAX_DOWNLOADS, ParsedContent, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
-import {locationOf, splitRef} from './pointer'
+import {locationOf, splitRef, toShown} from './pointer'
 import {LACKS_DRAFT_3, LEAVES_FORMATS, type Linked} from './validators'
 import {
   collectIds,
@@ -38,6 +38,7 @@ import {
   ListsToJudge,
   SchemaSource,
   Source,
+  giveName,
   markShared,
 } from './types/JSONSchema'
 import {memoize} from './memoize'
@@ -71,6 +72,15 @@ export interface SchemaSet {
   documentsById?: ReadonlyMap<string, string[]>
   /** Whether each file is to get the types that it has alone, also where a `$dynamicRef` makes them its own */
   isOneFile?: boolean
+  /** If the schemas are in memory, and the caller named them */
+  named?: NamedSchemas
+}
+
+export interface NamedSchemas {
+  /** What to call the type of each, whatever it asks for itself, by its `fileKey` */
+  typeNames: ReadonlyMap<string, string>
+  /** See `members` of `linkReferences` */
+  locations: ReadonlyMap<string, string>
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */
@@ -219,6 +229,7 @@ export async function dereference(
     set && !set.isOneFile ? locationsOf(set.files) : undefined,
     {
       idsOfFiles,
+      members: set?.named?.locations,
       onFound(id, {root, location}) {
         documentsById.set(id, [location])
         const key = fileKey(location)
@@ -263,6 +274,11 @@ export async function dereference(
   // (what is at a URL may well be a `schema` or `v1`)
   const local = others.filter(_ => !isUrl(fileKey(_.location)))
   local.forEach(_ => nameAfterFile(_.root, stripExtension(fileKey(_.location))))
+  if (set?.named) {
+    for (const {root, location} of documents.filter(_ => isPlainObject(_.root))) {
+      giveName(root as JSONSchema, set.named.typeNames.get(fileKey(location)))
+    }
+  }
   // (before the tags, which are in each object)
   readDefaults(
     documents.map(_ => _.root),
@@ -361,8 +377,10 @@ export async function linkSet(
   files: SchemaSet['files'],
   {$refOptions, validateFormats}: {$refOptions: RefOptions; validateFormats?: boolean | null},
   isUsed: (file: string) => boolean,
+  members?: NamedSchemas['locations'],
 ): Promise<(file: string) => DereferencedDocuments> {
-  const resolve = {...$refOptions.resolve, set: resolverOf(byFileKey(files))}
+  const parsed = new Map([...files].map(([file, root]) => [file, new ParsedContent(root)]))
+  const resolve = {...$refOptions.resolve, set: resolverOf(byFileKey(parsed))}
   const downloads = {left: MAX_DOWNLOADS}
   const [first, ...others] = [...files].map(([file, root]) => ({location: toLocation(file), root}))
   const linked = await linkReferences(
@@ -372,7 +390,7 @@ export async function linkSet(
     ($refOptions.resolve as unknown) !== false && $refOptions.resolve?.external !== false,
     baseOf($refOptions),
     locationsOf(files),
-    {idsOfFiles: () => idsOfSet(files, {...$refOptions, resolve}), isDynamicKept: true, others},
+    {idsOfFiles: () => idsOfSet(parsed, {...$refOptions, resolve}), isDynamicKept: true, members, others},
   )
   const roots = new Map(linked.documents.map(_ => [fileKey(_.location), _.root]))
   const rootOf = (file: string) => {
@@ -734,9 +752,11 @@ function describeNonSchemaTarget({where, $ref, value}: Misplaced, files: Record<
   const file = fileBehind($ref, value, files)
   const target =
     file !== undefined && isWholeDocumentRef($ref)
-      ? `${file}, which is not a JSON Schema: ${value === undefined ? 'the file is empty' : `it parses to ${found}`}`
-      : `${found}${file === undefined ? '' : ` in ${file}`}, which is not a JSON Schema`
-  return `$ref "${$ref}" at ${where} resolves to ${target}.`
+      ? `${toShown(file)}, which is not a JSON Schema: ${value === undefined ? 'the file is empty' : `it parses to ${found}`}`
+      : `${found}${file === undefined ? '' : ` in ${toShown(file)}`}, which is not a JSON Schema`
+  const [address, fragment] = splitRef($ref)
+  const shown = `${toShown(address)}${$ref.includes('#') ? `#${fragment}` : ''}`
+  return `$ref "${shown}" at ${where} resolves to ${target}.`
 }
 
 /**

@@ -6,7 +6,7 @@ import type {InferredSchema} from './types/JSONSchema'
 export const CONFIG_NAMES = ['ts', 'mts', 'js', 'mjs'].map(_ => `json2ts.config.${_}`)
 
 /** What a config file for `json2ts` compiles: one input and its output, with any of the options */
-export type Config = FileConfig | FunctionConfig
+export type Config = FileConfig | FunctionConfig | SchemasConfig
 
 export interface FileConfig extends Partial<Options> {
   /**
@@ -23,6 +23,7 @@ export interface FileConfig extends Partial<Options> {
    */
   imports?: boolean
   name?: undefined
+  schemas?: undefined
 }
 
 export interface FunctionConfig extends Partial<Options> {
@@ -39,6 +40,22 @@ export interface FunctionConfig extends Partial<Options> {
    */
   name?: string
   imports?: undefined
+  schemas?: undefined
+}
+
+export interface SchemasConfig extends Partial<Options> {
+  /**
+   * Several schemas for one output, by the names for their types, as for `compileAll`. Or a function that returns them,
+   * or a promise of them.
+   */
+  schemas: Record<string, ConfigSchema> | (() => Record<string, ConfigSchema> | Promise<Record<string, ConfigSchema>>)
+  /**
+   * The file that the types go to.
+   */
+  output: string
+  input?: undefined
+  imports?: undefined
+  name?: undefined
 }
 
 type ConfigSchema = JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean

@@ -160,6 +160,11 @@ const PARSERS: Record<string, Parser> = {
   },
 }
 
+/** What a resolver gives if there is nothing left to parse */
+export class ParsedContent {
+  constructor(readonly document: unknown) {}
+}
+
 function textOf(data: unknown): unknown {
   return ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data
 }
@@ -212,6 +217,9 @@ export async function readDocument(
     throw new RefError(message, path, error, isMissing(failures))
   })
 
+  if (data instanceof ParsedContent) {
+    return {url, data, document: data.document}
+  }
   const parsers = inUse(PARSERS, parse)
   const suitable = parsers.filter(_ => matches(_, _.canParse, {...file, data}))
   const document = await firstOf(suitable.length ? suitable : parsers, _ => call(_, _.parse, {...file, data})).catch(

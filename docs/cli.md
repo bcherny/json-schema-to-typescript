@@ -54,6 +54,9 @@ export default defineConfig([
     },
     output: 'src/user.d.ts',
   },
+
+  // or several schemas by name, for one output. This can be a function too
+  {schemas: {Id: {type: 'string'}, Count: {type: 'integer'}}, output: 'src/basics.d.ts'},
 ])
 ```
 
@@ -287,6 +290,7 @@ export interface Person {
 
 - Different types with the same name also get the name of their file. A `Kind` in both `person.json` and `company.json` gives `PersonKind` and `CompanyKind`.
 - You can't combine this with `--cwd`.
+- For schemas in your code instead of files, use [`compileAll`](api.md), or `schemas` in a [config file](#config-file).
 
 ## Share types between files
 

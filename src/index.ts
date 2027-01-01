@@ -5,11 +5,11 @@ import {JSONSchema4, JSONSchema6, JSONSchema7} from 'json-schema'
 /** @ts-ignore */
 import {findDeclarations, forgetGeneratedTypes, generate} from './generator'
 import type {Style} from './layout'
-import {assignNames, nameAfterFile} from './names'
+import {assignNames, nameAfterFile, rootNameFor} from './names'
 import {normalize} from './normalizer'
 import {cwd, fs, isVerbose, path, whyNoFiles} from './node'
 import {optimize} from './optimizer'
-import {type Input, readAddress, type RefOptions} from './files'
+import {type Input, ParsedContent, readAddress, type RefOptions} from './files'
 import {isDeepEqual} from './objects'
 import {definitionNames, nameAnonymousRecursiveTypes, parseRoot, parseUnreachableDefinitions, Processed} from './parser'
 import {
@@ -20,11 +20,12 @@ import {
   ExternalDocuments,
   keyOfPath,
   linkSet,
+  NamedSchemas,
   SchemaSet,
 } from './resolver'
 import {isOpenAPI} from './openapi'
-import {decodePercent, isWebAddress, withoutSecrets} from './pointer'
-import {isUrl} from './references'
+import {decodePercent, isWebAddress, splitRef, withoutSecrets} from './pointer'
+import {isUrl, toLocation} from './references'
 import {
   cloneDeepPlain,
   error,
@@ -33,6 +34,7 @@ import {
   log,
   parseFileAsJSONSchema,
   readVerbose,
+  RefError,
   stripExtension,
   stripSchemaExtension,
   UserError,
@@ -43,7 +45,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {assertCanHoldCode, ForApi, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
-import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {GivenName, InferredSchema, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module, toModule} from './modules'
 import {generateOneFile} from './oneFile'
@@ -226,14 +228,7 @@ export async function compileFromFile(filename: string, options: Partial<Options
   if (!isWebAddress(filename)) {
     return compileText(readSchemaFile(filename), filename, options)
   }
-  // (the caller may change them during the download)
-  const {$refOptions, formatTypes, style} = options
-  const copy = withoutUndefined({
-    ...withoutUndefined(options),
-    $refOptions: copyRefOptions($refOptions),
-    formatTypes: formatTypes && {...formatTypes},
-    style: style && {...style},
-  })
+  const copy = copyOptions(options) // (the caller may change them during the download)
   return compileText(await readAddress(filename, copy.$refOptions), filename, copy)
 }
 
@@ -332,34 +327,126 @@ export async function compileToOneFile(filenames: string[], options: Partial<Opt
 }
 
 /**
+ * Compiles several schemas into the text of one file. Each type is there once, however many of the schemas have it, and
+ * different types with the same name get names of their own.
+ *
+ * @param schemas by the names for their types, whatever `title` they have. A `$ref` in one can lead to another by that
+ * name: `{$ref: 'Address'}`. For those to files, a schema counts as a file of that name in `options.cwd`, which is the
+ * working directory by default
+ */
+export async function compileAll(
+  schemas: Record<string, JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean>,
+  options: Partial<Options> = {},
+): Promise<string> {
+  validateOptions(options)
+  if (!isPlainObject(schemas)) {
+    throw new UserError(
+      `The schemas have to be an object with one for each name, such as {Person: {…}}, and this is ${describeValue(schemas)}.`,
+    )
+  }
+  const copy = copyOptions(options)
+  const cwd = copy.cwd ?? DEFAULT_OPTIONS.cwd
+  const members = Object.entries(schemas).map(([name, schema]) => {
+    const shown = isWebAddress(name) ? withoutSecrets(name) : name
+    assertIsSchema(schema, shown)
+    if (isOpenAPI(schema)) {
+      throw new UserError(`"${shown}" is an OpenAPI document. Compile it by itself, with compile().`)
+    }
+    const file = locationIn(cwd, name)
+    return {
+      name: shown,
+      key: name,
+      file,
+      fileKey: keyOfPath(file),
+      outputPath: '',
+      schema: new ParsedContent(cloneDeepPlain(schema)),
+      place: placeOfName(name),
+    }
+  })
+  assertDistinct(members, 'fileKey', 'are the same name')
+  if (!members.length) {
+    return toModule([], [], [], withDefaults(copy))
+  }
+  return generateOneFile(await compileSet(members, copy, true), copy.unreachableDefinitions === true)
+}
+
+/** Where a schema called `name` would be if it was a file in `cwd`, which can be a URL. `name` can be one too */
+function locationIn(cwd: string, name: string): string {
+  if (isWebAddress(name)) {
+    try {
+      const url = new URL(name.replace(/#.*/, ''))
+      url.username = url.password = '' // (or a `$ref` from there would have them)
+      return url.href
+    } catch {} // (it only looks like one)
+  }
+  const location = isUrl(cwd)
+    ? new URL(`./${name.replace(/[%?#\\]/g, encodeURIComponent)}`, cwd.replace(/\/?$/, '/')).href
+    : path.resolve(cwd, name)
+  // (Windows has the drive in either case, and `$ref`s lead to one spelling)
+  return location.replace(/^(file:\/\/\/)?[a-z]:(?=[\\/])/, _ => _.slice(0, -2) + _.slice(-2).toUpperCase())
+}
+
+/** See `Module`. The same on every system, so without `path` */
+function placeOfName(name: string): string[] {
+  const written = isWebAddress(name) ? decodePercent(withoutSecrets(name)) : name
+  const parts = stripSchemaExtension(written).split('/').filter(Boolean)
+  return parts.length ? parts : ['']
+}
+
+/** What a `$ref` can call the schemas: their names, and their `$id`s if those are URLs that no two have */
+function nameSchemas(members: Member[]): NamedSchemas {
+  const locations = new Map<string, string>()
+  const ids = new Map<string, Set<string>>()
+  for (const {key: name = '', file, schema} of members) {
+    const location = toLocation(file)
+    locations.set(isWebAddress(name) ? name.replace(/#.*/, '') : name, location)
+    const {$id, id} = Object(schema!.document) as JSONSchema6 & JSONSchema4
+    const ownId = $id ?? id
+    if (typeof ownId === 'string' && isUrl(ownId)) {
+      const [url] = splitRef(ownId)
+      ids.set(url, (ids.get(url) ?? new Set()).add(location))
+    }
+  }
+  for (const [id, [location, other]] of ids) {
+    if (other === undefined && !locations.has(id)) {
+      locations.set(id, location)
+    }
+  }
+  const typeNames = new Map(members.map(_ => [keyOfPath(_.file), rootNameFor(_.place![_.place!.length - 1])]))
+  return {locations, typeNames}
+}
+
+/**
  * Every phase up to the generator, for files that are compiled together
  *
  * @param isOneFile whether they are for one output. Another file may refer to a definition that its own file doesn't
  * use, so all of those are looked at then, but one that nothing refers to may be malformed.
  */
-async function compileSet(
-  members: {name: string; file: string; outputPath: string}[],
-  options: Partial<Options>,
-  isOneFile = false,
-): Promise<Module[]> {
-  const contents = new Map(members.map(_ => [_.file, readSchemaFile(_.file)]))
+async function compileSet(members: Member[], options: Partial<Options>, isOneFile = false): Promise<Module[]> {
+  const contents = new Map<string, unknown>(members.map(_ => [_.file, _.schema ?? readSchemaFile(_.file)]))
+  const parse = (file: string) => {
+    const content = contents.get(file)
+    return content instanceof ParsedContent
+      ? (cloneDeepPlain(content.document) as JSONSchema4)
+      : parseFileAsJSONSchema(file, content as string)
+  }
+  const named = members.some(_ => _.schema) ? nameSchemas(members) : undefined
   const compiledFiles = {paths: [...contents.keys()], areKnown: true}
   const modules = await allOrMistakes(
-    members.map(async ({name, file, outputPath}): Promise<Module> => {
-      const text = contents.get(file)!
-      const set: SchemaSet = {file, files: contents, isOneFile}
+    members.map(async (member): Promise<Module> => {
+      const {name, file, outputPath} = member
+      const isFile = !member.schema
+      const withoutExtension = isFile ? stripExtension : stripSchemaExtension // (`user.created` is all name)
+      const set: SchemaSet = {file, files: contents, isOneFile, named}
       const compileWith = async (options: Partial<Options>) => {
         const allOptions = {...options, cwd: path.dirname(file)}
         try {
-          return await compileToAST(
-            parseFileAsJSONSchema(file, text),
-            stripExtension(name),
-            allOptions,
-            compiledFiles,
-            set,
-          )
+          return await compileToAST(parse(file), withoutExtension(name), allOptions, compiledFiles, set)
         } catch (e) {
-          return throwInFile(explain(e, file, text, allOptions), name)
+          if (!isFile && e instanceof RefError) {
+            e.message += ` (in ${name})` // (that only says what the $ref leads to)
+          }
+          return throwInFile(isFile ? explain(e, file, contents.get(file) as string, allOptions) : e, name)
         }
       }
       const compiled =
@@ -370,6 +457,8 @@ async function compileSet(
       return {
         name,
         file,
+        place: member.place ?? stripExtension(file).split(path.sep),
+        extension: name.slice(withoutExtension(name).length),
         outputPath,
         ast,
         unreachableDefinitions,
@@ -383,14 +472,42 @@ async function compileSet(
   // (an OpenAPI document has its own already, unless it is only a schema like the others)
   const others = modules.filter(_ => options.validators && !_.written)
   if (others.length) {
-    const documents = members.map(_ => [_.file, parseFileAsJSONSchema(_.file, contents.get(_.file)!)] as const)
+    const documents = members.map(_ => [_.file, parse(_.file)] as const)
     const isApi = ([, document]: (typeof documents)[number]) => isOpenAPI(document)
     // (what the first one is decides how the others are read)
     const sorted = [...documents.filter(_ => !isApi(_)), ...documents.filter(isApi)]
-    const linked = await linkSet(new Map(sorted), others[0].options, file => others.some(_ => _.file === file))
+    const linked = await linkSet(
+      new Map(sorted),
+      others[0].options,
+      file => others.some(_ => _.file === file),
+      named?.locations,
+    )
     others.forEach(_ => (_.written = {...linked(_.file), isAlone: false}))
   }
   return modules
+}
+
+function assertIsSchema(schema: unknown, name: string): void {
+  if (
+    typeof schema !== 'boolean' &&
+    (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))
+  ) {
+    throw new UserError(
+      `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
+    )
+  }
+}
+
+interface Member {
+  name: string
+  file: string
+  outputPath: string
+  /** If it isn't to be read from `file`. That only says then what `$ref`s are relative to, and what leads to it */
+  schema?: ParsedContent
+  /** What the caller called it then. (`name` is without a password in a URL) */
+  key?: string
+  /** What to name its types after then, as in `Module` */
+  place?: string[]
 }
 
 /** @param what is wrong with two of them having the same `key` */
@@ -399,7 +516,7 @@ function assertDistinct<K extends string>(members: ({name: string} & Record<K, s
   for (const member of members) {
     if (seen.has(member[key])) {
       throw new UserReferenceError(
-        `compileFiles: ${JSON.stringify(seen.get(member[key]))} and ${JSON.stringify(member.name)} ${what}`,
+        `${JSON.stringify(seen.get(member[key]))} and ${JSON.stringify(member.name)} ${what}`,
       )
     }
     seen.set(member[key], member.name)
@@ -495,6 +612,17 @@ export async function compileDocument(
   })
 }
 
+/** For what reads them after an `await`, when the caller may have changed them */
+function copyOptions(options: Partial<Options>): Partial<Options> {
+  const {$refOptions, formatTypes, style} = options
+  return withoutUndefined({
+    ...withoutUndefined(options),
+    $refOptions: copyRefOptions($refOptions),
+    formatTypes: formatTypes && {...formatTypes},
+    style: style && {...style},
+  })
+}
+
 /** An option that is `undefined` counts as not given, one of `style`'s included */
 function withDefaults(options: Partial<Options>): Options {
   return {
@@ -562,6 +690,8 @@ function compileToAST(
 
 /** What `parseDocument` made of a schema: types that have yet to get their names */
 interface Parsed extends Compiled {
+  /** Whether it is only a `$ref`, to a schema that has a name of its own */
+  isAlias: boolean
   documentsById: SchemaSet['documentsById']
 }
 
@@ -573,11 +703,7 @@ async function parseDocument(
   compiledFiles: CompiledFiles,
   set?: SchemaSet,
 ): Promise<Parsed> {
-  if (!isBoolean(schema) && (!schema || typeof schema !== 'object' || Array.isArray(schema) || isOpaque(schema))) {
-    throw new UserError(
-      `${name ? `"${name}"` : 'The input'} is not a JSON Schema: a schema is an object or a boolean, and this is ${describeValue(schema)}.`,
-    )
-  }
+  assertIsSchema(schema, name)
 
   const _options = withDefaults(options)
   const isApi = !set?.isOneFile && isOpenAPI(schema)
@@ -651,6 +777,7 @@ async function parseDocument(
     unreachableDefinitions: parsedDefinitions,
     reservedNames: definitionNames(normalized, _options),
     documentsById,
+    isAlias: dereferencedSchema[GivenName] !== givenNameOf(set),
     exportedSchema,
     options: _options,
     externalDocuments,
@@ -659,12 +786,22 @@ async function parseDocument(
   }
 }
 
+/** What the caller called the schema, if it is in memory */
+function givenNameOf(set: SchemaSet | undefined): string | undefined {
+  return set?.named?.typeNames.get(keyOfPath(set.file))
+}
+
 /** The phases that work on types alone */
 async function nameTypes(
-  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, ...rest}: Parsed,
+  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, isAlias, ...rest}: Parsed,
   set?: SchemaSet,
 ): Promise<Compiled> {
   const {externalDocuments, options, time} = rest
+  const given = givenNameOf(set)
+  if (given !== undefined && (isAlias || parsed.naming?.source !== 'customName')) {
+    parsed.standaloneName = given
+    parsed.naming = {...parsed.naming, source: 'given', fullName: undefined}
+  }
   const unreachableDefinitions = assignNames(
     parsed,
     parsedDefinitions,
@@ -856,7 +993,7 @@ function optionsKey(options: Options): string | undefined {
 }
 
 export {defineConfig} from './defineConfig'
-export type {Config, FileConfig, FunctionConfig} from './defineConfig'
+export type {Config, FileConfig, FunctionConfig, SchemasConfig} from './defineConfig'
 export {vitePlugin} from './vite'
 export type {VitePlugin} from './vite'
 export {UserError, ValidationError} from './utils'
