@@ -151,7 +151,12 @@ export class Watcher {
   private used = new Map<string, Compiled>()
   private claimed = new Set<string>()
   private current = new Set<string>()
-  private anyChanged: boolean | undefined
+
+  /** What `write` left as somebody changed it, by path */
+  private left = new Map<string, string>()
+
+  /** Whether anything has changed since all types were last up to date */
+  private isBehind = false
 
   // Of all runs since a line was last printed
   private isAnyDifferent = false
@@ -189,7 +194,7 @@ export class Watcher {
       this.used = new Map()
       this.claimed = new Set()
       this.current = new Set()
-      this.anyChanged = undefined
+      this.left = new Map()
       this.wantedBefore = this.wanted
       this.wanted = new Map()
       this.wantedPages.clear()
@@ -197,8 +202,14 @@ export class Watcher {
       try {
         await run()
         // (one that is gone is news too, even if its types stay)
-        this.isAnyDifferent ||= [...this.compiled.keys()].some(_ => !this.used.has(_))
+        if ([...this.compiled.keys()].some(_ => !this.used.has(_))) {
+          this.isAnyDifferent = this.isBehind = true
+        }
         this.compiled = this.used
+        if (this.isBehind) {
+          this.left.forEach((types, path) => this.replace(path, types))
+          this.isBehind = false
+        }
         this.removeOldOutputs()
         for (const [key, page] of this.pages) {
           if (!this.wantedPages.has(key)) {
@@ -442,7 +453,9 @@ export class Watcher {
     } else {
       // (at a URL, much can change that no type depends on, such as the time)
       const isSameResult = !!before && 'result' in before && 'result' in compiled && before.result === compiled.result
-      this.isAnyDifferent ||= !isSame && !(isSameResult && files.some(_ => this.pages.has(pageKey(_))))
+      if (!isSame && !(isSameResult && files.some(_ => this.pages.has(pageKey(_))))) {
+        this.isAnyDifferent = this.isBehind = true
+      }
     }
     this.used.set(key, compiled)
     if (compiled.error !== undefined) {
@@ -497,23 +510,23 @@ export class Watcher {
   /** Writes types, unless they are there already, so that what watches those sees no change */
   write(path: string, types: string): void {
     const before = realPath(path)
-    // (a formatter, say, may have changed them since. That stays if no schema changed: macOS can tell about a change late,
-    // when its types are written already. Any other run puts ours back)
-    const isDone = before !== undefined && this.outputs.get(before) === types && !this.isAnyChanged()
-    if (!isDone && textOf(path) !== types) {
-      writeFileSync(path, types)
-      this.updated.add(path)
+    if (textOf(path) !== types) {
+      if (before !== undefined && this.outputs.get(before) === types) {
+        // Somebody changed them since, such as a formatter. That stays if this run finds that no schema changed: macOS
+        // can tell about a change late, when its types are written already
+        this.left.set(path, types)
+      } else {
+        this.replace(path, types)
+      }
     }
     const real = before ?? realPath(path) ?? resolve(path)
     this.outputs.set(real, types)
     this.current.add(real)
   }
 
-  /** Whether any file that the run before read, or tried to, has something else in it now */
-  private isAnyChanged(): boolean {
-    return (this.anyChanged ??= [...this.compiled.values()].some(({read}) =>
-      [...read].some(([file, fingerprint]) => this.fingerprint(file) !== fingerprint),
-    ))
+  private replace(path: string, types: string): void {
+    writeFileSync(path, types)
+    this.updated.add(path)
   }
 
   /** Whether this process wrote the types at `path`. (Not by their path, as they may have been moved with a folder) */

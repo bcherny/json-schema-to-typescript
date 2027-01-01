@@ -144,6 +144,17 @@ suite('--watch', () => {
     // They may also be older types, so they don't stay for good
     p.write('schemas/b.json', schema('number'))
     await p.types('types/a.d.ts', 'string')
+    // ... nor if a schema is added, or a run fails halfway
+    p.write('types/a.d.ts', 'formatted')
+    p.write('schemas/c.json', schema('number'))
+    await p.types('types/a.d.ts', 'string')
+    p.write('types/a.d.ts', 'formatted')
+    mkdirSync(p.path('types/d.d.ts'))
+    await p.prints('error', () => p.write('schemas/d.json', schema('number')))
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    rmSync(p.path('types/d.d.ts'), {recursive: true})
+    p.write('schemas/a.json', schema('string'))
+    await p.types('types/a.d.ts', 'string')
     p.write('types/a.d.ts', 'formatted')
     p.write('schemas/a.json', schema('number'))
     await p.types('types/a.d.ts', 'number')

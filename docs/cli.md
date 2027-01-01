@@ -155,7 +155,7 @@ $ npm run types:watch
 14:02:35 Updated types/person.d.ts (34 ms)
 ```
 
-When you delete a schema, it deletes the types too. Restart it when your Prettier config changes, or a URL in a `$ref`.
+When you delete a schema, it deletes the types too, unless you or a formatter changed them. Restart it when your Prettier config changes, or a URL in a `$ref`.
 
 For the second, `--check` writes nothing, and fails if a file is missing or out of date:
 
