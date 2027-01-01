@@ -62,8 +62,9 @@ function examplesOf(document) {
     const schemaAt = [...at, 'schema']
     if (Object.hasOwn(media, 'example')) add(type, media.example, [...at, 'example'], schemaAt)
     for (const [key, found] of Object.entries(Object(media.examples))) {
-      const [example, exampleAt] = follow(document, found, [...at, 'examples', key])
-      if (example && Object.hasOwn(example, 'value')) add(type, example.value, [...exampleAt, 'value'], schemaAt)
+      // (several responses can share one of `components.examples`, and it may fit only some. So this says where it is used)
+      const [example] = follow(document, found, [])
+      if (example && Object.hasOwn(example, 'value')) add(type, example.value, [...at, 'examples', key, 'value'], schemaAt)
     }
     visitSchema(media.schema, type, schemaAt)
   }
@@ -153,8 +154,11 @@ function partsOf(document, schemas) {
   return [...parts]
 }
 
-/** A function that says whether an example fits its schema, according to Ajv. If Ajv can't read the schema, it doesn't */
-function validatorFor(document) {
+/**
+ * A function that says whether an example fits its schema, according to Ajv. If Ajv can't read the schema, it doesn't, and
+ * `unread` gets the place of that schema
+ */
+function validatorFor(document, unread = new Set()) {
   const is30 = String(document.openapi).startsWith('3.0')
   const ajv = new (is30 ? Ajv : Ajv2020)({
     ...{strict: false, validateFormats: false, validateSchema: false, logger: false, unicodeRegExp: false},
@@ -163,7 +167,7 @@ function validatorFor(document) {
   const movedTo = keys => {
     let node = document
     return keys.flatMap(key => {
-      const isWrapped = is30 && node?.nullable === true
+      const isWrapped = node?.nullable === true
       node = Object.hasOwn(Object(node), key) ? node[key] : undefined
       return isWrapped ? ['anyOf', 0, key] : [key]
     })
@@ -179,6 +183,7 @@ function validatorFor(document) {
     try {
       return ajv.compile({$ref})
     } catch {
+      unread.add($ref)
       return () => false // such as a `pattern` that isn't JavaScript's, or a `$ref` that leads nowhere
     }
   }
@@ -201,17 +206,16 @@ function toJSONSchema(node, is30, movedTo, isMap = false) {
     if (['additionalProperties', 'properties', 'required'].some(_ => typeof copy[_] === 'object')) copy.type = 'object'
     else if (isObject(copy.items)) copy.type = 'array'
   }
-  if (!is30) return copy
   for (const [exclusive, limit] of [
     ['exclusiveMinimum', 'minimum'],
     ['exclusiveMaximum', 'maximum'],
   ]) {
-    if (typeof copy[exclusive] !== 'boolean') continue
+    if (!is30 || typeof copy[exclusive] !== 'boolean') continue
     if (copy[exclusive]) {
       copy[exclusive] = copy[limit]
       delete copy[limit]
     } else delete copy[exclusive]
   }
   const {nullable, ...rest} = copy
-  return nullable === true ? {anyOf: [rest, {type: 'null'}]} : copy
+  return nullable === true ? {anyOf: [rest, {type: 'null'}]} : rest
 }

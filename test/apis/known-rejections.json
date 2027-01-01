@@ -1,6 +1,6 @@
 {
   "azure.com/servicefabric": {
-    "components/examples/Property_batch_operation/value": "The response for a success has the same example as the one for a failure, and it only fits the second."
+    "paths//Names/{nameId}/$/GetProperties/$/SubmitBatch/post/responses/200/content/application/json/examples/Property batch operation/value": "The response for a success has the same example as the one for a failure, and it only fits the second."
   },
   "cdcgov.local/prime-data-hub": {
     "components/schemas/CustomConfiguration/properties/type/example": "A discriminator says that this property holds the schema's name or its value in the `mapping`. The example has another value.",
@@ -36,7 +36,8 @@
     "paths//linode/instances/{linodeId}/backups/get/responses/200/content/application/json/schema/properties/automatic/items/allOf/1/properties/type/example": "One part of the `allOf` has this example, and another part doesn't allow it."
   },
   "microsoft.com/cognitiveservices-NewsSearch": {
-    "components/examples/Successful_query/value": "An example of `TrendingTopics`, where the document says that the response is `News`."
+    "paths//news/get/responses/200/content/application/json/examples/Successful query/value": "An example of `TrendingTopics`, where the document says that the response is `News`.",
+    "paths//news/search/get/responses/200/content/application/json/examples/Successful query/value": "An example of `TrendingTopics`, where the document says that the response is `News`."
   },
   "mist.com": {
     "components/responses/Device/content/application/json/examples/gateway/value": "The example only fits the schemas that don't list its properties. The schema that lists them has other types for some.",

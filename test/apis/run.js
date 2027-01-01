@@ -57,6 +57,8 @@ async function main() {
     const comparing = Date.now()
     await explainRejections(rows, folder, out, args)
     console.log(`looked at the examples that don't fit in ${seconds(comparing)} s`)
+    const unread = rows.reduce((sum, _) => sum + (_.unread ?? 0), 0)
+    if (unread) console.log(`Ajv can't read ${unread} of their schemas, so those examples don't count`)
     if (args.report) writeFileSync(args.report, JSON.stringify(rows, null, 1))
     process.exitCode = summarize(rows, args) ? 0 : 1
   } finally {
@@ -141,7 +143,8 @@ async function explainRejections(rows, folder, out, args) {
     rejected: Object.keys(row.rejected).map(Number),
   }))
   typeCheck(again, out)
-  for (const {row, state, detail, rejected, places} of again) {
+  for (const {row, state, detail, rejected, places, unread} of again) {
+    row.unread = unread
     row.rejected = Object.entries(rejected ?? {}).map(([i, message]) => ({at: places[i], message}))
     if (state !== 'ok') Object.assign(row, {state, detail})
   }
@@ -205,13 +208,14 @@ function worker(compiler) {
 function recheck(document, to, rejected) {
   try {
     const all = examplesOf(document)
-    const isValid = validatorFor(document)
+    const unread = new Set()
+    const isValid = validatorFor(document, unread)
     const examples = rejected
       .map(_ => all[_])
       .filter(isValid)
       .map(_ => ({..._, value: withoutUnlisted(document, _)}))
     writeExamples(to, examples)
-    return {state: 'ok', examples: examples.length, places: examples.map(_ => _.at)}
+    return {state: 'ok', examples: examples.length, places: examples.map(_ => _.at), unread: unread.size}
   } catch (e) {
     return {state: 'failed', detail: [String(e?.stack ?? e).slice(0, 500)]}
   }
