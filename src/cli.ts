@@ -1285,10 +1285,10 @@ function isSchemaFile(file: string): boolean {
   return false
 }
 
-reports.listener = (file, keys, mistakes) =>
+reports.listener = (file, names, why) =>
   warn(
-    `${file ? `"${file}"` : 'the input'} has a mistake in a definition that nothing uses: ${mistakes.join('; ')}. ` +
-      `So there is no type for ${listOf(keys)}`,
+    `${file ? `"${file}"` : 'the input'} has definitions that get no type: ${listOf(names)}. The reason is ${why}. ` +
+      "Nothing in the schema uses them. If you don't need them either, pass --no-unreachableDefinitions.",
   )
 
 function listOf(names: string[]): string {

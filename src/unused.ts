@@ -1,8 +1,9 @@
 import type {Options} from '.'
 import {eachEdge} from './names'
 import {originsOf} from './externalTypes'
+import {namesIn} from './items'
 import {BUILT_IN_TYPES, replaceNames} from './oneFile'
-import {isPlainObject} from './objects'
+import {LeftOut} from './optionValidator'
 import {AST, hasStandaloneName} from './types/AST'
 
 /*
@@ -10,52 +11,43 @@ import {AST, hasStandaloneName} from './types/AST'
  * rest needs. So without the option `unreachableDefinitions`, those are left out. (Somebody who sets it wants them all)
  */
 
-/** The unused definitions to leave out, by their schemas. Those with an `error` can't be parsed, and the others lead to one */
-export type LeftOutDefinitions = Map<unknown, {key: string; error?: unknown}>
-
-/** Who wants to know of definitions that were left out because of a mistake, such as the command line */
-export const reports: {listener?: (file: string, keys: string[], mistakes: string[]) => void} = {}
-
-export function report(file: string, leftOut: LeftOutDefinitions): void {
-  const all = [...leftOut.values()]
-  const mistakes = all.flatMap(({error}) => (error instanceof Error ? error.message : []))
-  if (all.length) {
-    reports.listener?.(file, [...new Set(all.map(_ => _.key))], [...new Set(mistakes)])
-  }
+/** What is left out of a file */
+export interface LeftOutDefinitions {
+  file: string
+  /** The definitions that can't be parsed, by their schemas */
+  definitions: Map<unknown, {name: string; error: unknown}>
+  /** Every schema that can't be parsed, be it a definition or a part of one, and why */
+  broken: Map<unknown, unknown>
+  /** The names of types that would break the output */
+  invalid: string[]
 }
 
-/**
- * Adds the definitions that lead to one in `leftOut`. Those can look fine: what they refer to was half parsed by then.
- * (Finding them one by one takes a pass over the whole schema for each)
- */
-export function leaveOutReferrers(root: unknown, leftOut: LeftOutDefinitions): void {
-  const definitions = new Map<object, string>()
-  const referrers = new Map<object, object[]>()
-  const seen = new Set<unknown>([root])
-  for (const holder of seen as Set<object>) {
-    for (const [key, held] of Object.entries(holder)) {
-      if (typeof held !== 'object' || held === null) {
-        continue
-      }
-      seen.add(held)
-      if (key === '$defs') {
-        Object.entries(held).forEach(([name, _]) => isPlainObject(_) && definitions.set(_ as object, name))
-      } else {
-        addTo(referrers, held, holder)
-      }
-    }
+export function newLeftOut(file: string): LeftOutDefinitions {
+  return {file, definitions: new Map(), broken: new Map(), invalid: []}
+}
+
+/** There is none if the caller set the option */
+export function leftOutIn(options: Options & {[LeftOut]?: LeftOutDefinitions}): LeftOutDefinitions | undefined {
+  return options[LeftOut]
+}
+
+/** Who wants to know of definitions that were left out, such as the command line */
+export const reports: {listener?: (file: string, names: string[], why: string) => void} = {}
+
+export function report({file, definitions, invalid}: LeftOutDefinitions): void {
+  const failed = [...definitions.values()]
+  const mistakes = new Set(failed.map(({error}) => (error instanceof Error ? error.message : String(error))))
+  if (failed.length) {
+    reports.listener?.(
+      file,
+      failed.map(_ => _.name),
+      `a mistake in the schema: ${[...mistakes].join('; ')}`,
+    )
   }
-  // (a map of definitions holds them, and doesn't refer to them)
-  const maps = new Set([...seen].map(_ => (_ as {$defs?: unknown}).$defs))
-  const found = new Set(leftOut.keys()) as Set<object>
-  for (const one of found) {
-    referrers.get(one)?.forEach(_ => maps.has(_) || found.add(_))
-  }
-  for (const one of found) {
-    const key = definitions.get(one)
-    if (key !== undefined && !leftOut.has(one)) {
-      leftOut.set(one, {key})
-    }
+  if (invalid.length) {
+    const why =
+      'their types, or types that they use, have a name that the output needs for something else, or refer to themselves without an end'
+    reports.listener?.(file, [...new Set(invalid)], why)
   }
 }
 
@@ -66,26 +58,35 @@ export function leaveOutReferrers(root: unknown, leftOut: LeftOutDefinitions): v
  * @param file the key of the file, if it is compiled for another that refers to it
  * @returns those of `definitions` that stay
  */
-export function leaveOutInvalid(root: AST, definitions: AST[], options: Options, file?: string): AST[] {
-  const used = reach([root], eachUse)
+export function leaveOutInvalid(
+  root: AST,
+  definitions: AST[],
+  options: Options,
+  leftOut: LeftOutDefinitions,
+  file?: string,
+): AST[] {
+  const used = usedBy([root])
   const unused = [...reach([...used, ...definitions], eachEdge)].filter(_ => !used.has(_))
   if (!unused.length) {
     return definitions
   }
-  const isTaken = takenNames(root, [...used, ...unused], options)
-  const isBad = (ast: AST) =>
-    hasStandaloneName(ast) &&
-    (isTaken(ast.standaloneName) ||
-      // (it would be imported, but the file did without that)
-      (!options.declareExternallyReferenced && originsOf(ast).every(_ => _ !== undefined && _.file !== file)))
-  const bad = new Set([...unused.filter(isBad), ...endless(unused)])
+  const taken = takenNames(root, used, unused, options)
+  const imported = namesImported(options.bannerComment)
+  const named = unused.filter(hasStandaloneName)
+  const invalid = [...named.filter(_ => taken.has(_.standaloneName)), ...endless(unused)]
+  // What has to be imported by hand, or is already: whoever does that knows, so there is nothing to report
+  const isExternal = (ast: AST) =>
+    !options.declareExternallyReferenced && originsOf(ast).every(_ => _ !== undefined && _.file !== file)
+  const bad = new Set<AST>([...invalid, ...named.filter(_ => imported.has(_.standaloneName) || isExternal(_))])
   const referrers = new Map<AST, AST[]>()
   for (const ast of unused) {
     eachUse(ast, _ => addTo(referrers, _, ast))
   }
-  for (const ast of bad) {
-    referrers.get(ast)?.forEach(_ => bad.add(_))
-  }
+  const addReferrers = (types: Set<AST>) => types.forEach(ast => referrers.get(ast)?.forEach(_ => types.add(_)))
+  addReferrers(bad)
+  const reported = new Set<AST>(invalid)
+  addReferrers(reported)
+  leftOut.invalid.push(...[...reported].filter(hasStandaloneName).map(_ => _.standaloneName))
   if (!bad.size) {
     return definitions
   }
@@ -95,6 +96,11 @@ export function leaveOutInvalid(root: AST, definitions: AST[], options: Options,
     }
   }
   return definitions.filter(_ => !bad.has(_))
+}
+
+/** The types that `roots` refer to, without the definitions that they only list */
+export function usedBy(roots: AST[]): Set<AST> {
+  return reach(roots, eachUse)
 }
 
 /** The types that `ast` refers to, without the definitions that it only lists */
@@ -155,7 +161,7 @@ function neededFirst(ast: AST): AST[] {
       return ast.params
     case 'TUPLE': {
       // (`[A, ...A[]]` is fine in an `A`, but `[...A[][]]` isn't)
-      const rest = ast.spreadParam
+      const rest = ast.spreadParam && !hasStandaloneName(ast.spreadParam) ? ast.spreadParam : undefined
       return rest?.type === 'ARRAY' ? [rest.params] : rest?.type === 'TUPLE' ? rest.params : []
     }
     default:
@@ -163,27 +169,35 @@ function neededFirst(ast: AST): AST[] {
   }
 }
 
-/** Which names a definition can't have, as the output has them for something else */
-function takenNames(root: AST, types: AST[], options: Options): (name: string) => boolean {
+/** The names that the output has for something else than one of its types */
+function takenNames(root: AST, used: Iterable<AST>, unused: AST[], options: Options): Set<string> {
   const taken = new Set<string>()
-  for (const ast of types) {
-    if (ast.type === 'CUSTOM_TYPE') {
-      replaceNames(ast.params, name => {
-        if (BUILT_IN_TYPES.has(name)) {
-          taken.add(name)
-        }
-        return name
-      })
+  const addNamesIn = (types: Iterable<AST>, isTaken: (name: string) => boolean) => {
+    for (const ast of types) {
+      if (ast.type === 'CUSTOM_TYPE') {
+        replaceNames(ast.params, name => {
+          if (isTaken(name)) {
+            taken.add(name)
+          }
+          return name
+        })
+      }
     }
   }
-  const code = options.bannerComment.replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
-  // (not what is in quotes, such as the path of an import)
-  code
-    .replace(/'[^'\n]*'|"[^"\n]*"/g, '')
-    .match(/[\p{ID_Continue}$]+/gu)
-    ?.forEach(_ => taken.add(_))
+  // (a `tsType` in use did without the definition, so it means another type, such as the `Response` of `fetch`)
+  addNamesIn(used, () => true)
+  addNamesIn(unused, _ => BUILT_IN_TYPES.has(_))
   if (options.exportSchema && hasStandaloneName(root)) {
     taken.add(`${root.standaloneName}Schema`)
   }
-  return name => taken.has(name)
+  return taken
+}
+
+/** The names in the code of a banner, such as `Foo` and `Bar` for `import {Foo, Baz as Bar} from './baz'` */
+function namesImported(bannerComment: string): Set<string> {
+  const code = (bannerComment || '')
+    .replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
+    .replace(/'[^'\n]*'|"[^"\n]*"/g, '')
+    .replace(/[^\s,{]+\s+as\s/g, '')
+  return new Set(namesIn(code))
 }

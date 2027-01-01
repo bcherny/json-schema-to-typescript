@@ -38,8 +38,8 @@ import {ANNOTATION_KEYWORDS, TYPE_RELEVANT_KEYWORDS} from './keywords'
 import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey, type PatternKeys} from './keyPatterns'
 import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
-import {LeftOut, whyOnlySimpleTypes} from './optionValidator'
-import type {LeftOutDefinitions} from './unused'
+import {whyOnlySimpleTypes} from './optionValidator'
+import {leftOutIn} from './unused'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -85,6 +85,29 @@ export function parse(
   keyName?: string,
   processed: Processed = new Map(),
   enclosing: Scope = [],
+): AST {
+  const leftOut = isUnused ? leftOutIn(options) : undefined
+  if (!leftOut || isPrimitive(schema)) {
+    return parseAny(schema, options, keyName, processed, enclosing)
+  }
+  // What failed once fails for all that lead to it, also if `processed` has it half done
+  if (leftOut.broken.has(schema)) {
+    throw leftOut.broken.get(schema)
+  }
+  try {
+    return parseAny(schema, options, keyName, processed, enclosing)
+  } catch (e) {
+    leftOut.broken.set(schema, e)
+    throw e
+  }
+}
+
+function parseAny(
+  schema: NormalizedJSONSchema | JSONSchema4Type,
+  options: Options,
+  keyName: string | undefined,
+  processed: Processed,
+  enclosing: Scope,
 ): AST {
   if (isPrimitive(schema)) {
     if (isBoolean(schema)) {
@@ -256,15 +279,11 @@ export function parseUnreachableDefinitions(
 }
 
 /** The definitions of `schema`, for the `unreachableDefinitions` option */
-function parseUnused(
-  schema: NormalizedJSONSchema,
-  options: Options & {[LeftOut]?: LeftOutDefinitions},
-  processed: Processed,
-): {key: string; ast: AST}[] {
-  const leftOut = options[LeftOut]
+function parseUnused(schema: NormalizedJSONSchema, options: Options, processed: Processed): {key: string; ast: AST}[] {
+  const leftOut = leftOutIn(options)
   return Object.entries(schema.$defs ?? {}).flatMap(([key, value]) => {
     // (what nothing refers to can be anything)
-    if (leftOut?.has(value) || !(isBoolean(value) || isPlainObject(value))) {
+    if (leftOut?.definitions.has(value) || !(isBoolean(value) || isPlainObject(value))) {
       return []
     }
     try {
@@ -274,7 +293,7 @@ function parseUnused(
         throw error
       }
       // (what is parsed by now may refer to a part of it, so the caller starts again without it)
-      leftOut.set(value, {key, error})
+      leftOut.definitions.set(value, {name: key, error})
       return []
     }
   })

@@ -381,8 +381,10 @@ export function schemaFor(
   if (isRoot) {
     return root
   }
-  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
-  if (schema === undefined || ast.isSourceUnknown) {
+  // (an unused definition with the same type has to go without, if it allows other values)
+  const sources = ast.usedSources ?? ast.mergedSources ?? (ast.source ? [ast.source] : [])
+  const [schema, ...others] = sources.map(_ => follow(find(_), linked))
+  if (schema === undefined || (ast.isSourceUnknown && !ast.usedSources)) {
     return new Error('no schema is just for it')
   }
   // (these can say more than the type: that a string has a pattern, for example)

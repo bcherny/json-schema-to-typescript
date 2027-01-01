@@ -10,6 +10,7 @@ import {path} from './node'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
 import {stripExtension, UserError} from './utils'
+import {leftOutIn, usedBy} from './unused'
 import {Entry, isSameSchema, NoSchema, printEntries, schemaFor} from './validatorFile'
 
 /**
@@ -36,7 +37,12 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   const kept = mergeSame(all, links, mentions, written, modules[0])
   // The files that have the type of another one under the same name, which may be about to change
   const others: Declaration[] = [...sameName, ...all.filter(_ => _.isRoot && kept.get(_.ast) !== _).map(_ => ({..._}))]
-  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules)
+  // (the schema of another file had its name before unused definitions got types)
+  const constants = new Set(options.exportSchema ? modules.map(_ => `${_.ast.standaloneName}Schema`) : [])
+  const used = constants.size ? usedBy([...modules.map(_ => _.ast), ...[...links.values()]]) : undefined
+  const givesWay = ({ast, module}: Declaration) =>
+    constants.has(ast.standaloneName) && leftOutIn(module.options) !== undefined && !used!.has(ast)
+  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules, givesWay)
   for (const [ast, first] of kept) {
     ast.standaloneName = names.get(first)!
   }
@@ -569,19 +575,21 @@ function nameAll(
   kept: ReadonlyMap<ASTWithStandaloneName, Declaration>,
   provided: Set<string>,
   modules: Module[],
+  givesWay: (declaration: Declaration) => boolean,
 ): Map<Declaration, string> {
   const byName = groupBy(all, _ => _.ast.standaloneName)
   const names = new Map<Declaration, string>()
   const rivals: Declaration[] = []
   for (const [name, group] of byName) {
     const roots = group.filter(_ => _.isRoot)
-    const winner = provided.has(name)
-      ? undefined
-      : group.length === 1
-        ? group[0]
-        : roots.length === 1
-          ? roots[0]
-          : undefined
+    const winner =
+      provided.has(name) || group.some(givesWay)
+        ? undefined
+        : group.length === 1
+          ? group[0]
+          : roots.length === 1
+            ? roots[0]
+            : undefined
     group.forEach(_ => (_ === winner ? names.set(_, name) : rivals.push(_)))
   }
   const renamed = new Set(rivals)

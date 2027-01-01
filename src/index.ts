@@ -42,7 +42,7 @@ import {
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
 import {assertCanHoldCode, ForApi, LeftOut, validateOptions} from './optionValidator'
-import {leaveOutInvalid, leaveOutReferrers, LeftOutDefinitions, report} from './unused'
+import {leaveOutInvalid, leftOutIn, newLeftOut, report} from './unused'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
@@ -591,7 +591,7 @@ async function parseDocument(
     _options.unreachableDefinitions = true
     Object.assign(_options, {[ForApi]: true})
   }
-  const leftOut = options.unreachableDefinitions === undefined && !isApi ? (new Map() as LeftOutDefinitions) : undefined
+  const leftOut = options.unreachableDefinitions === undefined && !isApi ? newLeftOut(name) : undefined
   Object.assign(_options, {[LeftOut]: leftOut})
 
   readVerbose()
@@ -646,14 +646,10 @@ async function parseDocument(
       // declared. An object root declares them while its interface is parsed; for
       // any other kind of root they are parsed here and handed to the generator.
       parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
-      if (!leftOut || leftOut.size === countLeftOut) {
+      if (!leftOut || leftOut.definitions.size === countLeftOut) {
         break
       }
-      leaveOutReferrers(normalized, leftOut)
-      countLeftOut = leftOut.size
-    }
-    if (leftOut && set?.externalKey === undefined) {
-      report(name, leftOut)
+      countLeftOut = leftOut.definitions.size
     }
   } catch (e) {
     if (isStackOverflow(e) && endless.length) {
@@ -683,19 +679,25 @@ async function nameTypes(
   set?: SchemaSet,
 ): Promise<Compiled> {
   const {externalDocuments, options, time} = rest
-  const named = assignNames(
+  const unreachableDefinitions = assignNames(
     parsed,
     parsedDefinitions,
     reservedNames,
     set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
-  const isLenient = (options as {[LeftOut]?: LeftOutDefinitions})[LeftOut] !== undefined
-  const unreachableDefinitions = isLenient ? leaveOutInvalid(parsed, named, options, set?.externalKey) : named
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  let optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  const leftOut = leftOutIn(options)
+  if (leftOut) {
+    const all = [optimized, optimizedUnreachableDefinitions, options] as const
+    optimizedUnreachableDefinitions = leaveOutInvalid(...all, leftOut, set?.externalKey)
+    if (set?.externalKey === undefined) {
+      report(leftOut)
+    }
+  }
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
@@ -795,15 +797,20 @@ async function declaredTypes(
   const rootTargets = rootTargetPointers(document)
   const declared = new Map<string, Set<string>>()
   try {
-    const copy = cloneDeepPlain(document) as JSONSchema4
-    const compiled = await compileToAST(
-      copy,
-      stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
-      // (with the default, as that is what the file gets. What this one's banner imports makes no difference to it)
-      {...options, unreachableDefinitions: undefined, bannerComment: ''},
-      {paths: [], areKnown: true},
-      file,
-    )
+    const compileAlone = (unreachableDefinitions: boolean | undefined) =>
+      compileToAST(
+        cloneDeepPlain(document) as JSONSchema4,
+        stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
+        // (what this one's banner imports makes no difference to it)
+        {...options, unreachableDefinitions, bannerComment: ''},
+        {paths: [], areKnown: true},
+        file,
+      )
+    // The file gets all of its definitions if this one was asked for all, unless one of them has a mistake
+    const isStrict = options.unreachableDefinitions === true && !leftOutIn(options)
+    const compiled = await (isStrict
+      ? compileAlone(true).catch(() => compileAlone(undefined))
+      : compileAlone(undefined))
     findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
       // (what is only in a type of a third file is not in this one's output, with this option)
       imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),

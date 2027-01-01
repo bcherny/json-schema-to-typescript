@@ -388,8 +388,8 @@ suite('command line', () => {
       '{"Pet": {"properties": {"owner": {"$ref": "#/definitions/Owner"}}}, "Owner": {"type": "strng"}}'
     const {status, stderr, stdout} = run([], '.', `{"type": "string", "definitions": ${definitions}}`)
     expect(status).toBe(0)
-    expect(stderr).toContain('has a mistake in a definition that nothing uses: type must be')
-    expect(stderr).toContain('So there is no type for "Pet", "Owner"')
+    expect(stderr).toContain('has definitions that get no type')
+    expect(stderr).toContain('has definitions that get no type: "Pet", "Owner"')
     expect(stdout).not.toContain('Pet')
     const without = run(['--no-unreachableDefinitions'], '.', `{"type": "string", "definitions": ${definitions}}`)
     expect(without.stderr).toBe('')
