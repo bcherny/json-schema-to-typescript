@@ -23,7 +23,7 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 | style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | The format of the output. These options work as in [Prettier](https://prettier.io/docs/options). So do `endOfLine`, `objectWrap` and `quoteProps`. Others have no effect |
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects with [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Write `unknown` instead of `any` where possible |
-| unreachableDefinitions | boolean | `true` | Also write types for the `definitions` and `$defs` that nothing in the schema uses. If you don't set the option, `json2ts` leaves out those with a mistake, and those whose name you import in the `bannerComment`. With `true`, a mistake is an error |
+| unreachableDefinitions | boolean | `true` | Also write types for the `definitions` and `$defs` that nothing in the schema uses. If you don't set the option, `json2ts` leaves out those with a mistake, those whose name you import in the `bannerComment`, and those that TypeScript would refuse. With `true`, a mistake is an error |
 | validateFormats | boolean | depends on the schema | Whether validators check the `format` of a string, such as `date`. See [Formats](validators.md#formats) |
 | validators | boolean | `false` | Also generate functions that check data, such as `Person.parse(data)`. See [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read other files and URLs that a schema refers to. See [below](#refs-to-other-files) |
