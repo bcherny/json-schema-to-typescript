@@ -450,7 +450,8 @@ export class Watcher {
     // (at a URL, much can change that no type depends on, such as the time)
     const isSameResult = !!before && 'result' in before && 'result' in compiled && before.result === compiled.result
     const isSameOnline = isSameResult && files.some(_ => this.pages.has(pageKey(_)))
-    this.isBehind ||= !isUnchanged && !isSameOnline
+    const isFixed = before?.error !== undefined && compiled.error === undefined
+    this.isBehind ||= isFixed || (!isUnchanged && !isSameOnline)
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
       compiled.isErrorTold = true // it was only tried again
     } else {
@@ -524,7 +525,12 @@ export class Watcher {
   }
 
   private replace(path: string, types: string): void {
-    writeFileSync(path, types)
+    try {
+      writeFileSync(path, types)
+    } catch (error) {
+      this.isBehind = true // (there may be half of it)
+      throw error
+    }
     this.updated.add(path)
   }
 

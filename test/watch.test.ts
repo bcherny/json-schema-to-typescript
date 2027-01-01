@@ -170,6 +170,26 @@ suite('--watch', () => {
     await p.types('types/b.d.ts', 'string')
   })
 
+  test('brings types up to date once a URL in a $ref works again', async () => {
+    const serve = (port = 0) => Bun.serve({port, hostname: '127.0.0.1', fetch: () => new Response(schema('string', 'X'))})
+    let server = serve()
+    const {port} = server
+    try {
+      const a = JSON.stringify({title: 'A', properties: {x: {$ref: `http://127.0.0.1:${port}/x.json`}}})
+      const p = project({'schemas/a.json': a})
+      await p.start('-i', 'schemas', '-o', 'types', '--$refOptions.resolve.http.safeUrlResolver=false')
+      expect(p.read('types/a.d.ts')).toContain('string')
+      await server.stop(true)
+      await p.prints('errors in schemas/a.json', () => p.write('schemas/a.json', a + ' '))
+      p.write('types/a.d.ts', 'older types')
+      server = serve(port)
+      p.write('schemas/a.json', a + ' ')
+      await p.types('types/a.d.ts', 'string')
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   test('follows files that a $ref leads to, also if they are missing', async () => {
     const p = project({
       'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../shared/b c.json"}}}',
