@@ -26,5 +26,5 @@ jobs:
     - run: |
         bun run build:server && cp -R dist dist-new
         git checkout origin/master -- src && bun run build:server && cp -R dist dist-old
-        node experiment.js dist-old 280 14
-        node experiment.js dist-new 280 14
+        node experiment.js dist-old 700 14
+        node experiment.js dist-new 700 14

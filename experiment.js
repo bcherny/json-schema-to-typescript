@@ -16,6 +16,7 @@ async function one() {
   log('moves v1'); fs.renameSync(at('schemas/v1'), at('schemas/v2'))
   await until(() => read('types/v2/deep/c.d.ts').includes('number')); await until(() => !fs.existsSync(at('types/v1/deep/c.d.ts')))
   write('schemas/v2/deep/c.json', schema('boolean')); await until(() => read('types/v2/deep/c.d.ts').includes('boolean'))
+  const delay = Math.random() * 60; for (const s = performance.now(); performance.now() - s < delay; ) await sleep(1)
   write('types/b.d.ts', 'mine')
   const {length} = out
   log('removes b.json'); fs.rmSync(at('schemas/b.json'))
@@ -23,11 +24,15 @@ async function one() {
   child.kill(); await new Promise(r => child.exitCode !== null || child.signalCode ? r() : child.once('exit', r))
   const trace = fs.readFileSync(top + '.log', 'utf8')
   fs.rmSync(top, {recursive: true, force: true})
+  const lines = trace.split('\n'), at2 = lines.findLastIndex(_ => _.includes('writes') && _.includes('deep/c.d.ts')), t = +lines[at2]?.split(' ')[0]
+  const late = lines.slice(at2 + 1).filter(_ => /event .*c\.json/.test(_)).map(_ => +_.split(' ')[0] - t)
+  if (late.length) lates.push(Math.max(...late))
   return ok ? undefined : trace.split('\n').slice(-30).join('\n') + '\nOUT ' + out.slice(length)
 }
+const lates = []
 ;(async () => {
   let left = +tries; const bad = []
   await Promise.all(Array.from({length: +parallel}, async () => { while (left-- > 0) { const r = await one(); if (r) bad.push(r) } }))
-  console.log(`RESULT ${dist} on ${process.version}: ${bad.length} of ${tries} failed`)
+  console.log(`RESULT ${dist} on ${process.version}: ${bad.length} of ${tries} failed; an event about c.json came after its types were written in ${lates.length}, ms later: ${lates.sort((a, b) => a - b).slice(-10)}`)
   bad.slice(0, 3).forEach(_ => console.log('---\n' + _))
 })()
