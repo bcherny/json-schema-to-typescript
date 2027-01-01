@@ -19,6 +19,9 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   In a [config file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file), write `schemas: {Person: …, Address: …}` instead of `input`.
 
+- **OpenAPI: a `discriminator` whose property is an object no longer gives an impossible type.** 18.5.0 fixed this for some of them. If the property got its type through `allOf` or `oneOf`, a schema that inherited it still had a type like `Brand & "Car"`. It now has the type `Brand`, and is required there, as OpenAPI says ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
+- **If your Node.js is too old for a config file, the error names the version you need.** On Node.js 20, it used to say `Unknown file extension ".ts"` ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
+
 ## 18.5.0
 
 **Coming from version 17 or older?** Your generated types will change. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) lists the type errors you may see, and how to fix each. You need Node.js 22.19. Does this pull request fail because generated files changed? [Generate them again](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md#if-a-bots-pull-request-fails) on its branch.

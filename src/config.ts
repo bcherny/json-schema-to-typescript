@@ -5,6 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'url'
 import {CONFIG_NAMES, type Config} from './defineConfig'
 import {DEFAULT_OPTIONS} from './index'
 import {didYouMean} from './mistakes'
+import {neededNode} from './node'
 import {isPlainObject} from './objects'
 import {validateOptions} from './optionValidator'
 import {UserError} from './utils'
@@ -92,7 +93,7 @@ export class ConfigFile {
       const {default: config} = (await import(pathToFileURL(file).href + tag)) as {default?: unknown}
       return validateConfig(config, this.name)
     } catch (error) {
-      throw asUserError(error)
+      throw isForNewerNode(error) ? new UserError(`Unable to run ${this.name}: ${neededNode}`) : asUserError(error)
     } finally {
       // (without the hooks, in Bun)
       const added = Object.keys(require.cache).filter(_ => !others.has(_) && isOfProject(_))
@@ -180,6 +181,19 @@ function resolveTypeScript<T>(specifier: string, next: (specifier: string) => T,
     }
   }
   throw first
+}
+
+/** Whether the config, or what it imports, needs the hooks or the support for TypeScript that an older Node doesn't have */
+function isForNewerNode(error: unknown): boolean {
+  const canHook = nodeModule.registerHooks !== undefined
+  if (canHook || !(error instanceof Error)) {
+    return false
+  }
+  const {code = '', message} = error as NodeJS.ErrnoException
+  // (in some versions, the second is ERR_IMPORT_ASSERTION_TYPE_MISSING)
+  const isOfOlder = /^Unknown file extension "\.[cm]?ts"/.test(message) || /^ERR_IMPORT_\w+_MISSING$/.test(code)
+  // (no version runs TypeScript of a package, and the hooks leave packages alone)
+  return isOfOlder && !/[\\/]node_modules[\\/]/.test(message)
 }
 
 /** The tags say nothing to users */

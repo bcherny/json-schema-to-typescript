@@ -100,6 +100,33 @@ afterEach(async () => {
 })
 
 suite('json2ts with a config file', () => {
+  // Node.js 20, and 22 up to 22.14, run no TypeScript and have no hooks
+  const runOnOlderNode = (p: Project) => {
+    const older = `require('module').registerHooks = undefined; require(${JSON.stringify(CLI)})`
+    const args = ['--no-experimental-strip-types', '-e', older]
+    return spawnSync('node', args, {cwd: p.top, input: '', encoding: 'utf-8'})
+  }
+  test.each([
+    ['json2ts.config.ts', `export default {input: 'a.json', output: 'a.ts'}`],
+    ['json2ts.config.mjs', `import input from './a.json'\nexport default {input: () => input, output: 'a.ts'}`],
+  ])('says which version of Node.js %s needs', (name, code) => {
+    const p = project({'a.json': '{"type": "string"}', [name]: code})
+    const {status, stderr} = runOnOlderNode(p)
+    expect({status, stderr}).toEqual({
+      status: 1,
+      stderr: expect.stringContaining(
+        `error: Unable to run ${name}: this version needs Node.js 22.19 or later, and you have `,
+      ),
+    })
+    expect(stderr).not.toContain('\n    at ')
+  })
+  test('names a file there that no version of Node.js runs', () => {
+    const p = project({'x.css': '', 'json2ts.config.mjs': `import './x.css'`})
+    const {status, stderr} = runOnOlderNode(p)
+    expect({status, stderr}).toEqual({status: 1, stderr: expect.stringContaining('Unknown file extension ".css"')})
+    expect(stderr).not.toContain('this version needs')
+  })
+
   test('compiles each entry with its own options, and says what it wrote', () => {
     const p = project(SCHEMAS)
     p.config(`[
