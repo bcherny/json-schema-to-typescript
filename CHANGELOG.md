@@ -4,6 +4,21 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## Unreleased
+
+- **Compile many schemas from your code into one output, with `compileAll`.** Use it for schemas that your program has in memory, such as the tools of an MCP server. Types that several schemas share come out once, and a `$ref` can lead to another schema by its name ([#1060](https://github.com/bcherny/json-schema-to-typescript/pull/1060)):
+
+  ```js
+  import {compileAll} from 'json-schema-to-typescript'
+
+  const types = await compileAll({
+    Person: {type: 'object', properties: {home: {$ref: 'Address'}}},
+    Address: {type: 'object', properties: {city: {type: 'string'}}},
+  })
+  ```
+
+  In a [config file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file), write `schemas: {Person: …, Address: …}` instead of `input`.
+
 ## 18.5.0
 
 **Coming from version 17 or older?** Your generated types will change. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) lists the type errors you may see, and how to fix each. You need Node.js 22.19. Does this pull request fail because generated files changed? [Generate them again](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md#if-a-bots-pull-request-fails) on its branch.
