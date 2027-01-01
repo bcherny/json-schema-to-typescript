@@ -131,14 +131,64 @@ suite('--watch', () => {
     await p.types('types/new.d.ts', 'string')
   })
 
-  test('leaves types that somebody formats alone, until their schema changes', async () => {
-    const p = project({'schemas/a.json': schema('string')})
+  test('leaves types that somebody formats alone, until a schema changes', async () => {
+    const p = project({'schemas/a.json': schema('string'), 'schemas/b.json': schema('string')})
     await p.start('-i', 'schemas', '-o', 'types')
     p.write('types/a.d.ts', 'formatted')
     await Bun.sleep(400)
     expect(p.read('types/a.d.ts')).toBe('formatted')
+    // (as macOS can tell about a change twice, or late)
+    p.write('schemas/a.json', schema('string'))
+    await Bun.sleep(400)
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    // They may also be older types, so they don't stay for good
+    p.write('schemas/b.json', schema('number'))
+    await p.types('types/a.d.ts', 'string')
+    // ... nor if a schema is added, or a run fails halfway
+    p.write('types/a.d.ts', 'formatted')
+    p.write('schemas/c.json', schema('number'))
+    await p.types('types/a.d.ts', 'string')
+    p.write('types/a.d.ts', 'formatted')
+    mkdirSync(p.path('types/d.d.ts'))
+    await p.prints('error', () => p.write('schemas/d.json', schema('number')))
+    expect(p.read('types/a.d.ts')).toBe('formatted')
+    rmSync(p.path('types/d.d.ts'), {recursive: true})
+    p.write('schemas/a.json', schema('string'))
+    await p.types('types/a.d.ts', 'string')
+    p.write('types/a.d.ts', 'formatted')
     p.write('schemas/a.json', schema('number'))
     await p.types('types/a.d.ts', 'number')
+  })
+
+  test('brings types up to date after a change to a schema that has the same error as before', async () => {
+    const broken = (title: string) => JSON.stringify({title, properties: {x: {$ref: 'http://localhost:1/x.json'}}})
+    const p = project({'schemas/a.json': broken('A'), 'schemas/b.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    await Bun.sleep(400)
+    p.write('types/b.d.ts', 'older types')
+    p.write('schemas/a.json', broken('B'))
+    await p.types('types/b.d.ts', 'string')
+  })
+
+  test('brings types up to date once a URL in a $ref works again', async () => {
+    const serve = (port = 0) =>
+      Bun.serve({port, hostname: '127.0.0.1', fetch: () => new Response(schema('string', 'X'))})
+    let server = serve()
+    const {port} = server
+    try {
+      const a = JSON.stringify({title: 'A', properties: {x: {$ref: `http://127.0.0.1:${port}/x.json`}}})
+      const p = project({'schemas/a.json': a})
+      await p.start('-i', 'schemas', '-o', 'types', '--$refOptions.resolve.http.safeUrlResolver=false')
+      expect(p.read('types/a.d.ts')).toContain('string')
+      await server.stop(true)
+      await p.prints('errors in schemas/a.json', () => p.write('schemas/a.json', a + ' '))
+      p.write('types/a.d.ts', 'older types')
+      server = serve(port)
+      p.write('schemas/a.json', a + ' ')
+      await p.types('types/a.d.ts', 'string')
+    } finally {
+      await server.stop(true)
+    }
   })
 
   test('follows files that a $ref leads to, also if they are missing', async () => {
