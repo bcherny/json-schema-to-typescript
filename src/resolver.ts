@@ -4,6 +4,7 @@ import {ExternalTags} from './externalTypes'
 import {
   describeApi,
   dialectOf,
+  dropEmptyProperties,
   dropSharedDefaults,
   isOpenAPI,
   markSharedDefaults,
@@ -240,6 +241,7 @@ export async function dereference(
   if (api) {
     readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
+    eachSchema(dropEmptyProperties)
     if (removeOptionalIfDefaultExists) {
       eachSchema(markSharedDefaults)
     }

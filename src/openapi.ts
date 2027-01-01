@@ -127,6 +127,22 @@ export function useTitlesAsComments(schema: JSONSchema, key: string | undefined)
 }
 
 /**
+ * Many tools write `{type: 'object', properties: {}}` for an object that they know no properties of. That means the same
+ * as `{type: 'object'}`, but a list of properties, also an empty one, would close the object to all others.
+ */
+export function dropEmptyProperties(schema: JSONSchema): void {
+  if (!isPlainObject(schema.properties) || Object.keys(schema.properties!).length) {
+    return
+  }
+  if (schema.type !== undefined || ['$ref', 'allOf', 'anyOf', 'oneOf'].some(_ => hasOwn(schema, _))) {
+    delete schema.properties
+  } else if (Object.keys(schema).every(_ => _ === 'properties' || (_ !== 'default' && isDescribing(_)))) {
+    // (the empty list says that it is for objects. A `type` would rule out the text or the list that an `allOf` adds it to)
+    schema.additionalProperties = true
+  }
+}
+
+/**
  * A `discriminator` names a property whose value says which of several schemas applies. So the property gets that value
  * in each of those schemas, which lets TypeScript narrow their union:
  * https://spec.openapis.org/oas/v3.2.0.html#discriminator-object
@@ -243,7 +259,11 @@ export function readDiscriminators(
       if (!isPlainObject(target) || target === defaultTarget) {
         continue
       }
-      const mapped = mapping.filter(_ => _.target === target).map(_ => _.value)
+      const inMapping = mapping.filter(_ => _.target === target).map(_ => _.value)
+      // (documents converted from Azure's OpenAPI 2 have no `mapping`, but say the value in the schema that it is for:
+      // https://github.com/Azure/autorest/blob/main/docs/extensions/readme.md#x-ms-discriminator-value)
+      const said = (target as Node)['x-ms-discriminator-value']
+      const mapped = inMapping.length || typeof said !== 'string' ? inMapping : [said]
       // (a schema can have several names, and then it is the one in the reference)
       const nameBy = ($ref: string) => {
         const [, key] = /#\/components\/schemas\/([^/]+)$/.exec($ref) ?? []
@@ -413,9 +433,7 @@ function setDiscriminator(
     const mapped = isMapped && listed ? listed.filter(_ => values.includes(_ as string)) : []
     const left = listed ? listed.filter(_ => values.includes(_ as string) || !taken.has(_)) : values
     const both = mapped.length ? mapped : left
-    const {type} = known
-    const isText = type === undefined || [type].flat().includes('string')
-    if (isText && both.length && both.length !== listed?.length) {
+    if (canBeText(known) && both.length && both.length !== listed?.length) {
       const texts = Object.entries(property).filter(([_]) => isAnnotation(_))
       schema.properties = {...properties}
       setOwn(schema.properties as object, key, {
@@ -431,6 +449,9 @@ function setDiscriminator(
   } else if (!Array.isArray(schema.oneOf) && !Array.isArray(schema.anyOf)) {
     const lists = listsFor(schema, key, follow)
     const both = values.filter(_ => lists.every(list => list.includes(_)))
+    if (!isTextIn(schema, key, follow)) {
+      return // (as for a property of its own)
+    }
     if (!both.length || lists.some(list => list.length <= both.length)) {
       return // (what it extends says more than its name does)
     }
@@ -443,6 +464,37 @@ function setDiscriminator(
       schema.required = [...(Array.isArray(schema.required) ? schema.required : []), key]
     }
   }
+}
+
+/** Whether a schema with this `type`, if any, allows strings */
+function canBeText({type}: Node): boolean {
+  return type === undefined || [type].flat().includes('string')
+}
+
+/** Whether a property can be a string according to all that a schema extends */
+function isTextIn(
+  schema: Node,
+  key: string,
+  follow: (node: unknown) => unknown,
+  passed: Set<Node> = new Set(),
+): boolean {
+  if (passed.has(schema)) {
+    return true
+  }
+  passed.add(schema)
+  const properties = nodeIn(schema, 'properties')
+  const members = Array.isArray(schema.allOf) ? schema.allOf : []
+  return (
+    (!hasOwn(properties, key) || canBeText(followedIn(properties[key] as Node, follow))) &&
+    [...members, ...targetsOf(schema, follow)].every(_ => isTextIn(followedIn(_, follow), key, follow, passed))
+  )
+}
+
+/** What the `$ref` of a schema that has more beside it leads to, if it leads anywhere */
+function targetsOf({$ref}: Node, follow: (node: unknown) => unknown): Node[] {
+  const link = {$ref}
+  const target = typeof $ref === 'string' ? follow(link) : link
+  return target !== link && isPlainObject(target) ? [target as Node] : []
 }
 
 function followedIn(node: Node, follow: (node: unknown) => unknown): Node {
@@ -475,7 +527,7 @@ function valuesOf(
   }
   return (
     listsOf('allOf').find(_ => _ !== undefined) ??
-    (typeof node.$ref === 'string' ? valuesOf({$ref: node.$ref}, follow, new Set([...passed, node])) : undefined)
+    targetsOf(node, follow).map(_ => valuesOf(_, follow, new Set([...passed, node])))[0]
   )
 }
 
@@ -492,10 +544,7 @@ function listsFor(
   passed.add(schema)
   const properties = nodeIn(schema, 'properties')
   const list = hasOwn(properties, key) ? valuesOf(properties[key], follow) : undefined
-  const members = Array.isArray(schema.allOf) ? [...schema.allOf] : []
-  if (typeof schema.$ref === 'string') {
-    members.push({$ref: schema.$ref}) // (that has more beside it)
-  }
+  const members = [...(Array.isArray(schema.allOf) ? schema.allOf : []), ...targetsOf(schema, follow)]
   // (one of several has a value of one of those)
   const unions = [schema.oneOf, schema.anyOf].filter(Array.isArray).flatMap(union => {
     const lists = union.map(_ => listsFor(followedIn(_, follow), key, follow, new Set(passed))[0])

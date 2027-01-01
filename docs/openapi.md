@@ -112,10 +112,10 @@ The three flags keep the types close to what you had. Without them:
 
 These things differ even with the flags:
 
-- An object without a list of properties is `{[k: string]: unknown}`, and not `Record<string, never>`.
+- An object without a list of properties, or with an empty one, is `{[k: string]: unknown}`, and not `Record<string, never>`.
 - A response header that is a `$ref` is optional, unless the file says that it is `required`.
 - You can import each schema by its name: `import type {Pet}`. That is the same type as `components['schemas']['Pet']`, so you don't need `--root-types`.
-- If a schema lists the values of its [`discriminator`](https://spec.openapis.org/oas/v3.2.0.html#discriminator-object) property itself, such as `"dog"`, those are the type.
+- If a schema lists the values of its [`discriminator`](https://spec.openapis.org/oas/v3.2.0.html#discriminator-object) property itself, such as `"dog"`, those are the type. So is the `x-ms-discriminator-value` that Azure's files have.
 - `components['schemas']` doesn't have the schemas of other files that yours refers to. Import them by name.
 - A `$ref` next to `type: "null"`, as [springdoc](https://springdoc.org) can write it, only allows `null`. For `Pet | null`, write `oneOf: [{$ref: …}, {type: "null"}]`.
 - Callbacks have types.

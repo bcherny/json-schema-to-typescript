@@ -466,7 +466,7 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
  */
 const KEY_NAMING_KEYWORDS = [
   ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not'],
-  ...['$ref', '$dynamicRef', '$recursiveRef', 'const', 'enum'],
+  ...['$ref', '$dynamicRef', '$recursiveRef'],
 ] as const
 
 rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _paths, rootSchema) => {
@@ -486,7 +486,8 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
     !isEmptyObject ||
     schema.maxProperties === 0 ||
     allowedNames(schema) !== undefined ||
-    KEY_NAMING_KEYWORDS.some(_ => _ in schema)
+    KEY_NAMING_KEYWORDS.some(_ => _ in schema) ||
+    allowsOnlyEmptyObject(schema)
   if (options.additionalProperties === false && !namesKeys) {
     schema.additionalProperties = true
     return
@@ -494,6 +495,15 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
   // (`propertyNames` may have closed it already, to all but some names)
   schema.additionalProperties = options.additionalProperties || allowedNames(schema) !== undefined
 })
+
+/**
+ * Whether `const` or `enum` has no object but `{}`. (Beside `type: 'object'`, the type doesn't say what other objects
+ * they list. Closed, it would reject those)
+ */
+function allowsOnlyEmptyObject(schema: LinkedJSONSchema): boolean {
+  const values: unknown = 'const' in schema ? [schema.const] : schema.enum
+  return Array.isArray(values) && values.filter(isPlainObject).every(_ => !Object.keys(_ as object).length)
+}
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the
 // array form of `items`) allows further items of any type. Next to a single `items` schema the
