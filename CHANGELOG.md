@@ -25,7 +25,7 @@ Coming from an earlier version 18? This version corrects some types, mostly for 
   ```
 
 - **Types and validators for Azure's APIs have the right `discriminator` values.** Azure's files name them in `x-ms-discriminator-value`, which `json2ts` now reads ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
-- **A `discriminator` whose property isn't a string no longer gives an impossible type,** such as `Brand & string` where `Brand` is an object ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
+- **A `discriminator` whose property has another type than a string, such as `"type": "array"`, no longer gives an impossible type.** If a schema inherited that property, its type was something like `Brand[] & "Car"` ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
 - **Strings with suggested values work with [openapi-fetch](https://openapi-ts.dev/openapi-fetch/).** It took the type `"a" | (string & {})` for an object, so you couldn't use the field as a `string`. For OpenAPI files, the type is now `"a" | string`. Your editor no longer suggests `"a"` there ([#1054](https://github.com/bcherny/json-schema-to-typescript/pull/1054)).
 - **A better command to switch from openapi-typescript.** With `--declarationStyle type`, you can still pass the types where your code expects a `Record<string, unknown>`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1052](https://github.com/bcherny/json-schema-to-typescript/pull/1052)):
 
@@ -45,7 +45,7 @@ Coming from an earlier version 18? This version corrects some types, mostly for 
 
 - **With `additionalProperties: false`, an object that lists its values in `enum` or `const` no longer rejects them.** For `{"type": "object", "enum": [{"id": 1}]}`, the type was `{[k: string]: never}`. It is now `{[k: string]: unknown}` ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
 - **You can pass the old option `format` again,** also as `--no-format`. Version 18.0 rejected it, which broke scripts written for older versions. It does nothing, because `json2ts` always formats the output ([#1055](https://github.com/bcherny/json-schema-to-typescript/pull/1055)).
-- **If your Node.js is too old, the error says so,** and names the version you need. It used to say `there are no files in a browser`. `json2ts` also no longer downloads `$ref`s on such a version, because it can't keep them out of private networks there ([#1055](https://github.com/bcherny/json-schema-to-typescript/pull/1055)).
+- **On Node.js 18 and other versions before 20.16, the error now says that your Node.js is too old,** and names the version you need. It used to say `there are no files in a browser`. `compile()` also no longer downloads `$ref`s there, because it can't keep them out of private networks on those versions ([#1055](https://github.com/bcherny/json-schema-to-typescript/pull/1055)).
 
 ## 18.4.0
 
