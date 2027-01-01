@@ -428,12 +428,11 @@ function setDiscriminator(
   const properties = nodeIn(schema, 'properties')
   if (hasOwn(properties, key)) {
     const property = isPlainObject(properties[key]) ? (properties[key] as Node) : {}
-    const known = followedIn(property, follow)
     const listed = valuesOf(property, follow)
     const mapped = isMapped && listed ? listed.filter(_ => values.includes(_ as string)) : []
     const left = listed ? listed.filter(_ => values.includes(_ as string) || !taken.has(_)) : values
     const both = mapped.length ? mapped : left
-    if (canBeText(known) && both.length && both.length !== listed?.length) {
+    if (canBeText(property, follow) && both.length && both.length !== listed?.length) {
       const texts = Object.entries(property).filter(([_]) => isAnnotation(_))
       schema.properties = {...properties}
       setOwn(schema.properties as object, key, {
@@ -466,9 +465,29 @@ function setDiscriminator(
   }
 }
 
-/** Whether a schema with this `type`, if any, allows strings */
-function canBeText({type}: Node): boolean {
-  return type === undefined || [type].flat().includes('string')
+/** Whether a schema allows strings, also according to what it is made of */
+function canBeText(
+  schema: unknown,
+  follow: (node: unknown) => unknown,
+  passed: ReadonlySet<unknown> = new Set(),
+): boolean {
+  const node = followedIn(schema as Node, follow)
+  if (passed.has(node)) {
+    return true
+  }
+  const isText = (_: unknown) => canBeText(_, follow, new Set([...passed, node]))
+  const {type, allOf, oneOf, anyOf} = node
+  // (without a `type`, these make it an object or a list)
+  const shapes = ['properties', 'patternProperties', 'additionalProperties', 'items', 'prefixItems']
+  const allowsText =
+    type === undefined
+      ? !shapes.some(_ => typeof node[_] === 'object' && node[_] !== null)
+      : [type].flat().includes('string')
+  return (
+    allowsText &&
+    [...(Array.isArray(allOf) ? allOf : []), ...targetsOf(node, follow)].every(isText) &&
+    [oneOf, anyOf].every(_ => !Array.isArray(_) || !_.length || _.some(isText))
+  )
 }
 
 /** Whether a property can be a string according to all that a schema extends */
@@ -485,7 +504,7 @@ function isTextIn(
   const properties = nodeIn(schema, 'properties')
   const members = Array.isArray(schema.allOf) ? schema.allOf : []
   return (
-    (!hasOwn(properties, key) || canBeText(followedIn(properties[key] as Node, follow))) &&
+    (!hasOwn(properties, key) || canBeText(properties[key], follow)) &&
     [...members, ...targetsOf(schema, follow)].every(_ => isTextIn(followedIn(_, follow), key, follow, passed))
   )
 }

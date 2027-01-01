@@ -19,11 +19,11 @@ export const stderr = () => process?.stderr
 /** Undefined in a browser, and in a Node that is too old */
 export const fs = builtin?.('fs')
 
-/** What to say on a Node that is too old to have `getBuiltinModule`. Undefined in others, and in a browser */
-export const nodeTooOld =
-  !builtin && process?.versions?.node
-    ? `this version needs Node.js 22.19 or later, and you have ${process.versions.node}. json-schema-to-typescript@16 works on Node.js 16 to 20`
-    : undefined
+/** What to say where something fails because Node is too old. (Much works on versions somewhat below the one we need) */
+export const neededNode = `this version needs Node.js 22.19 or later, and you have ${process?.versions?.node}. json-schema-to-typescript@16 works on Node.js 16 to 20`
+
+/** The same on a Node that is too old to have `getBuiltinModule`. Undefined in others, and in a browser */
+export const nodeTooOld = !builtin && process?.versions?.node ? neededNode : undefined
 
 /** Why there is no `fs` */
 export const whyNoFiles = nodeTooOld ?? 'there are no files in a browser'
