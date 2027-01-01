@@ -4,6 +4,49 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
+## 18.5.0
+
+**Coming from version 17 or older?** Your generated types will change. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) lists the type errors you may see, and how to fix each. You need Node.js 22.19. Does this pull request fail because generated files changed? [Generate them again](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md#if-a-bots-pull-request-fails) on its branch.
+
+Coming from an earlier version 18? This version corrects some types, mostly for [OpenAPI files](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md). If you use the option `ignoreMinAndMaxItems`, some lists change too. You may see one of these errors:
+
+- `Type 'unknown' is not assignable to type 'string'`: the schema doesn't say what is in that object. Check the value before you use it, or add the properties to the schema.
+- `This comparison appears to be unintentional`, or a value is `not assignable`: in an Azure API, your code uses a name that the API never sends, such as `'ApplicationEvent'`. Use the one from the new type.
+- `Source has 3 element(s) but target allows only 2`: your code puts more items in a list than the schema allows. Remove them.
+
+**OpenAPI**
+
+- **An object with an empty list of properties now accepts any property.** Many tools write `"properties": {}` for an object that they know nothing about. The type used to reject everything in it ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)):
+
+  ```ts
+  // {"type": "object", "properties": {}}
+  {[k: string]: never}   // before
+  {[k: string]: unknown} // after
+  ```
+
+- **Types and validators for Azure's APIs have the right `discriminator` values.** Azure's files name them in `x-ms-discriminator-value`, which `json2ts` now reads ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
+- **A `discriminator` whose property has another type than a string, such as `"type": "array"`, no longer gives an impossible type.** If a schema inherited that property, its type was something like `Brand[] & "Car"` ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
+- **Strings with suggested values work with [openapi-fetch](https://openapi-ts.dev/openapi-fetch/).** It took the type `"a" | (string & {})` for an object, so you couldn't use the field as a `string`. For OpenAPI files, the type is now `"a" | string`. Your editor no longer suggests `"a"` there ([#1054](https://github.com/bcherny/json-schema-to-typescript/pull/1054)).
+- **A better command to switch from openapi-typescript.** With `--declarationStyle type`, you can still pass the types where your code expects a `Record<string, unknown>`. See [the docs](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md#switch-from-openapi-typescript) ([#1052](https://github.com/bcherny/json-schema-to-typescript/pull/1052)):
+
+  ```sh
+  npx json2ts -i openapi.yaml -o api.ts --declarationStyle type --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
+  ```
+
+**All schemas**
+
+- **`--ignoreMinAndMaxItems` keeps the length of a list that has a type for each item** ([#1052](https://github.com/bcherny/json-schema-to-typescript/pull/1052)):
+
+  ```ts
+  // {"prefixItems": [{"type": "number"}, {"type": "string"}], "minItems": 2, "maxItems": 2}
+  [number, string, ...unknown[]] // before
+  [number, string]               // after
+  ```
+
+- **With `additionalProperties: false`, an object that lists its values in `enum` or `const` no longer rejects them.** For `{"type": "object", "enum": [{"id": 1}]}`, the type was `{[k: string]: never}`. It is now `{[k: string]: unknown}` ([#1057](https://github.com/bcherny/json-schema-to-typescript/pull/1057)).
+- **You can pass the old option `format` again,** also as `--no-format`. Version 18.0 rejected it, which broke scripts written for older versions. It does nothing, because `json2ts` always formats the output ([#1055](https://github.com/bcherny/json-schema-to-typescript/pull/1055)).
+- **On Node.js 18 and other versions before 20.16, the error now says that your Node.js is too old,** and names the version you need. It used to say `there are no files in a browser`. `compile()` also no longer downloads `$ref`s there, because it can't keep them out of private networks on those versions ([#1055](https://github.com/bcherny/json-schema-to-typescript/pull/1055)).
+
 ## 18.4.0
 
 **Coming from version 17 or older?** Your generated types will change. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/upgrading.md) lists the type errors you may see, and how to fix each. You need Node.js 22.19.
