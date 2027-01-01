@@ -516,6 +516,19 @@ suite('components', () => {
     expect(declarationOf(await schemasOf(schemas, {additionalProperties: true}), 'A')).toContain('[k: string]: unknown')
   })
 
+  test('an object of a list of objects', async () => {
+    const schemas = {
+      Game: {type: 'object', enum: [{id: 1}, {id: 2}]},
+      Only: {type: 'object', const: {id: 1}},
+      Empty: {type: 'object', enum: [{}]},
+    }
+    const output = await schemasOf(schemas)
+    const code = `import type {Empty, Game, Only} from './api'
+      export const all: [Game, Only, Empty] = [{id: 2}, {id: 1}, {}]`
+    expect(errorsIn(output, code)).toEqual([])
+    expect(declarationOf(output, 'Empty')).toContain('[k: string]: never;')
+  })
+
   test('an empty list of properties is none', async () => {
     const schemas = {
       Any: {type: 'object', properties: {}},
