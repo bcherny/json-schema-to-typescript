@@ -78,7 +78,7 @@ export const OPTIONS: Record<string, Tryout & {value: unknown}> = {
   },
   unknownAny: {value: false, options: closed, schema: {title: 'Message', properties: {body: {}}}},
   unreachableDefinitions: {
-    value: false,
+    value: true,
     schema: {title: 'Name', type: 'string', $defs: {Age: {type: 'integer'}}},
   },
 }
@@ -237,15 +237,6 @@ export const KEYWORDS: Record<string, Tryout> = {
       type: 'object',
       properties: {card: {type: 'string'}, address: {type: 'string'}},
       dependentRequired: {card: ['address']},
-    },
-    options: closed,
-  },
-  dependentSchemas: {
-    schema: {
-      title: 'Payment',
-      type: 'object',
-      properties: {card: {type: 'string'}, address: {type: 'string'}},
-      dependentSchemas: {card: {required: ['address']}},
     },
     options: closed,
   },

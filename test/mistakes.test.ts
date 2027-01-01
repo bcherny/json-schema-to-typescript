@@ -370,28 +370,11 @@ suite('command line', () => {
     expect(run([], '.', '{"type": "object", "properties": {"openapi": {}, "info": {}}}').stderr).toBe('')
   })
 
-  test('declares the schemas in an OpenAPI 2 document', async () => {
+  test('--unreachableDefinitions declares the schemas in an OpenAPI 2 document', async () => {
     const pet = '{"Pet": {"type": "object", "properties": {"id": {"type": "integer"}}}}'
-    const v2 = run([], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
-    expect(v2.stderr).toContain('no types for its endpoints, only for its schemas')
+    const v2 = run(['--unreachableDefinitions'], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
+    expect(v2.stderr).toBe('')
     expect(v2.stdout).toContain('export interface Pet {')
-    const asked = run(['--unreachableDefinitions'], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
-    expect(asked.stderr).toBe('')
-    expect(asked.stdout).toBe(v2.stdout)
-    const without = run(['--no-unreachableDefinitions'], '.', `{"swagger": "2.0", "info": {}, "definitions": ${pet}}`)
-    expect(without.stderr).toContain('no types for its endpoints. See')
-    expect(without.stdout).not.toContain('Pet')
-  })
-
-  test('says which definitions it left out, and why', () => {
-    const definitions =
-      '{"Pet": {"properties": {"owner": {"$ref": "#/definitions/Owner"}}}, "Owner": {"type": "strng"}}'
-    const {status, stderr, stdout} = run([], '.', `{"type": "string", "definitions": ${definitions}}`)
-    expect(status).toBe(0)
-    expect(stderr).toContain('has definitions that get no type: "Pet", "Owner"')
-    expect(stdout).not.toContain('Pet')
-    const without = run(['--no-unreachableDefinitions'], '.', `{"type": "string", "definitions": ${definitions}}`)
-    expect(without.stderr).toBe('')
   })
 
   test('reads a Prettier config from a folder above the output', () =>

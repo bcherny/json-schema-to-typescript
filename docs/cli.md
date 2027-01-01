@@ -125,7 +125,7 @@ error: "strng" is not a type. Did you mean "string"?
 Every [option](options.md) is also a flag, except `customName`, which needs a [config file](#config-file). To turn an option off, put `no-` before its name. For an option inside another one, use a dot. `npx json2ts --help` lists all flags.
 
 ```sh
-npx json2ts -i foo.json -o foo.d.ts --readonly --no-additionalProperties
+npx json2ts -i foo.json -o foo.d.ts --unreachableDefinitions --no-additionalProperties
 npx json2ts -i foo.json -o foo.d.ts --style.singleQuote --no-style.semi
 npx json2ts -i foo.json -o foo.d.ts '--$refOptions.dereference.externalReferenceResolution=root'
 ```

@@ -1,6 +1,6 @@
 {
   "name": "json-schema-to-typescript",
-  "version": "19.0.0-rc.1",
+  "version": "18.5.0",
   "description": "Turn JSON Schema and OpenAPI into TypeScript types, and into validators that check data at run time",
   "main": "dist/src/index.js",
   "bin": {

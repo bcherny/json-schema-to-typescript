@@ -314,13 +314,13 @@ export type SameYaml = number;
     expect(types).toContain('  a?: _404;\n  b?: _500;\n  u?: UserJson;\n')
   })
 
-  test('declares unused definitions unless asked not to', async () => {
+  test('declares unused definitions only if asked to', async () => {
     const files = {
       'a.json': object({}, {definitions: {Unused: {enum: ['a']}}}),
       'b.json': {type: 'string', definitions: {UnusedToo: {enum: ['b']}}},
     }
-    expect(await compile(files, {unreachableDefinitions: false})).not.toContain('Unused')
-    const types = await compile(files)
+    expect(await compile(files)).not.toContain('Unused')
+    const types = await compile(files, {unreachableDefinitions: true})
     expect(types).toContain('export type Unused = "a"')
     expect(types).toContain('export type UnusedToo = "b"')
   })
@@ -499,16 +499,19 @@ export type Strings = StringsItem[];
     expect(new Set(names).size).toBe(names.length)
   })
 
-  test('a base with an empty list of properties is open, so that others can extend it', async () => {
+  test('a base that is closed on its own is open where it is extended', async () => {
     const files = {
       'base.json': object({}),
       'cat.json': object({name: {type: 'string'}}, {extends: {$ref: 'base.json'}}),
     }
     expect(await compile(files, {additionalProperties: false})).toBe(`export interface Base {
-  [k: string]: unknown;
+  [k: string]: never;
 }
-export interface Cat extends Base {
+export interface Cat extends CatBase {
   name?: string;
+}
+export interface CatBase {
+  [k: string]: unknown;
 }
 `)
   })
@@ -518,8 +521,8 @@ export interface Cat extends Base {
       'a.json': {$ref: 'shared.json', definitions: {Unused: {enum: ['u']}}},
       'shared.json': object({x: {type: 'string'}}, {title: 'Shared'}),
     }
-    expect(await compile(files)).toContain('export type Unused = "u"')
-    expect(await compile(files, {unreachableDefinitions: false})).not.toContain('Unused')
+    expect(await compile(files, {unreachableDefinitions: true})).toContain('export type Unused = "u"')
+    expect(await compile(files)).not.toContain('Unused')
   })
 
   test('names types after folders that start with a digit', async () => {

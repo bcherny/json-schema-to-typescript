@@ -59,7 +59,7 @@ function show(response: Response) {
   $('allow').hidden = !host
   if ('isOpenAPI' in response) {
     isOpenAPI = response.isOpenAPI
-    showOptions(_ => _.forOpenAPI !== undefined)
+    showOptions('additionalProperties')
   }
   $('output').classList.toggle('stale', Boolean(problem))
   if (host) {
@@ -288,7 +288,7 @@ const controls = OPTIONS.map(option => {
   control.element.addEventListener('change', () => {
     const value = control.get()
     const {[option.key]: _, ...others} = options
-    const isDefault = value === option.default && option.forOpenAPI === undefined
+    const isDefault = value === option.default && option.key !== 'additionalProperties'
     options = value === undefined || isDefault ? others : {...others, [option.key]: value}
     update()
   })
@@ -319,9 +319,9 @@ function createControl({key, default: standard, choices}: Option): {
   return {element, get: () => element.checked, set: value => (element.checked = Boolean(value))}
 }
 
-function showOptions(isShown: (option: Option) => boolean = () => true) {
-  for (const {option, control} of controls.filter(_ => isShown(_.option))) {
-    const standard = (isOpenAPI ? option.forOpenAPI : undefined) ?? option.default
+function showOptions(only?: string) {
+  for (const {option, control} of controls.filter(_ => only === undefined || _.option.key === only)) {
+    const standard = option.key === 'additionalProperties' ? !isOpenAPI : option.default
     control.set(options[option.key] ?? standard)
   }
 }

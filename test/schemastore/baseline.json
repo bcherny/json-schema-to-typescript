@@ -14,7 +14,7 @@
     "timeout": 0,
     "valid instances rejected": 5,
     "valid instances": 2649,
-    "invalid instances accepted": 529,
+    "invalid instances accepted": 530,
     "invalid instances": 1890
   },
   "groups": {
@@ -512,7 +512,7 @@
     "schemastore/haijun-turborepo": [0,1,0,0],
     "schemastore/haijun-voice": [0,1,0,0],
     "schemastore/hammerkit": [0,1,0,1],
-    "schemastore/hatch": [0,15,2,8],
+    "schemastore/hatch": [0,15,3,8],
     "schemastore/helmfile": [0,5,0,1],
     "schemastore/heloisa-marketplace": [0,0,0,0],
     "schemastore/hemtt-0.6.2": [0,2,0,0],

@@ -189,7 +189,7 @@ export function nameOf(
  */
 type EdgeCallback<T> = (to: T, index: number, param: TInterfaceParam | undefined, isPattern: boolean) => void
 
-export function eachEdge(ast: AST, visit: EdgeCallback<AST>): void {
+function eachEdge(ast: AST, visit: EdgeCallback<AST>): void {
   const visitList = (list: AST[]) => list.forEach((to, index) => visit(to, index, undefined, false))
   switch (ast.type) {
     case 'ARRAY':
@@ -383,34 +383,25 @@ function isUse(param: TInterfaceParam | undefined): boolean {
  * @param reserved the names of all definitions of the document, used or not: no type is named after its place, or
  * after the key of a property, by one. (Except an `enum` that is the same as the definition: see `definitionNames`)
  * @param isSet whether several files are compiled together, so that each has an `enum` of its own for others to import
- * @param hasOthers whether other files may refer to a definition that this one doesn't use
  * @returns `definitions`, those that turned out to be the same type as another replaced by it
  */
-export function assignNames(
-  root: AST,
-  definitions: AST[],
-  reserved: ReservedNames,
-  isSet: boolean,
-  hasOthers = isSet,
-): AST[] {
+export function assignNames(root: AST, definitions: AST[], reserved: ReservedNames, isSet: boolean): AST[] {
   const roots = [root, ...definitions]
   let graph = new Graph(roots)
   nameDefinitions(graph.types)
   labelPlainTypes(root, graph)
-  const merged = mergeSameTypes(root, roots, graph, isSet, hasOthers)
+  const merged = mergeSameTypes(root, roots, graph, isSet)
   if (merged !== roots) {
     graph = new Graph(merged)
   }
   const places = findPlaces(root, graph)
   const named = graph.types.filter(hasStandaloneName).map(ast => ({ast, place: places[graph.numberOf(ast)]!}))
   const taken = new Set<string>()
-  const givenToNone = new Set<string>()
   for (const areUsed of [true, false]) {
     settleClaims(
       root,
       named.filter(_ => graph.isUsed[graph.numberOf(_.ast)] === areUsed),
       taken,
-      givenToNone,
       reserved,
     )
   }
@@ -600,7 +591,7 @@ function isConstant(ast: AST): boolean {
 ////////////////////////////////////////////     types that are the same
 
 /** Replaces types that ask for the same name and are the same by one of them. Returns what `roots` became. */
-function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean, hasOthers: boolean): AST[] {
+function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean): AST[] {
   const {types} = graph
   const namesakes = groupBy(types.filter(hasStandaloneName), _ => _.standaloneName)
   const groups = [...namesakes.values()].filter(_ => _.length > 1)
@@ -671,10 +662,6 @@ function mergeSameTypes(root: AST, roots: AST[], graph: Graph, isSet: boolean, h
         keepDefinitions(kept, all)
       }
       kept.mergedSources = sources
-      kept.usedSources =
-        !hasOthers && areUsed && same.every(_ => _.source && !_.isSourceUnknown)
-          ? same.flatMap(_ => _.source!)
-          : undefined
       kept.isSourceUnknown = all.some(_ => !_.source || _.isSourceUnknown)
       kept.mergedOrigins = [...new Set(all.map(_ => _.externalOrigin))]
       for (const ast of all.filter(_ => _ !== kept)) {
@@ -1172,16 +1159,11 @@ function rankByOwnKey({naming}: AST, name: string): number | undefined {
   return origin && typeName(origin.key) === name ? (origin.file !== undefined ? 4 : 2) : undefined
 }
 
-/**
- * @param taken names that others have; those given here are added
- * @param givenToNone names that others had the same claim to, so that none of them has it: only a definition with that
- * key does. Those that are given to none here are added
- */
+/** @param taken names that others have; those given here are added */
 function settleClaims(
   root: AST,
   types: Pick<Claim, 'ast' | 'place'>[],
   taken: Set<string>,
-  givenToNone: Set<string>,
   reserved: ReservedNames,
 ): void {
   const claims = types.map(({ast, place}): Claim => ({
@@ -1205,11 +1187,10 @@ function settleClaims(
       const isTaken = taken.has(name)
       // A definition may yet come to use, or be declared
       const isAllowed = ({ast, at, rank}: Claim) =>
+        (at === 0 && rank !== BY_KEY) ||
+        !reserved.has(name) ||
         typeName(ast.naming?.definitionKey) === name ||
-        (!givenToNone.has(name) &&
-          ((at === 0 && rank !== BY_KEY) ||
-            !reserved.has(name) ||
-            (at === 0 && ast.type === 'ENUM' && reserved.get(name)!.has(membersOfEnum(ast)))))
+        (at === 0 && ast.type === 'ENUM' && reserved.get(name)!.has(membersOfEnum(ast)))
       if (claimants.length > 1 || contested.has(name) || isTaken || !claimants.every(isAllowed)) {
         claimants.filter(_ => _.at === 0).forEach(_ => (_.names = namesByPlace(_.ast, _.place)))
       }
@@ -1250,7 +1231,6 @@ function settleClaims(
       taken.add(name)
     }
   })
-  contested.forEach(_ => taken.has(_) || givenToNone.add(_))
   numbered.sort((a, b) => comparePlaces(a.place, b.place))
   const lastNumbers = new Map<string, number>()
   for (const {ast, names, at} of numbered) {
