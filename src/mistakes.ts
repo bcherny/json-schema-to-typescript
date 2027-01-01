@@ -586,11 +586,8 @@ export function hasNoKeywords(schema: unknown): boolean {
   )
 }
 
-/**
- * Whether an input is an OpenAPI document of which nothing is typed. OpenAPI 2 (Swagger) keeps its schemas in
- * `definitions`, so the option `unreachableDefinitions` declares them.
- */
-export function isUntypedOpenAPI(input: unknown, unreachableDefinitions = false): boolean {
+/** Whether an input is an OpenAPI document whose endpoints get no types. OpenAPI 2 (Swagger) keeps its schemas in `definitions` */
+export function isUntypedOpenAPI(input: unknown): boolean {
   if (!isPlainObject(input)) {
     return false
   }
@@ -603,5 +600,5 @@ export function isUntypedOpenAPI(input: unknown, unreachableDefinitions = false)
     return hasNoKeywords(input)
   }
   // YAML reads an unquoted `swagger: 2.0` as a number
-  return ['string', 'number'].includes(typeof swagger) && !unreachableDefinitions && hasNoKeywords(rest)
+  return ['string', 'number'].includes(typeof swagger) && hasNoKeywords(rest)
 }

@@ -72,12 +72,14 @@ interface Union {
  * `{a: string; [k: string]: unknown}` would open a closed object. What a `then` says beyond that is left out, so the type is
  * wider than the schema there.
  *
+ * `{dependentSchemas: {card: S}}` is read as `{if: {required: ['card']}, then: S}`.
+ *
  * Returns the change, as the schemas have to be read before `applyNots` changes them.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2
  */
 export function readConditions(rootSchema: Schema, schemas: Schema[], options: Options): (() => void) | undefined {
-  const conditional = new Set(schemas.filter(_ => _.if !== undefined))
+  const conditional = new Set(schemas.filter(_ => _.if !== undefined || dependentsOf(_).length))
   if (!conditional.size) {
     return undefined
   }
@@ -164,6 +166,7 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
     const isJustHolder =
       members.length > 0 &&
       schema.if === undefined &&
+      !dependentsOf(schema).length &&
       listOf(allOf).length + (anyOf ? 1 : 0) + (oneOf ? 1 : 0) === 1 &&
       Object.keys(schema).every(_ => MAY_HOLD_ONE.has(_) || !STRUCTURAL_KEYWORDS.has(_))
     hold(schema, members, !isJustHolder)
@@ -173,7 +176,7 @@ function findAlone(schemas: Schema[]): (schema: Schema) => boolean {
     for (const [keyword, holds] of SCHEMA_HOLDING_KEYWORDS) {
       if (schema[keyword] !== undefined && !HELD_OTHERWISE.has(keyword)) {
         const held: unknown = holds === 'schemaMap' ? Object.values(schema[keyword] ?? {}) : schema[keyword]
-        hold(schema, held, members.length > 0 && keyword !== 'then' && keyword !== 'else')
+        hold(schema, held, members.length > 0 && !BRANCHES.has(keyword))
       }
     }
     if (schema.extends !== undefined) {
@@ -208,6 +211,7 @@ function isUntyped(schema: Schema): boolean {
 }
 
 const MAY_HOLD_ONE = new Set(['allOf', 'anyOf', 'oneOf', 'type'])
+const BRANCHES = new Set<string>(['then', 'else', 'dependentSchemas', 'dependencies'])
 const HELD_OTHERWISE = new Set<string>([
   ...['allOf', 'anyOf', 'oneOf', 'properties', 'extends'],
   ...['definitions', '$defs', 'if', 'not'], // (these don't add to the type of the schema)
@@ -220,10 +224,12 @@ function everythingIn(schema: Schema): Set<Schema> {
   return all
 }
 
-/** The schemas, their members, and what is in their `then` and `else`, at any depth */
+/** The schemas, their members, and what is in their `then`, `else` and `dependentSchemas`, at any depth */
 function withBranches(schemas: Iterable<Schema>): Set<Schema> {
   const all = new Set(schemas)
-  all.forEach(_ => [...membersOf(_), ...listOf([_.then, _.else])].forEach(_ => all.add(_)))
+  all.forEach(_ =>
+    [...membersOf(_), ...listOf([_.then, _.else, ...dependentsOf(_).map(([, one]) => one)])].forEach(_ => all.add(_)),
+  )
   return all
 }
 
@@ -312,7 +318,8 @@ function findUnions(
     const news = new Set<string>()
     for (const state of states) {
       const demands: Demands = {required: new Set(), allowed: [], excluded: new Set(), properties: new Map()}
-      if (!relevant(state).every(_ => readDemands(branchOf(_, key, state, patterns), key, state, demands, patterns))) {
+      const branches = relevant(state).flatMap(_ => branchesOf(_, key, state, patterns))
+      if (!branches.every(_ => readDemands(_, key, state, demands, patterns))) {
         continue // (no object is in this state)
       }
       const isNews = (_: string) => _ !== key && (declared(_).length > 0 || canHaveOthers)
@@ -484,7 +491,7 @@ function groupByState(conditions: Schema[], key: string, states: State[]): (stat
   for (const condition of conditions) {
     const tested = (condition.if as Schema | undefined)?.properties?.[key] as Schema | undefined
     const values = !isPlainObject(tested) ? undefined : 'const' in tested! ? [tested.const] : tested!.enum
-    if (condition.else === undefined && Array.isArray(values)) {
+    if (condition.else === undefined && Array.isArray(values) && !dependentsOf(condition).length) {
       new Set([...values, null, PRESENT, ABSENT]).forEach(_ => byState.get(_)?.push(condition))
     } else {
       always.push(condition)
@@ -493,17 +500,28 @@ function groupByState(conditions: Schema[], key: string, states: State[]): (stat
   return state => [...always, ...byState.get(state)!]
 }
 
-/** The properties that the `if`s in `schema` are about */
+/** The schemas that count if a property is there, by its name. Up to draft 7 the keyword is `dependencies` */
+function dependentsOf({dependencies, dependentSchemas}: Schema): [name: string, schema: unknown][] {
+  return [dependencies, dependentSchemas].flatMap(_ =>
+    isPlainObject(_) ? Object.entries(_!).filter(([, one]) => !Array.isArray(one)) : [],
+  )
+}
+
+/** The properties that the `if`s and `dependentSchemas` in `schema` are about */
 function keysIn(schema: Schema): Set<string> {
   const tested = new Set<unknown>()
   const branches = new Set<unknown>([schema])
+  const keys = new Set<string>()
   for (const one of branches) {
     if (isPlainObject(one)) {
       tested.add((one as Schema).if)
       ;[(one as Schema).then, (one as Schema).else, ...listOf((one as Schema).allOf)].forEach(_ => branches.add(_))
+      for (const [name, dependent] of dependentsOf(one as Schema)) {
+        keys.add(name)
+        branches.add(dependent)
+      }
     }
   }
-  const keys = new Set<string>()
   for (const one of tested) {
     if (isPlainObject(one)) {
       const {not, properties, required} = one as Schema
@@ -517,10 +535,13 @@ function keysIn(schema: Schema): Set<string> {
 
 const NO_PROPERTIES = {}
 
-/** The `then` or the `else` of `schema`, if it is certain which one counts */
-function branchOf(schema: Schema, key: string, state: State, patterns: Patterns): unknown {
+/** The `then` or the `else` of `schema`, if it is certain which one counts, and its `dependentSchemas` for the `key` */
+function branchesOf(schema: Schema, key: string, state: State, patterns: Patterns): unknown[] {
   const isMet = schema.if === undefined ? undefined : isValid(schema.if, state, patterns, key)
-  return isMet === undefined ? undefined : isMet ? schema.then : schema.else
+  return [
+    isMet === undefined ? undefined : isMet ? schema.then : schema.else,
+    ...(state === ABSENT ? [] : dependentsOf(schema).flatMap(([name, one]) => (name === key ? [one] : []))),
+  ]
 }
 
 /** Adds what `schema` requires of an object where `key` is in that `state`. Returns whether there can be one */
@@ -558,7 +579,7 @@ function readDemands(
       demands.excluded.add(name)
     }
   }
-  return [...(Array.isArray(allOf) ? allOf : []), branchOf(schema as Schema, key, state, patterns)].every(_ =>
+  return [...(Array.isArray(allOf) ? allOf : []), ...branchesOf(schema as Schema, key, state, patterns)].every(_ =>
     readDemands(_, key, state, demands, patterns, seen),
   )
 }

@@ -130,6 +130,12 @@ export function validateOptions({
  */
 export const ForApi = Symbol('ForApi')
 
+/**
+ * The unused definitions that can't be parsed, which are then left out. It is only there without the option
+ * `unreachableDefinitions`: somebody who sets that wants to know what is wrong with them.
+ */
+export const LeftOut = Symbol('LeftOut')
+
 /** Whether these are the options for an OpenAPI document */
 export function isForApi(options: Partial<Options> & {[ForApi]?: boolean}): boolean {
   return options[ForApi] === true

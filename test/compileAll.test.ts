@@ -109,6 +109,24 @@ export interface Address {
     expect([...types.matchAll(/enum (\w+)/g)].map(_ => _[1])).toEqual(['E1', 'E2'])
   })
 
+  test('has the same defaults as the rest: a type for each definition, and any property for none listed', async () => {
+    const schemas = {
+      Person: object({}, {definitions: {Color: {enum: ['red']}, Bad: {type: 'strng'}}}),
+      Order: object({by: {$ref: 'Person'}}, {definitions: {Color: {enum: ['blue']}}}),
+    }
+    const types = `export interface Person {
+  [k: string]: unknown;
+}
+export interface Order {
+  by?: Person;
+}
+`
+    const colors = 'export type PersonColor = "red";\nexport type OrderColor = "blue";\n\n'
+    expect(await compile(schemas)).toBe(colors + types)
+    expect(await compile(schemas, {unreachableDefinitions: false})).toBe(types)
+    await expect(compile(schemas, {unreachableDefinitions: true})).rejects.toThrow('"strng" (at key "Bad"')
+  })
+
   test.each([undefined, '/tmp/x', 'https://example.com/v1'])('finds any name, with %p as cwd', async cwd => {
     const names = ['github/address', 'https://example.com/b.json', 'user:created', 'a@b+c,d', 'é x', 'x%y', 'App\\User']
     for (const external of [true, false]) {

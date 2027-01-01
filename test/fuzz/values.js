@@ -32,7 +32,7 @@ const OPTIONS = {
   strictIndexSignatures: true,
   undefinedOptionalProperties: true,
   unknownAny: false,
-  unreachableDefinitions: true,
+  unreachableDefinitions: false,
 }
 
 const check = typeChecker(ts)
@@ -116,7 +116,7 @@ async function tryCases(cases) {
     }
     for (const file in files) sources.set(`${n}/${file}`, files[file])
     const tried = Object.entries(valid).flatMap(([name, values]) => {
-      if (name && !one.options.unreachableDefinitions && !files['defs.ts']) return []
+      if (name && one.options.unreachableDefinitions === false && !files['defs.ts']) return []
       if (isChanged(name, one.schema)) return []
       const file = name && files['defs.ts'] ? 'defs' : 'out'
       // (in one file, the type can be named after the file it is from: `DefsNode`)

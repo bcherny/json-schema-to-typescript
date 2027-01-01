@@ -131,7 +131,7 @@ suite('a URL as the input', () => {
   })
 
   test('takes YAML without an extension', async () => {
-    expect(await compiled('/api')).toContain('export interface Pet {\n  name?: string;\n}')
+    expect(await compiled('/api')).toContain('export type Pet = {\n  name?: string;\n};')
     expect(await compiled('/flow.yaml')).toContain('  a?: string;')
   })
 

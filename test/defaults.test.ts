@@ -364,7 +364,7 @@ export interface Named {
       if: {properties: {mode: {const: 'a'}}},
       then: {properties: {port}},
     }
-    const output = await compile({...conditional, definitions} as JSONSchema, 'Root')
+    const output = await compile({...conditional, definitions} as JSONSchema, 'Root', {unreachableDefinitions: false})
     expect(output).toContain('@default 2\n')
     expect(output).not.toContain('@default 8080')
 
@@ -376,7 +376,9 @@ export interface Named {
       default: {properties: {y: {type: 'string'}}},
     }
     const map = {$ref: '#/definitions/Map', additionalProperties: {properties: beside}}
-    const combined = await compile({properties: {map}, definitions} as JSONSchema, 'Root')
+    const combined = await compile({properties: {map}, definitions} as JSONSchema, 'Root', {
+      unreachableDefinitions: false,
+    })
     expect(combined.match(/@default .*/g)).toEqual(['@default 2', '@default {"max":1}'])
     expect(combined).toMatch(/default\?: {\s+x\?: string;\s+y\?: string;/)
   })

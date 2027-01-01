@@ -328,6 +328,17 @@ suite('json2ts with a config file', () => {
     await p.until(() => p.read('b.d.ts') === 'export type Id = string;\nexport type Count = number;\n')
   })
 
+  test('gives each definition in `schemas` a type, and says which one has none', () => {
+    const definitions = "{Color: {enum: ['red']}, Bad: {type: 'strng'}}"
+    const p = project({
+      'json2ts.config.ts': `export default {schemas: {Name: {type: 'string', definitions: ${definitions}}}, output: 'a.ts'}`,
+    })
+    const {status, stderr} = p.run([])
+    expect(status).toBe(0)
+    expect(p.read('a.ts')).toContain('export type Color = "red"')
+    expect(stderr).toContain('"Name" has definitions that get no type: "Bad"')
+  })
+
   test('works if the package is not installed in the project', () => {
     const p = project(SCHEMAS)
     rmSync(join(p.top, 'node_modules'), {recursive: true})

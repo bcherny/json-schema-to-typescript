@@ -29,7 +29,7 @@ const VARIANTS = {
   removeOptionalIfDefaultExists: {removeOptionalIfDefaultExists: true}, // on purpose: requires keys that have a default
   strictIndexSignatures: {strictIndexSignatures: true},
   undefinedOptionalProperties: {undefinedOptionalProperties: true},
-  unreachableDefinitions: {unreachableDefinitions: true},
+  'unreachableDefinitions=false': {unreachableDefinitions: false},
   'unknownAny=false': {unknownAny: false},
 
   // Combinations: options that change the same part of the output

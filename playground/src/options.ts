@@ -5,13 +5,26 @@ export interface Option {
   label: string
   /** Without `choices`, it is a boolean if this is, and else a number */
   default: boolean | number | string
+  /** The default for an OpenAPI document, if that is another one */
+  forOpenAPI?: boolean | string
   choices?: string[]
 }
 
 export const OPTIONS: Option[] = [
-  {key: 'additionalProperties', label: 'Allow properties that the schema doesn’t list', default: true},
-  {key: 'unreachableDefinitions', label: 'Include definitions that nothing uses', default: false},
-  {key: 'declarationStyle', label: 'Write objects as', default: 'interface', choices: ['interface', 'type']},
+  {
+    key: 'additionalProperties',
+    label: 'Allow properties that the schema doesn’t list',
+    default: true,
+    forOpenAPI: false,
+  },
+  {key: 'unreachableDefinitions', label: 'Include definitions that nothing uses', default: true},
+  {
+    key: 'declarationStyle',
+    label: 'Write objects as',
+    default: 'interface',
+    forOpenAPI: 'type',
+    choices: ['interface', 'type'],
+  },
   {key: 'inferStringEnumKeysFromValues', label: 'Write enums of strings as TypeScript enums', default: false},
   {key: 'enableConstEnums', label: 'Write TypeScript enums as const enum', default: true},
   {key: 'removeOptionalIfDefaultExists', label: 'Require properties that have a default', default: false},
@@ -29,7 +42,7 @@ export const OPTIONS: Option[] = [
 
 export type Value = Option['default']
 
-/** The ones that aren't at their default, by key. `additionalProperties` is there once it is set, as its default is `false` for an OpenAPI document */
+/** The ones that aren't at their default, by key. One with another default for OpenAPI documents is there once it is set */
 export type Options = Record<string, Value>
 
 /** What a link says an option is, or undefined for anything that it can't be */

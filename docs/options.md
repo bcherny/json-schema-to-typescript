@@ -4,12 +4,12 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 
 | key | type | default | description |
 |-|-|-|-|
-| additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Whether objects can have properties that the schema doesn't list, if the schema doesn't say. `true` adds `[k: string]: unknown` to the type. `false` only does so for schemas that say nothing about properties, such as `{"type": "object"}`, and for those where only an `if`, `then`, `else` or `dependentSchemas` names some property |
+| additionalProperties | boolean | `true`, or `false` for [OpenAPI](openapi.md) | Whether objects can have properties that the schema doesn't list, if the schema doesn't say. `true` adds `[k: string]: unknown` to the type. `false` only does so for schemas that name no properties, such as `{"type": "object"}`, and for those where only an `if`, `then`, `else` or `dependentSchemas` names some property |
 | bannerComment | string | a note not to edit the file, and `/* eslint-disable */` | The comment at the top of each file. On the command line, it can also be the path of a file that has it: `--bannerComment ./banner.txt` |
 | customName | `(schema, keyNameFromDefinition) => string \| undefined` | `undefined` | Returns the name for a type, or `undefined` for the usual name. `keyNameFromDefinition` is the schema's key in `definitions` (for a TypeScript enum elsewhere, the property's name), if it has one |
 | cwd | string | `process.cwd()`, or the input file's directory | The directory where the paths in a [`$ref`](https://json-schema.org/understanding-json-schema/structuring) start. For `compileFiles`, `filename` and `outputPath` start there too |
-| declarationStyle | `'interface' \| 'type'` | `'interface'` | Write objects as `interface B extends A {…}` or as `type B = A & {…}` |
-| declareExternallyReferenced | boolean | `true` | Include types from other files that the schema refers to. With `false`, import them yourself, for example in `bannerComment`, and compile the other files with `unreachableDefinitions: true` |
+| declarationStyle | `'interface' \| 'type'` | `'interface'`, or `'type'` for [OpenAPI](openapi.md) | Write objects as `interface B extends A {…}` or as `type B = A & {…}` |
+| declareExternallyReferenced | boolean | `true` | Include types from other files that the schema refers to. With `false`, import them yourself, for example in `bannerComment` |
 | enableConstEnums | boolean | `true` | Write TypeScript enums as [`const enum`](https://www.typescriptlang.org/docs/handbook/enums.html#const-enums) |
 | exportSchema | `boolean \| 'ajv'` | `false` | Also export the schema, as a constant: `PersonSchema` for the type `Person`. With `'ajv'`, it has the type that [Ajv](cli.md#check-data-while-your-program-runs) needs. With `validators`, `Person` works as [a tool for an AI model](validators.md#tools-for-ai-models). The output has to be a `.ts` file, not `.d.ts` |
 | formatTypes | `Record<string, string>` | `{}` | The TypeScript type for strings with a certain [`format`](https://json-schema.org/understanding-json-schema/reference/string#format). For example, `{'date-time': 'Date'}` (on the command line: `--formatTypes.date-time=Date`). A `tsType`, `enum` or `const` in the schema wins over this |
@@ -23,7 +23,7 @@ You don't have to set any of these. Pass them as flags on the [command line](cli
 | style | object | `{bracketSpacing: false, printWidth: 120, semi: true, singleQuote: false, tabWidth: 2, trailingComma: 'none', useTabs: false}` | The format of the output. These options work as in [Prettier](https://prettier.io/docs/options). So do `endOfLine`, `objectWrap` and `quoteProps`. Others have no effect |
 | undefinedOptionalProperties | boolean | `false` | Add `\| undefined` to optional properties, for projects with [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes) |
 | unknownAny | boolean | `true` | Write `unknown` instead of `any` where possible |
-| unreachableDefinitions | boolean | `false` | Also write types for the `definitions` and `$defs` that nothing in the schema uses |
+| unreachableDefinitions | boolean | `true` | Also write types for the `definitions` and `$defs` that nothing in the schema uses. If you don't set the option, `json2ts` leaves out those with a mistake, those whose name you import in the `bannerComment`, and those that TypeScript would refuse. With `true`, a mistake is an error |
 | validateFormats | boolean | depends on the schema | Whether validators check the `format` of a string, such as `date`. See [Formats](validators.md#formats) |
 | validators | boolean | `false` | Also generate functions that check data, such as `Person.parse(data)`. See [Validators](validators.md) |
 | $refOptions | object | `{}` | How to read other files and URLs that a schema refers to. See [below](#refs-to-other-files) |

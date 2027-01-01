@@ -417,6 +417,14 @@ export type ResourceList =
  * A date or partial date (e.g. just year or year + month). There is no time zone. The format is a union of the schema types gYear, gYearMonth and date.  Dates SHALL be valid dates.
  */
 export type Date = string;
+/**
+ * An OID represented as a URI
+ */
+export type Oid = string;
+/**
+ * A UUID, represented as a URI
+ */
+export type Uuid = string;
 
 /**
  * A financial tool for tracking value accrued for a particular purpose.  In the healthcare field, used to track charges for a patient, cost centers, etc.
@@ -52370,6 +52378,8 @@ exports[`typedMembersUnderParentType.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Str = string;
+
 export interface TypedMembersUnderParentType {
   integerUnderNumber?: number;
   numberUnderInteger?: number;
@@ -69920,6 +69930,17 @@ export type ResourceBaseExternal = ResourceBase & {
  * Resources without symbolic names
  */
 export type ResourcesWithoutSymbolicNames = Resource[];
+export type ProxyResourceBase = ARMResourceBase & {
+  /**
+   * Location to deploy resource to
+   */
+  location?: ResourceLocations;
+  [k: string]: unknown;
+};
+/**
+ * Kind of resource
+ */
+export type ResourceKind = string;
 
 /**
  * An Azure deployment template
@@ -272798,6 +272819,62 @@ export interface OutputCopy {
     | null;
   [k: string]: unknown;
 }
+export interface ResourceSku {
+  /**
+   * Name of the sku
+   */
+  name: string;
+  /**
+   * Tier of the sku
+   */
+  tier?: string;
+  /**
+   * Size of the sku
+   */
+  size?: string;
+  /**
+   * Family of the sku
+   */
+  family?: string;
+  /**
+   * Capacity of the sku
+   */
+  capacity?: number;
+  [k: string]: unknown;
+}
+/**
+ * Plan of the resource
+ */
+export interface ResourcePlan {
+  /**
+   * Name of the plan
+   */
+  name: string;
+  /**
+   * Plan promotion code
+   */
+  promotionCode?: string;
+  /**
+   * Name of the publisher
+   */
+  publisher?: string;
+  /**
+   * Name of the product
+   */
+  product?: string;
+  /**
+   * Version of the product
+   */
+  version?: string;
+  [k: string]: unknown;
+}
+export interface KeyVaultReference1 {
+  keyVault: {
+    id: string;
+  };
+  secretName: string;
+  secretVersion?: string;
+}
 "
 `;
 
@@ -272830,6 +272907,9 @@ exports[`patternProperties.singleOptimizable.ts 1`] = `
 
 export interface Single {
   [k: \`a\${string}\`]: unknown;
+}
+export interface User {
+  id: string;
 }
 "
 `;
@@ -274097,6 +274177,11 @@ export const enum StringEnum {
   b = "b",
   c = "c"
 }
+export const enum EnumFromDefinition {
+  a = "a",
+  b = "b",
+  c = "c"
+}
 "
 `;
 
@@ -274335,6 +274420,7 @@ exports[`customName.1.ts 1`] = `
  */
 
 export type CustomPrefixDefaa = unknown;
+export type CustomPrefixDefab = unknown;
 
 export interface FooTitle {
   propaaa?: CustomPrefixDefaa;
@@ -274393,6 +274479,7 @@ exports[`rootLevelRefToRefOnlyDefinition.ts 1`] = `
  */
 
 export type RootLevelRefToRefOnlyDefinition = string;
+export type Ref0 = string;
 "
 `;
 
@@ -274421,6 +274508,10 @@ export interface RootLevelRefWithNestedRef {
   [k: string]: unknown;
 }
 export interface Match {
+  [k: string]: unknown;
+}
+export interface Document {
+  match?: Match;
   [k: string]: unknown;
 }
 "
@@ -278892,6 +278983,9 @@ exports[`reservedWords.1.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Definitions = number;
+export type Properties = string;
+
 export interface ReservedWords1 {
   additionalProperties?: number[];
   definitions?: number;
@@ -278980,6 +279074,15 @@ exports[`refInPlaceOfSchemaList.inDocument.ts 1`] = `
  * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
  * and run json-schema-to-typescript to regenerate this file.
  */
+
+export type Base = {
+  id: string;
+} & {
+  createdAt?: number;
+};
+export type Scalar = string | number;
+export type Kind = "file" | "folder";
+export type Pair = [] | [string] | [string, boolean, ...unknown[]];
 
 export interface RefInPlaceOfSchemaListInDocument {
   record: {
@@ -279699,6 +279802,7 @@ exports[`unevaluatedProperties.applicators.ts 1`] = `
 export type Person = Base & {
   age?: number;
 };
+export type NamedWhenApiKey = unknown;
 
 export interface UnevaluatedPropertiesApplicators {
   ifThenElse?: (
@@ -280729,6 +280833,10 @@ export type Data =
   | HerokuPlatformAPIRelease
   | HerokuPlatformAPISpace;
 /**
+ * Items: unique identifier of app
+ */
+export type Id = string[];
+/**
  * add-on that created the drain
  */
 export type Addon = {
@@ -281447,6 +281555,36 @@ export interface HerokuSetupAPIAppSetup {
   [k: string]: unknown;
 }
 /**
+ * a buildpack override
+ */
+export interface BuildpackOverride {
+  /**
+   * location of the buildpack
+   */
+  url?: string;
+  [k: string]: unknown;
+}
+/**
+ * overrides of keys in the app.json manifest file
+ */
+export interface Overrides {
+  /**
+   * overrides the buildpacks specified in the app.json manifest file
+   */
+  buildpacks?: BuildpackOverride[];
+  /**
+   * overrides of the env specified in the app.json manifest file
+   */
+  env?: {
+    /**
+     * This interface was referenced by \`Overrides\`'s JSON-Schema definition
+     * via the \`patternProperty\` "^\\w+$".
+     */
+    [k: string]: string;
+  };
+  [k: string]: unknown;
+}
+/**
  * An app transfer represents a two party interaction for transferring ownership of an app.
  */
 export interface HerokuPlatformAPIAppTransfer {
@@ -281812,6 +281950,15 @@ export interface HerokuPlatformAPIBuildpackInstallations {
   [k: string]: unknown;
 }
 /**
+ * Properties to update a buildpack installation
+ */
+export interface BuildpackInstallationUpdate {
+  /**
+   * location of the buildpack for the app. Either a url (unofficial buildpacks) or an internal urn (heroku official buildpacks).
+   */
+  buildpack: string;
+}
+/**
  * A collaborator represents an account that has been given access to an app on Heroku.
  */
 export interface HerokuPlatformAPICollaborator {
@@ -281888,6 +282035,16 @@ export interface HerokuPlatformAPIConfigVars {
    * via the \`patternProperty\` "^\\w+$".
    */
   [k: string]: string;
+}
+/**
+ * hash of config vars
+ */
+export interface ConfigVarConfigVars {
+  /**
+   * This interface was referenced by \`ConfigVarConfigVars\`'s JSON-Schema definition
+   * via the \`patternProperty\` "^\\w+$".
+   */
+  [k: string]: string | null;
 }
 /**
  * A credit represents value that will be used up before further charges are assigned to an account.
@@ -282077,6 +282234,16 @@ export interface HerokuPlatformAPIDyno {
   [k: string]: unknown;
 }
 /**
+ * custom environment to add to the dyno config vars
+ */
+export interface Env {
+  /**
+   * This interface was referenced by \`Env\`'s JSON-Schema definition
+   * via the \`patternProperty\` "^\\w+$".
+   */
+  [k: string]: string;
+}
+/**
  * An event represents an action performed on another API resource.
  */
 export interface HerokuPlatformAPIEvent {
@@ -282260,6 +282427,23 @@ export interface HerokuPlatformAPIFormation {
    */
   updated_at?: string;
   [k: string]: unknown;
+}
+/**
+ * Properties to update a process type
+ */
+export interface FormationUpdate {
+  /**
+   * number of processes to maintain
+   */
+  quantity?: number;
+  /**
+   * dyno size (default: "standard-1X")
+   */
+  size?: string;
+  /**
+   * type of process to maintain
+   */
+  type: string;
 }
 /**
  * An inbound-ruleset is a collection of rules that specify what hosts can or cannot connect to an application.
@@ -282476,6 +282660,14 @@ export interface HerokuPlatformAPISpace {
  * Filters are special endpoints to allow for API consumers to specify a subset of resources to consume in order to reduce the number of requests that are performed.  Each filter endpoint endpoint is responsible for determining its supported request format.  The endpoints are over POST in order to handle large request bodies without hitting request uri query length limitations, but the requests themselves are idempotent and will not have side effects.
  */
 export interface HerokuPlatformAPIFilters {
+  [k: string]: unknown;
+}
+export interface Filter {
+  in?: In;
+  [k: string]: unknown;
+}
+export interface In {
+  id?: Id;
   [k: string]: unknown;
 }
 /**
@@ -284348,6 +284540,7 @@ export type Same = "a" | "b";
 export type DefinitionsLike = ("a" | "b")[];
 export type Like = Same[];
 export type Id = number;
+export type Id1 = string;
 
 export interface DefinitionsAndDefs {
   old?: Old;
@@ -285163,6 +285356,7 @@ exports[`anyRoot.refToValidationOnlyDefinition.ts 1`] = `
  */
 
 export type RefToValidationOnlyDefinition = unknown;
+export type Positive = unknown;
 "
 `;
 
@@ -285178,6 +285372,7 @@ exports[`anyRoot.definitionsOnly.ts 1`] = `
  * A bundle of definitions
  */
 export type DefinitionsOnly = unknown;
+export type Name = string;
 "
 `;
 
@@ -285514,6 +285709,8 @@ exports[`keywordNamedProperties.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Group = unknown;
+
 export interface KeywordNamedProperties {
   properties?: Settings;
   config?: {
@@ -285592,6 +285789,10 @@ export type Dog = Animal & {
 };
 export type Collar = "red" | "blue";
 export type ExternalCollar = "green" | "black";
+/**
+ * An animal with a home
+ */
+export type Pet = Animal;
 
 export interface PointerThroughComposedRef {
   dog?: Dog;
@@ -285664,6 +285865,15 @@ exports[`refInPlaceOfSchemaList.ofComposedRef.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Dog = Animal &
+  Tame & {
+    collar?: string;
+  };
+export type Pet = Tame;
+export type Hound = Pet & {
+  speed?: number;
+};
+
 export interface OfComposedRef {
   inDocument?: Tame;
   inOther?: Small;
@@ -285674,6 +285884,9 @@ export interface Tame {
 }
 export interface Small {
   size?: number;
+}
+export interface Animal {
+  age?: number;
 }
 "
 `;
@@ -285714,6 +285927,9 @@ export interface UserItems {
 export interface RolesItems {
   [k: string]: never;
 }
+export interface ColorsItems {
+  [k: string]: unknown;
+}
 
 export const enum EnumInArrayNamedLikeADefinitionUserItems {
   A = "a",
@@ -285738,6 +285954,8 @@ exports[`refToListInDefinitions.ts 1`] = `
  * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
  * and run json-schema-to-typescript to regenerate this file.
  */
+
+export type Status = "on" | "off";
 
 export interface RefToListInDefinitions {
   animal?: "cat" | "dog" | {items: [null]};
@@ -286197,6 +286415,10 @@ export interface RequiredNotAList {
   b?: string;
   [k: string]: unknown;
 }
+export interface B {
+  a: unknown;
+  [k: string]: unknown;
+}
 "
 `;
 
@@ -286358,6 +286580,7 @@ exports[`ref.dynamicRefAmbiguous.ts 1`] = `
 
 export type Strings = unknown[];
 export type Numbers = unknown[];
+export type List = unknown[];
 
 export interface Lists {
   strings?: Strings;
@@ -286429,6 +286652,7 @@ exports[`ref.id.ts 1`] = `
  */
 
 export type Sku = string;
+export type NotThisSku = boolean;
 
 export interface Order {
   item?: Item;
@@ -286464,6 +286688,7 @@ exports[`ref.idBesideRefDraft7.ts 1`] = `
  */
 
 export type Right = string;
+export type Wrong = number;
 
 export interface IdBesideRef {
   a?: Right;
@@ -286621,6 +286846,16 @@ export type Base = {
   a?: string;
   [k: string]: unknown;
 } | null;
+export type Extended1 = Base &
+  ({
+    b?: string;
+    [k: string]: unknown;
+  } | null);
+export type List1 = string[];
+/**
+ * Another name
+ */
+export type Alias1 = string[];
 
 export interface MergedInCycles {
   json?: Json;
@@ -287219,6 +287454,8 @@ exports[`layout.custom.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Color = "red" | "green" | "blue";
+
 export interface Layout {
   named?: Named;
   custom?: Record<string, () => void>;
@@ -287279,6 +287516,11 @@ export interface IntersectionMemberNumber5 {
 export interface IntersectionMemberNumber6 {
   m6?: string;
   [k: string]: unknown;
+}
+
+export const enum Level {
+  Low = "low",
+  One = 1
 }
 "
 `;
@@ -287376,6 +287618,8 @@ exports[`propertyNames.ts 1`] = `
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Day = "monday" | "tuesday" | "wednesday";
+
 export interface PropertyNames {
   typed?: {
     monday?: number;
@@ -287465,6 +287709,7 @@ exports[`unevaluatedItems.ts 1`] = `
  */
 
 export type Typed = [string, number, ...boolean[]];
+export type Typed1 = [] | [string] | [string, number, ...boolean[]];
 
 export interface UnevaluatedItems {
   closed?: [string, number];
@@ -287491,6 +287736,8 @@ exports[`propertyNames.optionClosed.ts 1`] = `
  * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
  * and run json-schema-to-typescript to regenerate this file.
  */
+
+export type Day = "monday" | "tuesday" | "wednesday";
 
 export interface PropertyNamesClosed {
   typed?: {
@@ -287922,7 +288169,15 @@ export interface DependentRequired {
     address?: string;
     [k: string]: unknown;
   };
-  schema?: {
+  schema?: (
+    | {
+        card: number;
+        address: string;
+      }
+    | {
+        card?: never;
+      }
+  ) & {
     name?: string;
     card?: number;
     address?: string;
@@ -288394,6 +288649,8 @@ export type WithA = {
 } & {
   a: unknown;
 };
+export type Not1 = unknown;
+export type Pattern = unknown;
 
 export interface Not {
   nothing?: never;
@@ -288778,6 +289035,15 @@ export type Field = (
   label?: string;
   [k: string]: unknown;
 };
+
+export interface Input {
+  placeholder?: string;
+  [k: string]: unknown;
+}
+export interface Dropdown {
+  options: string[];
+  [k: string]: unknown;
+}
 "
 `;
 
@@ -289271,6 +289537,9 @@ export interface PlainObjects {
       }
     | string;
   noProperties?: {
+    [k: string]: unknown;
+  };
+  noPropertiesClosed?: {
     [k: string]: never;
   };
   closed?: {
@@ -289514,6 +289783,18 @@ export type Server = {
 } & {
   [k: string]: unknown;
 };
+export type Labels = (
+  | {
+      color?: string;
+      name: string;
+    }
+  | {
+      name?: never;
+    }
+) & {
+  name?: string;
+  [k: string]: unknown;
+};
 export type Payment = (
   | {
       card?: never;
@@ -289575,12 +289856,9 @@ export type Evaluated = (
 ) & {
   name?: string;
 };
+export type Condition = unknown;
 
 export interface Shortcut {
-  [k: string]: unknown;
-}
-export interface Labels {
-  name?: string;
   [k: string]: unknown;
 }
 export interface Limits {
@@ -289637,6 +289915,111 @@ export interface Values {
     x?: string;
     [k: string]: unknown;
   }[];
+}
+"
+`;
+
+exports[`dependentSchemas.ts 1`] = `
+"/* eslint-disable */
+/**
+ * This file was automatically generated by json-schema-to-typescript.
+ * DO NOT MODIFY IT BY HAND. Instead, modify the source JSONSchema file,
+ * and run json-schema-to-typescript to regenerate this file.
+ */
+
+export type Excludes = (
+  | {
+      name?: never;
+      card: number;
+    }
+  | {
+      card?: never;
+    }
+) & {
+  name?: string;
+  card?: number;
+  address?: string;
+};
+
+export interface DependentSchemas {
+  requires?: (
+    | {
+        card: number;
+        address: string;
+      }
+    | {
+        card?: never;
+      }
+  ) & {
+    name?: string;
+    card?: number;
+    address?: string;
+    [k: string]: unknown;
+  };
+  excludes?: Excludes;
+  adds?: (
+    | {
+        code: number;
+        card: number;
+      }
+    | {
+        card?: never;
+      }
+  ) & {
+    name?: string;
+    card?: number;
+    address?: string;
+    [k: string]: unknown;
+  };
+  several?: (
+    | {
+        card: number;
+        address: string;
+      }
+    | {
+        card?: never;
+      }
+  ) &
+    (
+      | {
+          address: string;
+          name: string;
+        }
+      | {
+          address?: never;
+        }
+    ) & {
+      name?: string;
+      card?: number;
+      address?: string;
+    };
+  definition?: (
+    | {
+        card: number;
+        address: string;
+      }
+    | {
+        card?: never;
+      }
+  ) & {
+    name?: string;
+    card?: number;
+    address?: string;
+    [k: string]: unknown;
+  };
+  ignored?: {
+    name?: string;
+    card?: number;
+    address?: string;
+    [k: string]: unknown;
+  };
+  undeclared?: {
+    [k: string]: unknown;
+  };
+}
+export interface WithAddress {
+  address: string;
+  [k: string]: unknown;
 }
 "
 `;

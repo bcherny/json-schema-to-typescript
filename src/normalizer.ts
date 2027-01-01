@@ -462,11 +462,12 @@ const onlyBases = memoize((rootSchema: LinkedJSONSchema): ReadonlySet<unknown> =
 /**
  * Keywords that say something about certain keys, or hold schemas or values that can. The option `additionalProperties:
  * false` closes an object that has one of them. A plain `{type: 'object'}` is typed as without the option: closed, it would
- * reject all values but `{}`, and with it every property that another member of an `allOf` has. (See `openConditionalObjects`
- * for `if` and the like.)
+ * reject all values but `{}`, and with it every property that another member of an `allOf` has. An empty `properties` says the
+ * same: https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1. (See `openConditionalObjects` for `if` and
+ * the like.)
  */
 const KEY_NAMING_KEYWORDS = [
-  ...['properties', 'unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not'],
+  ...['unevaluatedProperties', 'allOf', 'anyOf', 'oneOf', 'not'],
   ...['$ref', '$dynamicRef', '$recursiveRef'],
 ] as const
 

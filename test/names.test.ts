@@ -303,7 +303,7 @@ describe('names', () => {
       definitions: {Address: object('a')},
       properties: {home: {...object('a'), title: 'Address'}, server: address('b')},
     }
-    expect(await namesOf(schema)).toEqual(['Config', 'HomeAddress', 'ServerAddress'])
+    expect(await namesOf(schema, {unreachableDefinitions: false})).toEqual(['Config', 'HomeAddress', 'ServerAddress'])
     const options = {unreachableDefinitions: true}
     expect(await namesOf(schema, options)).toEqual(['Address', 'Config', 'HomeAddress', 'ServerAddress'])
     const {home} = schema.properties
@@ -333,6 +333,9 @@ describe('names', () => {
   test('a definition can be anything if nothing refers to it', async () => {
     const definitions = {Empty: null, Number: 5, List: [1], Names: {enum: ['a'], tsEnumNames: {a: 'A'}}}
     expect(await namesOf({properties: {a: object('a')}, definitions})).toEqual(['Config'])
+    expect(await namesOf({properties: {a: object('a')}, definitions}, {unreachableDefinitions: false})).toEqual([
+      'Config',
+    ])
     const meta: Record<string, unknown> = {}
     meta.self = {meta}
     expect(await namesOf({properties: {a: object('a')}, 'x-meta': meta})).toEqual(['Config'])
@@ -343,7 +346,7 @@ describe('names', () => {
       definitions: {HomeAddress: object('zz')},
       properties: {home: address('a'), server: address('b')},
     }
-    const names = await namesOf(schema)
+    const names = await namesOf(schema, {unreachableDefinitions: false})
     expect(names).not.toContain('HomeAddress')
     const types = await typesOf(schema, {unreachableDefinitions: true})
     expect(types.HomeAddress).toContain('  zz?: string;')
@@ -352,9 +355,9 @@ describe('names', () => {
 
   test('nor with a number', async () => {
     const either = {anyOf: [address('a'), address('b')]}
-    expect(await namesOf({properties: {either}, definitions: {EitherAddress1: object('c')}})).not.toContain(
-      'EitherAddress1',
-    )
+    const schema = {properties: {either}, definitions: {EitherAddress1: object('c')}}
+    expect(await namesOf(schema, {unreachableDefinitions: false})).not.toContain('EitherAddress1')
+    expect((await typesOf(schema)).EitherAddress1).toContain('  c?: string;')
   })
 
   test('nor by the key of its property', async () => {
@@ -387,7 +390,7 @@ describe('names', () => {
   test('nested definitions make no other type of the one they are in', async () => {
     const a = {...address('x'), definitions: {Inner: object('i', {title: 'Inner'})}}
     const schema = {properties: {a, b: address('x')}}
-    expect(await namesOf(schema)).toEqual(['Address', 'Config'])
+    expect(await namesOf(schema, {unreachableDefinitions: false})).toEqual(['Address', 'Config'])
     expect(await namesOf(schema, {unreachableDefinitions: true})).toEqual(['Address', 'Config', 'Inner'])
   })
 
@@ -1219,9 +1222,11 @@ describe('names', () => {
         const extra = {[random(seed)(['extra', 'home', 'homeAddress'])]: object('unlike', {title: 'Address'})}
         const edited = {...schema, properties: {...extra, ...schema.properties}}
         const after = await typesOf(edited)
-        // A name may go, so that code which imports it stops compiling. It never comes to mean another type
+        const inUse = await typesOf(schema, {unreachableDefinitions: false})
+        // A name may go, so that code which imports it stops compiling. It never comes to mean another type.
+        // (that of a definition which nothing refers to may, as types in use come first)
         for (const [name, lines] of Object.entries(before)) {
-          if (name !== 'Config' && after[name]) {
+          if (name !== 'Config' && inUse[name] && after[name]) {
             expect(after[name].filter(_ => _.includes('unlike'))).toEqual([])
             const shape = (_: string) => _.replace(/\b[A-Z]\w*/g, 'Name')
             expect(after[name].map(shape).sort()).toEqual(lines.map(shape).sort())
@@ -1314,6 +1319,7 @@ describe('names of items that would be written many times', () => {
     const definitions = {ConfigFriendsItem: item('a')}
     expect(await namesOf({properties: {friends: list(item('name'))}, definitions})).toEqual([
       'Config',
+      'ConfigFriendsItem',
       'ConfigFriendsItem1',
     ])
   })
