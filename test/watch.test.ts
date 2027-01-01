@@ -171,7 +171,8 @@ suite('--watch', () => {
   })
 
   test('brings types up to date once a URL in a $ref works again', async () => {
-    const serve = (port = 0) => Bun.serve({port, hostname: '127.0.0.1', fetch: () => new Response(schema('string', 'X'))})
+    const serve = (port = 0) =>
+      Bun.serve({port, hostname: '127.0.0.1', fetch: () => new Response(schema('string', 'X'))})
     let server = serve()
     const {port} = server
     try {
