@@ -443,19 +443,18 @@ export class Watcher {
     }
     this.claimed.add(key)
     const before = this.compiled.get(key)
-    const isSame =
-      before !== undefined &&
-      !(before.isOnline && before.error !== undefined && this.hasChanged(before)) &&
-      [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
+    const isUnchanged =
+      before !== undefined && [...before.read].every(([file, fingerprint]) => this.fingerprint(file) === fingerprint)
+    const isSame = isUnchanged && !(before.isOnline && before.error !== undefined && this.hasChanged(before))
     const compiled = isSame ? before : await this.compileAgain(files, options, compile, isOnline)
+    // (at a URL, much can change that no type depends on, such as the time)
+    const isSameResult = !!before && 'result' in before && 'result' in compiled && before.result === compiled.result
+    const isSameOnline = isSameResult && files.some(_ => this.pages.has(pageKey(_)))
+    this.isBehind ||= !isUnchanged && !isSameOnline
     if (compiled.isOnline && before?.isErrorTold && String(before.error) === String(compiled.error)) {
       compiled.isErrorTold = true // it was only tried again
     } else {
-      // (at a URL, much can change that no type depends on, such as the time)
-      const isSameResult = !!before && 'result' in before && 'result' in compiled && before.result === compiled.result
-      if (!isSame && !(isSameResult && files.some(_ => this.pages.has(pageKey(_))))) {
-        this.isAnyDifferent = this.isBehind = true
-      }
+      this.isAnyDifferent ||= !isSame && !isSameOnline
     }
     this.used.set(key, compiled)
     if (compiled.error !== undefined) {

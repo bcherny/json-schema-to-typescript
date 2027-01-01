@@ -160,6 +160,16 @@ suite('--watch', () => {
     await p.types('types/a.d.ts', 'number')
   })
 
+  test('brings types up to date after a change to a schema that has the same error as before', async () => {
+    const broken = (title: string) => JSON.stringify({title, properties: {x: {$ref: 'http://localhost:1/x.json'}}})
+    const p = project({'schemas/a.json': broken('A'), 'schemas/b.json': schema('string')})
+    await p.start('-i', 'schemas', '-o', 'types')
+    await Bun.sleep(400)
+    p.write('types/b.d.ts', 'older types')
+    p.write('schemas/a.json', broken('B'))
+    await p.types('types/b.d.ts', 'string')
+  })
+
   test('follows files that a $ref leads to, also if they are missing', async () => {
     const p = project({
       'schemas/a.json': '{"title": "A", "properties": {"b": {"$ref": "../shared/b c.json"}}}',
