@@ -1384,17 +1384,15 @@ suite('files', () => {
       expect(api).toContain('export interface paths {')
     }))
 
-  test('a schema file with an empty list of properties has the same type everywhere', async () => {
-    const schemas = {Pet: {type: 'object', properties: {meta: {$ref: './meta.json'}}}}
-    const api = {openapi: '3.1.1', info: {title: 'a', version: '1'}, paths: {}, components: {schemas}}
-    const meta = {title: 'Meta', type: 'object', properties: {}}
-    await withFiles({'api.json': JSON.stringify(api), 'meta.json': JSON.stringify(meta)}, async dir => {
-      const files = ['api', 'meta'].map(_ => ({
-        filename: join(dir, `${_}.json`),
-        outputPath: join(dir, 'out', `${_}.ts`),
-      }))
-      const [output] = await compileFiles(files, {additionalProperties: false, bannerComment: ''})
-      expect(output).toMatch(/import type \{.*\bMeta\b.*\} from ".\/meta.js"/)
+  test('an empty list of properties is none in the files of an API too', async () => {
+    const responses = {
+      200: {description: '', content: {'application/json': {schema: {type: 'object', properties: {}}}}},
+    }
+    const api = {openapi: '3.1.1', info: {title: 'a', version: '1'}, paths: {'/a': {$ref: './a.json'}}}
+    await withFiles({'api.json': JSON.stringify(api), 'a.json': JSON.stringify({get: {responses}})}, async dir => {
+      const files = ['api', 'a'].map(_ => ({filename: join(dir, `${_}.json`), outputPath: join(dir, 'out', `${_}.ts`)}))
+      const [output] = await compileFiles(files, {bannerComment: ''})
+      expect(output).toMatch(/"application\/json": \{\s+\[k: string\]: unknown;/)
     })
   })
 })
