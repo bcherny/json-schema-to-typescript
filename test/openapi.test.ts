@@ -827,6 +827,20 @@ suite('discriminators', () => {
     expect(output).not.toMatch(/"(Car|Bike)";/)
   })
 
+  test.each([
+    {allOf: [REF('Kind')], properties: {}},
+    {...REF('Kind'), additionalProperties: {}},
+    {enum: ['Car', 'Bike'], properties: {}},
+  ])('an empty list of properties makes it no object: %j', async kind => {
+    const output = await typesOf({
+      Kind: {type: 'string'},
+      Base: {type: 'object', properties: {kind}, discriminator: {propertyName: 'kind'}},
+      Car: {allOf: [REF('Base'), {type: 'object', properties: {wheels: {type: 'number'}}}]},
+      Bike: {allOf: [REF('Base')]},
+    })
+    expect(declarationOf(output, 'Car')).toContain('kind: "Car";')
+  })
+
   test('one that can be a string among others has values', async () => {
     const output = await typesOf({
       Kind: {type: 'string'},

@@ -477,11 +477,11 @@ function canBeText(
   }
   const isText = (_: unknown) => canBeText(_, follow, new Set([...passed, node]))
   const {type, allOf, oneOf, anyOf} = node
-  // (without a `type`, these make it an object or a list)
+  // (without a `type`, these make it an object or a list, but tools also write empty ones that say nothing)
   const shapes = ['properties', 'patternProperties', 'additionalProperties', 'items', 'prefixItems']
   const allowsText =
     type === undefined
-      ? !shapes.some(_ => typeof node[_] === 'object' && node[_] !== null)
+      ? Array.isArray(node.enum) || hasOwn(node, 'const') || !shapes.some(_ => Object.keys(node[_] ?? {}).length)
       : [type].flat().includes('string')
   return (
     allowsText &&

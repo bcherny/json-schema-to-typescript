@@ -185,10 +185,14 @@ function resolveTypeScript<T>(specifier: string, next: (specifier: string) => T,
 
 /** Whether the config, or what it imports, needs the hooks or the support for TypeScript that an older Node doesn't have */
 function isForNewerNode(error: unknown): boolean {
-  const {code} = (error ?? {}) as NodeJS.ErrnoException
+  if (nodeModule.registerHooks || !(error instanceof Error)) {
+    return false
+  }
+  const {code = '', message} = error as NodeJS.ErrnoException
   // (in some versions, the second is ERR_IMPORT_ASSERTION_TYPE_MISSING)
-  const isOfOlder = code === 'ERR_UNKNOWN_FILE_EXTENSION' || /^ERR_IMPORT_\w+_MISSING$/.test(code ?? '')
-  return isOfOlder && !nodeModule.registerHooks
+  const isOfOlder = /^Unknown file extension "\.[cm]?ts"/.test(message) || /^ERR_IMPORT_\w+_MISSING$/.test(code)
+  // (no version runs TypeScript of a package, and the hooks leave packages alone)
+  return isOfOlder && !/[\\/]node_modules[\\/]/.test(message)
 }
 
 /** The tags say nothing to users */
