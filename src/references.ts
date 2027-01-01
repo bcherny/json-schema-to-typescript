@@ -479,12 +479,10 @@ export async function linkReferences(
     if (!memberLocations.has(document.location)) {
       return undefined
     }
-    const named = members!.get(file) ?? members!.get(decodePercent(file))
-    if (named !== undefined) {
-      return named
-    }
     const location = pathOfFile(file, document)
-    return memberLocations.has(location) ? location : members!.get(resolveUri(file, uri) ?? file)
+    return memberLocations.has(location)
+      ? location
+      : (members!.get(file) ?? members!.get(decodePercent(file)) ?? members!.get(resolveUri(file, uri) ?? file))
   }
 
   /** Where the document is that a reference leads to, unless that is the one it is in */

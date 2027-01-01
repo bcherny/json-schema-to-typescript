@@ -123,6 +123,27 @@ export interface Address {
     }
   })
 
+  test('looks beside a schema first, as with files', async () => {
+    const other = object({zip: {type: 'string'}})
+    const schemas = {
+      'v1/order.json': object({a: {$ref: 'address.json'}}),
+      'v1/address.json': CITY,
+      'address.json': other,
+    }
+    expect(await compile(schemas)).toContain('a?: V1Address;')
+    const types = await compile({M: object({a: {$ref: 'C%23'}}), 'C#': CITY}, {cwd: 'file:///c:/x'})
+    expect(types).toContain('a?: C;')
+  })
+
+  test('takes no two names that lead to one file, and shows no secrets in URLs', async () => {
+    await expect(compile({'App\\User': CITY, 'App/User': {}})).rejects.toThrow('are the same name')
+    const url = 'https://me:secret@example.com/pet.json?token=abc'
+    expect(namesIn(await compile({[url]: CITY}))).toEqual(['Pet'])
+    const error = await compile({[url]: {type: 'nothing'} as object}).catch(String)
+    expect(error).toContain('pet.json')
+    expect(error).not.toMatch(/secret|abc/)
+  })
+
   test('names types after their schemas in the same way with any cwd', async () => {
     const schemas = Object.fromEntries(
       ['my person', 'user:created', 'App\\User'].map((name, i) => [
@@ -159,6 +180,8 @@ export interface Address {
     const customName: Options['customName'] = _ => (_.title ? `My${_.title}` : undefined)
     const types = await compile({a: object({}, {title: 'Title'}), b: CITY}, {customName})
     expect(namesIn(types)).toEqual(['B', 'MyTitle'])
+    const url = 'https://example.com/schemas/human.json'
+    expect(namesIn(await compile({P: object({}, {$id: url})}, {customName: _ => _.$id}))).toEqual(['Human'])
     const byId = await compile({Person: object({}, {$id: 'Human'})}, {customName: _ => _.$id})
     expect(namesIn(byId)).toEqual(['Human'])
   })

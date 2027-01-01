@@ -331,7 +331,8 @@ export async function compileToOneFile(filenames: string[], options: Partial<Opt
  * different types with the same name get names of their own.
  *
  * @param schemas by the names for their types, whatever `title` they have. A `$ref` in one can lead to another by that
- * name: `{$ref: 'Address'}`. Those to files start from `options.cwd`, by default the working directory
+ * name: `{$ref: 'Address'}`. For those to files, a schema counts as a file of that name in `options.cwd`, which is the
+ * working directory by default
  */
 export async function compileAll(
   schemas: Record<string, JSONSchema4 | JSONSchema6 | JSONSchema7 | InferredSchema | boolean>,
@@ -346,19 +347,23 @@ export async function compileAll(
   const copy = copyOptions(options)
   const cwd = copy.cwd ?? DEFAULT_OPTIONS.cwd
   const members = Object.entries(schemas).map(([name, schema]) => {
-    assertIsSchema(schema, name)
+    const shown = isWebAddress(name) ? withoutSecrets(name) : name
+    assertIsSchema(schema, shown)
     if (isOpenAPI(schema)) {
-      throw new UserError(`"${name}" is an OpenAPI document. Compile it by itself, with compile().`)
+      throw new UserError(`"${shown}" is an OpenAPI document. Compile it by itself, with compile().`)
     }
+    const file = locationIn(cwd, name)
     return {
-      name,
-      file: locationIn(cwd, name),
+      name: shown,
+      key: name,
+      file,
+      fileKey: keyOfPath(file),
       outputPath: '',
       schema: new ParsedContent(cloneDeepPlain(schema)),
       place: placeOfName(name),
     }
   })
-  assertDistinct(members, 'file', 'are the same name')
+  assertDistinct(members, 'fileKey', 'are the same name')
   if (!members.length) {
     return toModule([], [], [], withDefaults(copy))
   }
@@ -372,14 +377,16 @@ function locationIn(cwd: string, name: string): string {
       return new URL(name.replace(/#.*/, '')).href
     } catch {} // (it only looks like one)
   }
-  return isUrl(cwd)
+  const location = isUrl(cwd)
     ? new URL(`./${name.replace(/[%?#\\]/g, encodeURIComponent)}`, cwd.replace(/\/?$/, '/')).href
     : path.resolve(cwd, name)
+  // (Windows has the drive in either case, and `$ref`s lead to one spelling)
+  return location.replace(/^(file:\/\/\/)?[a-z]:(?=[\\/])/, _ => _.slice(0, -2) + _.slice(-2).toUpperCase())
 }
 
 /** See `Module`. The same on every system, so without `path` */
 function placeOfName(name: string): string[] {
-  const written = isWebAddress(name) ? decodePercent(name.replace(/#.*/, '')) : name
+  const written = isWebAddress(name) ? decodePercent(name.replace(/[?#].*/, '')) : name
   const parts = stripSchemaExtension(written).split('/').filter(Boolean)
   return parts.length ? parts : ['']
 }
@@ -388,7 +395,7 @@ function placeOfName(name: string): string[] {
 function nameSchemas(members: Member[]): NamedSchemas {
   const locations = new Map<string, string>()
   const ids = new Map<string, Set<string>>()
-  for (const {name, file, schema} of members) {
+  for (const {key: name = '', file, schema} of members) {
     const location = toLocation(file)
     locations.set(isWebAddress(name) ? name.replace(/#.*/, '') : name, location)
     const {$id, id} = Object(schema!.document) as JSONSchema6 & JSONSchema4
@@ -495,6 +502,8 @@ interface Member {
   outputPath: string
   /** If it isn't to be read from `file`. That only says then what `$ref`s are relative to, and what leads to it */
   schema?: ParsedContent
+  /** What the caller called it then. (`name` is without a password in a URL) */
+  key?: string
   /** What to name its types after then, as in `Module` */
   place?: string[]
 }

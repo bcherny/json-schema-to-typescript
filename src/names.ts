@@ -159,8 +159,8 @@ export function nameOf(
   // It may well return one of the others, which then is no more than that
   // (but a title that it returns is to be a name, also for a `string`)
   const given = schema[GivenName]
-  if (custom === $id && byId.name && given === undefined) {
-    return {...byId, source: sourceOfId}
+  if (custom === $id && byId.name) {
+    return {...byId, source: given === undefined ? sourceOfId : 'customName'}
   }
   let name = typeName(custom)
   if (name) {
