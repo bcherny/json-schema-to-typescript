@@ -240,6 +240,15 @@ export const KEYWORDS: Record<string, Tryout> = {
     },
     options: closed,
   },
+  dependentSchemas: {
+    schema: {
+      title: 'Payment',
+      type: 'object',
+      properties: {card: {type: 'string'}, address: {type: 'string'}},
+      dependentSchemas: {card: {required: ['address']}},
+    },
+    options: closed,
+  },
   'if, then, else': {
     schema: {
       title: 'Message',
