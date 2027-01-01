@@ -185,7 +185,8 @@ function resolveTypeScript<T>(specifier: string, next: (specifier: string) => T,
 
 /** Whether the config, or what it imports, needs the hooks or the support for TypeScript that an older Node doesn't have */
 function isForNewerNode(error: unknown): boolean {
-  if (nodeModule.registerHooks || !(error instanceof Error)) {
+  const canHook = nodeModule.registerHooks !== undefined
+  if (canHook || !(error instanceof Error)) {
     return false
   }
   const {code = '', message} = error as NodeJS.ErrnoException
