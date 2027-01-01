@@ -406,8 +406,10 @@ suite('json2ts --watch with a config file', () => {
 
     p.write('schemas/address.json', ADDRESS.replace('city', 'town'))
     await p.until(() => !!p.read('types/person.d.ts')?.includes('town'))
+    p.write('types/person.d.ts', 'older types')
     p.write('order.ts', "export const order = {type: 'number'}")
     await p.until(() => !!p.read('order.d.ts')?.includes('number'))
+    await p.until(() => !!p.read('types/person.d.ts')?.includes('town'))
     code(`{input: 'schemas', output: 'types', additionalProperties: false}, ${ORDER}`)
     await p.until(() => !p.read('types/person.d.ts')?.includes('[k: string]'))
 
