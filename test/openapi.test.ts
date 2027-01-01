@@ -565,8 +565,8 @@ suite('components', () => {
     }
     const output = await schemasOf(schemas)
     expect(declarationOf(output, 'Any')).toBe('export type Any = {\n  [k: string]: unknown;\n};')
-    expect(declarationOf(output, 'Untyped')).toBe('export interface Untyped {\n  [k: string]: unknown;\n}')
-    expect(declarationOf(output, 'None')).toBe('export interface None {\n  [k: string]: never;\n}')
+    expect(declarationOf(output, 'Untyped')).toBe('export type Untyped = {\n  [k: string]: unknown;\n};')
+    expect(declarationOf(output, 'None')).toBe('export type None = {\n  [k: string]: never;\n};')
     expect(declarationOf(output, 'Part')).toContain('a?: string;')
     expect(declarationOf(output, 'Either')).toBe('export type Either = string | number;')
     const code = `import type {components} from './api'\ntype Schemas = components['schemas']
