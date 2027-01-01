@@ -383,6 +383,18 @@ suite('command line', () => {
     expect(without.stdout).not.toContain('Pet')
   })
 
+  test('says which definitions it left out, and why', () => {
+    const definitions =
+      '{"Pet": {"properties": {"owner": {"$ref": "#/definitions/Owner"}}}, "Owner": {"type": "strng"}}'
+    const {status, stderr, stdout} = run([], '.', `{"type": "string", "definitions": ${definitions}}`)
+    expect(status).toBe(0)
+    expect(stderr).toContain('has a mistake in a definition that nothing uses: type must be')
+    expect(stderr).toContain('So there is no type for "Pet", "Owner"')
+    expect(stdout).not.toContain('Pet')
+    const without = run(['--no-unreachableDefinitions'], '.', `{"type": "string", "definitions": ${definitions}}`)
+    expect(without.stderr).toBe('')
+  })
+
   test('reads a Prettier config from a folder above the output', () =>
     withFiles({'a.json': '{"enum": ["b"]}'}, async dir => {
       const prettier = JSON.stringify(require.resolve('prettier').replace(/[\\/]prettier[\\/].*$/, ''))

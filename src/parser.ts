@@ -39,6 +39,7 @@ import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey
 import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
 import {LeftOut, whyOnlySimpleTypes} from './optionValidator'
+import type {LeftOutDefinitions} from './unused'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -257,7 +258,7 @@ export function parseUnreachableDefinitions(
 /** The definitions of `schema`, for the `unreachableDefinitions` option */
 function parseUnused(
   schema: NormalizedJSONSchema,
-  options: Options & {[LeftOut]?: Set<unknown>},
+  options: Options & {[LeftOut]?: LeftOutDefinitions},
   processed: Processed,
 ): {key: string; ast: AST}[] {
   const leftOut = options[LeftOut]
@@ -267,33 +268,16 @@ function parseUnused(
       return []
     }
     try {
-      const ast = parseUnreachableDefinition(value, key, options, processed)
-      if (!leftOut || !isEndless(ast)) {
-        return [{key, ast}]
-      }
-    } catch (e) {
+      return [{key, ast: parseUnreachableDefinition(value, key, options, processed)}]
+    } catch (error) {
       if (!leftOut) {
-        throw e
+        throw error
       }
+      // (what is parsed by now may refer to a part of it, so the caller starts again without it)
+      leftOut.set(value, {key, error})
+      return []
     }
-    // (what is parsed by now may refer to a part of it, so the caller starts again without it)
-    leftOut.add(value)
-    return []
   })
-}
-
-/** Whether a type is a member of itself, such as `type A = string | A`, which TypeScript refuses */
-function isEndless(ast: AST): boolean {
-  const members = new Set([ast])
-  for (const member of members) {
-    if (member.type === 'UNION' || member.type === 'INTERSECTION') {
-      if (member.params.includes(ast)) {
-        return true
-      }
-      member.params.forEach(_ => members.add(_))
-    }
-  }
-  return false
 }
 
 /**

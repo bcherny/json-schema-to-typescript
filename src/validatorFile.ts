@@ -4,6 +4,7 @@ import type {AST, ASTWithStandaloneName} from './types/AST'
 import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
+import {LeftOut} from './optionValidator'
 import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {findMisfits} from './schemaTargets'
 import {hasOwn, isPlainObject, UserError} from './utils'
@@ -233,7 +234,7 @@ export function printValidators(
 export function printEntries(
   entries: Entry[],
   linked: Linked,
-  {bannerComment, style: {semi = true}}: FileOptions,
+  {bannerComment, style: {semi = true}, [LeftOut]: leftOut}: FileOptions & {[LeftOut]?: unknown},
   text: string,
   typeNames: string[],
   {bodies, root}: {bodies: Body[]; root?: unknown} = {bodies: []},
@@ -279,7 +280,8 @@ export function printEntries(
     generated = generate()
   } catch (e) {
     // A definition that nothing uses may have a mistake. (With an importer, those are left out by now)
-    const mistakes = importer || isOpenAPI(root) ? new Map<unknown, unknown>() : findMistakes(roots, linked)
+    const isStrict = importer || !leftOut
+    const mistakes = isStrict ? new Map<unknown, unknown>() : findMistakes(roots, linked)
     if (!mistakes.size || roots.some(_ => mistakes.has(_) && (_.isRoot ?? _.schema === _.root))) {
       throw e
     }

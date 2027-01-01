@@ -337,7 +337,7 @@ function isNarrower({written}: Module, owner: Declared): boolean {
 }
 
 /** Types of TypeScript's own that a `tsType` may well be made of */
-const BUILT_IN_TYPES = new Set(
+export const BUILT_IN_TYPES = new Set(
   (
     'Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error Exclude Extract ' +
     'File Function Iterable Iterator Lowercase Map NonNullable Number Object Omit Partial Pick Promise Readonly ' +
@@ -449,7 +449,7 @@ function namesInTypeScript(): RegExp {
 }
 
 /** Puts what `replaced` gives in place of each name of a type in a piece of TypeScript */
-function replaceNames(text: string, replaced: (name: string) => string): string {
+export function replaceNames(text: string, replaced: (name: string) => string): string {
   return text.replace(namesInTypeScript(), (all: string, template: string | undefined, name: string | undefined) => {
     if (template !== undefined) {
       return all.replace(/\$\{([^}]*)\}/g, (_, type: string) => `\${${replaceNames(type, replaced)}}`)

@@ -42,6 +42,7 @@ import {
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
 import {assertCanHoldCode, ForApi, LeftOut, validateOptions} from './optionValidator'
+import {leaveOutInvalid, leaveOutReferrers, LeftOutDefinitions, report} from './unused'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {InferredSchema, isBoolean, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
@@ -155,7 +156,7 @@ export interface Options {
   /**
    * Generate code for `definitions` that aren't referenced by the schema?
    */
-  unreachableDefinitions: boolean
+  unreachableDefinitions?: boolean
   /**
    * Append `| undefined` to the type of every optional property, for consumers that compile with
    * TypeScript's [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes).
@@ -211,7 +212,7 @@ export const DEFAULT_OPTIONS: Options = {
     trailingComma: 'none',
     useTabs: false,
   },
-  unreachableDefinitions: true,
+  unreachableDefinitions: undefined, // (`true`, but for those with a mistake)
   undefinedOptionalProperties: false,
   unknownAny: true,
   validators: false,
@@ -500,6 +501,7 @@ function withDefaults(options: Partial<Options>): Options {
   return {
     ...DEFAULT_OPTIONS,
     ...withoutUndefined(options),
+    unreachableDefinitions: options.unreachableDefinitions ?? true,
     // copied, since they are read after an `await`, when the caller may have changed them
     $refOptions: copyRefOptions(options.$refOptions),
     formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
@@ -589,7 +591,7 @@ async function parseDocument(
     _options.unreachableDefinitions = true
     Object.assign(_options, {[ForApi]: true})
   }
-  const leftOut = options.unreachableDefinitions === undefined && !isApi ? new Set<unknown>() : undefined
+  const leftOut = options.unreachableDefinitions === undefined && !isApi ? (new Map() as LeftOutDefinitions) : undefined
   Object.assign(_options, {[LeftOut]: leftOut})
 
   readVerbose()
@@ -636,16 +638,23 @@ async function parseDocument(
   try {
     normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
     log('yellow', 'normalizer', time(), '✅ Result:', normalized)
-    let countLeftOut: number | undefined
-    do {
-      countLeftOut = leftOut?.size
+    let countLeftOut = 0
+    for (;;) {
       processed = new Map()
       parsed = parseRoot(normalized, name, _options, processed)
       // Definitions that aren't referenced anywhere in the schema still need to be
       // declared. An object root declares them while its interface is parsed; for
       // any other kind of root they are parsed here and handed to the generator.
       parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
-    } while (leftOut?.size !== countLeftOut)
+      if (!leftOut || leftOut.size === countLeftOut) {
+        break
+      }
+      leaveOutReferrers(normalized, leftOut)
+      countLeftOut = leftOut.size
+    }
+    if (leftOut && set?.externalKey === undefined) {
+      report(name, leftOut)
+    }
   } catch (e) {
     if (isStackOverflow(e) && endless.length) {
       // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
@@ -674,12 +683,14 @@ async function nameTypes(
   set?: SchemaSet,
 ): Promise<Compiled> {
   const {externalDocuments, options, time} = rest
-  const unreachableDefinitions = assignNames(
+  const named = assignNames(
     parsed,
     parsedDefinitions,
     reservedNames,
     set !== undefined && set.externalKey === undefined && !set.isOneFile,
   )
+  const isLenient = (options as {[LeftOut]?: LeftOutDefinitions})[LeftOut] !== undefined
+  const unreachableDefinitions = isLenient ? leaveOutInvalid(parsed, named, options, set?.externalKey) : named
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
@@ -782,45 +793,43 @@ async function declaredTypes(
     return cached.declared
   }
   const rootTargets = rootTargetPointers(document)
-  // An unused definition that is malformed only gets in the way if all have to be declared
-  for (const unreachableDefinitions of [true, false]) {
-    const declared = new Map<string, Set<string>>()
-    try {
-      const copy = cloneDeepPlain(document) as JSONSchema4
-      const compiled = await compileToAST(
-        copy,
-        stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
-        {...options, unreachableDefinitions},
-        {paths: [], areKnown: true},
-        file,
-      )
-      findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
-        // (what is only in a type of a third file is not in this one's output, with this option)
-        imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
-        declared(ast) {
-          // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
-          for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
-            if (origin?.file === key) {
-              const {pointer} = origin
-              const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
-              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
-            }
+  const declared = new Map<string, Set<string>>()
+  try {
+    const copy = cloneDeepPlain(document) as JSONSchema4
+    const compiled = await compileToAST(
+      copy,
+      stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
+      // (with the default, as that is what the file gets. What this one's banner imports makes no difference to it)
+      {...options, unreachableDefinitions: undefined, bannerComment: ''},
+      {paths: [], areKnown: true},
+      file,
+    )
+    findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
+      // (what is only in a type of a third file is not in this one's output, with this option)
+      imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
+      declared(ast) {
+        // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
+        for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
+          if (origin?.file === key) {
+            const {pointer} = origin
+            const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
+            pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
           }
-        },
-      })
-      if (forOptions !== undefined) {
-        const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
-        if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
-          if (declaredCache.size >= MAX_CACHED) {
-            declaredCache.clear()
-          }
-          declaredCache.set(cacheKey, {texts: new Map(texts), declared})
         }
+      },
+    })
+    if (forOptions !== undefined) {
+      const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
+      if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
+        if (declaredCache.size >= MAX_CACHED) {
+          declaredCache.clear()
+        }
+        declaredCache.set(cacheKey, {texts: new Map(texts), declared})
       }
-      return declared
-    } catch (e) {
-      log('yellow', 'dereferencer', "Can't compile", key, 'on its own', e)
     }
+    return declared
+  } catch (e) {
+    log('yellow', 'dereferencer', "Can't compile", key, 'on its own', e)
   }
   return new Map() // (such as a list of schemas)
 }

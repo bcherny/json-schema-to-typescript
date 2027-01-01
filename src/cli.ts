@@ -48,6 +48,7 @@ import {
   UserError,
 } from './utils'
 import {isOpenAPI} from './openapi'
+import {reports} from './unused'
 import type {Watcher} from './watch'
 
 // Not imported, as most runs need neither, and loading them takes a tenth of the time for a small schema
@@ -1282,6 +1283,17 @@ function isSchemaFile(file: string): boolean {
   }
   warn(`skipped "${file}", which is a list and not a JSON Schema`)
   return false
+}
+
+reports.listener = (file, keys, mistakes) =>
+  warn(
+    `${file ? `"${file}"` : 'the input'} has a mistake in a definition that nothing uses: ${mistakes.join('; ')}. ` +
+      `So there is no type for ${listOf(keys)}`,
+  )
+
+function listOf(names: string[]): string {
+  const shown = names.slice(0, 5).map(_ => `"${_}"`)
+  return names.length > 5 ? `${shown.join(', ')} and ${names.length - 5} more` : shown.join(', ')
 }
 
 /** Once is enough, however often `--watch` comes by */

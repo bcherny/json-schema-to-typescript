@@ -18,7 +18,7 @@ This lists the changes that matter to users. For everything, see the [commit log
   }
   ```
 
-  If such a definition has a mistake in it, `json2ts` leaves it out. With `--unreachableDefinitions`, it's still an error.
+  If such a definition has a mistake, `json2ts` prints a warning and leaves it out. With `--unreachableDefinitions`, it's still an error.
 
 - **For an [OpenAPI](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/openapi.md) file, objects are a `type` and not an `interface`.** TypeScript lets you pass a `type` where your code expects a `Record<string, unknown>`, but not an `interface`. For interfaces, pass `--declarationStyle interface`.
 - **`dependentSchemas` is part of the type,** and so are `dependencies` that are schemas ([#1013](https://github.com/bcherny/json-schema-to-typescript/pull/1013) by @Bres777, for [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). See the [specification](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2.4).

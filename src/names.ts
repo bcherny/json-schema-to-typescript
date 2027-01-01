@@ -180,7 +180,7 @@ export function nameOf(
  */
 type EdgeCallback<T> = (to: T, index: number, param: TInterfaceParam | undefined, isPattern: boolean) => void
 
-function eachEdge(ast: AST, visit: EdgeCallback<AST>): void {
+export function eachEdge(ast: AST, visit: EdgeCallback<AST>): void {
   const visitList = (list: AST[]) => list.forEach((to, index) => visit(to, index, undefined, false))
   switch (ast.type) {
     case 'ARRAY':

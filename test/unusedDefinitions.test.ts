@@ -1,5 +1,5 @@
 import {expect, test, describe} from 'bun:test'
-import {compile, JSONSchema, Options} from '../src'
+import {compile, DEFAULT_OPTIONS, JSONSchema, Options} from '../src'
 
 const compiled = (schema: object, options: Partial<Options> = {}) =>
   compile(schema as JSONSchema, 'Root', {bannerComment: '', ...options})
@@ -39,6 +39,64 @@ describe('definitions that nothing refers to', () => {
     expect(await compiled({...used, definitions: {...good, Tree}})).toContain('  next?: Tree;')
   })
 
+  test('are left out with those that lead to them', async () => {
+    const definitions = {
+      ...good,
+      // (before and after the one that they lead to)
+      Before: {type: 'object', properties: {x: {type: 'array', items: {$ref: '#/definitions/Bad'}}}},
+      Bad: {type: 'strng'},
+      After: {type: 'object', properties: {x: {$ref: '#/definitions/Before'}}},
+    }
+    expect(await compiled({...used, definitions})).toBe(await compiled({...used, definitions: good}))
+  })
+
+  test.each([
+    ['A', {A: {anyOf: [{type: 'string'}, {$ref: '#/definitions/A'}]}}],
+    ['a list', {A: {items: [{}], additionalItems: {type: 'array', items: {$ref: '#/definitions/A'}}}}],
+    ['extends', {A: {type: 'object', extends: {$ref: '#/definitions/A'}, properties: {x: {type: 'string'}}}}],
+  ])('are left out if TypeScript would refuse them: %s', async (_, endless) => {
+    const holder = {Holder: {type: 'object', properties: {x: {$ref: '#/definitions/A'}}}}
+    const output = await compiled({...used, definitions: {...good, ...endless, ...holder}})
+    expect(output).toBe(await compiled({...used, definitions: good}))
+  })
+
+  test('are left out if they take a name that the output has for something else', async () => {
+    const object = {type: 'object', properties: {x: {type: 'string'}}}
+    const date = {properties: {at: {type: 'string', format: 'date-time'}}}
+    const options = {formatTypes: {'date-time': 'Date'}}
+    expect(await compiled({...date, definitions: {Date: object}}, options)).toBe(await compiled(date, options))
+    expect(await compiled({...date, definitions: {Date: object}})).toContain('export interface Date {')
+
+    const own = {properties: {at: {tsType: 'Foo'}}}
+    const withFoo = {...own, definitions: {Foo: object}}
+    const imports = {bannerComment: "import type {Foo} from './foo'"}
+    expect(await compiled(withFoo, imports)).toBe(await compiled(own, imports))
+    // (a comment or a path is no name)
+    for (const bannerComment of ['// Foo', "import type {Bar} from './Foo'"]) {
+      expect(await compiled(withFoo, {bannerComment})).toContain('export interface Foo {')
+    }
+
+    const person = {title: 'Person', type: 'object', definitions: {PersonSchema: object}}
+    const exported = await compiled(person, {exportSchema: true})
+    expect(exported).toContain('export const PersonSchema:')
+    expect(exported).not.toContain('export interface PersonSchema')
+  })
+
+  test('are left out if they need a type of another file, which has to be imported by hand', async () => {
+    const files = {order: 1, canRead: /ext/, read: () => ({title: 'Ext', type: 'object'})}
+    const schema = {properties: {}, definitions: {...good, Needs: {properties: {x: {$ref: 'ext.json'}}}}}
+    const $refOptions = {resolve: {files}}
+    expect(await compiled(schema, {$refOptions})).toContain('export interface Needs {')
+    const output = await compiled(schema, {$refOptions, declareExternallyReferenced: false})
+    expect(output).toContain('export type Unused = "u"')
+    expect(output).not.toMatch(/Needs|Ext/)
+  })
+
+  test('are left out with the default options, also if somebody passes those', async () => {
+    const schema = {...used, definitions: {...good, Bad: {type: 'strng'}}}
+    expect(await compiled(schema, {...DEFAULT_OPTIONS, bannerComment: ''})).toBe(await compiled(schema))
+  })
+
   test('can hold things that are no schemas', async () => {
     const definitions = {...good, nothing: null, text: 'a', list: [1], number: 1}
     const output = await compiled({...used, definitions})
@@ -51,6 +109,8 @@ describe('definitions that nothing refers to', () => {
     const output = await compiled({...used, definitions}, {validators: true})
     expect(output).toContain('No validator for Bad')
     expect(output).toContain('export const Unused')
+    const strict = {validators: true, unreachableDefinitions: true}
+    await expect(compiled({...used, definitions}, strict)).rejects.toThrow('regular expression')
     const usesBad = {properties: {a: {$ref: '#/definitions/Bad'}}, definitions}
     await expect(compiled(usesBad, {validators: true})).rejects.toThrow('regular expression')
   })
