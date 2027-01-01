@@ -66,10 +66,10 @@ Other clients for the types of [openapi-typescript](https://github.com/openapi-t
 
 ## Check requests and responses
 
-With `--validators`, you also get [functions that check data](validators.md): for each schema, and for the JSON of each request that has an `operationId`:
+With `--validators`, you also get [functions that check data](validators.md): for each schema, and for the JSON of each request that has an `operationId`. (If you compile with `tsc`, import [`./api.js`](validators.md) instead.)
 
 ```ts
-import {operations, Pet} from './api.js'
+import {operations, Pet} from './api.ts'
 
 const response = await fetch('https://example.com/pets/1')
 const pet = operations.getPet.responses[200].content['application/json'].parse(await response.json())

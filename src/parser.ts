@@ -22,8 +22,9 @@ import {
   Shared,
   Source,
   copyMember,
-  copyNameForId,
+  copyNames,
   excludedKeysOf,
+  GivenName,
   NameForId,
   NamedByKey,
   Origin,
@@ -1349,7 +1350,7 @@ function narrowMember(member: LinkedJSONSchema, type: JSONSchema4TypeName, optio
     return [member]
   }
   const copy = copyMember(member, {...member, type: narrowed})
-  copyNameForId(member, copy)
+  copyNames(member, copy)
   perTypeCopies.add(copy)
   for (const key of ['anyOf', 'oneOf'] as const) {
     if (member[key]) {
@@ -1415,6 +1416,7 @@ function asWritten(schema: NormalizedJSONSchema): NormalizedJSONSchema {
   return {
     ...schema,
     ...given,
+    [GivenName]: schema[GivenName],
     [NameForId]: schema[NameForId],
     [NamedByKey]: schema[NamedByKey],
     [Origin]: schema[Origin],

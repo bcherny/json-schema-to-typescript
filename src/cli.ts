@@ -19,9 +19,10 @@ import {
 } from 'fs'
 import {basename, extname, isAbsolute, join, resolve, dirname, relative, posix, sep} from 'path'
 import {ConfigFile, createConfig, findConfig, withoutTags} from './config'
-import type {Config, FunctionConfig} from './defineConfig'
+import type {Config, FunctionConfig, SchemasConfig} from './defineConfig'
 import {
   compileDocument,
+  compileAll,
   compileFiles,
   compileText,
   compileToOneFile,
@@ -31,7 +32,15 @@ import {
   ValidationError,
 } from './index'
 import {type Input, readAddress} from './files'
-import {allOrMistakes, didYouMean, hasNoKeywords, isUntypedOpenAPI, mistakesOf, throwInFile} from './mistakes'
+import {
+  addToMistakes,
+  allOrMistakes,
+  didYouMean,
+  hasNoKeywords,
+  isUntypedOpenAPI,
+  mistakesOf,
+  throwInFile,
+} from './mistakes'
 import {isPlainObject} from './objects'
 import {assertCanHoldCode, hasCode, validateOptions} from './optionValidator'
 import {pathTransform} from './outputPath'
@@ -561,7 +570,7 @@ async function loadConfig(config: ConfigFile): Promise<Config[]> {
 
 /** Like `inputCompiler`, for one entry of a config file */
 function configCompiler(entry: Config, configName: string): () => Promise<Compiled> {
-  const {input, output} = entry
+  const {output} = entry
   // The options of the command line have other names in there
   const inConfig = (e: unknown): never => {
     if (e instanceof UsageError) {
@@ -570,6 +579,10 @@ function configCompiler(entry: Config, configName: string): () => Promise<Compil
     throw e
   }
   try {
+    if (entry.schemas !== undefined) {
+      return () => processSchemas(entry, configName)
+    }
+    const {input} = entry
     if (typeof input === 'function') {
       return () => processFunction(entry as FunctionConfig, configName)
     }
@@ -595,32 +608,55 @@ async function reportMissing(input: string, output: string, configName: string):
   return {results: [], inputs: []}
 }
 
-async function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
-  assertCanHoldCode(output, options)
-  const compile = async (options: Partial<Options>) => {
-    const schema = await callInput(input, output)
+function processFunction({input, output, name, ...options}: FunctionConfig, configName: string) {
+  return processInMemory(output, options, configName, async options => {
+    const schema = (await callInput(input, output)) as Parameters<typeof compileDocument>[0]
     const typeName = name ?? stripExtension(basename(output)).replace(/\.d$/, '')
-    try {
-      const types = await compileDocument(schema as Parameters<typeof compileDocument>[0], typeName, {
-        ...options,
-        style: await styleFor(output, options),
-      })
-      warnIfNoSchema(`the schema for "${output}"`, schema, options)
-      return types
-    } catch (e) {
-      if (isUserError(e) || e instanceof ValidationError) {
-        e.message += ` (in the schema for "${output}")`
-      }
-      throw e
+    const types = await namingOutput(compileDocument(schema, typeName, options), 'schema', output)
+    warnIfNoSchema(`the schema for "${output}"`, schema, options)
+    return types
+  })
+}
+
+function processSchemas({schemas, output, ...options}: SchemasConfig, configName: string) {
+  return processInMemory(output, options, configName, async options => {
+    const all = typeof schemas === 'function' ? await callInput(schemas, output) : schemas
+    const types = await namingOutput(compileAll(all as Parameters<typeof compileAll>[0], options), 'schemas', output)
+    for (const [name, schema] of Object.entries(all as object)) {
+      warnIfNoSchema(`"${withoutSecrets(name)}" in the schemas for "${output}"`, schema, options)
     }
+    return types
+  })
+}
+
+/** Says for which output a mistake is */
+async function namingOutput<T>(compiled: Promise<T>, what: string, output: string): Promise<T> {
+  try {
+    return await compiled
+  } catch (e) {
+    if (isUserError(e) || e instanceof ValidationError) {
+      addToMistakes(e, ` (in the ${what} for "${output}")`)
+    }
+    throw e
   }
+}
+
+/** For what a config file doesn't have in files of its own */
+async function processInMemory(
+  output: string,
+  options: Partial<Options>,
+  configName: string,
+  run: (options: Partial<Options>) => Promise<string>,
+): Promise<Compiled> {
+  assertCanHoldCode(output, options)
+  const compile = async (options: Partial<Options>) => run({...options, style: await styleFor(output, options)})
   const types = await (watcher ? watcher.compile([[configName, output]], options, compile, true) : compile(options))
   return {results: types === undefined ? [] : [[types, output] as const], inputs: []}
 }
 
 const SLOW_MS = 10_000
 
-async function callInput(input: FunctionConfig['input'], output: string): Promise<unknown> {
+async function callInput(input: () => unknown, output: string): Promise<unknown> {
   const isSlow = () => console.error(`Still waiting for the schema for "${output}"`)
   const timer = setTimeout(isSlow, SLOW_MS)
   timer.unref()

@@ -281,6 +281,37 @@ suite('json2ts with a config file', () => {
     p.succeed()
   })
 
+  test('compiles several schemas by name into one output, and again when the config changes', async () => {
+    const p = project({'schemas.ts': "export const Id = {type: 'string'}"})
+    const config = (rest: string) =>
+      p.write(
+        'json2ts.config.ts',
+        `import * as all from './schemas'\nexport default [
+          {schemas: {...all}, output: 'a.ts', bannerComment: '', validators: true},
+          {schemas: async () => ({...all, ${rest}}), output: 'b.d.ts', bannerComment: ''},
+        ]`,
+      )
+    config("Order: {type: 'object', properties: {id: {$ref: 'Id'}}, additionalProperties: false}")
+    p.succeed()
+    expect(p.read('a.ts')).toContain('export const Id: Validator<Id>')
+    expect(p.read('b.d.ts')).toBe('export type Id = string;\n\nexport interface Order {\n  id?: Id;\n}\n')
+    p.succeed('--check')
+    await p.watch()
+    config("Count: {type: 'integer'}")
+    await p.until(() => p.read('b.d.ts') === 'export type Id = string;\nexport type Count = number;\n')
+  })
+
+  test('gives each definition in `schemas` a type, and says which one has none', () => {
+    const definitions = "{Color: {enum: ['red']}, Bad: {type: 'strng'}}"
+    const p = project({
+      'json2ts.config.ts': `export default {schemas: {Name: {type: 'string', definitions: ${definitions}}}, output: 'a.ts'}`,
+    })
+    const {status, stderr} = p.run([])
+    expect(status).toBe(0)
+    expect(p.read('a.ts')).toContain('export type Color = "red"')
+    expect(stderr).toContain('"Name" has definitions that get no type: "Bad"')
+  })
+
   test('works if the package is not installed in the project', () => {
     const p = project(SCHEMAS)
     rmSync(join(p.top, 'node_modules'), {recursive: true})
@@ -298,6 +329,14 @@ suite('json2ts with a config file', () => {
     ["{output: 'types'}", '"input" has to be the path of a schema'],
     ['[]', 'has nothing to compile'],
     ['undefined', 'has no default export'],
+    ["{schemas: [], output: 'a.ts'}", '"schemas" has to be an object with a schema for each name'],
+    ["{schemas: () => [], output: 'a.ts'}", 'this is a list. (in the schemas for "a.ts")'],
+    [
+      "{schemas: {A: {type: 'strng'}, B: {type: 'nmber'}}, output: 'a.ts'}",
+      '"nmber" (at key "B" in file "B") (in the schemas for "a.ts")',
+    ],
+    ["{schemas: {}, input: 'schemas', output: 'a.ts'}", '"input" can\'t be combined with "schemas"'],
+    ["{input: {A: {}}, output: 'a.ts'}", 'For several by name, use "schemas"'],
     ["['schemas']", 'expected an object with an input and an output'],
     ["{input: 'schemas', output: 'a.ts', imports: true}", 'config.ts: "imports" needs an output directory ("output")'],
     ["{input: 'schemas', output: 'types', name: 'A'}", '"name" is for a function'],
