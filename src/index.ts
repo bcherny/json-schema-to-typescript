@@ -43,7 +43,8 @@ import {
   isPlainObject,
 } from './utils'
 import {MalformedKeywordError, validate} from './validator'
-import {assertCanHoldCode, ForApi, validateOptions} from './optionValidator'
+import {assertCanHoldCode, ForApi, LeftOut, validateOptions} from './optionValidator'
+import {leaveOutInvalid, leftOutIn, newLeftOut, report} from './unused'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
 import {GivenName, InferredSchema, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
@@ -157,7 +158,7 @@ export interface Options {
   /**
    * Generate code for `definitions` that aren't referenced by the schema?
    */
-  unreachableDefinitions: boolean
+  unreachableDefinitions?: boolean
   /**
    * Append `| undefined` to the type of every optional property, for consumers that compile with
    * TypeScript's [`exactOptionalPropertyTypes`](https://www.typescriptlang.org/tsconfig#exactOptionalPropertyTypes).
@@ -213,7 +214,7 @@ export const DEFAULT_OPTIONS: Options = {
     trailingComma: 'none',
     useTabs: false,
   },
-  unreachableDefinitions: false,
+  unreachableDefinitions: undefined, // (`true`, but for those with a mistake)
   undefinedOptionalProperties: false,
   unknownAny: true,
   validators: false,
@@ -323,7 +324,7 @@ export async function compileFiles(
 export async function compileToOneFile(filenames: string[], options: Partial<Options> = {}): Promise<string> {
   validateOptions(options)
   const members = filenames.map(name => ({name, file: path.resolve(name), outputPath: ''}))
-  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions === true)
+  return generateOneFile(await compileSet(members, options, true), options.unreachableDefinitions !== false)
 }
 
 /**
@@ -367,7 +368,7 @@ export async function compileAll(
   if (!members.length) {
     return toModule([], [], [], withDefaults(copy))
   }
-  return generateOneFile(await compileSet(members, copy, true), copy.unreachableDefinitions === true)
+  return generateOneFile(await compileSet(members, copy, true), copy.unreachableDefinitions !== false)
 }
 
 /** Where a schema called `name` would be if it was a file in `cwd`, which can be a URL. `name` can be one too */
@@ -450,7 +451,7 @@ async function compileSet(members: Member[], options: Partial<Options>, isOneFil
         }
       }
       const compiled =
-        isOneFile && !options.unreachableDefinitions
+        isOneFile && options.unreachableDefinitions === false
           ? compileWith({...options, unreachableDefinitions: true}).catch(() => compileWith(options))
           : compileWith(options)
       const {ast, unreachableDefinitions, exportedSchema, options: full, reservedNames, written} = await compiled
@@ -628,6 +629,7 @@ function withDefaults(options: Partial<Options>): Options {
   return {
     ...DEFAULT_OPTIONS,
     ...withoutUndefined(options),
+    unreachableDefinitions: options.unreachableDefinitions ?? true,
     // copied, since they are read after an `await`, when the caller may have changed them
     $refOptions: copyRefOptions(options.$refOptions),
     formatTypes: {...(options.formatTypes ?? DEFAULT_OPTIONS.formatTypes)},
@@ -710,9 +712,13 @@ async function parseDocument(
   if (isApi) {
     // An API's objects seldom say whether they are closed, and `[k: string]: unknown` in each would hide every typo
     _options.additionalProperties = options.additionalProperties ?? false
+    // Such an object fits a `Record<string, unknown>` only if it is a type, and not an interface
+    _options.declarationStyle = options.declarationStyle ?? 'type'
     _options.unreachableDefinitions = true
     Object.assign(_options, {[ForApi]: true})
   }
+  const leftOut = options.unreachableDefinitions === undefined && !isApi ? newLeftOut(name) : undefined
+  Object.assign(_options, {[LeftOut]: leftOut})
 
   readVerbose()
   const start = Date.now()
@@ -751,18 +757,26 @@ async function parseDocument(
   }
   log('green', 'validator', time(), '✅ No change')
 
-  const processed: Processed = new Map()
+  let processed: Processed
   let normalized: ReturnType<typeof normalize>
   let parsed: AST
   let parsedDefinitions: AST[]
   try {
     normalized = normalize(dereferencedSchema, dereferencedPaths, name, _options)
     log('yellow', 'normalizer', time(), '✅ Result:', normalized)
-    parsed = parseRoot(normalized, name, _options, processed)
-    // Definitions that aren't referenced anywhere in the schema still need to be
-    // declared. An object root declares them while its interface is parsed; for
-    // any other kind of root they are parsed here and handed to the generator.
-    parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+    let countLeftOut = 0
+    for (;;) {
+      processed = new Map()
+      parsed = parseRoot(normalized, name, _options, processed)
+      // Definitions that aren't referenced anywhere in the schema still need to be
+      // declared. An object root declares them while its interface is parsed; for
+      // any other kind of root they are parsed here and handed to the generator.
+      parsedDefinitions = parseUnreachableDefinitions(normalized, _options, processed)
+      if (!leftOut || leftOut.definitions.size === countLeftOut) {
+        break
+      }
+      countLeftOut = leftOut.definitions.size
+    }
   } catch (e) {
     if (isStackOverflow(e) && endless.length) {
       // https://json-schema.org/draft/2020-12/json-schema-core#section-9.4.1
@@ -807,12 +821,21 @@ async function nameTypes(
     parsedDefinitions,
     reservedNames,
     set !== undefined && set.externalKey === undefined && !set.isOneFile,
+    set !== undefined,
   )
   log('blue', 'parser', time(), '✅ Result:', parsed)
 
   const optimizerMemo = new Map<AST, AST | undefined>()
   const optimized = optimize(parsed, options, optimizerMemo)
-  const optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  let optimizedUnreachableDefinitions = unreachableDefinitions.map(ast => optimize(ast, options, optimizerMemo))
+  const leftOut = leftOutIn(options)
+  if (leftOut) {
+    const all = [optimized, optimizedUnreachableDefinitions, options] as const
+    optimizedUnreachableDefinitions = leaveOutInvalid(...all, leftOut, set?.externalKey)
+    if (set?.externalKey === undefined) {
+      report(leftOut)
+    }
+  }
   // The optimizer compares types by their text, some of them before it is done with the types within
   forgetGeneratedTypes()
   log('cyan', 'optimizer', time(), '✅ Result:', optimized)
@@ -904,51 +927,54 @@ async function declaredTypes(
   textOf: (key: string) => string | undefined,
 ): Promise<Declared> {
   const key = file.externalKey!
-  const cacheKey = [key, forOptions, ...(file.documentsById ?? [])].join('\0')
+  // The file gets all of its definitions if this one was asked for all, unless one of them has a mistake
+  const isStrict = options.unreachableDefinitions === true && !leftOutIn(options)
+  const cacheKey = [key, forOptions, isStrict, ...(file.documentsById ?? [])].join('\0')
   const cached = declaredCache.get(cacheKey)
   if (cached && [...cached.texts].every(([key, text]) => textOf(key) === text)) {
     return cached.declared
   }
   const rootTargets = rootTargetPointers(document)
-  // An unused definition that is malformed only gets in the way if all have to be declared
-  for (const unreachableDefinitions of [true, false]) {
-    const declared = new Map<string, Set<string>>()
-    try {
-      const copy = cloneDeepPlain(document) as JSONSchema4
-      const compiled = await compileToAST(
-        copy,
+  const declared = new Map<string, Set<string>>()
+  try {
+    const compileAlone = (unreachableDefinitions: boolean | undefined) =>
+      compileToAST(
+        cloneDeepPlain(document) as JSONSchema4,
         stripExtension(key.replace(/\?.*$/, '')), // (as `justName` has it, for a `$ref` to the file)
-        {...options, unreachableDefinitions},
+        // (what this one's banner imports makes no difference to it)
+        {...options, unreachableDefinitions, bannerComment: ''},
         {paths: [], areKnown: true},
         file,
       )
-      findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
-        // (what is only in a type of a third file is not in this one's output, with this option)
-        imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
-        declared(ast) {
-          // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
-          for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
-            if (origin?.file === key) {
-              const {pointer} = origin
-              const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
-              pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
-            }
+    const compiled = await (isStrict
+      ? compileAlone(true).catch(() => compileAlone(undefined))
+      : compileAlone(undefined))
+    findDeclarations(compiled.ast, compiled.unreachableDefinitions, {
+      // (what is only in a type of a third file is not in this one's output, with this option)
+      imports: ast => originsOf(ast).every(_ => _ !== undefined && _.file !== key),
+      declared(ast) {
+        // (a `$ref` can be merged into a copy of what it leads to, and the first of those gets the name)
+        for (const origin of originsOf(ast).flatMap(_ => [_, _?.copyOf])) {
+          if (origin?.file === key) {
+            const {pointer} = origin
+            const pointers = pointer === '[]' ? [pointer, ...rootTargets] : [pointer]
+            pointers.forEach(_ => declared.set(_, (declared.get(_) ?? new Set()).add(nameEntry(ast))))
           }
-        },
-      })
-      if (forOptions !== undefined) {
-        const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
-        if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
-          if (declaredCache.size >= MAX_CACHED) {
-            declaredCache.clear()
-          }
-          declaredCache.set(cacheKey, {texts: new Map(texts), declared})
         }
+      },
+    })
+    if (forOptions !== undefined) {
+      const texts = [key, ...compiled.externalDocuments!.keys()].map(_ => [_, textOf(_)] as const)
+      if (texts.every((_): _ is [string, string] => _[1] !== undefined)) {
+        if (declaredCache.size >= MAX_CACHED) {
+          declaredCache.clear()
+        }
+        declaredCache.set(cacheKey, {texts: new Map(texts), declared})
       }
-      return declared
-    } catch (e) {
-      log('yellow', 'dereferencer', "Can't compile", key, 'on its own', e)
     }
+    return declared
+  } catch (e) {
+    log('yellow', 'dereferencer', "Can't compile", key, 'on its own', e)
   }
   return new Map() // (such as a list of schemas)
 }

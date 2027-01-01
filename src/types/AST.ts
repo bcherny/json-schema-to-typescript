@@ -51,6 +51,8 @@ export interface AbstractAST {
   source?: SchemaSource
   /** Where from, for each type that this one stands for (see `mergeSameTypes`) */
   mergedSources?: SchemaSource[]
+  /** The same without those of definitions that nothing refers to, if each of the others has one */
+  usedSources?: SchemaSource[]
   /** Whether it also stands for a type that has no source */
   isSourceUnknown?: boolean
   /** Where the schema is from, if from another file: see `ExternalOrigin` */

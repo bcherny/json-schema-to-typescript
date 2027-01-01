@@ -225,12 +225,12 @@ suite('options and references by name', () => {
     }
     const names = await declared({properties, definitions})
     const withTeam = await declared({properties: {...properties, z: {$ref: '#Team'}}, definitions})
-    expect(withTeam.filter(_ => _ !== 'Team')).toEqual(names)
+    expect(withTeam.sort()).toEqual(names.sort())
   })
 
   test('a draft 7 definition with an $id beside a $ref keeps its name', async () => {
     const definitions = {Zip: {$id: '#Zip', $ref: '#/definitions/Text'}, Text: object()}
-    expect(await declared({properties: {z: {$ref: '#/definitions/Zip'}}, definitions})).toEqual(['Root', 'Zip'])
+    expect(await declared({properties: {z: {$ref: '#/definitions/Zip'}}, definitions})).toEqual(['Root', 'Zip', 'Text'])
   })
 
   test('a const that looks like a pointer to what another keyword is beside', () => {
@@ -416,7 +416,7 @@ suite('a definition that is another one by another name', () => {
   test('is read as a schema under a key that is no keyword, if a pointer leads there', async () => {
     const Foo = {$dynamicAnchor: 'n', title: 'Foo', $id: 'Foo', ...object({x: {$dynamicRef: '#n'}})}
     const schema = {properties: {a: {$ref: '#/$defs/g/Foo'}, b: {$ref: 'Foo'}}, $defs: {g: {Foo}}}
-    expect(await declared(schema)).toEqual(['Root', 'Foo'])
+    expect(await declared(schema, {unreachableDefinitions: false})).toEqual(['Root', 'Foo'])
     expect(await compiled(schema)).toContain('  x?: Foo;')
   })
 })
@@ -496,7 +496,7 @@ suite('unusual documents', () => {
     }
     const by = [{$ref: '#named'}, {$ref: '#/definitions/named'}]
     for (const [a, b] of [by, [...by].reverse()]) {
-      const options = {additionalProperties: true}
+      const options = {additionalProperties: true, unreachableDefinitions: false}
       expect(await declared({properties: {a, b}, definitions}, options)).toEqual(['Root', 'Named'])
       await withFiles({'f.json': {definitions}}, async cwd => {
         const properties = {a: {$ref: `f.json${a.$ref}`}, b: {$ref: `f.json${b.$ref}`}}
@@ -525,10 +525,11 @@ suite('unusual documents', () => {
       Dog: {$anchor: 'Dog', ...object({bark: {type: 'string'}})},
     }
     const schema = {properties: {a: {$ref: '#/$defs/Base', additionalProperties: {$ref: '#Dog'}}}, $defs}
-    const output = await compiled(schema)
+    const options = {unreachableDefinitions: false}
+    const output = await compiled(schema, options)
     expect(output).toContain('export interface Dog {\n  bark?: string;\n}')
     expect(output).not.toContain('meow')
-    expect(output).toBe(await compiled(byPath(schema)))
+    expect(output).toBe(await compiled(byPath(schema), options))
   })
 
   test('a name in a file with a $ref to another file as its root', () => {
@@ -552,7 +553,7 @@ suite('unusual documents', () => {
     const output = await compiled({properties, definitions})
     const named = {...definitions, sort: {$id: '#sort', type: 'string'}}
     const withName = await compiled({properties: {...properties, s: {$ref: '#sort'}}, definitions: named})
-    expect(withName.replace('  s?: Sort;\n', '').replace('export type Sort = string;\n', '')).toBe(output)
+    expect(withName.replace('  s?: Sort;\n', '')).toBe(output)
   })
 
   test('files with one $dynamicAnchor that differ only in where a $ref leads', () => {

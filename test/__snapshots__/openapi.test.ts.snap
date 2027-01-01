@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`OpenAPI documents a whole document 1`] = `
-"export interface paths {
+"export type paths = {
   "/pets/{id}": {
     parameters: {
       query?: never;
@@ -48,19 +48,19 @@ exports[`OpenAPI documents a whole document 1`] = `
     patch?: never;
     trace?: never;
   };
-}
-export interface Pet {
+};
+export type Pet = {
   name: string;
   age?: number;
   /**
    * @default "new"
    */
   tag?: string;
-}
-export interface webhooks {
+};
+export type webhooks = {
   [k: string]: never;
-}
-export interface components {
+};
+export type components = {
   schemas: {
     Pet: Pet;
   };
@@ -83,11 +83,11 @@ export interface components {
   requestBodies?: never;
   headers?: never;
   pathItems?: never;
-}
-export interface $defs {
+};
+export type $defs = {
   [k: string]: never;
-}
-export interface operations {
+};
+export type operations = {
   getPet: {
     parameters: {
       query?: {
@@ -120,12 +120,12 @@ export interface operations {
       default: components["responses"]["Problem"];
     };
   };
-}
+};
 "
 `;
 
 exports[`files a document in several files 1`] = `
-"export interface paths {
+"export type paths = {
   "/pets/{id}": {
     parameters: {
       query?: never;
@@ -180,21 +180,21 @@ exports[`files a document in several files 1`] = `
     patch?: never;
     trace?: never;
   };
-}
-export interface Pet {
+};
+export type Pet = {
   owner?: Owner;
   friends?: Pet[];
-}
+};
 /**
  * Who owns it
  */
-export interface Owner {
+export type Owner = {
   name?: string;
-}
-export interface webhooks {
+};
+export type webhooks = {
   [k: string]: never;
-}
-export interface components {
+};
+export type components = {
   schemas: {
     Pet: Pet;
   };
@@ -203,12 +203,12 @@ export interface components {
   requestBodies?: never;
   headers?: never;
   pathItems?: never;
-}
-export interface $defs {
+};
+export type $defs = {
   [k: string]: never;
-}
-export interface operations {
+};
+export type operations = {
   [k: string]: never;
-}
+};
 "
 `;

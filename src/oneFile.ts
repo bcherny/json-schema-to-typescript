@@ -9,6 +9,7 @@ import {isDeepEqual} from './objects'
 import {enumAlias} from './syntax'
 import {AST, ASTWithStandaloneName, hasStandaloneName, membersOf, omitStandaloneName, TCustomType} from './types/AST'
 import {UserError} from './utils'
+import {leftOutIn, usedBy} from './unused'
 import {Entry, isSameSchema, NoSchema, printEntries, schemaFor} from './validatorFile'
 
 /**
@@ -35,7 +36,13 @@ export function generateOneFile(modules: Module[], withUnused: boolean): string 
   const kept = mergeSame(all, links, mentions, written, modules[0])
   // The files that have the type of another one under the same name, which may be about to change
   const others: Declaration[] = [...sameName, ...all.filter(_ => _.isRoot && kept.get(_.ast) !== _).map(_ => ({..._}))]
-  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules)
+  // (the schema of another file had its name before unused definitions got types)
+  const constants = new Set(options.exportSchema ? modules.map(_ => `${_.ast.standaloneName}Schema`) : [])
+  // (the same type may be used in one file, and unused in the one that it is kept from)
+  const used = new Set([...usedBy([...modules.map(_ => _.ast), ...links.values()])].map(_ => kept.get(_ as never)))
+  const reservedFor = (declaration: Declaration) =>
+    leftOutIn(declaration.module.options) && !used.has(declaration) ? constants : new Set<string>()
+  const names = nameAll([...new Set(kept.values())], others, kept, provided, modules, reservedFor)
   for (const [ast, first] of kept) {
     ast.standaloneName = names.get(first)!
   }
@@ -336,11 +343,12 @@ function isNarrower({written}: Module, owner: Declared): boolean {
 }
 
 /** Types of TypeScript's own that a `tsType` may well be made of */
-const BUILT_IN_TYPES = new Set(
+export const BUILT_IN_TYPES = new Set(
   (
-    'Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error Exclude Extract ' +
-    'File Function Iterable Iterator Lowercase Map NonNullable Number Object Omit Partial Pick Promise Readonly ' +
-    'ReadonlyArray ReadonlyMap ReadonlySet Record RegExp Required Set String Symbol URL Uint8Array Uncapitalize Uppercase'
+    'AbortSignal Array ArrayBuffer AsyncIterable Awaited BigInt Blob Boolean Buffer Capitalize DataView Date Error ' +
+    'Exclude Extract File FormData Function Headers Iterable Iterator Lowercase Map NonNullable Number Object Omit ' +
+    'Partial Pick Promise ReadableStream Readonly ReadonlyArray ReadonlyMap ReadonlySet Record RegExp Request Required ' +
+    'Response Set String Symbol URL URLSearchParams Uint8Array Uncapitalize Uppercase'
   ).split(' '),
 )
 
@@ -448,7 +456,7 @@ function namesInTypeScript(): RegExp {
 }
 
 /** Puts what `replaced` gives in place of each name of a type in a piece of TypeScript */
-function replaceNames(text: string, replaced: (name: string) => string): string {
+export function replaceNames(text: string, replaced: (name: string) => string): string {
   return text.replace(namesInTypeScript(), (all: string, template: string | undefined, name: string | undefined) => {
     if (template !== undefined) {
       return all.replace(/\$\{([^}]*)\}/g, (_, type: string) => `\${${replaceNames(type, replaced)}}`)
@@ -568,11 +576,14 @@ function nameAll(
   kept: ReadonlyMap<ASTWithStandaloneName, Declaration>,
   provided: Set<string>,
   modules: Module[],
+  reservedFor: (declaration: Declaration) => Set<string>,
 ): Map<Declaration, string> {
   const byName = groupBy(all, _ => _.ast.standaloneName)
   const names = new Map<Declaration, string>()
   const rivals: Declaration[] = []
-  for (const [name, group] of byName) {
+  for (const [name, all] of byName) {
+    const group = all.filter(_ => !reservedFor(_).has(name))
+    rivals.push(...all.filter(_ => !group.includes(_)))
     const roots = group.filter(_ => _.isRoot)
     const winner = provided.has(name)
       ? undefined
@@ -595,7 +606,7 @@ function nameAll(
     const label = labelOf.get(module)!
     const wanted = isRoot ? nameInFile(ast.standaloneName, module, label) : typeName(`${label} ${ast.standaloneName}`)
     let name = wanted
-    for (let i = 1; taken.has(name); i++) {
+    for (let i = 1; taken.has(name) || reservedFor(rival).has(name); i++) {
       name = `${wanted}${i}`
     }
     taken.add(name)

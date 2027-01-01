@@ -343,7 +343,7 @@
     },
     "strictIndexSignatures": {},
     "undefinedOptionalProperties": {},
-    "unreachableDefinitions": {},
+    "unreachableDefinitions=false": {},
     "unknownAny=false": {
       "documents/arazzo-1.1": [0,46,14,32],
       "draft2019-09/mutation/allOf-pair(unevaluatedProperties.json#17, unevaluatedItems.json#15)": [0,0,3,3],

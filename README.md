@@ -128,7 +128,7 @@ By default, the types allow properties that the schema doesn't list, as JSON Sch
 - [Validators](docs/validators.md): how to check data while your program runs
 - [OpenAPI](docs/openapi.md): types for the requests and responses of a web API
 - [JSON Schema support](docs/json-schema.md): the type that each part of a schema becomes, and what json2ts ignores
-- [Upgrading](docs/upgrading.md): how to move to version 18
+- [Upgrading](docs/upgrading.md): how to move to version 19
 - [Changelog](CHANGELOG.md)
 
 ## Alternatives
