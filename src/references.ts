@@ -1298,11 +1298,12 @@ function isSameType(root: JSONSchema, target: unknown): boolean {
   if (!isObject(target)) {
     return false
   }
-  const {title, $id, id} = target as JSONSchema
-  const name = title ?? $id ?? id
+  const {title, $id, id, [GivenName]: given} = target as LinkedJSONSchema
+  const name = given ?? title ?? $id ?? id
+  const ownName = (root as LinkedJSONSchema)[GivenName] ?? root.title ?? title ?? root.$id ?? root.id ?? name
   return (
     typeof name === 'string' &&
-    toSafeString(name) === toSafeString(String(root.title ?? title ?? root.$id ?? root.id ?? name)) &&
+    toSafeString(name) === toSafeString(String(ownName)) &&
     Object.keys(root).every(
       _ => !TYPE_RELEVANT_KEYWORDS.has(_) || _ === '$id' || _ === 'id' || repeats(root[_], (target as JSONSchema)[_]),
     )

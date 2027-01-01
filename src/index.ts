@@ -45,7 +45,7 @@ import {
 import {MalformedKeywordError, validate} from './validator'
 import {assertCanHoldCode, ForApi, validateOptions} from './optionValidator'
 import {isDeclaredInOrigin, nameEntry, originsOf, rootTargetPointers} from './externalTypes'
-import {InferredSchema, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
+import {GivenName, InferredSchema, JSONSchema as LinkedJSONSchema} from './types/JSONSchema'
 import {AST} from './types/AST'
 import {generateModules, Module, toModule} from './modules'
 import {generateOneFile} from './oneFile'
@@ -374,7 +374,9 @@ export async function compileAll(
 function locationIn(cwd: string, name: string): string {
   if (isWebAddress(name)) {
     try {
-      return new URL(name.replace(/#.*/, '')).href
+      const url = new URL(name.replace(/#.*/, ''))
+      url.username = url.password = '' // (or a `$ref` from there would have them)
+      return url.href
     } catch {} // (it only looks like one)
   }
   const location = isUrl(cwd)
@@ -386,7 +388,7 @@ function locationIn(cwd: string, name: string): string {
 
 /** See `Module`. The same on every system, so without `path` */
 function placeOfName(name: string): string[] {
-  const written = isWebAddress(name) ? decodePercent(name.replace(/[?#].*/, '')) : name
+  const written = isWebAddress(name) ? decodePercent(withoutSecrets(name)) : name
   const parts = stripSchemaExtension(written).split('/').filter(Boolean)
   return parts.length ? parts : ['']
 }
@@ -688,6 +690,8 @@ function compileToAST(
 
 /** What `parseDocument` made of a schema: types that have yet to get their names */
 interface Parsed extends Compiled {
+  /** Whether it is only a `$ref`, to a schema that has a name of its own */
+  isAlias: boolean
   documentsById: SchemaSet['documentsById']
 }
 
@@ -773,6 +777,7 @@ async function parseDocument(
     unreachableDefinitions: parsedDefinitions,
     reservedNames: definitionNames(normalized, _options),
     documentsById,
+    isAlias: dereferencedSchema[GivenName] !== givenNameOf(set),
     exportedSchema,
     options: _options,
     externalDocuments,
@@ -781,15 +786,20 @@ async function parseDocument(
   }
 }
 
+/** What the caller called the schema, if it is in memory */
+function givenNameOf(set: SchemaSet | undefined): string | undefined {
+  return set?.named?.typeNames.get(keyOfPath(set.file))
+}
+
 /** The phases that work on types alone */
 async function nameTypes(
-  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, ...rest}: Parsed,
+  {ast: parsed, unreachableDefinitions: parsedDefinitions, reservedNames, documentsById, isAlias, ...rest}: Parsed,
   set?: SchemaSet,
 ): Promise<Compiled> {
   const {externalDocuments, options, time} = rest
-  const given = set?.named?.typeNames.get(keyOfPath(set.file))
-  if (given !== undefined && parsed.naming?.source !== 'customName') {
-    parsed.standaloneName = given // (a schema that is only a `$ref` has the name of the other)
+  const given = givenNameOf(set)
+  if (given !== undefined && (isAlias || parsed.naming?.source !== 'customName')) {
+    parsed.standaloneName = given
     parsed.naming = {...parsed.naming, source: 'given', fullName: undefined}
   }
   const unreachableDefinitions = assignNames(

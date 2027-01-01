@@ -139,6 +139,13 @@ export interface Address {
     await expect(compile({'App\\User': CITY, 'App/User': {}})).rejects.toThrow('are the same name')
     const url = 'https://me:secret@example.com/pet.json?token=abc'
     expect(namesIn(await compile({[url]: CITY}))).toEqual(['Pet'])
+    const two = await compile({[url]: CITY, 'https://b.com/pet.json': object({id: {}})})
+    expect(namesIn(two)).toEqual(['BComPet', 'ExampleComPet'])
+    const read = ({url}: {url: string}) => expect(url).toBe('https://example.com/owner.json') ?? '{}'
+    const owned = object({owner: {$ref: 'owner.json'}, self: {$ref: url}})
+    expect(await compile({[url]: owned}, {$refOptions: {resolve: {http: {read}}}})).toContain('self?: Pet;')
+    const noSchema = compile({[url]: {$defs: {x: [] as any}} as object, M: object({a: {$ref: `${url}#/$defs/x`}})})
+    expect(await noSchema.catch(String)).not.toMatch(/secret|abc/)
     const error = await compile({[url]: {type: 'nothing'} as object}).catch(String)
     expect(error).toContain('pet.json')
     expect(error).not.toMatch(/secret|abc/)
@@ -184,6 +191,18 @@ export interface Address {
     expect(namesIn(await compile({P: object({}, {$id: url})}, {customName: _ => _.$id}))).toEqual(['Human'])
     const byId = await compile({Person: object({}, {$id: 'Human'})}, {customName: _ => _.$id})
     expect(namesIn(byId)).toEqual(['Human'])
+  })
+
+  test('keeps the name of a schema that refers to one with a name', async () => {
+    const Base = object({x: {type: 'string'}, y: {}}, {title: 'Base model'})
+    const M = {$ref: 'Base', not: {required: ['x']}, description: 'About M'}
+    expect(namesIn(await compile({Base, M, N: {$ref: 'Base'}}))).toEqual(['Base', 'M', 'N'])
+    const customName: Options['customName'] = _ => (_.title ? `My${_.title}` : undefined)
+    expect(namesIn(await compile({Base, N: {$ref: 'Base'}}, {customName}))).toEqual(['MyBaseModel', 'N'])
+    const Node = object({next: {$ref: '#/definitions/Node'}}, {title: 'Node'})
+    const root = {$ref: '#/definitions/Node', definitions: {Node}}
+    expect(namesIn(await compile({Node: root}))).toEqual(['Node'])
+    expect(namesIn(await compile({List: root}))).toEqual(['List', 'Node'])
   })
 
   test('works with validators and exportSchema, which keep the title', async () => {

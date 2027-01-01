@@ -14,7 +14,7 @@ import {
 import type {Style} from './layout'
 import {MAX_DOWNLOADS, ParsedContent, readDocument, RefOptions, Resolver} from './files'
 import {exportSchema} from './exportedSchema'
-import {locationOf, splitRef} from './pointer'
+import {locationOf, splitRef, toShown} from './pointer'
 import {LACKS_DRAFT_3, LEAVES_FORMATS, type Linked} from './validators'
 import {
   collectIds,
@@ -752,9 +752,11 @@ function describeNonSchemaTarget({where, $ref, value}: Misplaced, files: Record<
   const file = fileBehind($ref, value, files)
   const target =
     file !== undefined && isWholeDocumentRef($ref)
-      ? `${file}, which is not a JSON Schema: ${value === undefined ? 'the file is empty' : `it parses to ${found}`}`
-      : `${found}${file === undefined ? '' : ` in ${file}`}, which is not a JSON Schema`
-  return `$ref "${$ref}" at ${where} resolves to ${target}.`
+      ? `${toShown(file)}, which is not a JSON Schema: ${value === undefined ? 'the file is empty' : `it parses to ${found}`}`
+      : `${found}${file === undefined ? '' : ` in ${toShown(file)}`}, which is not a JSON Schema`
+  const [address, fragment] = splitRef($ref)
+  const shown = `${toShown(address)}${$ref.includes('#') ? `#${fragment}` : ''}`
+  return `$ref "${shown}" at ${where} resolves to ${target}.`
 }
 
 /**

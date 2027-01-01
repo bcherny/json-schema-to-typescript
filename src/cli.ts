@@ -619,7 +619,7 @@ function processSchemas({schemas, output, ...options}: SchemasConfig, configName
     const all = typeof schemas === 'function' ? await callInput(schemas, output) : schemas
     const types = await namingOutput(compileAll(all as Parameters<typeof compileAll>[0], options), 'schemas', output)
     for (const [name, schema] of Object.entries(all as object)) {
-      warnIfNoSchema(`"${name}" in the schemas for "${output}"`, schema, options)
+      warnIfNoSchema(`"${withoutSecrets(name)}" in the schemas for "${output}"`, schema, options)
     }
     return types
   })
