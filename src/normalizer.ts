@@ -497,12 +497,12 @@ rules.set('Default additionalProperties', (schema, _, options, _key, _parent, _p
 })
 
 /**
- * Whether `const` or `enum` has `{}` and nothing else. (Beside `type: 'object'`, the type doesn't say what other objects
+ * Whether `const` or `enum` has no object but `{}`. (Beside `type: 'object'`, the type doesn't say what other objects
  * they list. Closed, it would reject those)
  */
 function allowsOnlyEmptyObject(schema: LinkedJSONSchema): boolean {
   const values: unknown = 'const' in schema ? [schema.const] : schema.enum
-  return Array.isArray(values) && values.every(_ => isPlainObject(_) && !Object.keys(_ as object).length)
+  return Array.isArray(values) && values.filter(isPlainObject).every(_ => !Object.keys(_ as object).length)
 }
 
 // Drafts 4 through 2019-09: an absent `additionalItems` is the empty schema, so a tuple (the

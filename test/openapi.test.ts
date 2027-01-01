@@ -521,12 +521,16 @@ suite('components', () => {
       Game: {type: 'object', enum: [{id: 1}, {id: 2}]},
       Only: {type: 'object', const: {id: 1}},
       Empty: {type: 'object', enum: [{}]},
+      EmptyOrText: {type: ['object', 'string'], enum: [{}, 'x']},
     }
     const output = await schemasOf(schemas)
     const code = `import type {Empty, Game, Only} from './api'
       export const all: [Game, Only, Empty] = [{id: 2}, {id: 1}, {}]`
     expect(errorsIn(output, code)).toEqual([])
     expect(declarationOf(output, 'Empty')).toContain('[k: string]: never;')
+    expect(
+      errorsIn(output, `import type {EmptyOrText} from './api'\nexport const x: EmptyOrText = {a: 1}`),
+    ).toHaveLength(1)
   })
 
   test('an empty list of properties is none', async () => {
@@ -543,6 +547,10 @@ suite('components', () => {
       Either: {properties: {}, oneOf: [{type: 'string'}, {type: 'number'}]},
       List: {properties: {}, prefixItems: [{type: 'string'}]},
       Text: {properties: {}, default: 'x'},
+      Status: {type: 'string', enum: ['on', 'off']},
+      Ids: {type: 'array', items: {type: 'number'}},
+      StatusPart: {allOf: [REF('Status'), {description: 'Is it on?', properties: {}}]},
+      IdsPart: {allOf: [REF('Ids'), {properties: {}}]},
     }
     const output = await schemasOf(schemas)
     expect(declarationOf(output, 'Any')).toBe('export interface Any {\n  [k: string]: unknown;\n}')
@@ -551,7 +559,8 @@ suite('components', () => {
     expect(declarationOf(output, 'Part')).toContain('a?: string;')
     expect(declarationOf(output, 'Either')).toBe('export type Either = string | number;')
     const code = `import type {components} from './api'\ntype Schemas = components['schemas']
-      export const list: Schemas['List'] = ['a'], text: Schemas['Text'] = 'x'`
+      export const list: Schemas['List'] = ['a'], text: Schemas['Text'] = 'x'
+      export const status: Schemas['StatusPart'] = 'on', ids: Schemas['IdsPart'] = [1]`
     expect(errorsIn(output, code)).toEqual([])
   })
 
@@ -771,6 +780,14 @@ suite('discriminators', () => {
     expect(errorsIn(output, code)).toEqual([])
     const {Failed} = loadValidators(await generate({components: {schemas}}, {validators: true}))
     expect(['App/Failed', 'Failed'].map(kind => Failed.is({kind}))).toEqual([true, false])
+  })
+
+  test('a reference that leads nowhere, beside one', async () => {
+    const Base = {type: 'object', discriminator: {propertyName: 'kind'}, properties: {kind: {type: 'string'}}}
+    const childOf = (part: object) => generate({components: {schemas: {Base, Child: {allOf: [REF('Base'), part]}}}})
+    await expect(childOf(REF('Nope'))).rejects.toThrow('#/components/schemas/Nope')
+    await expect(childOf({$ref: 5})).rejects.toThrow('Failed to resolve $ref "5"')
+    await expect(childOf({properties: {kind: REF('Nope')}})).rejects.toThrow('#/components/schemas/Nope')
   })
 
   test('one for a property that is no string has no values', async () => {
@@ -1366,6 +1383,20 @@ suite('files', () => {
       expect(api).toMatch(/import type \{.*\bPet\b.*\} from ".\/schemas\/Pet.yaml.js"/)
       expect(api).toContain('export interface paths {')
     }))
+
+  test('a schema file with an empty list of properties has the same type everywhere', async () => {
+    const schemas = {Pet: {type: 'object', properties: {meta: {$ref: './meta.json'}}}}
+    const api = {openapi: '3.1.1', info: {title: 'a', version: '1'}, paths: {}, components: {schemas}}
+    const meta = {title: 'Meta', type: 'object', properties: {}}
+    await withFiles({'api.json': JSON.stringify(api), 'meta.json': JSON.stringify(meta)}, async dir => {
+      const files = ['api', 'meta'].map(_ => ({
+        filename: join(dir, `${_}.json`),
+        outputPath: join(dir, 'out', `${_}.ts`),
+      }))
+      const [output] = await compileFiles(files, {additionalProperties: false, bannerComment: ''})
+      expect(output).toMatch(/import type \{.*\bMeta\b.*\} from ".\/meta.js"/)
+    })
+  })
 })
 
 suite('validators', () => {
