@@ -11,11 +11,11 @@ bun run schemastore --filter eslintrc --report rows.json     # a few schemas, in
 
 For each schema, the script makes the type and has TypeScript check it. Then it checks each example file against the type, as if you had written `const file: Root = {…}`.
 
-| 19.0.0, 1,045 schemas | |
+| 18.0.0, 1,045 schemas | |
 |-|-|
 | types that don't compile | 0 |
 | valid files that the type accepts | 2,644 of 2,649 (99.8%) |
-| invalid files that the type rejects | 1,361 of 1,890 (72%) |
+| invalid files that the type rejects | 1,360 of 1,890 (72%) |
 
 No type can reject every invalid file: many are only wrong in ways that TypeScript can't express, such as a number that is too large or a string that doesn't match a `pattern`.
 

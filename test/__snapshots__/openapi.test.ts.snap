@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`OpenAPI documents a whole document 1`] = `
-"export type paths = {
+"export interface paths {
   "/pets/{id}": {
     parameters: {
       query?: never;
@@ -48,19 +48,19 @@ exports[`OpenAPI documents a whole document 1`] = `
     patch?: never;
     trace?: never;
   };
-};
-export type Pet = {
+}
+export interface Pet {
   name: string;
   age?: number;
   /**
    * @default "new"
    */
   tag?: string;
-};
-export type webhooks = {
+}
+export interface webhooks {
   [k: string]: never;
-};
-export type components = {
+}
+export interface components {
   schemas: {
     Pet: Pet;
   };
@@ -83,11 +83,11 @@ export type components = {
   requestBodies?: never;
   headers?: never;
   pathItems?: never;
-};
-export type $defs = {
+}
+export interface $defs {
   [k: string]: never;
-};
-export type operations = {
+}
+export interface operations {
   getPet: {
     parameters: {
       query?: {
@@ -120,12 +120,12 @@ export type operations = {
       default: components["responses"]["Problem"];
     };
   };
-};
+}
 "
 `;
 
 exports[`files a document in several files 1`] = `
-"export type paths = {
+"export interface paths {
   "/pets/{id}": {
     parameters: {
       query?: never;
@@ -180,21 +180,21 @@ exports[`files a document in several files 1`] = `
     patch?: never;
     trace?: never;
   };
-};
-export type Pet = {
+}
+export interface Pet {
   owner?: Owner;
   friends?: Pet[];
-};
+}
 /**
  * Who owns it
  */
-export type Owner = {
+export interface Owner {
   name?: string;
-};
-export type webhooks = {
+}
+export interface webhooks {
   [k: string]: never;
-};
-export type components = {
+}
+export interface components {
   schemas: {
     Pet: Pet;
   };
@@ -203,12 +203,12 @@ export type components = {
   requestBodies?: never;
   headers?: never;
   pathItems?: never;
-};
-export type $defs = {
+}
+export interface $defs {
   [k: string]: never;
-};
-export type operations = {
+}
+export interface operations {
   [k: string]: never;
-};
+}
 "
 `;

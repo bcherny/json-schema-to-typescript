@@ -79,7 +79,6 @@ const EXPECTED: ReadonlyArray<{
 }> = [
   // https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1
   {keyword: 'description', expected: 'a string', isValid: _ => _ == null || typeof _ === 'string'},
-  {keyword: 'tsType', expected: 'a string', isValid: _ => !_ || typeof _ === 'string'},
   // The spec asks for a boolean: https://json-schema.org/draft/2020-12/json-schema-validation#section-9.3
   // Published schemas (nx's and wrangler's, say) also hold a text there: what to use instead. A boolean
   // in quotes is not such a text, nor is one of YAML 1.1's booleans (`no`), which is read as a string.
@@ -188,7 +187,7 @@ export function checkKeywords(
     const isEnum =
       (keyword === 'enum' && (schema.type as unknown) === false) ||
       ((keyword === 'enum' || keyword === 'tsEnumNames') && 'enum' in schema && 'tsEnumNames' in schema)
-    if (!isComment && ((schema.tsType && keyword !== 'tsType') || (isGroup && !isEnum))) {
+    if (!isComment && (schema.tsType || (isGroup && !isEnum))) {
       continue
     }
     if (keyword === 'tsEnumNames' && !('enum' in schema)) {

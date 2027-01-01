@@ -56,9 +56,6 @@ test('a link keeps that extra properties are allowed, which is not the default f
 
 test('the options have the defaults of the library', () => {
   const {style, ...others} = DEFAULT_OPTIONS
-  // (not set, it is on, but leaves out definitions with a mistake)
-  expect(others.unreachableDefinitions).toBeUndefined()
-  others.unreachableDefinitions = true
   const defaults = {...others, ...Object.fromEntries(Object.entries(style).map(([key, _]) => [`style.${key}`, _]))}
   expect(defaults).toMatchObject(Object.fromEntries(OPTIONS.map(_ => [_.key, _.default])))
   expect(toLibraryOptions({readonly: true, 'style.semi': false})).toEqual({readonly: true, style: {semi: false}})

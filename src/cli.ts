@@ -57,7 +57,6 @@ import {
   UserError,
 } from './utils'
 import {isOpenAPI} from './openapi'
-import {reports} from './unused'
 import type {Watcher} from './watch'
 
 // Not imported, as most runs need neither, and loading them takes a tenth of the time for a small schema
@@ -69,9 +68,7 @@ const loadWatch = () => require('./watch') as typeof import('./watch')
 // cwd and style are deliberately left out of the CLI defaults: processFile()
 // computes a per-file cwd and loads the closest Prettier config. Explicit CLI
 // flags are applied afterwards, so they still take precedence.
-const {cwd, style, additionalProperties, declarationStyle, unreachableDefinitions, ...defaultOptions} = DEFAULT_OPTIONS
-/** What these are without the flag is up to the document: see `parseDocument` */
-const UP_TO_DOCUMENT = ['additionalProperties', 'declarationStyle', 'unreachableDefinitions']
+const {cwd, style, additionalProperties, ...defaultOptions} = DEFAULT_OPTIONS
 
 // A mistake in how the CLI was called. main() prints its message alone: the stack says nothing the user can act on.
 class UsageError extends UserError {}
@@ -158,12 +155,9 @@ main(
       'validators',
       'watch',
     ],
-    // (minimist takes a boolean without a default for `false`)
-    default: {
-      ...defaultOptions,
-      ...Object.fromEntries(UP_TO_DOCUMENT.map(_ => [_, null])),
-      validateFormats: null,
-    },
+    // (minimist takes a boolean without a default for `false`. What these are without the flag is up to the document:
+    // `additionalProperties` is off for an OpenAPI one)
+    default: {...defaultOptions, additionalProperties: null, validateFormats: null},
     // Paths stay strings: minimist would otherwise turn `-o 123` (or a positional `123`) into a number
     string: ['_', 'bannerComment', 'cwd', 'declarationStyle', 'input', 'output'],
     // minimist calls this with each argument that is none of the flags named above, and leaves it out on `false`
@@ -229,7 +223,9 @@ function joinValues(args: string[]): string[] {
 }
 
 async function main(argv: minimist.ParsedArgs) {
-  UP_TO_DOCUMENT.filter(_ => argv[_] === null).forEach(_ => delete argv[_])
+  if (argv.additionalProperties === null) {
+    delete argv.additionalProperties
+  }
   if (argv.help) {
     printHelp()
     process.exit(0)
@@ -1321,17 +1317,6 @@ function isSchemaFile(file: string): boolean {
   return false
 }
 
-reports.listener = (file, names, why) =>
-  warn(
-    `${file ? `"${file}"` : 'the input'} has definitions that get no type: ${listOf(names)}. The reason is ${why}. ` +
-      "Nothing in the schema uses them. If you don't need them either, pass --no-unreachableDefinitions.",
-  )
-
-function listOf(names: string[]): string {
-  const shown = names.slice(0, 5).map(_ => `"${_}"`)
-  return names.length > 5 ? `${shown.join(', ')} and ${names.length - 5} more` : shown.join(', ')
-}
-
 /** Once is enough, however often `--watch` comes by */
 function warn(message: string): void {
   if (!warnings.has(message)) {
@@ -1415,19 +1400,12 @@ function warnIfNoSchema(input: string, schema: unknown, options: Partial<Options
     }
     return
   }
-  // (whoever asks for the definitions knows what else is in the input)
-  if (options.unreachableDefinitions) {
-    return
-  }
-  if (isUntypedOpenAPI(schema)) {
-    const isSwagger = hasOwn(schema as object, 'swagger')
-    const hasSchemas =
-      options.unreachableDefinitions === undefined && isPlainObject((schema as {definitions?: unknown}).definitions)
-    const help = isSwagger
-      ? `is an OpenAPI 2 (Swagger) document, so there are no types for its endpoints${hasSchemas ? ', only for its schemas' : ''}`
+  if (isUntypedOpenAPI(schema, options.unreachableDefinitions)) {
+    const help = hasOwn(schema as object, 'swagger')
+      ? 'is an OpenAPI 2 (Swagger) document, so its type is "unknown". For the schemas in it, pass --unreachableDefinitions'
       : 'is an OpenAPI document that has no paths or schemas, or is of a version that json2ts doesn\'t know, so its type is "unknown"'
     console.error(`warning: ${input} ${help}. See ${OPENAPI_HELP}`)
-  } else if (hasNoKeywords(schema)) {
+  } else if (!options.unreachableDefinitions && hasNoKeywords(schema)) {
     console.error(`warning: ${input} has none of JSON Schema's keywords, so its type is "unknown". Is it a schema?`)
   }
 }
@@ -1515,8 +1493,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --cwd=XXX
       Root directory for resolving $ref
   --declarationStyle=interface|type
-      Declare object types as interfaces (default) or as type aliases (default for
-      OpenAPI documents)
+      Declare object types as interfaces (default) or as type aliases
   --declareExternallyReferenced
       Declare types that come from other files, through a '$ref'?
   --enableConstEnums
@@ -1560,8 +1537,7 @@ Boolean values can be set to false using the 'no-' prefix.
   --unknownAny
       Output unknown type instead of any type
   --unreachableDefinitions
-      Also declare the definitions that nothing in the schema refers to (default).
-      --no-unreachableDefinitions leaves them out
+      Generates code for definitions that aren't referenced by the schema
   --validators
       Also generate code that checks data against each type, as in
       Person.parse(data). The output is then a .ts file.

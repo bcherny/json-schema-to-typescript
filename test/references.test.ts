@@ -64,7 +64,7 @@ suite('references to another file', () => {
   test('an anchor that nothing refers to changes nothing', async () => {
     const schema = {$ref: 'address.json', $defs: {x: {$anchor: 'x', type: 'string'}}} as JSONSchema
     const plain = {$ref: schema.$ref}
-    const options = {cwd: 'test/resources/References/', unreachableDefinitions: false}
+    const options = {cwd: 'test/resources/References/'}
     expect(await compile(schema, 'Root', options)).toBe(await compile(plain, 'Root', options))
   })
 

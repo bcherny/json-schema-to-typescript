@@ -42,7 +42,7 @@ export async function fromHash(hash: string): Promise<State | undefined> {
   const options: Options = {}
   for (const option of OPTIONS) {
     const value = readOption(option, params.get(option.key) ?? '')
-    if (value !== undefined && (value !== option.default || option.forOpenAPI !== undefined)) {
+    if (value !== undefined && (value !== option.default || option.key === 'additionalProperties')) {
       options[option.key] = value
     }
   }

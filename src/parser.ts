@@ -40,7 +40,6 @@ import {ANYTHING, isAnyKey, type KeyTemplate, keysOfPattern, mayOverlap, onlyKey
 import {DereferencedPaths} from './resolver'
 import {isOneType} from './typeText'
 import {whyOnlySimpleTypes} from './optionValidator'
-import {leftOutIn} from './unused'
 import {partsOfOtherTypes, saidTypes} from './saidTypes'
 import {
   admitsType,
@@ -86,29 +85,6 @@ export function parse(
   keyName?: string,
   processed: Processed = new Map(),
   enclosing: Scope = [],
-): AST {
-  const leftOut = isUnused ? leftOutIn(options) : undefined
-  if (!leftOut || isPrimitive(schema)) {
-    return parseAny(schema, options, keyName, processed, enclosing)
-  }
-  // What failed once fails for all that lead to it, also if `processed` has it half done
-  if (leftOut.broken.has(schema)) {
-    throw leftOut.broken.get(schema)
-  }
-  try {
-    return parseAny(schema, options, keyName, processed, enclosing)
-  } catch (e) {
-    leftOut.broken.set(schema, e)
-    throw e
-  }
-}
-
-function parseAny(
-  schema: NormalizedJSONSchema | JSONSchema4Type,
-  options: Options,
-  keyName: string | undefined,
-  processed: Processed,
-  enclosing: Scope,
 ): AST {
   if (isPrimitive(schema)) {
     if (isBoolean(schema)) {
@@ -276,28 +252,9 @@ export function parseUnreachableDefinitions(
     return []
   }
 
-  return parseUnused(rootSchema, options, processed).map(_ => _.ast)
-}
-
-/** The definitions of `schema`, for the `unreachableDefinitions` option */
-function parseUnused(schema: NormalizedJSONSchema, options: Options, processed: Processed): {key: string; ast: AST}[] {
-  const leftOut = leftOutIn(options)
-  return Object.entries(schema.$defs ?? {}).flatMap(([key, value]) => {
-    // (what nothing refers to can be anything)
-    if (leftOut?.definitions.has(value) || !(isBoolean(value) || isPlainObject(value))) {
-      return []
-    }
-    try {
-      return [{key, ast: parseUnreachableDefinition(value, key, options, processed)}]
-    } catch (error) {
-      if (!leftOut) {
-        throw error
-      }
-      // (what is parsed by now may refer to a part of it, so the caller starts again without it)
-      leftOut.definitions.set(value, {name: key, error})
-      return []
-    }
-  })
+  return Object.entries(rootSchema.$defs ?? {}).map(([key, value]) =>
+    parseUnreachableDefinition(value, key, options, processed),
+  )
 }
 
 /**
@@ -1625,11 +1582,11 @@ function parseSchema(
 
   const unreachableDefinitions: TInterfaceParam[] = !options.unreachableDefinitions
     ? []
-    : parseUnused(schema, options, processed).map(({key, ast}) => ({
-        ast,
+    : Object.entries(schema.$defs ?? {}).map(([key, value]) => ({
+        ast: parseUnreachableDefinition(value, key, options, processed),
         isIndexSignature: false,
         isPatternProperty: false,
-        isRequired: isRequired(schema, key, schema.$defs![key]),
+        isRequired: isRequired(schema, key, value),
         isUnreachableDefinition: true,
         keyName: key,
       }))

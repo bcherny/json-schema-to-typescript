@@ -4,19 +4,10 @@ import type {AST, ASTWithStandaloneName} from './types/AST'
 import {namesIn} from './items'
 import {ANNOTATION_KEYWORDS} from './keywords'
 import {isDeepEqual} from './objects'
-import {LeftOut} from './optionValidator'
 import {API_TYPES, bodiesOf, type Body, dialectOf, isOpenAPI} from './openapi'
 import {findMisfits} from './schemaTargets'
 import {hasOwn, isPlainObject, UserError} from './utils'
-import {
-  areReadAlike,
-  findMistakes,
-  GLOBALS,
-  isFormatChecked,
-  generateValidators,
-  isInternalName,
-  Linked,
-} from './validators'
+import {areReadAlike, GLOBALS, isFormatChecked, generateValidators, isInternalName, Linked} from './validators'
 
 /*
  * With the `validators` option, a file has a value next to each type, with the same name:
@@ -140,8 +131,6 @@ export interface Entry {
   schema: unknown
   /** The document that the schema is in */
   root: unknown
-  /** Whether it is for the type of a whole file. If it doesn't say, it is if that is the `schema` */
-  isRoot?: boolean
   /** The name of the constant that holds the exported schema, and that schema */
   exported?: {name: string; schema: unknown}
   /** Which file to name in an error, if there are several */
@@ -234,15 +223,16 @@ export function printValidators(
 export function printEntries(
   entries: Entry[],
   linked: Linked,
-  {bannerComment, style: {semi = true}, [LeftOut]: leftOut}: FileOptions & {[LeftOut]?: unknown},
+  {bannerComment, style: {semi = true}}: FileOptions,
   text: string,
   typeNames: string[],
   {bodies, root}: {bodies: Body[]; root?: unknown} = {bodies: []},
   importer?: Importer,
 ): string[] {
   const roots = entries.filter(_ => !(_.schema instanceof Error))
-  const why = (name: string, {message}: Error) => `// No validator for ${name}: ${message}`
-  const comments = entries.flatMap(({name, schema}) => (schema instanceof Error ? why(name, schema) : []))
+  const comments = entries.flatMap(({name, schema}) =>
+    schema instanceof Error ? `// No validator for ${name}: ${schema.message}` : [],
+  )
   if (!roots.length && !bodies.length) {
     return comments
   }
@@ -268,33 +258,12 @@ export function printEntries(
       `A type can't be called ${JSON.stringify(internal)} with the validators option: they need the name.`,
     )
   }
-  const generate = () =>
-    generateValidators(
-      [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, linked), root}))],
-      linked,
-      new Set([...taken, ...imported]),
-      importer && (_ => importer.nameOf(_)),
-    )
-  let generated: ReturnType<typeof generate>
-  try {
-    generated = generate()
-  } catch (e) {
-    // A definition that nothing uses may have a mistake. (With an importer, those are left out by now)
-    const isStrict = importer || !leftOut
-    const mistakes = isStrict ? new Map<unknown, unknown>() : findMistakes(roots, linked)
-    if (!mistakes.size || roots.some(_ => mistakes.has(_) && (_.isRoot ?? _.schema === _.root))) {
-      throw e
-    }
-    for (const entry of roots.filter(_ => mistakes.has(_))) {
-      comments.push(why(entry.name, NoSchema.ofUnused))
-      roots.splice(roots.indexOf(entry), 1)
-    }
-    if (!roots.length) {
-      return comments
-    }
-    generated = generate()
-  }
-  const {declarations, checks, skipsFormats, withGlobals} = generated
+  const {declarations, checks, skipsFormats, withGlobals} = generateValidators(
+    [...roots, ...bodies.map(({schema}) => ({schema: follow(schema, linked), root}))],
+    linked,
+    new Set([...taken, ...imported]),
+    importer && (_ => importer.nameOf(_)),
+  )
   const free = new Map(INTERFACE_NAMES.map(_ => [_, freeName(_, new Set([...taken, ...namesIn(text)]))]))
   const [, validator, convertible] = INTERFACE_NAMES.map(_ => free.get(_)!)
   const named = (code: string) => code.replace(/\b(?:Issue|(?:Convertible)?Validator)\b/g, _ => free.get(_)!)
@@ -381,28 +350,15 @@ export function schemaFor(
   if (isRoot) {
     return root
   }
-  // (an unused definition with the same type has to go without, if it allows other values)
-  const sources = ast.usedSources ?? ast.mergedSources ?? (ast.source ? [ast.source] : [])
-  const [schema, ...others] = sources.map(_ => follow(find(_), linked))
-  if (schema === undefined || (ast.isSourceUnknown && !ast.usedSources)) {
+  const [schema, ...others] = (ast.mergedSources ?? (ast.source ? [ast.source] : [])).map(_ => follow(find(_), linked))
+  if (schema === undefined || ast.isSourceUnknown) {
     return new Error('no schema is just for it')
   }
-  // (these can say more than the type: that a string has a pattern, for example)
-  const all = [schema, ...others]
-  // A definition has its own validator, also if some `$ref`s to it have more beside them
-  const isForAll = (one: unknown) => all.every(_ => isSameSchema(_, one, linked) || targetOf(_, linked) === one)
-  const isUse = (one: unknown) => isUseOf(one, ast.standaloneName, linked)
-  const found = all.find(_ => !isUse(_) && isForAll(_))
-  if (found !== undefined) {
-    return found
+  if (isUseOf(schema, ast.standaloneName, linked)) {
+    return new Error('its schema is only used with more beside the $ref')
   }
-  return isUse(schema) ? new Error('its schema is only used with more beside the $ref') : NoSchema.ofSeveral
-}
-
-/** The schema that the `$ref` in another one leads to */
-function targetOf(schema: unknown, {links}: Linked): unknown {
-  const {$ref} = (isPlainObject(schema) ? schema : {}) as {$ref?: unknown}
-  return typeof $ref === 'string' ? links.get($ref)?.target?.node : undefined
+  // (these can say more than the type: that a string has a pattern, for example)
+  return others.every(_ => isSameSchema(_, schema, linked)) ? schema : NoSchema.ofSeveral
 }
 
 /** Whether a schema adds to what it refers to, but has the name of that */

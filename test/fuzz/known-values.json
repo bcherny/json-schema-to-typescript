@@ -3,7 +3,7 @@
   "findings": [
     {
       "kind": "inferred",
-      "seeds": [487],
+      "seeds": [306, 994],
       "reason": "TypeScript infers `string` for \"x\" if one part of an intersection allows any value there and another only \"x\". The type itself is right."
     },
     {

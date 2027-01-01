@@ -4,44 +4,6 @@ What changed in each version of [json-schema-to-typescript](README.md), newest f
 
 This lists the changes that matter to users. For everything, see the [commit log](https://github.com/bcherny/json-schema-to-typescript/commits).
 
-## 19.0.0-rc.1
-
-A release candidate: 19.0.0 for you to try before it is final. Please [report](https://github.com/bcherny/json-schema-to-typescript/issues) what doesn't work. A plain `npm install` still gets version 18.
-
-```sh
-npm install json-schema-to-typescript@19.0.0-rc.1
-```
-
-This version also has [`compileAll`](https://github.com/bcherny/json-schema-to-typescript/blob/v19.0.0-rc.1/docs/api.md), which compiles many schemas from your code into one output.
-
-**Coming from version 18?** Most of your types stay the same: this version changes three defaults and reads one more keyword. The [upgrade guide](https://github.com/bcherny/json-schema-to-typescript/blob/v19.0.0-rc.1/docs/upgrading.md#from-version-18) shows how to get the old output for each, and lists the type errors you may see. It also helps if you come from an older version.
-
-- **You get a type for each of the `definitions` and `$defs`,** also for those that nothing in the schema uses. Before, you had to pass `--unreachableDefinitions`. To leave them out, pass `--no-unreachableDefinitions`.
-
-  ```ts
-  // {"properties": {"name": {"type": "string"}}, "$defs": {"Color": {"enum": ["red", "blue"]}}}
-  export type Color = "red" | "blue" // new
-  export interface Person {
-    name?: string
-  }
-  ```
-
-  If such a definition has a mistake, `json2ts` prints a warning and leaves it out. With `--unreachableDefinitions`, it's still an error.
-
-- **For an [OpenAPI](https://github.com/bcherny/json-schema-to-typescript/blob/v19.0.0-rc.1/docs/openapi.md) file, objects are a `type` and not an `interface`.** TypeScript lets you pass a `type` where your code expects a `Record<string, unknown>`, but not an `interface`. For interfaces, pass `--declarationStyle interface`.
-- **`dependentSchemas` is part of the type,** and so are `dependencies` that are schemas ([#1013](https://github.com/bcherny/json-schema-to-typescript/pull/1013) by @Bres777, for [#169](https://github.com/bcherny/json-schema-to-typescript/issues/169)). See the [specification](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2.4).
-
-  ```ts
-  // {"properties": {"card": {"type": "string"}}, "dependentSchemas": {"card": {"required": ["address"]}}}
-  {card?: string}                                   // before
-  {card: string; address: unknown} | {card?: never} // after
-  ```
-
-  An `interface` can become a union this way. Then write `type Mine = Payment & {…}` instead of `interface Mine extends Payment {…}`.
-
-- **With `additionalProperties: false`, an object with an empty `properties` allows any property.** `{"type": "object", "properties": {}}` now has the same type as `{"type": "object"}`, because they [mean the same](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.1). For an object without properties, add `"additionalProperties": false` to the schema.
-- **A `tsType` that isn't a string gets a clear error.** Before, `json2ts` failed with `text.replace is not a function`.
-
 ## Unreleased
 
 - **Compile many schemas from your code into one output, with `compileAll`.** Use it for schemas that your program has in memory, such as the tools of an MCP server. Types that several schemas share come out once, and a `$ref` can lead to another schema by its name ([#1060](https://github.com/bcherny/json-schema-to-typescript/pull/1060)):

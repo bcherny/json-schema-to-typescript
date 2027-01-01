@@ -37,10 +37,10 @@ After you [install](../README.md#installation) the package, use `npx json2ts` in
 Each schema becomes a type:
 
 ```ts
-export type Pet = {
+export interface Pet {
   name: string;
   age?: number;
-};
+}
 ```
 
 The output also has three types for the API itself:
@@ -92,7 +92,7 @@ npm uninstall openapi-typescript
 npm install --save-dev json-schema-to-typescript
 
 # instead of: npx openapi-typescript openapi.yaml -o api.ts
-npx json2ts -i openapi.yaml -o api.ts --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
+npx json2ts -i openapi.yaml -o api.ts --declarationStyle type --ignoreMinAndMaxItems --removeOptionalIfDefaultExists
 ```
 
 The input can also be [a URL](cli.md#a-schema-at-a-url), such as `http://localhost:3000/openapi.json`.
@@ -104,8 +104,9 @@ We ran both tools on the OpenAPI files of 2,636 real APIs, from GitHub and Strip
 | The tool fails | 0 | 2 |
 | The types have errors | 0 | 27 |
 
-The two flags keep the types close to what you had. Without them:
+The three flags keep the types close to what you had. Without them:
 
+- Each schema is an `interface`. TypeScript doesn't let you pass one where your code expects a `Record<string, unknown>`.
 - A list with `"minItems": 1` becomes `[T, ...T[]]`, so TypeScript reports an empty list.
 - A property with a `default` is optional, unless it is `required`.
 
@@ -125,7 +126,7 @@ These things differ even with the flags:
 | `--array-length` | leave out `--ignoreMinAndMaxItems` |
 | `--default-non-nullable=false` | leave out `--removeOptionalIfDefaultExists` |
 | `--enum` | `--inferStringEnumKeysFromValues --no-enableConstEnums`, for enums of strings |
-| `--export-type` | leave it out |
+| `--export-type` | `--declarationStyle type` |
 | `--immutable` | `--readonly` |
 | `--check` | `--check` |
 | `redocly.yaml` | a [config file](cli.md#config-file) |
@@ -139,7 +140,6 @@ The other options have no replacement yet.
 Types and names:
 
 - Unlike for other schemas, objects only allow the properties that the file lists. To change that, set [`additionalProperties`](options.md).
-- Unlike for other schemas, each object is a `type` and not an `interface`. TypeScript only lets you pass a `type` where your code expects a `Record<string, unknown>`. To get interfaces, pass `--declarationStyle interface`.
 - A type gets its name from the schema's key in `components.schemas`. The `title` becomes a comment.
 - A schema that is only another name for a schema, or is only `true`, has no type to import. Use `components['schemas']['Alias']`.
 - A [`tsType`](json-schema.md#choose-the-type-yourself) can only be [a simple type](validators.md#schemas-that-you-didnt-write).
@@ -150,4 +150,4 @@ Several files:
 - If you use `--imports` for an API and other schemas together, also pass `--no-additionalProperties` or `--additionalProperties`. They only share types if both use the same setting.
 - If your own schema refers to one in an OpenAPI file that you don't compile, `json2ts` treats that one like [any other schema](json-schema.md).
 
-For OpenAPI 2, or Swagger, `npx json2ts -i swagger.json` gives you types for the schemas only. For the requests too, first [convert the file to OpenAPI 3](https://github.com/swagger-api/swagger-converter).
+For OpenAPI 2, or Swagger, `npx json2ts -i swagger.json --unreachableDefinitions` gives you types for the schemas only. For the requests too, first [convert the file to OpenAPI 3](https://github.com/swagger-api/swagger-converter).
