@@ -449,7 +449,11 @@ function setDiscriminator(
     const lists = listsFor(schema, key, follow)
     const both = values.filter(_ => lists.every(list => list.includes(_)))
     if (!isTextIn(schema, key, follow)) {
-      return // (as for a property of its own)
+      // (as for a property of its own)
+      if (isRequired && Array.isArray(schema.allOf)) {
+        schema.allOf = [...schema.allOf, {type: 'object', required: [key]}]
+      }
+      return
     }
     if (!both.length || lists.some(list => list.length <= both.length)) {
       return // (what it extends says more than its name does)
@@ -477,11 +481,13 @@ function canBeText(
   }
   const isText = (_: unknown) => canBeText(_, follow, new Set([...passed, node]))
   const {type, allOf, oneOf, anyOf} = node
-  // (without a `type`, these make it an object or a list, but tools also write empty ones that say nothing)
+  // (without anything else that says what it is, these make it an object or a list. Tools also write empty ones, which
+  // say nothing)
+  const others = ['$ref', 'allOf', 'oneOf', 'anyOf', 'enum', 'const']
   const shapes = ['properties', 'patternProperties', 'additionalProperties', 'items', 'prefixItems']
   const allowsText =
     type === undefined
-      ? Array.isArray(node.enum) || hasOwn(node, 'const') || !shapes.some(_ => Object.keys(node[_] ?? {}).length)
+      ? others.some(_ => hasOwn(node, _)) || !shapes.some(_ => Object.keys(node[_] ?? {}).length)
       : [type].flat().includes('string')
   return (
     allowsText &&

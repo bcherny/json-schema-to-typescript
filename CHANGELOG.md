@@ -19,7 +19,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
   In a [config file](https://github.com/bcherny/json-schema-to-typescript/blob/master/docs/cli.md#config-file), write `schemas: {Person: …, Address: …}` instead of `input`.
 
-- **OpenAPI: a `discriminator` whose property is an object no longer gives an impossible type.** 18.5.0 fixed this for some of them. If the property got its type through `allOf` or `oneOf`, a schema that inherited it still had a type like `Brand & "Car"` ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
+- **OpenAPI: a `discriminator` whose property is an object no longer gives an impossible type.** 18.5.0 fixed this for some of them. If the property got its type through `allOf` or `oneOf`, a schema that inherited it still had a type like `Brand & "Car"`. It now has the type `Brand`, and is required there, as OpenAPI says ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
 - **If your Node.js is too old for a config file, the error names the version you need.** On Node.js 20, it used to say `Unknown file extension ".ts"` ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
 
 ## 18.5.0

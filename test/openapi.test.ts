@@ -825,13 +825,17 @@ suite('discriminators', () => {
       export const all: [Car, Bike] = [{brand: {name: 'x'}}, {brand: {name: 'x'}}]`
     expect(errorsIn(output, code)).toEqual([])
     expect(output).not.toMatch(/"(Car|Bike)";/)
+    // (the type of both requires it all the same, as for any other discriminator)
+    expect(errorsIn(output, `import type {Car} from './api'\nexport const car: Car = {wheels: 4}`)).toHaveLength(1)
   })
 
   test.each([
     {allOf: [REF('Kind')], properties: {}},
     {...REF('Kind'), additionalProperties: {}},
     {enum: ['Car', 'Bike'], properties: {}},
-  ])('an empty list of properties makes it no object: %j', async kind => {
+    {allOf: [REF('Kind')], properties: {name: {type: 'string'}}},
+    {anyOf: [REF('Kind'), {type: 'object'}], additionalProperties: {type: 'string'}},
+  ])('a list of properties beside what allows a string makes it no object: %j', async kind => {
     const output = await typesOf({
       Kind: {type: 'string'},
       Base: {type: 'object', properties: {kind}, discriminator: {propertyName: 'kind'}},
