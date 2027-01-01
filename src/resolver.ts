@@ -234,14 +234,21 @@ export async function dereference(
       : await linkWritten(written, location, contents, _ =>
           linkReferences(written, location, _, isExternalAllowed, base, undefined, {idsOfFiles, isDynamicKept: true}),
         )
-  const {links, documents, pointerOf, nodeAt, eachSchema, keep} = linked
+  const {links, documents, pointerOf, resourceOf, nodeAt, eachSchema, keep} = linked
   const exportedSchema = writtenSchema === undefined ? undefined : exportSchema(writtenSchema, linked)
   /** An OpenAPI document as it was written, of which `schema` describes the types then */
   const api = isApi ? schema : undefined
   if (api) {
     readDiscriminators(api, links, nodeAt, keep)
     eachSchema(useTitlesAsComments)
-    eachSchema(dropEmptyProperties)
+    // (a schema file that gets types of its own is no part of the API. Changed here, its types would differ from those)
+    const ownFiles = new Set(set && locationsOf(set.files))
+    eachSchema(_ => {
+      const {location, root} = resourceOf(_)!.document
+      if (!ownFiles.has(location) || root === api || isOpenAPI(root)) {
+        dropEmptyProperties(_)
+      }
+    })
     if (removeOptionalIfDefaultExists) {
       eachSchema(markSharedDefaults)
     }

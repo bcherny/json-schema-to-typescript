@@ -134,14 +134,12 @@ export function dropEmptyProperties(schema: JSONSchema): void {
   if (!isPlainObject(schema.properties) || Object.keys(schema.properties!).length) {
     return
   }
-  if (schema.type === undefined && !['$ref', 'allOf', 'anyOf', 'oneOf'].some(_ => hasOwn(schema, _))) {
-    // (we read one with `properties` as an object, but something else in it can say more, such as `prefixItems`)
-    if (!Object.keys(schema).every(_ => _ === 'properties' || (_ !== 'default' && isDescribing(_)))) {
-      return
-    }
-    schema.type = 'object'
+  if (schema.type !== undefined || ['$ref', 'allOf', 'anyOf', 'oneOf'].some(_ => hasOwn(schema, _))) {
+    delete schema.properties
+  } else if (Object.keys(schema).every(_ => _ === 'properties' || (_ !== 'default' && isDescribing(_)))) {
+    // (the empty list says that it is for objects. A `type` would rule out the text or the list that an `allOf` adds it to)
+    schema.additionalProperties = true
   }
-  delete schema.properties
 }
 
 /**
@@ -485,11 +483,18 @@ function isTextIn(
   }
   passed.add(schema)
   const properties = nodeIn(schema, 'properties')
-  const members = [...(Array.isArray(schema.allOf) ? schema.allOf : []), ...(schema.$ref ? [{$ref: schema.$ref}] : [])]
+  const members = Array.isArray(schema.allOf) ? schema.allOf : []
   return (
     (!hasOwn(properties, key) || canBeText(followedIn(properties[key] as Node, follow))) &&
-    members.every(_ => isTextIn(followedIn(_, follow), key, follow, passed))
+    [...members, ...targetsOf(schema, follow)].every(_ => isTextIn(followedIn(_, follow), key, follow, passed))
   )
+}
+
+/** What the `$ref` of a schema that has more beside it leads to, if it leads anywhere */
+function targetsOf({$ref}: Node, follow: (node: unknown) => unknown): Node[] {
+  const link = {$ref}
+  const target = typeof $ref === 'string' ? follow(link) : link
+  return target !== link && isPlainObject(target) ? [target as Node] : []
 }
 
 function followedIn(node: Node, follow: (node: unknown) => unknown): Node {
@@ -522,7 +527,7 @@ function valuesOf(
   }
   return (
     listsOf('allOf').find(_ => _ !== undefined) ??
-    (typeof node.$ref === 'string' ? valuesOf({$ref: node.$ref}, follow, new Set([...passed, node])) : undefined)
+    targetsOf(node, follow).map(_ => valuesOf(_, follow, new Set([...passed, node])))[0]
   )
 }
 
@@ -539,10 +544,7 @@ function listsFor(
   passed.add(schema)
   const properties = nodeIn(schema, 'properties')
   const list = hasOwn(properties, key) ? valuesOf(properties[key], follow) : undefined
-  const members = Array.isArray(schema.allOf) ? [...schema.allOf] : []
-  if (typeof schema.$ref === 'string') {
-    members.push({$ref: schema.$ref}) // (that has more beside it)
-  }
+  const members = [...(Array.isArray(schema.allOf) ? schema.allOf : []), ...targetsOf(schema, follow)]
   // (one of several has a value of one of those)
   const unions = [schema.oneOf, schema.anyOf].filter(Array.isArray).flatMap(union => {
     const lists = union.map(_ => listsFor(followedIn(_, follow), key, follow, new Set(passed))[0])
