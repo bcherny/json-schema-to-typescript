@@ -71,6 +71,8 @@ export interface SchemaSet {
   documentsById?: ReadonlyMap<string, string[]>
   /** Whether each file is to get the types that it has alone, also where a `$dynamicRef` makes them its own */
   isOneFile?: boolean
+  /** What to call the type of this schema, whatever it asks for itself */
+  rootName?: string
 }
 
 /** The files that were loaded for a schema, by their `fileKey`: the path and contents, and what those were parsed into */

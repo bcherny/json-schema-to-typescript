@@ -44,6 +44,18 @@ export interface Root {
 `)
   })
 
+  test('several schemas', async () => {
+    const schemas = {
+      Owner: {type: 'object', properties: {pet: {$ref: 'Pet'}}, additionalProperties: false},
+      Pet: {type: 'string'},
+    }
+    for (const cwd of [undefined, 'https://example.com/schemas']) {
+      const options = JSON.stringify({bannerComment: '', cwd, validators: true})
+      const types = await runInContext(`compileAll(${JSON.stringify(schemas)}, ${options})`, browser)
+      expect(types).toContain('export type Pet = string;\n\nexport interface Owner {\n  pet?: Pet;\n}\n')
+    }
+  })
+
   test('files are an error', async () => {
     const message = (code: string) => runInContext(`(async () => ${code})().catch(_ => _.message)`, browser)
     expect(await message('compileFromFile("a.json")')).toBe(

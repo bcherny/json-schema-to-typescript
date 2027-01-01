@@ -30,6 +30,8 @@ export interface Module {
   name: string
   /** Absolute path of the schema file */
   file: string
+  /** That without its extension */
+  stem: string
   /** Absolute path the module will be written to; used only to compute import specifiers */
   outputPath: string
   ast: AST
