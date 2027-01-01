@@ -1,0 +1,30 @@
+name: Experiment
+on:
+  push:
+    branches: [claude/project-thread-en6pt9]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macOS-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.x, 24.x]
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ matrix.node-version }}
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+    - run: bun install --frozen-lockfile
+    - run: |
+        bun run build:server && cp -R dist dist-new
+        git checkout origin/master -- src && bun run build:server && cp -R dist dist-old
+        node experiment.js dist-old 280 14
+        node experiment.js dist-new 280 14
