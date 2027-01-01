@@ -51304,7 +51304,7 @@ export interface ExampleSchema {
   /**
    * @deprecated
    * Where to look.
-   * Used to resolve @import declarations.
+   * Used to resolve \`@import\` declarations.
    */
   paths?: string;
   /**
