@@ -21,6 +21,7 @@ This lists the changes that matter to users. For everything, see the [commit log
 
 - **OpenAPI: a `discriminator` whose property is an object no longer gives an impossible type.** 18.5.0 fixed this for some of them. If the property got its type through `allOf` or `oneOf`, a schema that inherited it still had a type like `Brand & "Car"`. It now has the type `Brand`, and is required there, as OpenAPI says ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
 - **If your Node.js is too old for a config file, the error names the version you need.** On Node.js 20, it used to say `Unknown file extension ".ts"` ([#1063](https://github.com/bcherny/json-schema-to-typescript/pull/1063)).
+- **`--watch` no longer undoes your formatting.** If a formatter changed the generated types, saving any schema used to write them all again. Now a file stays as it is until its types change. To get it back, delete it and save a schema ([#PR](https://github.com/bcherny/json-schema-to-typescript/pull/PR)).
 
 ## 18.5.0
 
